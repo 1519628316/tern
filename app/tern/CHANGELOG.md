@@ -55,6 +55,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Persian, Arabic and Hebrew showed letters in reverse order in terminals; each row now reads in the right order, and copying it still gives the text as printed
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Showing or hiding the Files sidebar in one window did the same in every other window; each window now keeps its own, also after a relaunch
