@@ -338,6 +338,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		&stencil_i18n::tr!("prefs.pages.right_click_hint"),
 		&[
 			(settings::RightClick::Paste, &stencil_i18n::tr!("prefs.pages.paste")),
+			(settings::RightClick::CopyOrPaste, &stencil_i18n::tr!("prefs.pages.copy_or_paste")),
 			(settings::RightClick::ContextMenu, &stencil_i18n::tr!("prefs.pages.context_menu")),
 		],
 		|s| s.right_click,

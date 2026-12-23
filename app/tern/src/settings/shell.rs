@@ -229,6 +229,9 @@ pub enum RightClick {
 	/// context menu.
 	#[default]
 	Paste,
+	/// Copies the selection and clears it; without one, a program tracking
+	/// the mouse gets the click, else as [`RightClick::Paste`].
+	CopyOrPaste,
 	/// Opens the context menu.
 	ContextMenu,
 }
@@ -238,6 +241,7 @@ impl RightClick {
 	pub const fn right_click(self) -> GridRightClick {
 		match self {
 			Self::Paste => GridRightClick::Paste,
+			Self::CopyOrPaste => GridRightClick::CopyOrPaste,
 			Self::ContextMenu => GridRightClick::Menu,
 		}
 	}

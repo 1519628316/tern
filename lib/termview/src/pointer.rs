@@ -480,16 +480,27 @@ fn grid_press(
 	{
 		grid.mouse.marker = Some(at.0);
 	}
-	// On Windows, a plain right-click over cells either pastes from the
-	// clipboard (matching Windows Terminal, unless there's a selection or
-	// link) or opens the context menu, ahead of terminal mouse reporting.
-	// Shift+right-click always opens the context menu.
+	// On Windows, a plain right-click over cells pastes from the clipboard
+	// (unless there's a selection or link) or opens the context menu, ahead of
+	// terminal mouse reporting. When asked to copy or paste (as Windows
+	// Terminal does), a selection is copied first and a program tracking the
+	// mouse gets every other click. Shift+right-click always opens the context
+	// menu.
 	if grid.options.keyboard == Keyboard::Windows
 		&& ev.button == PointerButton::Secondary
 		&& ev.mods == Modifiers::default()
 	{
 		match grid.options.right_click {
-			RightClick::Paste => {
+			RightClick::CopyOrPaste if term.screen().has_selection() => {
+				grid.copy(ui, Some(term));
+				term.screen_mut().clear_selection();
+				grid.draw(ui, term);
+				return Pressed::Done;
+			},
+			// The program takes the click: a selection it drew itself is not
+			// Tern's to see, and pasting would type over it.
+			RightClick::CopyOrPaste if reporting => {},
+			RightClick::Paste | RightClick::CopyOrPaste => {
 				if !term.screen().has_selection() && term.screen().url_at_range(at.0, at.1).is_none() {
 					return Pressed::Paste;
 				}

@@ -3296,4 +3296,11 @@ fn grid_style_wires_windows_right_click_setting() {
 	let menu =
 		Settings { right_click: crate::settings::RightClick::ContextMenu, ..Settings::default() };
 	assert_eq!(GridStyle::of(&menu, false).options.right_click, stencil_termview::RightClick::Menu);
+
+	let copy =
+		Settings { right_click: crate::settings::RightClick::CopyOrPaste, ..Settings::default() };
+	assert_eq!(
+		GridStyle::of(&copy, false).options.right_click,
+		stencil_termview::RightClick::CopyOrPaste
+	);
 }
