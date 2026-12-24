@@ -24,6 +24,10 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+#### iOS & Android
+
+- Icons, borders and scrolled Settings text could disappear or glitch on Qualcomm Adreno GPUs, most visibly with anti-aliasing off
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
