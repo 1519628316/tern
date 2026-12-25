@@ -510,6 +510,10 @@ impl Session {
 		screens |= self.retry_lens_views(Instant::now());
 		for (id, status, was_agent) in exits {
 			tracing::debug!(id, status, "pane program exited");
+			self
+				.plugin
+				.events
+				.push(crate::plugins::Event::PaneExited { pane: id, status });
 			if was_agent {
 				self
 					.plugin
