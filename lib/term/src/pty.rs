@@ -1537,14 +1537,29 @@ impl Terminal {
 		{
 			return true;
 		}
+		// A key coming up, a bare modifier or a lock types nothing: the view
+		// stays where it was scrolled to, and a question on the screen, or
+		// input held for a program to start, never hears of them.
+		if event.action == crate::KeyAction::Release || event.key.is_silent() {
+			if let Some(input) = &mut self.deferred {
+				input.write(&bytes);
+				return true;
+			}
+			if asking || self.held.is_some() {
+				return false;
+			}
+			self.send(&bytes);
+			return true;
+		}
 		self.write(&bytes);
 		true
 	}
 
 	/// Types `key` with `mods` as a press (`tern send BLOCK keys`, Carly's
 	/// keys), encoded like [`Self::key`]; a character key carries its text
-	/// unless a modifier other than Shift turns it into a shortcut. False
-	/// when it sends nothing.
+	/// unless a modifier other than Shift turns it into a shortcut. No key is
+	/// down, so a program that hears releases is told it came up at once.
+	/// False when it sends nothing.
 	pub fn press(&mut self, key: Key, mods: Mods) -> bool {
 		let shift = mods.contains(Mods::SHIFT);
 		let plain = mods
@@ -1565,14 +1580,19 @@ impl Terminal {
 			Key::Char(ch) if plain => (ch.to_string(), None),
 			_ => (String::new(), None),
 		};
-		self.key(&KeyEvent {
+		let event = KeyEvent {
 			key,
 			mods,
 			action: KeyAction::Press,
 			shifted_key,
 			base_layout_key: None,
 			text: &text,
-		})
+		};
+		if !self.key(&event) {
+			return false;
+		}
+		let _ = self.key(&KeyEvent { action: KeyAction::Release, text: "", ..event });
+		true
 	}
 
 	/// Reports `event` to the program if its mouse modes ask for it, and says
@@ -1645,6 +1665,13 @@ impl Terminal {
 		}
 		self.send(crate::mouse::encode_focus(focused));
 		true
+	}
+
+	/// Whether the program last heard, or would have, that it has the focus
+	/// ([`Self::focus`]).
+	#[must_use]
+	pub const fn focused(&self) -> bool {
+		matches!(self.focus, Some(true))
 	}
 
 	/// Reports the window's visibility to the program when it asked for
