@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - Clicking a web address in inline code copied it instead of opening it
 
+#### iOS & Android
+
+- Choosing Rename on a host, tab or session now raises the keyboard right away and keeps the field above it
+
 ## 1.0.6
 
 ### Added
