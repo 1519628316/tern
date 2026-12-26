@@ -99,7 +99,7 @@ Every registering member (`tern.command`, `tern.bind`, `tern.override`,
 `tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`) may be
 called while the entry loads or later, from any handler. Registrations made
 during a call take effect when the call returns: the palette rows, the
-keymap's plugin layer, the Files pane's and git blocks' entries and the
+keymap's plugin layer, tab menu items, the Files pane's and git blocks' entries and the
 formatters are read again, and new sheets are installed. A reload drops them
 all with the VM and runs the entry again.
 
@@ -375,6 +375,10 @@ tern.chrome.tab_title: (fn: (tab: TabInfo) -> string?) -> ()
 
 type TabInfo = {
 	id: number,
+	session: number,
+	color: TabColor?,
+	position: number,
+	pane: number,
 	name: string?,
 	cwd: string?,
 	program: string,
@@ -390,6 +394,10 @@ string; `nil` or `""` keeps Tern's.
 | Field | Meaning |
 | --- | --- |
 | `id` | Tab id |
+| `session` | Id of the session containing the tab |
+| `color` | Tab color, if set |
+| `position` | One-based position in the session |
+| `pane` | Id of the focused pane in the tab |
 | `name` | The name the user gave the tab, if any |
 | `cwd` | The focused pane's working directory (`""` when unknown) |
 | `program` | The focused pane's program |
@@ -861,6 +869,53 @@ tern.chrome.status(function(pane)
 	return { { text = string.format("%ds", (tern.now() - since) // 1000), icon = "clock" } }
 end)
 ```
+
+## `tern.chrome.tab_item`
+
+```lua
+tern.chrome.tab_item: (def: TabItemDef) -> ()
+
+type TabItemDef = {
+	id: string,
+	title: string,
+	icon: string?,
+	available: ((info: TabMenuInfo) -> boolean)?,
+	run: (info: TabMenuInfo, cx: WindowCx) -> (),
+}
+
+type TabMenuInfo = {
+	tab: TabInfo,
+	selection: { TabInfo },
+	host: string,
+}
+```
+
+Adds an item after Tern's own in the tab strip and sidebar context menus,
+in plugin order. Overview cards, sessions and hosts have separate menus.
+`title` labels the row. `id` and `icon` work as for
+[`tern.files.button`](#ternfilesbutton). Registering the same `id` again
+replaces the row in place. This does not add a command to the palette.
+
+`info.tab` is the tab the user pressed, **not** necessarily the active tab.
+If it belongs to a multi-selection, `info.selection` contains exactly those
+tabs in session order, including the pressed one. Otherwise it contains only
+`info.tab`. Each is a [TabInfo](#ternchrometab_title), including `id`,
+`session`, `position` and the focused block's `pane` id. `host` is their
+host's display name. Use the [ids](#pane-and-tab-ids), not names or positions,
+to identify tabs and panes in this window.
+
+`available` runs when the menu opens, without a `cx` (hook
+`available chrome.tab_item <id>`, 4 ms). A falsy result or an error hides
+just that item. Without a check the item always shows. Choosing it calls
+`run` with the same snapshot and a fresh `cx` (hook `chrome.tab_item <id>`,
+50 ms), without switching tabs. A click is ignored if the plugin unloaded or
+replaced the item, or if any target closed, changed session or changed its
+focused pane. A hook error shows a toast; exceeding the budget also
+[pauses that hook](../concepts/runtime.md#a-tripped-budget).
+
+Raises ``tern.chrome.tab_item: bad id `<id>` (letters, digits, `_` and `-`)``
+or a conversion error for invalid fields.
+[Example: copy the selected tab names](../guides/chrome.md#tab-menu-items).
 
 ## `tern.files.button`
 
@@ -1777,8 +1832,8 @@ end
 `find_session` matches an id, then an exact name, then the name ignoring case.
 `find_tab` matches a one-based position or title words within the given
 session (default current); `tab_of` includes floating blocks. Unknown matches
-return `nil`. `TabInfo` additionally includes `session`, `color`, one-based
-`position` and focused `pane`; all four participate in chrome cache invalidation.
+return `nil`. The [tab's](#ternchrometab_title) `session`, `color`, `position`
+and `pane` all participate in chrome cache invalidation.
 
 `layout(tab)` returns `{tab, root, floats, zoomed, focus}` or `nil`.
 A `TabTree` leaf is `{pane, kind}`, `kind` as `pane(id).kind` reports it; a split is

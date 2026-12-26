@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Plugins can add actions to a tab's right-click menu for that tab or the tabs selected together with `tern.chrome.tab_item`
+
 ## 1.0.4
 
 ### Added
