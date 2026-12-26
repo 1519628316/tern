@@ -278,6 +278,8 @@ pub(super) struct Keys {
 	/// Its pane sleeps ([`Pane::hibernated`]) and its draft edits here: a
 	/// Return is the composer's ([`sleeping_return`]).
 	sleeps:   bool,
+	/// `keybinds` give ⇧↩ an action, which comes before the composer's.
+	bound:    bool,
 }
 
 impl Keys {
@@ -286,7 +288,14 @@ impl Keys {
 		use EditCommand as E;
 		let keyboard = app.session.settings.keyboard();
 		let Some(id) = focused_grid(app) else {
-			return Self { keyboard, takes: Vec::new(), pastes: false, inserts: false, sleeps: false };
+			return Self {
+				keyboard,
+				takes: Vec::new(),
+				pastes: false,
+				inserts: false,
+				sleeps: false,
+				bound: false,
+			};
 		};
 		// Paste follows typing ([`applies`]), below.
 		let edits = [
@@ -321,7 +330,8 @@ impl Keys {
 		if takes.contains(&E::InsertNewline) && !breaks_lines(app, id, &line_break) {
 			takes.retain(|&c| c != E::InsertNewline);
 		}
-		Self { keyboard, takes, pastes, inserts, sleeps: inserts && sleeping(app, id) }
+		let bound = super::keys::bound(app, &line_break);
+		Self { keyboard, takes, pastes, inserts, sleeps: inserts && sleeping(app, id), bound }
 	}
 
 	/// Whether the focused composer takes `press` from the program, as it
@@ -331,7 +341,7 @@ impl Keys {
 		((press_command(self.keyboard, press).is_some_and(|c| self.takes.contains(&c))
 			|| (apple_paste(self.keyboard, press) && self.pastes))
 			&& !super::keys::unbound(press))
-			|| (self.sleeps && is_return(press))
+			|| (self.sleeps && is_return(press) && !(self.bound && is_shift_return(press)))
 	}
 
 	/// Whether typed text goes over its selection ([`insert`]).
@@ -455,12 +465,18 @@ const fn is_return(press: &KeyPress) -> bool {
 	matches!(press.key, Key::Enter) && !press.mods.primary && !press.mods.secondary
 }
 
+/// Whether `press` is ⇧↩ and no other modifier.
+const fn is_shift_return(press: &KeyPress) -> bool {
+	is_return(press) && press.mods.shift && !press.mods.alt
+}
+
 /// A Return in a sleeping pane's composer ([`Keys::takes`]): a bare one
 /// keeps the draft and wakes the pane, which sends it once its program runs
 /// in order with other submissions; ⇧ or ⌥ breaks the line here. `None`
-/// for any other key, or a pane awake or without a composer.
+/// for any other key, a ⇧↩ `keybinds` give an action, or a pane awake or
+/// without a composer.
 fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
-	if !is_return(press) {
+	if !is_return(press) || (is_shift_return(press) && super::keys::bound(app, press)) {
 		return None;
 	}
 	let id = focused_grid(app).filter(|&id| sleeping(app, id))?;
@@ -638,19 +654,30 @@ fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 /// Pane `id`'s program is about to get `sent` at its composer's caret:
 /// while the composer is published, the prediction of its text follows
 /// ([`tern_surface::View::sent`]), the composer draws it, and the host
-/// reads the result.
+/// reads the result. Unpublished, nothing is predicted, but the composer
+/// still hears that its text and caret may change.
 pub fn sent(app: &mut Tern, id: u64, sent: EditSent<'_>) {
-	if !published(app, id) {
-		return;
-	}
+	const LINE_BREAK: EditOp<'_> = EditOp::Command(EditCommand::InsertNewline);
+	let sent = if published(app, id) {
+		sent
+	} else {
+		EditSent::Other
+	};
 	let Tern { ui, session, stage, .. } = app;
 	let Some(term) = session.pane(id).and_then(|p| p.term.as_ref()) else {
 		return;
 	};
-	if let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) {
-		view.sent(ui, sent);
-	}
+	let Some(view) = stage.surfaces_only_mut(id).and_then(|v| v.live_mut(term)) else {
+		return;
+	};
+	let breaks = view.accepts(ui, LINE_BREAK);
+	view.sent(ui, sent);
+	let hands_over = breaks && !view.accepts(ui, LINE_BREAK);
 	publish(app);
+	// The next key may come before a frame publishes what the composer takes.
+	if hands_over {
+		super::keys::publish(app);
+	}
 }
 
 /// The host's text system moved the selection in pane `id`'s published

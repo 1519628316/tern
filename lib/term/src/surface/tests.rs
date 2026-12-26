@@ -3573,3 +3573,40 @@ fn local_navigation_suppresses_mouse_and_host_reports() {
 	assert!(!s.local_navigation());
 	assert!(s.mouse_reporting());
 }
+
+/// A composer drafts Markdown unless it asks or holds code; its own props
+/// come before what its omp role says.
+#[test]
+fn a_composers_props_decide_whether_it_drafts_markdown_before_its_role() {
+	use crate::surface::part;
+
+	for (props, markdown) in [
+		(json!({"role": "omp.editor"}), true),
+		(json!({"role": "omp.editor.bash"}), false),
+		(json!({"role": "omp.editor.python"}), false),
+		(json!({"role": "omp.editor.ask"}), false),
+		(json!({"role": "omp.editor.bash", "markdown": true}), true),
+		(json!({"role": "omp.editor.bash", "composerPart": "composer"}), true),
+		(json!({"composerPart": "composer"}), true),
+		(json!({"composerPart": "composer", "markdown": false}), false),
+		(json!({"composerPart": "composer", "ask": true}), false),
+		(json!({}), false),
+	] {
+		let mut s = screen(30, 6, 50, 1 << 16);
+		s.feed(&msg("o", &json!({"id": "s1"})));
+		s.feed(&msg("f", &regions()));
+		s.feed(&msg(
+			"f",
+			&json!({"sf": "s1", "s": 1, "ops": [
+				["add", "box", "dock", null, {"id": "box", "k": "col", "p": props, "c": [
+					{"id": "line", "k": "row", "p": {"role": "omp.composer.line"}, "c": [
+						{"id": "ed", "k": "editor", "p": {"text": ""}},
+					]},
+				]}],
+			]}),
+		));
+		let doc = doc_of(&s);
+		let field = doc.get("ed").expect("the field");
+		assert_eq!(part::in_markdown_composer(doc, field), markdown, "{props}");
+	}
+}

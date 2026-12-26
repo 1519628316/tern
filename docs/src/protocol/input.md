@@ -67,7 +67,8 @@ reach it as an event it drops.
   `editor` starts the next item: after `1. one` you get one `edit` inserting
   a line break and `2. `. On an item left empty it ends the list, an `edit`
   clearing the marker (an empty first item still continues). Anywhere else,
-  a fenced code block included, the key is yours.
+  a code block included, the key is yours, as it is after a key or paste
+  whose effect on the text or caret you have not shown yet.
 - Otherwise every key is yours as before: ↑ on the first drawn line and ↓ on
   the last (your history), ↑ and ↓ while an `overlay` anchored at the caret
   is open (its list). On PC keyboards, without a selection, Ctrl+Home/End

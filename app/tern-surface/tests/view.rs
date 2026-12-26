@@ -21145,3 +21145,34 @@ fn a_line_break_is_the_programs_while_its_composer_holds_code_or_an_answer() {
 		assert!(pane.view.accepts(&pane.app.ui, line_break), "{off}");
 	}
 }
+
+/// ⇧⏎ right after an arrow is the program's until its frame shows the caret
+/// the arrow moved; the list then continues from there.
+#[test]
+fn a_line_break_waits_for_the_caret_an_arrow_moves() {
+	let line_break = EditOp::Command(EditCommand::InsertNewline);
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "p": {"composerPart": "composer"}, "c": [
+			{"id": "ed", "k": "editor", "p": {"text": "1. first", "cursor": 8}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	assert!(pane.view.accepts(&pane.app.ui, line_break));
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	assert!(!pane.view.accepts(&pane.app.ui, line_break));
+	assert!(pane.view.edit(&mut pane.app.ui, line_break).is_none());
+	pane.frame(json!([["set", "ed", {"cursor": 7}]]));
+	pane.sync();
+	let edited = pane
+		.view
+		.edit(&mut pane.app.ui, line_break)
+		.expect("continues the list");
+	assert_eq!(
+		edited.event,
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 7, "to": 7, "text": "\n2. ", "cursor": 11, "len": 8})
+		)
+	);
+}

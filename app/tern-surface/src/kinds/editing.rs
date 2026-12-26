@@ -23,7 +23,7 @@
 
 use std::collections::VecDeque;
 
-use stencil_markdown::{OrderedMarker, leaves_fence_open, ordered_marker};
+use stencil_markdown::{OrderedMarker, follows_list_item, in_code_block, ordered_marker};
 use stencil_textbuf::segment;
 use stencil_ui::EditCommand;
 
@@ -300,10 +300,10 @@ pub fn plan(
 /// A line break over `from..to` (UTF-16) in an ordered Markdown list item:
 /// the next line starts with the next number, indented alike.
 ///
-/// On an item left empty after another ([`follows_item`]) it ends the list
-/// instead, clearing the marker; an empty first item still continues, so a
-/// list can be numbered before it is written. `None` outside an item's content
-/// and in a fenced code block.
+/// On an item left empty after another of its list ([`follows_list_item`]) it
+/// ends the list instead, clearing the marker; an empty first item still
+/// continues, so a list can be numbered before it is written. `None` outside
+/// an item's content and in a code block.
 fn continue_list(text: &str, (from, to): (usize, usize)) -> Option<Plan> {
 	let at = utf16_to_byte(text, from);
 	let (start, end) = (
@@ -314,11 +314,12 @@ fn continue_list(text: &str, (from, to): (usize, usize)) -> Option<Plan> {
 	let item = line.trim_start_matches([' ', '\t']);
 	let indent = &line[..line.len() - item.len()];
 	let OrderedMarker { number, delim, width } = ordered_marker(item)?;
-	if at < start + indent.len() + width || leaves_fence_open(&text[..start]) {
+	let marker = start + indent.len();
+	if at < marker + width || in_code_block(text, at) {
 		return None;
 	}
 	let empty = from == to && item[width..].trim().is_empty();
-	if empty && follows_item(&text[..start], indent.len(), number) {
+	if empty && follows_list_item(text, marker) {
 		return Some(Plan::Replace {
 			from: byte_to_utf16(text, start),
 			to:   byte_to_utf16(text, end),
@@ -328,21 +329,6 @@ fn continue_list(text: &str, (from, to): (usize, usize)) -> Option<Plan> {
 	}
 	let text = format!("\n{indent}{}{delim} ", number + 1);
 	Some(Plan::Replace { from, to, text, copy: None })
-}
-
-/// Whether item `number`, indented by `indent` bytes, is the next one of a
-/// list `before` ends with. Blank lines and deeper ones (an item's further
-/// lines and nested lists) lie between items.
-fn follows_item(before: &str, indent: usize, number: u64) -> bool {
-	before
-		.lines()
-		.rev()
-		.map(|line| (line.len() - line.trim_start_matches([' ', '\t']).len(), line))
-		.find(|(lead, line)| !line.trim().is_empty() && *lead <= indent)
-		.is_some_and(|(lead, line)| {
-			lead == indent
-				&& ordered_marker(&line[lead..]).is_some_and(|item| item.number + 1 == number)
-		})
 }
 
 /// What `op` does at the caret (`cursor`, UTF-16) of a hibernated editor.
@@ -582,16 +568,24 @@ struct Pending {
 /// [`EXPECT_MS`] without a match ([`Predict::expire`]), so typing on while
 /// the program is slow never drops them, and input it took without showing
 /// never leaves them standing.
+///
+/// Input whose effect is unknown ([`Predict::forwarded`]: an arrow, a paste)
+/// leaves nothing to expect, only a count of what the program has yet to
+/// answer ([`Predict::unconfirmed`]). Each new state it reports answers one;
+/// a match answers them all, as input is read in order; the rest go after
+/// the same wait.
 #[derive(Clone, Debug, Default)]
 pub struct Predict {
 	/// The program's state when the oldest pending expectation went out.
-	base:  Echo,
+	base:   Echo,
 	/// Pending expectations, oldest first.
-	queue: VecDeque<Pending>,
+	queue:  VecDeque<Pending>,
+	/// Input not answered yet from which on the program's state is unknown.
+	unread: usize,
 	/// When the program first drew after the latest input or match
 	/// (document ms), where the wait runs from; `None` while it has drawn
 	/// nothing since.
-	drew:  Option<f64>,
+	drew:   Option<f64>,
 }
 
 impl Predict {
@@ -631,26 +625,50 @@ impl Predict {
 		self.queue.push_back(Pending { next, splice });
 	}
 
-	/// The program drew at `now`: the expectations' wait starts, unless it
-	/// already runs. Whether it started (false without expectations).
+	/// Input with an unknown effect went out while the program's last report
+	/// is `shown`: nothing pending can be expected any more, and the program
+	/// has all of it to answer.
+	pub(super) fn forwarded(&mut self, shown: impl FnOnce() -> Echo) {
+		if self.queue.is_empty() {
+			self.base = shown();
+		}
+		self.unread += self.queue.len() + 1;
+		self.queue.clear();
+		self.drew = None;
+	}
+
+	/// Whether the text or caret may still change by input that went out
+	/// with an unknown effect, at `now`.
+	pub fn unconfirmed(&self, now: f64) -> bool {
+		self.unread > 0 && !self.expired(now)
+	}
+
+	/// Whether the program has input to answer.
+	const fn waits(&self) -> bool {
+		self.unread > 0 || !self.queue.is_empty()
+	}
+
+	/// The program drew at `now`: the wait for its answers starts, unless it
+	/// already runs. Whether it started (false with nothing to answer).
 	pub const fn heard(&mut self, now: f64) -> bool {
-		if self.queue.is_empty() || self.drew.is_some() {
+		if !self.waits() || self.drew.is_some() {
 			return false;
 		}
 		self.drew = Some(now);
 		true
 	}
 
-	/// Drops every expectation: input with an unknown effect went out, or
-	/// the program's state no longer leads to them.
+	/// Drops every expectation and what the program had yet to answer: its
+	/// state stands as reported.
 	pub fn clear(&mut self) {
 		self.queue.clear();
+		self.unread = 0;
 	}
 
-	/// Whether the expectations have waited past [`EXPECT_MS`] at `now`
+	/// Whether the answers were waited for past [`EXPECT_MS`] at `now`
 	/// since the program drew after the latest input or match.
 	pub fn expired(&self, now: f64) -> bool {
-		!self.queue.is_empty() && self.drew.is_some_and(|at| now - at > EXPECT_MS)
+		self.waits() && self.drew.is_some_and(|at| now - at > EXPECT_MS)
 	}
 
 	/// Drops the expectations once [`Predict::expired`].
@@ -664,10 +682,10 @@ impl Predict {
 	/// `now`; see [`Predict`] for what that does to the expectations.
 	pub fn reconcile(&mut self, text: &str, cursor: usize, now: f64) {
 		self.expire(now);
-		let Some(newest) = self.queue.back() else {
+		if !self.waits() {
 			return;
-		};
-		if newest.next.is(text, cursor) {
+		}
+		if self.newest().is_some_and(|next| next.is(text, cursor)) {
 			self.clear();
 		} else if let Some(i) = self.queue.iter().position(|e| e.next.is(text, cursor)) {
 			self.base = self
@@ -678,8 +696,14 @@ impl Predict {
 				.next;
 			// It read part of the input: the wait for the rest starts over.
 			self.drew = None;
+			self.unread = 0;
 		} else if !self.base.is(text, cursor) {
-			self.clear();
+			if self.unread > 0 {
+				self.unread = self.unread + self.queue.len() - 1;
+				self.base = Echo { text: text.to_owned(), cursor };
+				self.drew = None;
+			}
+			self.queue.clear();
 		}
 	}
 }
@@ -917,21 +941,30 @@ mod tests {
 		let at_end = |text: &str| broken(text, len16(text), None);
 		// Past an item's further lines, a nested list and blank lines.
 		assert_eq!(at_end("1. a\n   b\n   1. c\n\n2. ").as_deref(), Some("1. a\n   b\n   1. c\n\n|"));
+		// Markdown numbers a list from its first item, whatever the rest say.
+		assert_eq!(at_end("1. one\n1. ").as_deref(), Some("1. one\n|"));
+		assert_eq!(at_end("1. one\n5.").as_deref(), Some("1. one\n|"));
 	}
 
 	#[test]
 	fn a_line_break_never_clears_a_number_that_starts_a_list() {
 		let at_end = |text: &str| broken(text, len16(text), None);
 		assert_eq!(at_end("Answers:\n3.").as_deref(), Some("Answers:\n3.\n4. |"));
-		assert_eq!(at_end("1. one\n5.").as_deref(), Some("1. one\n5.\n6. |"));
+		// Another delimiter starts another list.
+		assert_eq!(at_end("1. one\n2) ").as_deref(), Some("1. one\n2) \n3) |"));
 		assert_eq!(at_end("1. one\n   2.").as_deref(), Some("1. one\n   2.\n   3. |"));
 	}
 
 	#[test]
-	fn a_line_break_in_a_fenced_code_block_is_the_programs() {
+	fn a_line_break_in_a_code_block_is_the_programs() {
 		let at_end = |text: &str| broken(text, len16(text), None);
 		assert_eq!(at_end("```\n1. raw"), None);
 		assert_eq!(at_end("~~~sh\n1. a\n2. "), None);
+		// Four columns in, a fence line is the block's code and closes nothing.
+		assert_eq!(broken("~~~\n    ~~~\n1. raw\n~~~", 18, None), None);
+		assert_eq!(at_end("text\n\n    1. raw"), None);
+		// The break after an item's own opening fence is in its block.
+		assert_eq!(at_end("1. ```sh"), None);
 		// An item's own fence, under its marker or on its line.
 		assert_eq!(at_end("10. run\n    ```\n    1. raw"), None);
 		let after = "1. ```sh\n   ls\n   ```\n2. next";
@@ -1038,6 +1071,50 @@ mod tests {
 		p.expect(|| echo("x", 1), echo("xy", 2), None);
 		p.reconcile("x", 1, at + 6.0 * EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("xy", 2)));
+	}
+
+	#[test]
+	fn forwarded_input_is_unconfirmed_until_the_program_answers_all_of_it() {
+		let shown = || echo("abc", 3);
+		let mut p = Predict::default();
+		assert!(!p.unconfirmed(0.0));
+		// Two arrows: the frame of the first leaves the second.
+		p.forwarded(shown);
+		p.forwarded(shown);
+		p.reconcile("abc", 3, 10.0);
+		assert!(p.unconfirmed(10.0), "the same state again answers nothing");
+		p.reconcile("abc", 2, 20.0);
+		assert!(p.unconfirmed(20.0));
+		p.reconcile("abc", 1, 30.0);
+		assert!(!p.unconfirmed(30.0));
+
+		// Typing on its way before the arrow is answered first.
+		let mut p = typed_abc();
+		p.forwarded(|| echo("", 0));
+		assert_eq!(p.newest(), None);
+		for (text, cursor) in [("a", 1), ("ab", 2), ("abc", 3)] {
+			p.reconcile(text, cursor, 40.0);
+			assert!(p.unconfirmed(40.0), "{text}");
+		}
+		p.reconcile("abc", 2, 50.0);
+		assert!(!p.unconfirmed(50.0));
+
+		// Typing after a key that moved nothing shows as expected: both read.
+		p.forwarded(|| echo("abc", 2));
+		p.expect(|| echo("abc", 2), echo("abxc", 3), None);
+		p.reconcile("abxc", 3, 60.0);
+		assert!(!p.unconfirmed(60.0));
+	}
+
+	#[test]
+	fn a_key_the_program_never_answers_is_waited_for_no_longer_than_typing() {
+		let mut p = Predict::default();
+		p.forwarded(|| echo("abc", 0));
+		assert!(p.unconfirmed(10.0 * EXPECT_MS), "it has drawn nothing since");
+		let at = 10.0 * EXPECT_MS;
+		assert!(p.heard(at));
+		assert!(p.unconfirmed(at + EXPECT_MS));
+		assert!(!p.unconfirmed(at + EXPECT_MS + 1.0));
 	}
 
 	#[test]

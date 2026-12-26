@@ -954,6 +954,22 @@ impl Ed {
 		self.predict.clear();
 	}
 
+	/// Input with an unknown effect went to the program
+	/// ([`editing::Predict::forwarded`]).
+	fn forwarded(&mut self) {
+		let (Some(d), false) = (&self.drawn, self.masked()) else {
+			self.clear_prediction();
+			return;
+		};
+		if self.predict.has_splices() {
+			self.sel = None;
+		}
+		let reported = self.reported;
+		self
+			.predict
+			.forwarded(|| Echo { text: d.text.clone(), cursor: reported });
+	}
+
 	fn expire_prediction(&mut self, now: f64) {
 		if self.predict.expired(now) {
 			self.clear_prediction();
@@ -1691,18 +1707,13 @@ fn queue_prefix(text: &str, decor: &[Decor]) -> Option<Range<usize>> {
 	(marked && (text.starts_with("->") || text.starts_with("=>"))).then_some(0..2)
 }
 
-/// Whether `node` is an editor for a prompt written in Markdown: in a prompt
-/// composer, its draft neither code (`lang`, `markdown: false`, omp's bash and
-/// Python) nor the answer to a question.
+/// Whether `node` is an editor for a prompt written in Markdown: its composer
+/// takes one ([`stencil_term::surface::part::in_markdown_composer`]) and its
+/// draft is not code of its own (`lang`).
 pub fn takes_markdown_prompt(doc: &TermDoc, node: &Node) -> bool {
 	node.kind() == Kind::Editor
-		&& stencil_term::surface::part::in_prompt_composer(doc, node)
-		&& in_composer(doc, node)
 		&& Props(node.props()).str("lang").is_none_or(str::is_empty)
-		&& !std::iter::successors(Some(node), |n| n.parent().and_then(|id| doc.get(id))).any(|n| {
-			stencil_term::surface::part::asks(n)
-				|| matches!(n.role(), Some("omp.editor.bash" | "omp.editor.python"))
-		})
+		&& stencil_term::surface::part::in_markdown_composer(doc, node)
 }
 
 /// Whether this editor requests Markdown drawing, directly or on its container.
@@ -1738,6 +1749,11 @@ fn edit_plan(
 	let ed = m.get::<Ed>().filter(|ed| !ed.modal)?;
 	let d = ed.drawn.as_ref()?;
 	let flow = ed.text?;
+	// The program breaks the line where its caret is; one planned here on a
+	// caret about to move would land elsewhere.
+	if !local && op == Op::Command(EditCommand::InsertNewline) && ed.predict.unconfirmed(ui.now) {
+		return None;
+	}
 	let (text, cursor) = ed.state(ui.now)?;
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
 	let mut goal = ed.goal;
@@ -1897,8 +1913,9 @@ pub fn resend(m: &mut Mounted, id: &str, program: &str, now: f64) -> Option<Valu
 ///
 /// Typing and ⌫ leave what the text and caret will become
 /// ([`editing::Predict`]), and the typing expected draws at the caret at
-/// once ([`Ed::expected_typing`]); anything else drops what was expected
-/// (its effect is unknown).
+/// once ([`Ed::expected_typing`]); anything else drops what was expected, as
+/// its effect is unknown until the program answers
+/// ([`editing::Predict::unconfirmed`]).
 pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
@@ -1920,7 +1937,7 @@ pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 				ed.expect_edit(next, from, at.cursor, 0);
 			}
 		},
-		Sent::Text(_) | Sent::Other => ed.clear_prediction(),
+		Sent::Text(_) | Sent::Other => ed.forwarded(),
 	}
 	redraw_ahead(ui, m)
 }
