@@ -119,9 +119,13 @@ impl Session {
 				match classified {
 					ShellEvent::HandleVar(var) => {
 						let cleared_omp = matches!(var, HandleVar::OmpSession(None));
+						let cleared_acp = matches!(var, HandleVar::AcpSession(None));
 						pane.commands.handles.apply_var(var);
 						if cleared_omp {
 							pane.agent.listed_omp_session = None;
+						}
+						if cleared_acp {
+							pane.agent.listed_acp_session = None;
 						}
 					},
 					ShellEvent::Bell => {

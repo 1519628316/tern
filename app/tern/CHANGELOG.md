@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- `cx.agents:list()` names the session of each agent chat (Antigravity, Claude, Codex and others) as `acp_session`, so a plugin can reopen the same conversation
+
 ## 1.0.4
 
 ### Added

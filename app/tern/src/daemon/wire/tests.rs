@@ -800,6 +800,7 @@ fn every_message_round_trips_through_a_frame() {
 					title:            String::from("vim ü"),
 					followed:         true,
 					omp_session_file: Some(String::from("/tmp/s ü.jsonl")),
+					acp_session:      Some(String::from("claude:abc")),
 					quiet_ms:         1_500,
 					working:          true,
 					hibernated:       true,

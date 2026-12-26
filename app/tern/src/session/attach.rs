@@ -3600,8 +3600,9 @@ impl Session {
 	}
 
 	/// Applies host `host`'s client events, the list of clients once it
-	/// arrived, the omp sessions its panes run
-	/// ([`Pane::listed_omp_session`](crate::session::Pane::listed_omp_session))
+	/// arrived, the chat sessions its panes run
+	/// ([`Pane::listed_omp_session`](crate::session::Pane::listed_omp_session),
+	/// [`Pane::listed_acp_session`](crate::session::Pane::listed_acp_session))
 	/// and the directories its panes moved to; true when who is attached or
 	/// a pane's directory changed.
 	fn hear_host(&mut self, host: HostId) -> bool {
@@ -3629,11 +3630,11 @@ impl Session {
 		// A re-inspection after the link came back is the newer answer.
 		let relisted = answer(&mut p.relisted).map(|inspect| inspect.panes);
 		let mut dirs = relisted.or(listed).unwrap_or_default();
-		let omp: Vec<_> = dirs
+		let chats: Vec<_> = dirs
 			.iter_mut()
 			.map(|d| {
 				let sleep = (!p.sleep_changed.contains(&d.pane)).then_some((d.keep_awake, d.can_sleep));
-				(tagged(host, d.pane), d.omp_session_file.take(), sleep)
+				(tagged(host, d.pane), d.omp_session_file.take(), d.acp_session.take(), sleep)
 			})
 			.collect();
 		// A pane the feed told moved since the question was asked is where
@@ -3648,9 +3649,10 @@ impl Session {
 			.into_iter()
 			.map(|d| (tagged(host, d.pane), d.cwd, d.followed))
 			.collect();
-		for (id, file, sleep) in omp {
+		for (id, omp, acp, sleep) in chats {
 			if let Some(pane) = self.pane_mut(id) {
-				pane.agent.listed_omp_session = file;
+				pane.agent.listed_omp_session = omp;
+				pane.agent.listed_acp_session = acp;
 				if let Some((keep_awake, can_sleep)) = sleep {
 					changed |= (pane.keep_awake, pane.can_sleep) != (keep_awake, can_sleep);
 					pane.keep_awake = keep_awake;
