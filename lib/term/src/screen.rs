@@ -566,6 +566,9 @@ struct VtState {
 	shift:       usize,
 	/// Last printed character, for REP.
 	last_char:   Option<char>,
+	/// Times text was printed, a line ended or one was cleared
+	/// ([`Screen::printed`]).
+	printed:     u64,
 	/// Kitty keyboard protocol flags for the main (0) and alternate (1)
 	/// screens.
 	key_flags:   [KeyFlagStack; 2],
@@ -851,6 +854,7 @@ impl Screen {
 				charsets:    [Charset::Ascii; 2],
 				shift:       0,
 				last_char:   None,
+				printed:     0,
 				key_flags:   [KeyFlagStack::new(), KeyFlagStack::new()],
 				active_link: 0,
 				saved_modes: SavedModes::default(),
@@ -1147,6 +1151,50 @@ impl Screen {
 	#[must_use]
 	pub fn cursor_range(&self) -> Option<(i64, u16)> {
 		self.modes.show_cursor.then(|| self.cursor_cell_range())
+	}
+
+	/// Whether the program rests right after a prompt for a line: on the main
+	/// screen, or in the lens block its output is diverted into, its cursor
+	/// shown behind text that ends in a colon.
+	///
+	/// Only the colon is looked for (a full-width one too), never a word, and
+	/// with the cursor behind at most two blank cells, which may have wrapped
+	/// to the next row: a form, a progress bar and a program busy in the middle
+	/// of a line show none.
+	#[must_use]
+	pub fn after_prompt(&self) -> bool {
+		const BLANKS: usize = 2;
+		let screen = self.output();
+		let (grid, cursor) = (&screen.grid, &screen.cursor);
+		// In the last column it stays on the character it is behind.
+		let end = cursor.col + usize::from(cursor.wrap_pending);
+		!screen.alt_screen()
+			&& screen.modes.show_cursor
+			&& (0..=cursor.row)
+				.rev()
+				.take_while(|&row| row == cursor.row || grid[row].wrapped)
+				.flat_map(|row| {
+					let cells = grid[row].cells();
+					let end = if row == cursor.row {
+						end.min(cells.len())
+					} else {
+						cells.len()
+					};
+					cells[..end].iter().rev()
+				})
+				.take(BLANKS + 1)
+				.map(|cell| cell.ch())
+				.find(|ch| !matches!(ch, '\0' | ' '))
+				.is_some_and(|ch| matches!(ch, ':' | '\u{ff1a}'))
+	}
+
+	/// Changes each time the program prints text, ends a line or clears one
+	/// (or the screen), in a lens block too, not as a resize rewraps the lines,
+	/// a block's output goes back to the grid, text is selected or the program
+	/// sets a title. Counts for this screen alone: a restored one starts over.
+	#[must_use]
+	pub const fn printed(&self) -> u64 {
+		self.vt.printed
 	}
 
 	/// Whether the cursor sits in the last column with its character

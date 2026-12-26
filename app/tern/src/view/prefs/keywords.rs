@@ -51,6 +51,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			stencil_i18n::tr!("prefs.agents.sound_in_front"),
 			"audio chime bell ding notification foreground focused",
 		),
+		(
+			stencil_i18n::tr!("prefs.agents.password"),
+			"sudo ssh passphrase prompt echo notify notification shell background",
+		),
 		(stencil_i18n::tr!("prefs.agents.fold_work"), "tool calls work worked expand collapse steps"),
 		(stencil_i18n::tr!("prefs.agents.fold_finished"), "done settled hide steps collapse"),
 		(stencil_i18n::tr!("prefs.agents.fold_thinking"), "thoughts expand reasoning collapse"),

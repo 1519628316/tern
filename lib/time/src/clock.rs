@@ -125,6 +125,12 @@ pub fn since(at: Instant) -> Duration {
 	instant().saturating_duration_since(at)
 }
 
+/// Whether [`instant`] follows a headless session's virtual time on this
+/// thread ([`set_virtual`]): waiting in real time then brings it no further.
+pub fn is_virtual() -> bool {
+	VIRTUAL.with(Cell::get).is_some()
+}
+
 /// Sets this thread's virtual clock to `ms`, the time of the headless session
 /// that drives it.
 ///

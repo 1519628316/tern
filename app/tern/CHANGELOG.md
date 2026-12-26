@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **Find uses from a definition**: ⌘/Ctrl-click or F12 on a symbol's definition lists its uses without the declaration
 - **Turn off bold and italics**: switches beside the Bold, Italic and Bold italic fonts draw that terminal text in the regular font (Settings › Appearance › Text)
 - Settings › Appearance › Text › Synthetic italics: turn off to keep italic terminal text upright when its font has no italic
+- **Password needed**: a system notification when a shell command stops to ask for a password and Tern is in the background. Off by default; what you type is never read (Settings › Agents › Notifications)
 
 #### iOS & Android
 

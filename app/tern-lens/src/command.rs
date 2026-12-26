@@ -12,25 +12,13 @@ use std::path::Path;
 
 use stencil_term::Invocation;
 
-/// Programs that run another program, skipped to find the one whose output
-/// the terminal shows.
-const WRAPPERS: &[&str] = &[
-	"sudo",
-	"doas",
-	"exec",
-	"time",
-	"nice",
-	"nohup",
-	"env",
-	"command",
-	"builtin",
-	"caffeinate",
-	"npx",
-	"bunx",
-	"pnpx",
-	"uvx",
-	"pipx",
-];
+/// Wrappers that only say how the program named after them runs.
+pub const PREFIXES: &[&str] =
+	&["sudo", "doas", "exec", "time", "nice", "nohup", "env", "command", "builtin", "caffeinate"];
+
+/// Wrappers that fetch the program they run. These and [`PREFIXES`] are
+/// skipped to find the program whose output the terminal shows.
+const FETCHERS: &[&str] = &["npx", "bunx", "pnpx", "uvx", "pipx"];
 
 /// Options of wrapper `name` that take the next word as their value
 /// (`sudo -u root`).
@@ -304,7 +292,7 @@ fn program_index(words: &[&str], mut assign: impl FnMut(&str)) -> usize {
 		let name = basename(word);
 		let lookup = matches!(name, "command" | "builtin")
 			&& words.get(i + 1).is_some_and(|w| matches!(*w, "-v" | "-V"));
-		if !WRAPPERS.contains(&name) || lookup {
+		if !(PREFIXES.contains(&name) || FETCHERS.contains(&name)) || lookup {
 			break;
 		}
 		last_wrapper = Some(i);

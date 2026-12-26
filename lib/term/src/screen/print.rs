@@ -650,6 +650,7 @@ impl Screen {
 	/// screen of its own that never saw the anchor (`Write-Progress`
 	/// restoring what it covered), which takes nothing back.
 	fn writing_row(&mut self, row: usize) {
+		self.vt.printed += 1;
 		self.clear_selection_on_line(row);
 		if !self.behind_conpty()
 			&& let Some(line) = self.grid.get_mut(row)
@@ -1135,6 +1136,7 @@ impl Screen {
 		if width > self.cols || height > region {
 			return; // too big for the screen: the block is discarded
 		}
+		self.vt.printed += 1;
 		self.move_cursor_past(width);
 		if self.cursor.row > self.vt.bottom {
 			// Nothing scrolls below the region: the block ends on the last row

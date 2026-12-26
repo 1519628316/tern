@@ -1454,7 +1454,7 @@ impl Session {
 	/// Adopts host `host`'s attached daemon: ids from its block, the
 	/// identity it reported, and its saved structure (else a fresh default
 	/// session there).
-	pub(super) fn attach_host(&mut self, host: HostId, client: Client, welcome: Welcome) {
+	pub(crate) fn attach_host(&mut self, host: HostId, client: Client, welcome: Welcome) {
 		self.join_host(host, client, welcome, false, None);
 	}
 
@@ -4196,6 +4196,27 @@ impl Session {
 	/// Host `id`'s daemon client, for pane `id` (tagged).
 	pub(super) fn client_of(&self, id: u64) -> Option<&Client> {
 		self.host(host_of(id)).and_then(|h| h.link.client())
+	}
+
+	/// Whether pane `id`'s program waits for a password; `None` while that is
+	/// unknown: the link to its daemon dropped, which has yet to say so again.
+	#[cfg(desktop)]
+	pub fn password_input(&self, id: u64) -> Option<bool> {
+		let Some(pane) = self.pane(id).filter(|p| p.exited.is_none()) else {
+			return Some(false);
+		};
+		let said = self.client_of(id).map(|c| c.password_input(native(id)));
+		match (&pane.term, said) {
+			(Some(term), Some(said)) if term.is_remote() => said,
+			(Some(term), _) => Some(term.password_input()),
+			// Its screen is still to come.
+			(None, Some(said)) => said.filter(|on| !on),
+			// Its program runs on where the link led.
+			(None, None) => {
+				let runs = host_of(id) != LOCAL || self.redialling(id) || self.restarting_daemon();
+				(!runs).then_some(false)
+			},
+		}
 	}
 
 	/// The live local PTY child for `pane`, not its foreground command.

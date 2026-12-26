@@ -1749,6 +1749,10 @@ impl Doc for Tern {
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			super::quick::blurred(self);
 		}
+		// The document hears of the change after this: what goes by its focus
+		// looks once it has.
+		#[cfg(desktop)]
+		super::defer_tracked(&mut self.ui, super::password::sync);
 	}
 
 	/// Edit › Paste while a canvas holds the keys: its own shapes, Apple
@@ -1927,6 +1931,9 @@ impl Doc for Tern {
 		// The grids followed their scroll: one at the top of what its pane
 		// holds asks for older scrollback.
 		self.session.want_scrolled_history();
+		// And one may show a password prompt now.
+		#[cfg(desktop)]
+		super::password::follow(self);
 		peek::fit(self);
 		super::park::fit(self);
 		super::deck::fit_faces(self);

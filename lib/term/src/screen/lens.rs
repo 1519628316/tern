@@ -55,6 +55,9 @@ pub(super) struct Capture {
 	dirty:   bool,
 	/// The surface clock at the last view.
 	viewed:  Option<u64>,
+	/// The lens had a view when last asked: the block's native view is its
+	/// own, not one the host put in ([`Screen::set_lens_view`]).
+	shown:   bool,
 	/// What the anchor row replaced; `None` for a capture resumed from a
 	/// snapshot or shadowing a `ConPTY` screen whose grid rows remain intact.
 	undo:    Option<Anchored>,
@@ -92,6 +95,7 @@ impl Capture {
 			printed: false,
 			dirty: false,
 			viewed: None,
+			shown: false,
 			undo,
 			shadow,
 		}
@@ -498,6 +502,61 @@ impl Screen {
 		self.shell.lens.as_ref().is_some_and(|c| !c.shadow())
 	}
 
+	/// The screen the program's output goes to: a capture's scratch screen
+	/// while it diverts the output, else this one.
+	pub(super) fn output(&self) -> &Self {
+		match self.shell.lens.as_deref() {
+			Some(cap) if !cap.shadow => &cap.scratch,
+			_ => self,
+		}
+	}
+
+	/// The block the running command's output is diverted into; `None` while
+	/// it goes to the grid.
+	#[must_use]
+	pub fn capturing(&self) -> Option<SurfaceId> {
+		self
+			.shell
+			.lens
+			.as_deref()
+			.filter(|cap| !cap.shadow)
+			.map(|cap| cap.key)
+	}
+
+	/// The line the running command is at in the block its output is diverted
+	/// into ([`Screen::capturing`]), up to its cursor and trimmed.
+	///
+	/// `None` while the block's native view is not of all the output, so a line
+	/// that reads the same there may be an older one: a view the tick holds
+	/// back ([`LENS_TICK`]), or one the host puts in when it has it.
+	#[must_use]
+	pub fn captured_line(&self) -> Option<String> {
+		let cap = self
+			.shell
+			.lens
+			.as_deref()
+			.filter(|cap| !cap.shadow && cap.shown && !cap.dirty)?;
+		let (grid, cursor) = (&cap.scratch.grid, &cap.scratch.cursor);
+		let first = (0..cursor.row)
+			.rev()
+			.take_while(|&row| grid[row].wrapped)
+			.last()
+			.unwrap_or(cursor.row);
+		let mut text = String::new();
+		for (row, line) in (first..).zip(grid.range(first..=cursor.row)) {
+			let cols = line.cells().len();
+			let end = if row == cursor.row {
+				cols.min(cursor.col + usize::from(cursor.wrap_pending))
+			} else {
+				cols
+			};
+			for col in 0..end {
+				line.push_text(col, &mut text);
+			}
+		}
+		Some(text.trim().to_owned())
+	}
+
 	/// Updates a `ConPTY` shadow capture's covered row count after output
 	/// reached the main grid, aborting if the command entered the alternate
 	/// screen, erased its anchor or moved the cursor above its anchor.
@@ -656,7 +715,11 @@ impl Screen {
 		let before = cap.pending.len();
 		encode(&mut cap.pending);
 		cap.len += cap.pending.len() - before;
+		let printed = cap.scratch.vt.printed;
 		feed(&mut cap.scratch);
+		if !cap.shadow {
+			self.vt.printed += cap.scratch.vt.printed - printed;
+		}
 		cap.scratch.replies.clear();
 		cap.scratch.events.clear();
 		cap.drain_history();
@@ -689,11 +752,14 @@ impl Screen {
 				cap.viewed = Some(now);
 				let tail = cap.tail();
 				cap.lens.tail(tail);
-				if cap.lens.dirty()
-					&& let Some(view) = cap.lens.view()
-					&& let Some(surface) = self.tsp.surfaces.get(cap.key)
-				{
-					native_ops(&surface.doc, Some(view), &mut ops);
+				if cap.lens.dirty() {
+					let view = cap.lens.view();
+					cap.shown = view.is_some();
+					if view.is_some()
+						&& let Some(surface) = self.tsp.surfaces.get(cap.key)
+					{
+						native_ops(&surface.doc, view, &mut ops);
+					}
 				}
 			}
 		}
@@ -765,7 +831,8 @@ impl Screen {
 	/// Removes the block and its anchor row, then replays every captured
 	/// byte through a parser of its own when the output was diverted; in
 	/// `ConPTY` shadow mode the grid already holds the output so only the
-	/// block and its anchor are dropped.
+	/// block and its anchor are dropped. Nothing of it counts as printed anew
+	/// ([`Screen::printed`]).
 	fn lens_unwind(&mut self, cap: Capture) {
 		let _span = tracing::trace_span!("lens_replay").entered();
 		let shadow = cap.shadow();
@@ -786,8 +853,10 @@ impl Screen {
 		raw.push_str(&pending);
 		self.unanchor(key, undo);
 		self.remove_surface(key);
+		let printed = self.vt.printed;
 		let mut parser = Parser::new();
 		parser.advance(self, raw.as_bytes());
+		self.vt.printed = printed;
 	}
 
 	/// Clears `key`'s anchor from both the grid and scrollback without

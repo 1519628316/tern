@@ -12,6 +12,7 @@ mod browser;
 mod bundle;
 mod cli;
 mod cloud;
+mod command_notices;
 mod cross_session;
 mod daemon;
 mod dock_ask;
