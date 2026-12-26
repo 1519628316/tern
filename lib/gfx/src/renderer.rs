@@ -2167,7 +2167,7 @@ impl Pipelines {
 			tasks.push(Task::Nodes);
 			tasks.push(Task::Msaa);
 		}
-		stencil_thread::fan_out(stencil_thread::Qos::User, tasks, |task| match task {
+		let run = |task: Task| match task {
 			Task::Glass => {
 				pipes.glass(device);
 				pipes.warm.notify_ready();
@@ -2202,7 +2202,22 @@ impl Pipelines {
 			Task::Msaa => {
 				build_msaa();
 			},
-		});
+		};
+		if pipes.base.defers {
+			// On a phone, one thread per core takes frames from a chat scrolled
+			// in these seconds. Two don't, and take twice as long.
+			let tasks = Mutex::new(tasks.into_iter());
+			stencil_thread::fan_out(stencil_thread::Qos::User, 0..2, |_| {
+				loop {
+					let Some(task) = tasks.lock().next() else {
+						break;
+					};
+					run(task);
+				}
+			});
+		} else {
+			stencil_thread::fan_out(stencil_thread::Qos::User, tasks, run);
+		}
 		// Clear the warming flag before the final notify so a waking window
 		// sees every deferred pipeline as ready.
 		pipes
