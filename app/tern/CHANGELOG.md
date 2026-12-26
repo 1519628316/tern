@@ -82,6 +82,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Tern could run out of memory and close on a phone when the computer had many tabs open
+- iPhone and iPad: the first tap in a text field left the cursor where it was instead of moving it to where you tapped
 
 #### macOS
 
