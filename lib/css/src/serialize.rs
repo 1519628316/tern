@@ -2588,6 +2588,7 @@ mod tests {
 		]);
 		all(Property::StencilTextSnap, &["pixel"]);
 		all(Property::StencilEllipsisAt, &["end", "middle", "path"]);
+		all(Property::StencilHiddenText, &["normal", "mark", "mark-all"]);
 		all(Property::StencilFontThicken, &["none", "0", "120", "255"]);
 		all(Property::StencilVibrancy, &["none", "primary", "secondary", "tertiary"]);
 	}

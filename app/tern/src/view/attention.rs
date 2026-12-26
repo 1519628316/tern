@@ -40,6 +40,7 @@ use stencil_kit::{MenuItem, ToastLevel};
 use stencil_ui::{
 	Document, EventKind, NodeId, PointerButton, Tag,
 	css::{Property as P, Transform},
+	text::{HiddenText, marked},
 	ui,
 };
 use tern_icons::Icon;
@@ -554,8 +555,8 @@ fn patch_row(ui: &mut Document, root: NodeId, item: &Item) {
 	}
 	let spoken = tr!(
 		"phone.attention.item_accessibility",
-		label = &label,
-		line = &line,
+		label = &*marked(&label, HiddenText::Mark),
+		line = &*marked(&line, HiddenText::Mark),
 		phrase = phrase(row.alert)
 	);
 	ui!(patch ui, root =>
@@ -1300,4 +1301,120 @@ pub fn state(app: &Tern) -> serde_json::Value {
 				"opened": s.opened.map(|(seq, _)| seq),
 			})
 		})
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_term::{Inbox, Screen, Terminal};
+	use stencil_ui::TextPos;
+
+	use super::*;
+	use crate::{session::tests::Played, settings::Settings};
+
+	/// The list open on a phone after a program out of sight sent `sent`, and
+	/// the entry that made.
+	fn waiting(sent: &str) -> (Tern, u64) {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(390.0, 844.0, 1.0);
+		phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone shell");
+		let pane = app.session.focus_id().expect("a pane");
+		let feed = Inbox::new();
+		app.session.pane_mut(pane).expect("the pane").term =
+			Some(Terminal::remote(Screen::new(80, 24), Played, &feed));
+		app.session.new_tab();
+		feed.push(sent.as_bytes());
+		app.session.poll();
+		let seq = app.session.inbox.entries()[0].seq;
+
+		open(&mut app, false);
+		app.render();
+		app.ui.update(1000.0);
+		(app, seq)
+	}
+
+	/// Where each character of the first `selector`'s text draws.
+	fn drawn(ui: &Document, selector: &str) -> Vec<stencil_ui::gfx::Rect> {
+		let node = ui.query_all(selector).expect("a selector")[0];
+		let text = ui.children(node)[0];
+		let end = TextPos::new(ui, text, ui.text_content(text).len());
+		ui.char_rects(TextPos::new(ui, text, 0), end)
+			.into_iter()
+			.map(|(.., rect)| rect)
+			.collect()
+	}
+
+	/// A program's title heads its row and its entry's page with its hidden
+	/// characters as markers, in the order they were sent.
+	#[test]
+	fn a_waiting_programs_title_marks_what_hides() {
+		let (mut app, seq) = waiting("\x1b]2;# \u{202e}gnp.exe\x07\x1b]9;Deploy?\x07");
+		let shown = "# <U+202E>gnp.exe";
+		let heading = drawn(&app.ui, ".at-t");
+		assert_eq!(heading.len(), shown.len(), "{heading:?}");
+		assert!(heading.is_sorted_by(|a, b| a.x < b.x), "{heading:?}");
+		let face = app.ui.query_all(".at-face").expect("a selector")[0];
+		let spoken = app.ui.attr(face, "aria-label").and_then(|v| v.text());
+		assert!(spoken.as_deref().is_some_and(|name| name.contains(shown)), "{spoken:?}");
+
+		push_entry(&mut app, seq);
+		app.render();
+		app.ui.update(3000.0);
+		// The header may cut it short between its buttons.
+		let title = drawn(&app.ui, "#ps-title");
+		assert!(!title.is_empty() && title.is_sorted_by(|a, b| a.x < b.x), "{title:?}");
+	}
+
+	/// An entry's page shows a whole message, also where markers took the
+	/// places it could wrap at.
+	#[test]
+	fn a_marked_message_wraps_inside_its_page() {
+		let sent = "app/\u{200b}tern/\u{200b}src/\u{200b}view/\u{200b}attention.rs";
+		let (mut app, seq) = waiting(&format!("\x1b]9;{sent}\x07"));
+		push_entry(&mut app, seq);
+		app.render();
+		app.ui.update(3000.0);
+		let message = app.ui.query_all(".at-msg").expect("a selector")[0];
+		let column = app.ui.rect(message).raw();
+		let drawn = drawn(&app.ui, ".at-msg");
+		assert_eq!(drawn.len(), marked(sent, HiddenText::Mark).len());
+		let right = drawn.iter().map(|r| r.x + r.w).fold(0.0, f32::max);
+		assert!(right <= column.x + column.w + 0.5, "{right} runs out of {column:?}");
+	}
+
+	/// What a program waits with draws its hidden characters as markers, and
+	/// Copy detail takes it as it was sent.
+	#[test]
+	fn a_waiting_entry_marks_what_hides_and_copies_as_sent() {
+		// A notification says it, or a status report.
+		for (sent, hides) in [
+			("\x1b]9;rm a\u{200b}b\x07", '\u{200b}'),
+			("\x1b]7501;state=blocked:kind=permission:msg=cm0gYcKtYg==\x07", '\u{ad}'),
+		] {
+			let (mut app, seq) = waiting(sent);
+			let drawn = drawn(&app.ui, ".at-det");
+			let (first, last) = (drawn[3], *drawn.last().expect("its last character"));
+			assert!(last.x - (first.x + first.w) > 30.0, "a marker stands between a and b: {drawn:?}");
+
+			row_menu(&mut app, seq, 100.0, 300.0);
+			app.drain_deferred();
+			let copy = app
+				.ui
+				.query_all(".mi")
+				.expect("menu rows")
+				.into_iter()
+				.find(|&n| {
+					app.ui
+						.text_content(n)
+						.starts_with(&*tr!("phone.attention.copy_detail"))
+				})
+				.expect("Copy detail");
+			assert!(app.ui.click(copy));
+			app.drain_deferred();
+			app.render();
+			assert_eq!(app.ui.copied(), Some(&*format!("rm a{hides}b")));
+		}
+	}
 }

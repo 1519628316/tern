@@ -33,6 +33,7 @@ use stencil_math::Rect;
 
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
+	hidden::HiddenText,
 	registrations::{FontRegistrations, Registration},
 	shape::{ShapeCache, Shaping, latin},
 };
@@ -269,6 +270,8 @@ pub struct TextStyle {
 	pub line_height:            LineHeight,
 	/// `text-transform`.
 	pub transform:              TextTransform,
+	/// `-stencil-hidden-text`.
+	pub hidden:                 HiddenText,
 	/// The run's own `white-space` keeps it on one line (`nowrap`, `pre`, or
 	/// `text-wrap: nowrap`) inside a paragraph that wraps: no soft wrap
 	/// opportunity between two of its characters, nor at the edge between it
@@ -348,6 +351,7 @@ impl TextStyle {
 			small_caps: false,
 			line_height: LineHeight::Normal,
 			transform: TextTransform::None,
+			hidden: HiddenText::Normal,
 			nowrap: false,
 			emoji: EmojiVariant::Normal,
 		}

@@ -619,6 +619,7 @@
 			white-space: nowrap;
 		}
 		.at-t {
+			-stencil-hidden-text: mark;
 			overflow: hidden;
 			font: 550 15px/20px var(--sans);
 			letter-spacing: -0.003em;
@@ -638,6 +639,7 @@
 			font-variant-numeric: tabular-nums;
 		}
 		.at-det {
+			-stencil-hidden-text: mark;
 			overflow: hidden;
 			font: 400 14px/19px var(--sans);
 			color: var(--t2);
@@ -842,10 +844,18 @@
 				--tc: var(--accent-ink);
 			}
 		}
+		/* a program can name the pane that titles an entry's page, and Back
+		   from Carly's page over it */
+		.at-sheet.at-entry-page .ps-title,
+		.at-sheet.at-carly-page .ps-back-t {
+			-stencil-hidden-text: mark;
+		}
 		.at-msg {
+			-stencil-hidden-text: mark;
 			margin: 8px 16px;
 			font: 400 15px/22px var(--sans);
 			color: var(--t1);
+			overflow-wrap: anywhere;
 			user-select: text;
 		}
 		.at-code {

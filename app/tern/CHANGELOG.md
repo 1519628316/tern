@@ -75,6 +75,10 @@ versions (`src/changelog.rs`).
 
 - Video and animations could trigger accessibility updates on every frame even when only the pixels changed
 
+#### iOS & Android
+
+- A program's title and message in the phone's Needs You list could hide or reorder characters; they now show as markers such as `<U+200B>`
+
 #### macOS
 
 - After an update, Tern could hold on to a second copy of terminal history until the programs it started ended
