@@ -29,6 +29,7 @@ impl Canvas {
 		#[cfg(native)]
 		{
 			self.bufs.skipped_pipelines = false;
+			self.bufs.seldom = 0;
 		}
 		self.bufs.turbulence_passes.clear();
 		#[cfg(feature = "custom-gpu")]

@@ -263,6 +263,11 @@ pub struct GpuOptions {
 	/// together (`Some(false)`); `None` splits them on `VMware`'s SVGA 3D
 	/// adapter only, whose driver misreads bindings at nonzero offsets.
 	pub split_frame_data: Option<bool>,
+	/// Whether windows open before custom paints and rarely drawn blend modes
+	/// are compiled, on Vulkan and Metal ([`Gpu::warm_background`] compiles
+	/// them): `None` does so with Vulkan on Android, whose drivers take
+	/// seconds for them after every update.
+	pub defer_pipelines:  Option<bool>,
 	/// A graphics API not to draw with, whatever else picks it: one whose
 	/// device opened but could not present to the app's window (OpenGL
 	/// or OpenGL ES leaves out both).
@@ -279,6 +284,8 @@ pub struct Gpu {
 	pub info:                    Arc<GpuInfo>,
 	/// [`GpuOptions::split_frame_data`], for its renderers.
 	pub(crate) split_frame_data: Option<bool>,
+	/// [`GpuOptions::defer_pipelines`], decided for this device.
+	defer_pipelines:             bool,
 	/// The pipelines every renderer on the device starts from, the registered
 	/// filters and paints included ([`Self::warm`], [`Self::pipelines`]).
 	pipelines:                   Arc<parking_lot::Mutex<Option<renderer::Pipelines>>>,
@@ -1519,14 +1526,17 @@ impl Gpu {
 	/// after an update do not keep the window hidden. Metal leaves liquid
 	/// glass, filter graphs, turbulence and the filters' builds to it too:
 	/// compiled cold (after an update) they take seconds on Intel Macs, which
-	/// the frame first drawing them spent on the UI thread. So does Vulkan,
-	/// with the custom paints and the blend modes frames seldom draw, which
-	/// kept windows hidden for seconds on phones. Until
+	/// the frame first drawing them spent on the UI thread. So does Vulkan on
+	/// Android, with the custom paints and rarely drawn blend modes
+	/// ([`GpuOptions::defer_pipelines`]): its drivers kept windows hidden for
+	/// seconds. Until
 	/// [`Self::warm_background`] finishes, frames skip those effects and
-	/// redraw as each lands, so a caller of this calls it next.
+	/// redraw as each lands, and frames blending in a mode not built yet wait
+	/// for it off the window's thread, so a caller of this calls it next.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
-		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		let pipes = pipelines
+			.get_or_insert_with(|| renderer::Pipelines::new(&self.device, self.defer_pipelines));
 		#[cfg(windows)]
 		if self.api() == gpu::Api::Direct3D11 {
 			// Register slots for custom filters and paints without running
@@ -1543,9 +1553,9 @@ impl Gpu {
 			pipes.warm_gl(&self.device);
 		} else {
 			pipes.warm(&self.device, &[gpu::Format::Bgra8, gpu::Format::Rgba8], false);
-			// Glass, filter graphs, noise, the filters' builds and what
-			// Vulkan defers: phase 2.
-			if matches!(self.api(), gpu::Api::Metal | gpu::Api::Vulkan) {
+			// Glass, filter graphs, noise, the filters' builds and what the
+			// base set defers: phase 2.
+			if self.api() == gpu::Api::Metal || self.defer_pipelines {
 				pipes.begin_warming();
 			}
 		}
@@ -1562,20 +1572,22 @@ impl Gpu {
 		}
 	}
 
-	/// Finishes phase-2 pipeline warming in the background after the device
-	/// has been published and the window can show its first frame, where
-	/// [`Self::warm`] left it effects: on Direct3D 11 custom paints, custom
-	/// filters, glass, SVG filter graphs, turbulence, registered render-node
-	/// (3D model) pipelines and MSAA rasters, on Metal and Vulkan glass,
-	/// filter graphs, turbulence and custom filters, on Vulkan also custom
-	/// paints and seldom drawn blend modes. Builds them without holding the
-	/// `self.pipelines` lock, notifying windows as each effect lands. No-op
-	/// on other backends.
+	/// Phase 2: builds what [`Self::warm`] left, beside a window's first
+	/// frames. A window calls it as soon as it has the device, so it can
+	/// overlap the frame that opens it. On Direct3D 11 that is custom paints,
+	/// custom filters, glass, SVG filter graphs, turbulence, registered
+	/// render-node (3D model) pipelines and MSAA rasters; on Metal, and on
+	/// Vulkan with [`GpuOptions::defer_pipelines`], glass, filter graphs,
+	/// turbulence and custom filters, with that option also custom paints and
+	/// rarely drawn blend modes. Builds them without holding the
+	/// `self.pipelines` lock, notifying windows as each lands. No-op
+	/// elsewhere.
 	#[cfg(native)]
 	pub fn warm_background(&self) {
 		let pipes = {
 			let mut pipelines = self.pipelines.lock();
-			let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+			let pipes = pipelines
+				.get_or_insert_with(|| renderer::Pipelines::new(&self.device, self.defer_pipelines));
 			if !pipes.warming() {
 				return;
 			}
@@ -1625,7 +1637,8 @@ impl Gpu {
 	/// filters registered since, whose builds start in the background.
 	pub(crate) fn pipelines(&self) -> renderer::Pipelines {
 		let mut pipelines = self.pipelines.lock();
-		let pipes = pipelines.get_or_insert_with(|| renderer::Pipelines::new(&self.device));
+		let pipes = pipelines
+			.get_or_insert_with(|| renderer::Pipelines::new(&self.device, self.defer_pipelines));
 		#[cfg(windows)]
 		let spawn_filters = !(self.api() == gpu::Api::Direct3D11 && pipes.warming());
 		#[cfg(not(windows))]
@@ -1761,6 +1774,7 @@ impl Gpu {
 		#[cfg(target_os = "linux")] opening: Option<fn(&gpu::AdapterInfo)>,
 	) -> Result<Self, Error> {
 		let split_frame_data = options.split_frame_data;
+		let defer_pipelines = options.defer_pipelines;
 		let picked = pick(desc, options).await?;
 		let Picked { first, rest, cpu, cpu_missing, .. } = picked;
 		#[cfg(target_os = "linux")]
@@ -1836,10 +1850,18 @@ impl Gpu {
 				 {info}"
 			);
 		}
+		let defer_pipelines = match device.info().api {
+			gpu::Api::Vulkan => defer_pipelines.unwrap_or(cfg!(target_os = "android")),
+			gpu::Api::Metal => defer_pipelines.unwrap_or(false),
+			// OpenGL compiles on the thread that draws, and Direct3D 11 builds
+			// its variants from shader objects phase 1 compiles anyway.
+			_ => false,
+		};
 		Ok(Self {
 			device,
 			info: Arc::new(info),
 			split_frame_data,
+			defer_pipelines,
 			pipelines: Arc::default(),
 			#[cfg(target_os = "linux")]
 			deferred: Arc::default(),
@@ -1865,6 +1887,7 @@ impl Gpu {
 			device: self.device.background(),
 			info: Arc::clone(&self.info),
 			split_frame_data: self.split_frame_data,
+			defer_pipelines: self.defer_pipelines,
 			pipelines: Arc::clone(&self.pipelines),
 			#[cfg(target_os = "linux")]
 			deferred: Arc::clone(&self.deferred),

@@ -1744,8 +1744,9 @@ impl<D: Doc> DocWindow<D> {
 		// Glyphs the atlas had no room for draw next frame, which makes
 		// room, and fragment canvases held at a coarse raster scale through a
 		// zoom draw at the exact one: render it even when nothing else
-		// changes. A background shader (Direct3D 11, Metal) that finished
-		// while this frame drew also asks for a redraw right away.
+		// changes. A background shader (Direct3D 11, Metal, Vulkan on
+		// Android) that finished while this frame drew also asks for a
+		// redraw right away. One it was held back for wakes the window.
 		#[cfg(native)]
 		let landed = self.renderer.pipelines_landed();
 		#[cfg(not(native))]

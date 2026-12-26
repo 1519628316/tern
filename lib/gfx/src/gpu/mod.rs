@@ -602,13 +602,15 @@ impl<B: Backend> Device<B> {
 	/// where building at once would only make them wait for each other.
 	#[must_use]
 	pub fn pipelines<const N: usize>(&self, descs: [PipelineDesc<'_, B>; N]) -> [Pipeline<B>; N] {
-		let mut built = self.batch(&descs).into_iter();
-		std::array::from_fn(|_| built.next().expect("one pipeline per description"))
+		let mut built = [const { None }; N];
+		self.pipelines_into(&descs, &mut built);
+		built.map(|built| built.expect("a pipeline per description"))
 	}
 
-	/// [`Self::pipelines`] of a number known only at run time.
-	#[must_use]
-	pub fn batch(&self, descs: &[PipelineDesc<'_, B>]) -> Vec<Pipeline<B>> {
+	/// [`Self::pipelines`] of a number known only at run time, each into its
+	/// slot of `built`.
+	pub fn pipelines_into(&self, descs: &[PipelineDesc<'_, B>], built: &mut [Option<Pipeline<B>>]) {
+		debug_assert_eq!(descs.len(), built.len());
 		#[cfg(native)]
 		{
 			use stencil_thread::Qos;
@@ -629,7 +631,6 @@ impl<B: Backend> Device<B> {
 				}
 			}
 			if parallel {
-				let mut built: Vec<Option<Pipeline<B>>> = descs.iter().map(|_| None).collect();
 				stencil_thread::fan_out(
 					Qos::Interactive,
 					built.iter_mut().zip(descs),
@@ -637,13 +638,12 @@ impl<B: Backend> Device<B> {
 						*slot = Some(self.pipeline(desc));
 					},
 				);
-				let built = built.into_iter();
-				return built
-					.map(|built| built.expect("fan_out builds every pipeline"))
-					.collect();
+				return;
 			}
 		}
-		descs.iter().map(|desc| self.pipeline(desc)).collect()
+		for (slot, desc) in built.iter_mut().zip(descs) {
+			*slot = Some(self.pipeline(desc));
+		}
 	}
 
 	/// The resources of `layout`'s group `group`: one of `binds` per entry,
