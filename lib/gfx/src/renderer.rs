@@ -2205,7 +2205,7 @@ impl Pipelines {
 		};
 		if pipes.base.defers {
 			// On a phone, one thread per core takes frames from a chat scrolled
-			// in these seconds. Two don't, and take twice as long.
+			// in these seconds. Two don't, but take longer.
 			let tasks = Mutex::new(tasks.into_iter());
 			stencil_thread::fan_out(stencil_thread::Qos::User, 0..2, |_| {
 				loop {
