@@ -550,8 +550,15 @@ fn a_phone_filter_owns_its_whole_row_and_stays_above_the_sheet_footer() {
 	assert_eq!(value(&mut session, ".sqp-vin"), "12");
 }
 
+/// The names of the drawer's sessions, top to bottom.
+fn drawer_sessions(session: &mut Session<Tern>) -> Vec<String> {
+	let ui = &session.app().ui;
+	let names = ui.query_all(".dw-space .dw-sn .lbl").unwrap();
+	names.iter().map(|&n| ui.text_content(n)).collect()
+}
+
 #[test]
-fn the_drawer_reveals_a_session_that_moved_to_the_top() {
+fn the_drawer_keeps_its_order_and_reveals_the_session_picked_in_it() {
 	let dir = tempfile::tempdir().expect("shots");
 	let mut session = Session::<Tern>::new(Vec::new()).expect("a GPU and a boot");
 	let viewport = Viewport { width: 390.0, height: 550.0, scale: 2.0 };
@@ -559,6 +566,10 @@ fn the_drawer_reveals_a_session_that_moved_to_the_top() {
 		.open("drawer", dir.path().to_path_buf(), viewport, false, "")
 		.expect("tern boots");
 	run(&mut session, "phone");
+	run(&mut session, "home-indicator 34");
+	run(&mut session, "ready");
+	// The first session shows its second tab, which its head stands well over.
+	run(&mut session, "tab new");
 	run(&mut session, "ready");
 	for i in 1..=6 {
 		run(&mut session, &format!("session new project{i}"));
@@ -566,21 +577,39 @@ fn the_drawer_reveals_a_session_that_moved_to_the_top() {
 	}
 	run(&mut session, "click .ph-menu");
 	run(&mut session, "wait 600");
+	// The newest session shows, last in the list, which opens scrolled to it.
+	let before = drawer_sessions(&mut session);
+	assert_eq!(before.len(), 7);
+	assert_eq!(before[6], "project6");
+	assert_drawer_shows_the_session(&mut session);
 	let ui = &mut session.app().ui;
-	let last = *ui.query_all(".dw-space .dw-tab").unwrap().last().unwrap();
+	let second = ui.query_all(".dw-space .dw-tab").unwrap()[1];
 	let nav = ui.get_element_by_id("tn-dw-nav").unwrap();
-	assert!(ui.rect_now(last).raw().bottom() > ui.rect_now(nav).raw().bottom());
-	ui.scroll_into_view(last, stencil_ui::ScrollBlock::Nearest);
-	let at = ui.rect(last).raw().center();
+	assert!(
+		ui.rect_now(second).raw().y < ui.rect_now(nav).raw().y,
+		"the first session is off screen"
+	);
+	ui.scroll_into_view(second, stencil_ui::ScrollBlock::Nearest);
+	let at = ui.rect(second).raw().center();
 	run(&mut session, &format!("click {} {}", at.x, at.y));
 	run(&mut session, "wait 600");
+	assert_eq!(session.app().session.current_space().name, before[0]);
 	run(&mut session, "click .ph-menu");
 	run(&mut session, "wait 600");
+	assert_eq!(drawer_sessions(&mut session), before, "the picked session moved");
+	assert_drawer_shows_the_session(&mut session);
+}
+
+/// The current session's head and tab lie whole within the drawer's list,
+/// clear of the home indicator.
+fn assert_drawer_shows_the_session(session: &mut Session<Tern>) {
 	let ui = &session.app().ui;
+	let nav = ui.get_element_by_id("tn-dw-nav").unwrap();
 	let visible = ui.rect_now(nav).raw();
 	for selector in [".dw-space.on .dw-sh", ".dw-tab.on"] {
 		let row = ui.rect_now(ui.query_all(selector).unwrap()[0]).raw();
-		assert!(row.y >= visible.y && row.bottom() <= visible.bottom(), "{selector} off screen");
+		let clear = row.y >= visible.y && row.bottom() <= visible.bottom() - 34.0;
+		assert!(clear, "{selector} off screen: {row:?} in {visible:?}");
 	}
 }
 

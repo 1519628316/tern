@@ -42,6 +42,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On Android, scrolling and dragging follow your finger more closely
+- Sessions in the phone drawer keep their order; opening a tab no longer moves its session to the top
 
 #### omp & agent chats
 
