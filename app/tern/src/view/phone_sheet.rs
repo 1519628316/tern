@@ -114,8 +114,8 @@ const FLOAT_R: f32 = 20.0;
 /// A sheet's top corners at Large, where it runs edge to edge (px); phone.css
 /// `--ph-sheet-top-r`.
 const TOP_R: f32 = 12.0;
-/// The least of a longer title a header shows beside Back's name (px); with
-/// less room Back is its arrow alone.
+/// The least of a longer title a [`Spec::fit_back`] sheet's header shows
+/// beside Back's name (px); with less room Back is its arrow alone.
 const TITLE_MIN: f32 = 44.0;
 /// How long the exit spring takes (s): about half the entrance.
 const EXIT: f64 = 0.25;
@@ -168,6 +168,8 @@ pub struct Spec {
 	medium:   bool,
 	/// Whether its first page keeps the sheet low ([`Self::stay_low`]).
 	stay_low: bool,
+	/// Whether Back may drop its name ([`Self::fit_back`]).
+	fit_back: bool,
 	/// A class for the consumer's own styles.
 	class:    Option<&'static str>,
 	/// Additional styles for the controls mounted in this sheet.
@@ -186,6 +188,7 @@ impl Spec {
 			detent:   Detent::Large,
 			medium:   true,
 			stay_low: false,
+			fit_back: false,
 			class:    None,
 			skins:    &[],
 			on_close: None,
@@ -220,6 +223,13 @@ impl Spec {
 	/// itself.
 	pub const fn stay_low(mut self) -> Self {
 		self.stay_low = true;
+		self
+	}
+
+	/// Has Back drop its name, leaving its arrow, where that would leave a
+	/// pushed page's title no room or push Done out of the window.
+	pub const fn fit_back(mut self) -> Self {
+		self.fit_back = true;
 		self
 	}
 
@@ -297,6 +307,8 @@ struct Open {
 	medium:   bool,
 	/// Whether its first page keeps the sheet low ([`Spec::stay_low`]).
 	stay_low: bool,
+	/// Whether Back may drop its name ([`Spec::fit_back`]).
+	fit_back: bool,
 	/// The detent it rests at, or is landing on.
 	detent:   Detent,
 	/// Where its first page belongs, whatever raised the sheet since.
@@ -709,7 +721,8 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	super::phone::close(app);
 	let prev = app.ui.focused();
 	let typing = softkeys::engaged(app);
-	let Spec { title, sub, dismiss, detent, medium, stay_low, class, skins, on_close } = spec;
+	let Spec { title, sub, dismiss, detent, medium, stay_low, fit_back, class, skins, on_close } =
+		spec;
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let scrim = scrim_node(ui);
@@ -841,6 +854,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 		dismiss,
 		medium,
 		stay_low,
+		fit_back,
 		detent,
 		home: match detent {
 			Detent::Medium => Home::Low,
@@ -1161,9 +1175,13 @@ pub fn state(app: &Tern) -> Value {
 	})
 }
 
-/// Has Back drop its name (`.ps-tight`) where that would leave the shown
-/// page's title no room, or push Done out of the window.
+/// Has a [`Spec::fit_back`] sheet's Back drop its name (`.ps-tight`) where
+/// that would leave the shown page's title no room, or push Done out of the
+/// window.
 fn fit_head(ui: &mut Document, o: &Open) {
+	if !o.fit_back {
+		return;
+	}
 	let title = ui.get_element_by_id("ps-title").expect("sheet title");
 	let Some(head) = ui.closest(title, ".ps-head") else {
 		return;

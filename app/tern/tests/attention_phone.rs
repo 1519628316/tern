@@ -867,24 +867,33 @@ fn a_long_name_on_back_leaves_the_title_and_done_in_the_header() {
 				.and_then(|name| name.text())
 				.expect("a name");
 			assert!(label.contains(needs_you), "{w} {locale}: Back is {label:?}");
-			run(&mut session, r#"click ".at-sheet .ps-done""#);
-			run(&mut session, "wait 900");
-
-			// Another sheet with the same header.
-			for line in [
-				format!("touch down 1 {} {}", w / 2.0, h * 0.7),
-				"wait 600".to_owned(),
-				format!("touch up 1 {} {}", w / 2.0, h * 0.7),
-				"wait 600".to_owned(),
-				r#"click ".ps-row[data-key=history]""#.to_owned(),
-				"wait 900".to_owned(),
-			] {
-				run(&mut session, &line);
-			}
-			assert_eq!(sheet(&mut session).1, 2, "{w} {locale}: History is a page");
-			assert_head_fits(&mut session, w, &format!("{w} {locale}: History"));
 		}
 	}
+}
+
+/// Only Needs you narrows Back to its arrow: a terminal's History, whose title
+/// Russian leaves no room on the small phone, gives Back its name's width.
+#[test]
+fn back_keeps_its_width_in_other_sheets() {
+	let (w, h, _) = PHONES[0];
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = boot(&dir, w, h);
+	run(&mut session, "locale ru");
+	for line in [
+		format!("touch down 1 {} {}", w / 2.0, h * 0.7),
+		"wait 600".to_owned(),
+		format!("touch up 1 {} {}", w / 2.0, h * 0.7),
+		"wait 600".to_owned(),
+		r#"click ".ps-row[data-key=history]""#.to_owned(),
+		"wait 900".to_owned(),
+	] {
+		run(&mut session, &line);
+	}
+	assert_eq!(sheet(&mut session).1, 2, "History is a page");
+	let ui = &session.app().ui;
+	let back = ui.box_size(one(ui, ".ps-sheet .ps-back")).w;
+	let name = ui.box_size(one(ui, ".ps-sheet .ps-back-t")).w;
+	assert!(back >= name, "Back takes {back} px, its name {name}");
 }
 
 /// The pushed page's Back, title and Done lie in the window beside each

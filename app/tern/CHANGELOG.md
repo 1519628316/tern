@@ -107,6 +107,7 @@ versions (`src/changelog.rs`).
 
 - Notifications in Needs you no longer cover the Ask Carly bar or open when you tap it
 - Carly's answer in Needs you no longer covers Back, Chat and Done when the sheet is half open
+- In Needs you, a long Back label could push the title and Done off the screen
 - Buttons in Needs you are easier to tap
 
 ## 1.0.5

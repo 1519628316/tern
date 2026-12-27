@@ -100,8 +100,9 @@
 		/* symmetric, so the middle column is the sheet's middle */
 		padding: 0 var(--ps-card-in) 8px;
 	}
-	/* no room for Back's whole name beside the title and Done (phone_sheet.rs `fit_head`): its
-	   column gives way, and the name drops out of sight (.ps-back) */
+	/* no room for Back's whole name beside the title and Done, in a sheet that asks for this
+	   (phone_sheet.rs `Spec::fit_back`): its column gives way, and the name drops out of sight
+	   (.ps-back) */
 	.ps-head.ps-tight {
 		grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr);
 	}

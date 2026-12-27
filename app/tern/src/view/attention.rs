@@ -259,6 +259,7 @@ pub fn open(app: &mut Tern, ask: bool) {
 				.skins(&[super::banners::SHEET, ATTENTION])
 				// A notification arriving over a short list must not throw it to Large.
 				.stay_low()
+				.fit_back()
 				.on_close(closed),
 			|app, parts| {
 				build(app, parts);
