@@ -1758,6 +1758,8 @@ impl Session {
 		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
 		let reopens = pane.reopens.take();
 		if let Some(daemon) = daemon {
+			// A restart leaves the pane as kept as it was; a new pane is not kept.
+			let keep_open = replace && daemon.keeps_open(hosts::native(id));
 			let spawn = crate::daemon::wire::Spawn {
 				pane: hosts::native(id),
 				cwd: stencil_files::proto::path_string(&cwd),
@@ -1766,7 +1768,7 @@ impl Session {
 				cols,
 				rows,
 				theme: Some(Box::new(colors)),
-				keep_open: false,
+				keep_open,
 				prompt,
 				plugin: pane
 					.plugin

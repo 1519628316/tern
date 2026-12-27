@@ -88,6 +88,7 @@ versions (`src/changelog.rs`).
 - In the web client, screen readers could still find a sheet page's buttons after you went back from it
 - On a host shared by several people, one account's unresponsive session daemon could keep everyone else from connecting
 - Damaged saved scrollback could crash Tern when it was saved again after a program had printed very many links
+- A pane kept open with `tern keep-open` closed after its next exit once you restarted it with Enter
 
 #### Browser blocks
 
