@@ -40,7 +40,9 @@ pub enum SliderAction {
 /// aria-valuemin="0" aria-valuemax aria-valuenow aria-valuetext><span
 /// class="sld-bar"><span class="sld-fill"></span><span
 /// class="sld-thumb"></span></span></span><span class="sld-v"
-/// aria-hidden="true">…</span></span>`.
+/// aria-hidden="true" data-steps>…</span></span>`: `data-steps` lists every
+/// step's text, a line each, so that the sheet holds the widest one's room and
+/// nothing moves as the step changes.
 #[derive(Props)]
 pub struct Slider<A: 'static = ()> {
 	/// Accessible name.
@@ -58,9 +60,6 @@ pub struct Slider<A: 'static = ()> {
 	/// Sets the tooltip (`title`).
 	#[prop(into)]
 	title:    Option<String>,
-	/// Lists every step's text on `.sld-v` (`data-steps`, a line each), for a
-	/// host's sheet to hold the widest one's room as the step changes.
-	measured: bool,
 	/// Disables the slider (`.dis`, `aria-disabled`): dimmed, out of the Tab
 	/// order, ignoring the pointer and the keys.
 	disabled: bool,
@@ -240,10 +239,6 @@ impl<A: 'static> Slider<A> {
 		ui.patch_attr(root, "title", self.title.as_deref());
 	}
 
-	fn sync_steps(&self, ui: &mut Document, text: NodeId) {
-		ui.patch_attr(text, "data-steps", self.measured.then(|| self.steps.join("\n")));
-	}
-
 	/// The slider's canonical Document mount: the track, bar, fill, thumb and
 	/// step text, wired to the pointer and keys and bubbling [`SliderAction`]s
 	/// with no application effects.
@@ -264,7 +259,7 @@ impl<A: 'static> Slider<A> {
 		ui.add_class(text, "sld-v");
 		// The track speaks the step (`aria-valuetext`).
 		ui.set_attr(text, "aria-hidden", "true");
-		self.sync_steps(ui, text);
+		ui.set_attr(text, "data-steps", self.steps.join("\n"));
 		ui.append(bar, fill);
 		ui.append(bar, thumb);
 		ui.append(track, bar);
@@ -376,10 +371,10 @@ impl<A: 'static> RetainedComponent for Slider<A> {
 
 	fn patch(doc: &mut Document, root: NodeId, state: &mut SliderState, props: Self) {
 		props.sync_track(doc, root, state.handle.track);
-		let text = doc.state::<SliderNode>(root).expect("mounted slider").text;
-		props.sync_steps(doc, text);
 		let node = doc.state_mut::<SliderNode>(root).expect("mounted slider");
-		let changed = node.steps != props.steps || node.values != props.values;
+		let text = node.text;
+		let steps = (node.steps != props.steps).then(|| props.steps.join("\n"));
+		let changed = steps.is_some() || node.values != props.values;
 		if changed {
 			node.steps = props.steps;
 			node.values = props.values;
@@ -388,6 +383,9 @@ impl<A: 'static> RetainedComponent for Slider<A> {
 		if props.disabled && std::mem::take(&mut node.dragging) {
 			doc.release_pointer_capture();
 			doc.remove_class(root, "drag");
+		}
+		if let Some(steps) = steps {
+			doc.set_attr(text, "data-steps", steps);
 		}
 		if changed || value != state.applied {
 			show(doc, root, value);
@@ -810,7 +808,10 @@ mod tests {
 
 #[cfg(test)]
 mod retained_tests {
-	use stencil_ui::Document;
+	use stencil_ui::{
+		Document, Tag,
+		css::{Length, Property},
+	};
 
 	use super::Slider;
 
@@ -836,6 +837,39 @@ mod retained_tests {
 				.as_deref(),
 			Some("2")
 		);
+	}
+
+	/// The value holds its widest step's room, patched steps' too; a host too
+	/// narrow for that cuts the text, not the track.
+	#[test]
+	fn the_value_holds_its_widest_steps_room_and_stays_in_its_host() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let host = doc.create(Tag::Div);
+		doc.style(host).set(Property::Width, Length::Px(500.0));
+		let body = doc.body();
+		doc.append(body, host);
+		let steps = |widest: &str| vec!["1".to_owned(), widest.to_owned(), "2".to_owned()];
+		let root = doc.mount_component::<Slider>(host, Slider::new("Scale", steps("no limit")));
+		let mut widths = Vec::new();
+		for widest in ["no limit", "no limit at all, ever"] {
+			let mut last = None;
+			for value in 0..3 {
+				doc.patch_component::<Slider>(root, Slider::new("Scale", steps(widest)).value(value));
+				doc.update(0.0);
+				let width = doc.rect_now(root).raw().w;
+				assert_eq!(*last.get_or_insert(width), width, "at step {value}");
+			}
+			widths.extend(last);
+		}
+		assert!(widths[0] < widths[1], "{widths:?}");
+
+		doc.style(host).set(Property::Width, Length::Px(180.0));
+		doc.update(0.0);
+		let track = doc.children(root)[0];
+		assert!((doc.rect_now(root).raw().w - 180.0).abs() < 0.5);
+		assert!((doc.rect_now(track).raw().w - 112.0).abs() < 0.5);
 	}
 
 	#[test]

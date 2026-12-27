@@ -474,3 +474,79 @@ fn muting_a_chatty_tab_offers_undo() {
 	run(&mut session, "wait 900");
 	assert_eq!(count(&mut session, ".tn-ib-act"), 2, "and is back");
 }
+
+#[test]
+fn a_desktop_menus_slider_holds_still_while_its_text_changes() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let mut session = boot(&dir, DESKTOP);
+	let (x, y) = middle(&mut session, ".tt", 0);
+	// RAM, whose Off is widest in es.
+	let es = Locale::parse("es").expect("a locale");
+	with_locale(es, || run(&mut session, &format!("click {x} {y} right")));
+	run(&mut session, "wait 400");
+	assert!(drag_last_slider(&mut session, "es").len() > 1);
+}
+
+/// A plugin card's sliders: the second one's unit is as long as a unit gets.
+const LEVELS: &str = r#"
+local function slider(unit)
+	return { value = 0, min = 0, max = 1000, step = 100, unit = unit }
+end
+tern.chrome.widget("levels", {
+	name = "Levels",
+	render = function()
+		return { text = "Levels", card = {
+			{ id = "short", label = "Queue", slider = slider("tracks") },
+			{ id = "long", label = "Cache", slider = slider(string.rep("megabyte", 8)) },
+		} }
+	end,
+})
+"#;
+
+#[test]
+fn a_plugin_cards_sliders_hold_still_and_keep_inside_it() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let package = dir.path().join("levels");
+	std::fs::create_dir(&package).expect("a package");
+	std::fs::write(
+		package.join("plugin.toml"),
+		"schema = 1\nid = \"levels\"\nname = \"Levels\"\nversion = \"0.1.0\"\nwindow = \
+		 \"window.luau\"\n",
+	)
+	.expect("a manifest");
+	std::fs::write(package.join("window.luau"), LEVELS).expect("an entry");
+	let mut session = boot(&dir, DESKTOP);
+	run(&mut session, &format!("plugins load {:?}", package.to_str().expect("UTF-8")));
+	run(&mut session, "widgets set levels/levels");
+	run(&mut session, "widgets card levels/levels");
+	run(&mut session, "wait 600");
+	let place = |session: &mut Session<Tern>, nth: usize| {
+		let ui = &session.app().ui;
+		let all = |selector: &str| ui.query_all(selector).expect("selector");
+		let slider = all(".wgc-plugin-slider")[nth];
+		let row = ui
+			.rect_now(ui.closest(slider, ".wgc-plugin-row").expect("its row"))
+			.raw();
+		let text = all(".wgc-plugin-slider .sld-v")[nth];
+		let right = ui.rect_now(text).raw().right();
+		assert!(right <= row.right() + 0.5, "{right} leaves {row:?}");
+		let track = ui.rect_now(all(".wgc-plugin-slider .sld-track")[nth]).raw();
+		assert!(track.x >= row.x, "{track:?} leaves {row:?}");
+		((track, row), ui.text_content(text))
+	};
+	for nth in 0..2 {
+		let (at, first) = place(&mut session, nth);
+		let (track, _) = at;
+		assert!((track.w - 136.0).abs() < 0.5, "the track keeps its size: {track:?}");
+		let y = track.y + track.h / 2.0;
+		run(&mut session, &format!("move {} {y}", track.x + 7.0));
+		run(&mut session, "down");
+		run(&mut session, &format!("move {} {y}", track.right() - 7.0));
+		run(&mut session, "wait 50");
+		let (now, last) = place(&mut session, nth);
+		assert_ne!(first, last, "the slider moved to another step");
+		assert_eq!(now, at, "the slider moved at {last}");
+		run(&mut session, "up");
+		run(&mut session, "wait 400");
+	}
+}

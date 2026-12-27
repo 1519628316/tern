@@ -1970,8 +1970,7 @@ fn quality_items(id: u64, quality: ScreenQuality, here: bool, codecs: &[Codec]) 
 			.map(|&kbps| bitrate_text(kbps))
 			.collect(),
 	)
-	.value(at)
-	.measured(true);
+	.value(at);
 	let child = MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		let root = doc.mount_component::<Slider>(slot, slider);
 		doc.on_action::<SliderAction>(root, move |doc, act| {

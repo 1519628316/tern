@@ -1694,7 +1694,6 @@ fn limit_slider<T: Copy + Ord + 'static>(
 		.collect();
 	let slider = Slider::new(label, texts)
 		.value(value)
-		.measured(true)
 		.disabled(why.is_some());
 	MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		let root = doc.mount_component::<Slider>(slot, slider);

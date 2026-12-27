@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 - A malformed TIFF image could crash Tern by running it out of memory
 - Emails with a stray slash inside a link or image tag never finished opening
 - A program in the terminal offering a drag with a malformed preview picture could crash Tern by running it out of memory
+- Sliders in menus and plugin cards slid sideways as their value changed
 
 #### Browser blocks
 
@@ -108,7 +109,6 @@ versions (`src/changelog.rs`).
 - A bell replaced a tab's waiting or failed mark, so you could miss that a program needed you
 - Muting a tab from a notification banner, a card that needs you or the Notification Center had no Undo
 - Color, vCPU and RAM were out of line with the other rows of a tab's menu
-- On phones, sliders in a menu slid sideways under the finger as their value changed
 
 ## 1.0.5
 
