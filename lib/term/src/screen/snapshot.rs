@@ -279,6 +279,7 @@ impl Screen {
 			*abs += added;
 		}
 		self.elide_prepended(added);
+		self.shift_held(added.cast_signed());
 		let base = self.scroll.pushed - self.scroll.history.len() as u64;
 		for &(i, key) in found.iter().rev() {
 			self.tsp.anchors.push_front((base + i as u64, key));
@@ -296,16 +297,10 @@ impl Screen {
 
 	/// The screen a `Screen` message describes, with `config`.
 	fn from_message(m: pb::Screen, config: Config) -> Result<Self, Corrupt> {
-		let (Ok(c), Ok(rw)) = (u16::try_from(m.cols), u16::try_from(m.rows)) else {
-			return Err(Corrupt);
-		};
-		if c == 0 || rw == 0 {
-			return Err(Corrupt);
-		}
-		let (cols, rows) = (usize::from(c), usize::from(rw));
-		let mut s = Self::with_config(c, rw, config);
+		let (cols, rows) = grid_size(size_of(m.cols)?, size_of(m.rows)?)?;
+		let grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
+		let mut s = Self::with_grid(grid, cols, config);
 		s.scroll.blocks = m.blocks.unwrap_or(true);
-		s.grid = grid_of(&m.grid, &m.grid_statuses, rows, cols)?;
 		if let Some(main) = &m.main_stash {
 			s.scroll.main_stash = Some(grid_of(main, &m.main_stash_statuses, rows, cols)?);
 			s.gfx.alt_active = true;
@@ -351,7 +346,8 @@ impl Screen {
 		s.host
 			.notifications
 			.set_progress(progress_of(m.progress)?, percent);
-		s.host.status = Records::restore(&m.status, m.status_reported, m.status_mapped);
+		s.host.status =
+			Records::restore(&m.status, [m.status_reported, m.status_mapped, m.status_superseded]);
 		s.vt.active_link = m.active_link;
 		s.vt.links = HyperlinkPool::from_keys(m.link_keys);
 		s.scroll.cleared = m.cleared;
@@ -408,7 +404,7 @@ impl Screen {
 			return Err(Corrupt);
 		}
 		if let Some(held) = m.held.filter(|_| s.synchronized()) {
-			let frame = frame_of(held, rows, cols)?;
+			let frame = frame_of(held, rows, cols, s.alt_screen())?;
 			s.hold(frame);
 		}
 		Ok(s)
@@ -425,7 +421,7 @@ impl From<&Screen> for pb::Screen {
 /// when `surfaces`, and its live parser/graphics state only when `live`.
 fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 	let (progress, percent) = s.progress().unwrap_or_default();
-	let (status, status_reported, status_mapped) = s.host.status.save();
+	let (status, [status_reported, status_mapped, status_superseded]) = s.host.status.save();
 	pb::Screen {
 		cols: size_code(s.cols),
 		rows: size_code(s.rows),
@@ -504,6 +500,7 @@ fn message(s: &Screen, surfaces: bool, live: bool) -> pb::Screen {
 		status,
 		status_reported,
 		status_mapped,
+		status_superseded,
 		grid_statuses: pack::bar_statuses(&s.grid),
 		main_stash_statuses: s
 			.scroll
@@ -537,13 +534,20 @@ impl From<&Frame> for pb::HeldFrame {
 			cursor_shape:     shape_code(f.shape),
 			cursor_shape_set: f.shape_set,
 			cursor_blink:     f.blink,
+			alt_screen:       Some(f.alt_screen),
 		}
 	}
 }
 
 /// The frame a held synchronized update draws, as `h` describes it, inside
-/// a `rows`×`cols` grid.
-fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt> {
+/// a `rows`×`cols` grid; of the buffer `alt_screen` names when `h` does not
+/// say.
+fn frame_of(
+	h: pb::HeldFrame,
+	rows: usize,
+	cols: usize,
+	alt_screen: bool,
+) -> Result<Frame, Corrupt> {
 	let cell = |v: u32, end: usize| {
 		u16::try_from(v)
 			.ok()
@@ -561,6 +565,7 @@ fn frame_of(h: pb::HeldFrame, rows: usize, cols: usize) -> Result<Frame, Corrupt
 		shape: shape_of(h.cursor_shape)?,
 		shape_set: h.cursor_shape_set,
 		blink: h.cursor_blink,
+		alt_screen: h.alt_screen.unwrap_or(alt_screen),
 	})
 }
 
@@ -613,6 +618,21 @@ fn grid_code<'a>(lines: impl IntoIterator<Item = &'a Line>) -> Vec<u8> {
 	let mut w = Writer::default();
 	pack::encode_lines(&mut w, lines);
 	w.0
+}
+
+/// The most cells a snapshot's grid may have (about 100 MB of them). A few
+/// bytes can describe a grid of any size; no real screen comes near this.
+const MAX_GRID_CELLS: usize = 1 << 22;
+
+/// `cols` and `rows` as a snapshot gives them, when a screen can be that
+/// large.
+pub(super) fn grid_size(cols: usize, rows: usize) -> Result<(usize, usize), Corrupt> {
+	let side = 1..=usize::from(u16::MAX);
+	if side.contains(&cols) && side.contains(&rows) && cols * rows <= MAX_GRID_CELLS {
+		Ok((cols, rows))
+	} else {
+		Err(Corrupt)
+	}
 }
 
 /// The `rows` lines of a packed grid, each fitted to `cols` cells, with the
@@ -1117,6 +1137,19 @@ mod tests {
 	}
 
 	#[test]
+	fn a_held_frame_without_its_buffer_is_read_as_the_active_screens() {
+		for (enter, first) in [("", "r2"), ("\x1b[?1049h", "r0")] {
+			let mut s = Screen::new(10, 4);
+			s.feed(format!("{enter}r0\r\nr1\r\nr2\r\nr3\x1b[?2026h").as_bytes());
+			let mut message = pb::Screen::from(&s);
+			message.held.as_mut().expect("an update holds").alt_screen = None;
+			let mut copy = Screen::from_message(message, Config::default()).expect("restores");
+			copy.resize(10, 2);
+			assert_eq!(copy.shown().runs(0)[0].text, first);
+		}
+	}
+
+	#[test]
 	fn a_snapshot_keeps_the_programs_progress_until_its_command_ends() {
 		let mut s = Screen::new(20, 4);
 		s.feed(b"\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07\x1b]9;4;1;40\x07");
@@ -1133,6 +1166,39 @@ mod tests {
 		let mut message = pb::Screen::from(&s);
 		message.progress_percent = 101;
 		assert_eq!(Screen::from_message(message, Config::default()).err(), Some(Corrupt));
+	}
+
+	#[test]
+	fn a_small_snapshot_cannot_ask_for_a_huge_grid() {
+		let blank_lines = |cols: u32, rows: u32| pb::Screen {
+			cols,
+			rows,
+			grid: [0, 0].repeat(rows as usize), // no flags, no cells
+			..pb::Screen::from(&Screen::new(20, 4))
+		};
+		let wide = Screen::from_message(blank_lines(1024, 512), Config::default()).expect("restores");
+		assert_eq!((wide.cols(), wide.rows()), (1024, 512));
+		assert_eq!(wide.grid.iter().map(|line| line.cells().len()).max(), Some(1024));
+		let huge = blank_lines(4096, 4096);
+		assert_eq!(Screen::from_message(huge, Config::default()).err(), Some(Corrupt));
+	}
+
+	#[test]
+	fn a_small_legacy_snapshot_cannot_ask_for_a_huge_grid() {
+		let blank_lines = |cols| {
+			let mut bytes = snapshot_legacy::SCREEN_MAGIC.to_vec();
+			// Columns, rows, then the packed line count.
+			for size in [cols, 512, 512] {
+				encode_varint(size, &mut bytes);
+			}
+			// Two zero bytes per blank line, then the 50-byte TSS5 tail
+			// with no stash, cursor at home, empty strings and no surfaces.
+			bytes.resize(bytes.len() + 2 * 512 + 50, 0);
+			bytes
+		};
+		let small = Screen::restore(&blank_lines(20), Config::default()).expect("restores");
+		assert_eq!((small.cols(), small.rows()), (20, 512));
+		assert_eq!(Screen::restore(&blank_lines(8193), Config::default()).err(), Some(Corrupt));
 	}
 
 	#[test]
@@ -1154,6 +1220,16 @@ mod tests {
 		assert_eq!(copy.status(), s.status());
 		copy.feed(b"\x1b]9;4;0\x07");
 		assert!(copy.status().is_empty());
+		// So does a command having started since an outcome.
+		let mut s = Screen::new(20, 4);
+		s.feed(b"\x1b]7501;state=error:id=a\x07\x1b]133;A\x07\x1b]133;C;cmdline=omp\x07");
+		let mut copy = round_trip(&s);
+		assert_eq!(copy.status(), s.status());
+		for screen in [&mut s, &mut copy] {
+			screen.feed(b"\x1b]7501;state=working\x07");
+			assert!(screen.status().get("a").is_none());
+		}
+		assert_eq!(copy.status(), s.status());
 	}
 
 	#[test]

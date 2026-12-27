@@ -1131,7 +1131,6 @@ impl Tern {
 	/// Publishes window and session inputs, then commits the mounted views'
 	/// effects before returning to the caller.
 	pub fn render(&mut self) {
-		let _span = tracing::trace_span!("view_render").entered();
 		reactive::render(self, Change::Full);
 	}
 
@@ -1608,6 +1607,7 @@ fn handle_term_action(app: &mut Tern, id: u64, action: TermAction) {
 		TermAction::Back => grid_back(app, id),
 		TermAction::Typed => grid_typed(app, id),
 		TermAction::Selected => grid_selected(app, id),
+		TermAction::CopyPromptDirectory => commands::copy_working_directory(app, id),
 		TermAction::OpenUrl { url, mods } => open_url(app, id, &url, mods),
 		TermAction::LinkRested(url) => link_rested(app, id, &url),
 		TermAction::OpenHyperlink { url, mods } => open_hyperlink(app, id, &url, mods),

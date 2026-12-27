@@ -280,6 +280,9 @@ message Screen {
   // window attaching after a program reported one (omp its session file)
   // still reads it. Left out of public copies.
   repeated UserVar user_vars = 54;
+  // The shell started a command since the last status report: the `done` and
+  // `error` records are an earlier command's, and go with the next report.
+  bool status_superseded = 55;
 }
 
 // An OSC 1337 user variable (`SetUserVar`).
@@ -301,6 +304,9 @@ message HeldFrame {
   // Whether `cursor_shape` was set explicitly (DECSCUSR).
   bool cursor_shape_set = 7;
   bool cursor_blink = 8;
+  // Whether the lines are the alternate screen's. Unset by older writers:
+  // read as the buffer active when saved.
+  optional bool alt_screen = 9;
 }
 
 // Which part of a CSI sequence a `ParserState` is accumulating.
