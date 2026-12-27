@@ -2863,11 +2863,4 @@
 	html.tn-phone .sf-col[data-role^='omp.editor'] .sf-text.sf-act {
 		font-size: max(11px, 1em);
 	}
-	/* folded, the cost sits under the turn's time and stays smaller than it */
-	html.tn-phone
-		:scope.sf-chat-reader.sf-folded
-		.sf-col[data-role^='omp.editor']
-		.sf-text.sf-act[data-role='omp.composer.usage'] {
-		font-size: 11px;
-	}
 }

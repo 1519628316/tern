@@ -25,7 +25,6 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The context share and window hung off the bottom of an omp chat's message box, onto the keys under it; they stand over its top edge again
-- The cost in an omp chat's folded message box was larger than the time over it
 
 ## 1.0.5
 
