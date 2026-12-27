@@ -12,7 +12,7 @@ use super::{
 use crate::{
 	layout::{Axis, Dir, Place},
 	plugins::ops::layout::{begin, launch_dir},
-	session::{Launch, PluginBlock, Session, TabSpec, hosts},
+	session::{Launch, LaunchRole, PluginBlock, Session, TabSpec, hosts},
 	view::Tern,
 };
 
@@ -257,10 +257,14 @@ pub(super) fn terminal_launch(spec: Option<&Table>) -> mlua::Result<Launch> {
 		return Ok(Launch::default());
 	};
 	Ok(Launch {
-		cwd:      spec.get::<Option<String>>("cwd")?.map(PathBuf::from),
-		command:  spec.get("command")?,
-		no_agent: spec.get::<Option<bool>>("agent")? == Some(false),
-		block:    None,
+		cwd:     spec.get::<Option<String>>("cwd")?.map(PathBuf::from),
+		command: spec.get("command")?,
+		role:    if spec.get::<Option<bool>>("agent")? == Some(false) {
+			LaunchRole::Terminal
+		} else {
+			LaunchRole::Auto
+		},
+		block:   None,
 	})
 }
 
