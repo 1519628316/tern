@@ -29,7 +29,9 @@
 #[cfg(test)]
 use stencil_math::Vec2;
 use stencil_ui::{
-	Document, ExitTransition, NodeId, RetainedComponent, Sheet, Tag, gfx,
+	Document, ExitTransition, NodeId, RetainedComponent, Sheet, Tag,
+	css::Property,
+	gfx,
 	input::Tooltip,
 	sheet,
 	top_layer::{Anchor, AnchorPlacement, AnchorSizing},
@@ -96,6 +98,8 @@ const CURSOR: f32 = 18.0;
 const TALL: f32 = 48.0;
 /// Anchors wider than this center the tooltip on the pointer instead.
 const WIDE: f32 = 160.0;
+/// Tallest a tooltip gets, CSS px: 24 rows of one line.
+const MAX_H: f32 = 442.0;
 /// Longest key of a shortcut after the two-space separator (longer = plain
 /// text); a `+`-joined chord (`Ctrl+Shift+Enter`) counts each key.
 const KEYS_MAX: usize = 12;
@@ -211,25 +215,34 @@ fn band(anchor: gfx::Rect, bar: gfx::Rect) -> gfx::Rect {
 /// clears all of it, so neither the tall-anchor rule (at the pointer) nor
 /// the cursor's room applies.
 fn attachment(tip: &Tooltip, side: Side, banded: bool) -> AnchorPlacement {
-	let gfx::Rect { x, y, w, h } = tip.rect;
-	let (px, py) = (tip.pointer.x, tip.pointer.y);
-	let (top, bottom) = if h > TALL && !banded {
-		(py, py)
-	} else {
-		(y, y + h)
-	};
-	let (top, bottom) = if banded {
-		(top, bottom)
-	} else {
-		(top.min(py), bottom.max(py + CURSOR))
-	};
-	let cx = if w > WIDE { px } else { x + w / 2.0 };
+	let gfx::Rect { x, w, .. } = tip.rect;
+	let cx = if w > WIDE { tip.pointer.x } else { x + w / 2.0 };
+	let (top, bottom) = clear_of(tip, banded);
 	let anchor = Anchor::Rect(stencil_ui::PxRect::new(gfx::Rect::new(cx, top, 0.0, bottom - top)));
 	let prefer = match side {
 		Side::Above => stencil_ui::placement::Side::Above,
 		Side::Below => stencil_ui::placement::Side::Below,
 	};
 	AnchorPlacement { anchor, prefer, gap: GAP, margin: EDGE }
+}
+
+/// The top and bottom of what `tip` stays clear of ([`attachment`]).
+fn clear_of(tip: &Tooltip, banded: bool) -> (f32, f32) {
+	let (gfx::Rect { y, h, .. }, at) = (tip.rect, tip.pointer.y);
+	if banded {
+		(y, y + h)
+	} else if h > TALL {
+		(at, at + CURSOR)
+	} else {
+		(y.min(at), (y + h).max(at + CURSOR))
+	}
+}
+
+/// The most height `tip` has on either side of its anchor in a window
+/// `height` px tall.
+fn room(tip: &Tooltip, banded: bool, height: f32) -> f32 {
+	let (top, bottom) = clear_of(tip, banded);
+	top.max(height - bottom) - GAP - EDGE
 }
 
 fn position(doc: &mut Document, node: NodeId, tip: &Tooltip, side: Side, banded: bool) {
@@ -349,6 +362,8 @@ impl TooltipLayer {
 		if let Some(bar) = bar {
 			at.rect = band(tip.rect, doc.rect_now(bar).raw());
 		}
+		let room = room(&at, bar.is_some(), doc.viewport.h);
+		bound(doc, node, room);
 		position(doc, node, &at, side, bar.is_some());
 		self.node = Some(node);
 		self.shown = Some(tip);
@@ -379,6 +394,82 @@ fn fill(doc: &mut Document, node: NodeId, text: &str) {
 			node
 		};
 		fill_parts(doc, into, parts);
+	}
+}
+
+/// Cuts the filled overlay to at most `room` px and [`MAX_H`], whole lines,
+/// one at least: the last one kept ends in "…". A tooltip that fits stays as
+/// it is.
+fn bound(doc: &mut Document, node: NodeId, room: f32) {
+	let limit = room.min(MAX_H * doc.current_zoom(node));
+	let layout = doc.node(node).layout();
+	if layout.height <= limit {
+		return;
+	}
+	let (top, bottom) = (layout.padding.top, limit - layout.padding.bottom);
+	if !doc.has_class(node, "rows") {
+		clamp(doc, node, bottom - top);
+		return;
+	}
+	let rows = doc.children(node).to_vec();
+	let over = rows
+		.iter()
+		.position(|&row| {
+			let row = doc.node(row).layout();
+			row.y + row.height > bottom
+		})
+		.unwrap_or(rows.len() - 1);
+	// The row the limit falls in keeps the lines above it; with none there,
+	// the row before is the last.
+	let line = line_height(doc, rows[over]);
+	let left = bottom - doc.node(rows[over]).layout().y;
+	let (last, room) = if over > 0 && left < line {
+		(over - 1, doc.box_size(rows[over - 1]).h)
+	} else {
+		(over, left.max(line))
+	};
+	// A last row shown whole says itself that more follows.
+	if last + 1 < rows.len()
+		&& doc.box_size(rows[last]).h <= room
+		&& let Some(label) = labels(doc, rows[last]).last()
+	{
+		let text = doc.text_content(label);
+		doc.set_text(label, &format!("{text}…"));
+	}
+	clamp(doc, rows[last], room);
+	for &row in &rows[last + 1..] {
+		doc.remove(row);
+	}
+}
+
+/// The labels of `row`.
+fn labels(doc: &Document, row: NodeId) -> impl Iterator<Item = NodeId> {
+	doc.children(row)
+		.iter()
+		.copied()
+		.filter(|&part| doc.has_class(part, "tt-lbl"))
+}
+
+/// The height of a line of `row`'s text, as laid out.
+fn line_height(doc: &Document, row: NodeId) -> f32 {
+	labels(doc, row)
+		.find_map(|label| {
+			let inline = doc.node(label).layout().inline.as_deref()?;
+			Some(inline.paragraph.lines.first()?.height)
+		})
+		.unwrap_or_default()
+}
+
+/// Cuts `row`'s labels to the lines `height` px has room for, one at least.
+fn clamp(doc: &mut Document, row: NodeId, height: f32) {
+	let line = line_height(doc, row);
+	if line <= 0.0 {
+		return;
+	}
+	#[expect(clippy::cast_possible_truncation, reason = "a few lines")]
+	let lines = ((height / line + 0.01) as i32).max(1);
+	for label in labels(doc, row).collect::<Vec<_>>() {
+		doc.style(label).set(Property::LineClamp, lines);
 	}
 }
 

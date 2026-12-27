@@ -1568,7 +1568,8 @@ enum Aim {
 		/// The absolute line it starts on.
 		line:       u64,
 		/// [`stencil_term::Screen::history_generation`] at the glide's last
-		/// step.
+		/// step: `line` is the prompt's while the lines through it kept their
+		/// numbers since.
 		generation: u64,
 		/// The screen's width when it started: rewrapped to another, the
 		/// line is no longer the prompt's.

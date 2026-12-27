@@ -32,8 +32,8 @@ use crate::{Grid, Length, Terminal, gfx, inline::duration, lend, px};
 /// has room for.
 const LINE_MAX: usize = 256;
 
-/// Most characters and lines of a command its tooltip shows, so a pasted
-/// script doesn't cover the window.
+/// Most characters and lines of a command its tooltip is given, so a pasted
+/// script isn't laid out whole; the tooltip cuts what is too tall to show.
 const TIP_MAX: (usize, usize) = (1200, 24);
 
 /// What [`Grid::copy_command`] copies of a command.
@@ -270,26 +270,42 @@ impl Block {
 
 	/// Leads the toolbar with `command`, or with nothing. Kept as it is while
 	/// the command stays the same, as it does scrolling through its output.
-	fn lead(&mut self, ui: &mut Document, command: Option<&str>) {
+	/// Whether the command went with the keyboard's focus on it.
+	fn lead(&mut self, ui: &mut Document, command: Option<&str>) -> bool {
 		if self.shown.as_deref() == command {
-			return;
+			return false;
 		}
 		ui.toggle_class(self.title, "gone", command.is_none());
 		if let Some(command) = command {
-			ui.set_text(self.text, &one_line(command));
+			let line = one_line(command);
+			ui.set_text(self.text, &line);
 			ui.set_attr(self.title, "title", "");
 			ui.set_attr(self.title, "aria-label", command.to_owned());
+			ui.set_state(self.title, Tip { short: line != command.trim(), shown: false });
 		}
 		self.shown = command.map(Into::into);
+		command.is_none() && ui.focused() == Some(self.title)
 	}
 
-	/// Hides the block, its elements free for another.
-	fn hide(&mut self, ui: &mut Document) {
+	/// Hides the block, its elements free for another. Whether one of them
+	/// had the keyboard's focus.
+	fn hide(&mut self, ui: &mut Document) -> bool {
 		self.prompt = None;
-		if self.place.take().is_some() {
-			ui.add_class(self.el, "gone");
+		if self.place.take().is_none() {
+			return false;
 		}
+		ui.add_class(self.el, "gone");
+		ui.focused()
+			.is_some_and(|at| ui.inclusive_ancestors(at).any(|n| n == self.el))
 	}
+}
+
+/// The tooltip of a command button, as its title last had it.
+struct Tip {
+	/// The button's text leaves some of the command out, however wide it is.
+	short: bool,
+	/// The title holds the command.
+	shown: bool,
 }
 
 /// Names icon button `el`, for its tooltip and assistive technology.
@@ -299,8 +315,9 @@ fn name(ui: &mut Document, el: NodeId, label: &str) {
 }
 
 /// Titles command button `button` with its command while its line `text`
-/// leaves some of it out. With all of it there the title is empty rather
-/// than gone, or the grid's own (a link under the toolbar) would show.
+/// leaves some of it out, written only when that changes. With all of it
+/// there the title is empty rather than gone, or the grid's own (a link
+/// under the toolbar) would show.
 fn retip(ui: &mut Document, button: NodeId, text: NodeId) {
 	let room = ui.content_size(text).w + 0.5;
 	let cut = ui
@@ -309,10 +326,17 @@ fn retip(ui: &mut Document, button: NodeId, text: NodeId) {
 		.inline
 		.as_deref()
 		.is_some_and(|inline| inline.paragraph.max_content > room);
+	let Some(state) = ui.state_mut::<Tip>(button) else {
+		return;
+	};
+	let show = cut || state.short;
+	if std::mem::replace(&mut state.shown, show) == show {
+		return;
+	}
 	let title = ui
 		.attr(button, "aria-label")
+		.filter(|_| show)
 		.and_then(AttrValue::text)
-		.filter(|command| cut || ui.text_content(text) != command.trim())
 		.map_or_default(|command| tip(&command));
 	ui.set_attr(button, "title", title);
 }
@@ -345,12 +369,17 @@ fn tip(command: &str) -> String {
 	let (chars, lines) = TIP_MAX;
 	let end = xutf::grapheme_indices_str(command)
 		.nth(chars)
-		.map(|(at, _)| at)
-		.into_iter()
-		.chain(command.match_indices('\n').nth(lines - 1).map(|(at, _)| at))
-		.min();
-	let shown =
-		end.map_or(Cow::Borrowed(command), |end| Cow::Owned(format!("{}…", &command[..end])));
+		.map_or(command.len(), |(at, _)| at);
+	let head = &command[..end];
+	let end = head
+		.match_indices('\n')
+		.nth(lines - 1)
+		.map_or(end, |(at, _)| at);
+	let shown = if end < command.len() {
+		Cow::Owned(format!("{}…", &command[..end]))
+	} else {
+		Cow::Borrowed(command)
+	};
 	shown.replace("  ", " \u{a0}")
 }
 
@@ -383,13 +412,16 @@ struct Above {
 /// The command blocks of one grid (see the module docs).
 pub struct Commands {
 	/// `.tv-cmds`, the blocks' host in `.tv-grid`.
-	host:   NodeId,
+	host:       NodeId,
 	/// The blocks.
-	blocks: Vec<Block>,
+	blocks:     Vec<Block>,
 	/// The host's clip height as last applied (px).
-	clip:   Option<f32>,
+	clip:       Option<f32>,
 	/// The prompt last found above the view.
-	above:  Option<Above>,
+	above:      Option<Above>,
+	/// [`Screen::history_generation`] when the blocks were placed: the lines
+	/// of their prompts are numbered as of then.
+	generation: u64,
 }
 
 impl Commands {
@@ -399,7 +431,7 @@ impl Commands {
 		let host = ui.create(Tag::Div);
 		ui.add_class(host, "tv-cmds");
 		ui.insert_before(body, host, Some(surfaces));
-		Self { host, blocks: Vec::new(), clip: None, above: None }
+		Self { host, blocks: Vec::new(), clip: None, above: None, generation: 0 }
 	}
 
 	/// Unmounts the blocks.
@@ -408,11 +440,15 @@ impl Commands {
 	}
 
 	/// Hides every block (a reset grid), another screen's rows to come.
-	pub fn hide(&mut self, ui: &mut Document) {
+	/// Whether one had the keyboard's focus, which is the grid's to take.
+	#[must_use]
+	pub fn hide(&mut self, ui: &mut Document) -> bool {
 		self.above = None;
+		let mut focused = false;
 		for block in &mut self.blocks {
-			block.hide(ui);
+			focused |= block.hide(ui);
 		}
+		focused
 	}
 
 	/// The range row of the newest prompt above range row `top`: that of the
@@ -454,11 +490,13 @@ impl Commands {
 		prompt.map(row)
 	}
 
-	/// Shows `wants`, each in the elements it had, else in free ones.
-	fn place(&mut self, ui: &mut Document, root: NodeId, wants: Vec<Want<'_>>) {
+	/// Shows `wants`, each in the elements it had, else in free ones. Whether
+	/// a control with the keyboard's focus went.
+	fn place(&mut self, ui: &mut Document, root: NodeId, wants: Vec<Want<'_>>) -> bool {
+		let mut focused = false;
 		for block in &mut self.blocks {
 			if !wants.iter().any(|want| Some(want.prompt) == block.prompt) {
-				block.hide(ui);
+				focused |= block.hide(ui);
 			}
 		}
 		for want in wants {
@@ -474,8 +512,9 @@ impl Commands {
 			let block = &mut self.blocks[i];
 			block.prompt = Some(want.prompt);
 			block.show(ui, want.place, want.bar, want.first);
-			block.lead(ui, want.lead);
+			focused |= block.lead(ui, want.lead);
 		}
+		focused
 	}
 }
 
@@ -546,8 +585,14 @@ pub fn sync(grid: &mut Grid, ui: &mut Document, screen: &Screen) {
 			top.place.row = top.place.row.min(top.place.height - px(layout.row_h));
 		}
 	}
-	commands.place(ui, grid.root, wants);
+	commands.generation = screen.history_generation();
+	let focused = commands.place(ui, grid.root, wants);
 	grid.commands = Some(commands);
+	// Left on a control that no longer shows, the keyboard would press it
+	// unseen.
+	if focused {
+		grid.focus(ui);
+	}
 }
 
 /// A press of `action`'s button on block `el` of grid `root`.
@@ -623,7 +668,8 @@ impl Grid {
 	}
 
 	/// Does `action` to the command run at the prompt on absolute line
-	/// `prompt`; false when there was nothing to do.
+	/// `prompt`, as the blocks were last placed; false when there was nothing
+	/// to do, or the line may be another's since.
 	fn command_action(
 		&mut self,
 		ui: &mut Document,
@@ -632,6 +678,13 @@ impl Grid {
 		action: Action,
 	) -> bool {
 		let screen = term.screen();
+		if !self
+			.commands
+			.as_ref()
+			.is_some_and(|commands| screen.history_numbered_below(commands.generation, prompt + 1))
+		{
+			return false;
+		}
 		let row = prompt.wrapping_sub(screen.lines_pushed()).cast_signed();
 		let Some(command) = screen.command_at(row) else {
 			return false;

@@ -268,9 +268,12 @@ impl Grid {
 				.segmented()
 				.then(|| self.mark_scroll(key, index, reply))
 				.flatten(),
-			Aim::Prompt { line, cols, .. } => {
+			Aim::Prompt { line, generation, cols } => {
 				let row = line.wrapping_sub(screen.lines_pushed()).cast_signed();
+				// Older lines put above renumber the prompt, and its number may
+				// be another prompt's now; a fold below it leaves it.
 				let there = cols == screen.cols()
+					&& screen.history_numbered_below(generation, line + 1)
 					&& row >= layout.first
 					&& screen.prompt_rows(row..row + 1).next().is_some();
 				there.then(|| layout.snap(layout.y(row).clamp(0.0, self.tail())).0)
@@ -297,12 +300,15 @@ impl Grid {
 		self.scrolling.motion.clear();
 		// A flick still coasting would scroll on and drop the glide.
 		self.fingers.coast = None;
+		// `line` is numbered as of now: drawing may settle a rewrap.
+		let screen = term.screen();
+		let (generation, cols) = (screen.history_generation(), screen.cols());
 		self.catch_up(ui, term);
 		let screen = term.screen();
-		let aim = Aim::Prompt { line, generation: screen.history_generation(), cols: screen.cols() };
-		let Some(to) = self.aim_scroll(term.screen(), aim) else {
+		let Some(to) = self.aim_scroll(screen, Aim::Prompt { line, generation, cols }) else {
 			return;
 		};
+		let aim = Aim::Prompt { line, generation: screen.history_generation(), cols };
 		if !self.view.pixels || (to - self.view.scroll).abs() < 1.0 {
 			self.scroll_to(ui, term, to);
 			return;
