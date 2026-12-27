@@ -47,6 +47,20 @@ impl std::fmt::Display for Corrupt {
 
 impl std::error::Error for Corrupt {}
 
+/// Maximum uncompressed size of a packed page or snapshot section (64 MiB).
+const MAX_PAGE_UNPACKED: usize = 64 << 20;
+
+/// Parses the 4-byte LE uncompressed length prefix of an LZ4 block and rejects
+/// payloads claiming more than [`MAX_PAGE_UNPACKED`] bytes.
+fn lz4_unpacked_len(packed: &[u8]) -> Result<(usize, &[u8]), Corrupt> {
+	let (size, body) = packed.split_first_chunk::<4>().ok_or(Corrupt)?;
+	let len = usize::try_from(u32::from_le_bytes(*size)).map_err(|_| Corrupt)?;
+	if len > MAX_PAGE_UNPACKED {
+		return Err(Corrupt);
+	}
+	Ok((len, body))
+}
+
 /// Segment flag: every cell is plain text.
 const SEG_PLAIN: u8 = 1;
 /// Segment flag: the pen follows (else the previous segment's).
@@ -674,14 +688,24 @@ impl Codec {
 		}
 	}
 
-	/// The raw bytes [`Codec::compress`] compressed.
+	/// The raw bytes [`Codec::compress`] compressed, bounded by
+	/// [`MAX_PAGE_UNPACKED`].
 	pub(crate) fn decompress(self, packed: &[u8]) -> Result<Vec<u8>, Corrupt> {
 		match self {
-			Self::Wire | Self::Live => Ok(packed.to_vec()),
-			Self::WireLz4 | Self::LiveLz4 => {
-				lz4_flex::block::decompress_size_prepended(packed).map_err(|_| Corrupt)
+			Self::Wire | Self::Live => {
+				if packed.len() > MAX_PAGE_UNPACKED {
+					return Err(Corrupt);
+				}
+				Ok(packed.to_vec())
 			},
-			Self::Deflate => miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt),
+			Self::WireLz4 | Self::LiveLz4 => {
+				let (len, body) = lz4_unpacked_len(packed)?;
+				lz4_flex::block::decompress(body, len).map_err(|_| Corrupt)
+			},
+			Self::Deflate => {
+				miniz_oxide::inflate::decompress_to_vec_with_limit(packed, MAX_PAGE_UNPACKED)
+					.map_err(|_| Corrupt)
+			},
 		}
 	}
 
@@ -1075,15 +1099,11 @@ pub(crate) fn compress_live_lz4_into<'a>(
 /// Decompresses [`Codec::LiveLz4`] `packed` bytes into `out`, reusing its
 /// capacity across pages.
 pub(crate) fn decompress_live_lz4_into(packed: &[u8], out: &mut Vec<u8>) -> Result<(), Corrupt> {
-	let header: [u8; 4] = packed
-		.get(..4)
-		.and_then(|s| s.try_into().ok())
-		.ok_or(Corrupt)?;
-	let len = u32::from_le_bytes(header) as usize;
+	let (len, body) = lz4_unpacked_len(packed)?;
 	if out.len() < len {
 		out.resize(len, 0);
 	}
-	let n = lz4_flex::block::decompress_into(&packed[4..], &mut out[..len]).map_err(|_| Corrupt)?;
+	let n = lz4_flex::block::decompress_into(body, &mut out[..len]).map_err(|_| Corrupt)?;
 	if n != len {
 		return Err(Corrupt);
 	}
@@ -1863,5 +1883,26 @@ mod tests {
 			assert_eq!(r.int(), Ok(v));
 		}
 		assert!(r.done());
+	}
+
+	#[test]
+	fn decompress_rejects_oversized_lz4_and_deflate_payloads() {
+		// A 5-byte LZ4 payload claiming u32::MAX or MAX_PAGE_UNPACKED + 1 bytes
+		// must fail with Corrupt without attempting a multi-GiB allocation.
+		for claimed in [u32::MAX, (MAX_PAGE_UNPACKED as u32) + 1] {
+			let mut bad_lz4 = claimed.to_le_bytes().to_vec();
+			bad_lz4.push(0);
+			assert_eq!(Codec::WireLz4.decompress(&bad_lz4), Err(Corrupt));
+			assert_eq!(Codec::LiveLz4.decompress(&bad_lz4), Err(Corrupt));
+			let mut scratch = Vec::new();
+			assert_eq!(decompress_live_lz4_into(&bad_lz4, &mut scratch), Err(Corrupt));
+			assert!(scratch.is_empty());
+		}
+
+		// A raw-deflate stream expanding past MAX_PAGE_UNPACKED must fail with
+		// Corrupt instead of inflating unboundedly.
+		let bomb = miniz_oxide::deflate::compress_to_vec(&vec![0u8; MAX_PAGE_UNPACKED + 1], 1);
+		assert_eq!(Codec::Deflate.decompress(&bomb), Err(Corrupt));
+		assert_eq!(unpack_lines(&bomb), Err(Corrupt));
 	}
 }
