@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - omp chats in WSL panes came back empty or as a bare shell after an update or restart
+- GitHub blocks and pull request badges now fall back to `gh` in WSL when `gh` is not installed on Windows
 
 #### omp & agent chats
 
