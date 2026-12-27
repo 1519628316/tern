@@ -142,6 +142,8 @@ pub enum Voice {
 	Heard(String, bool),
 	/// What Carly is saying.
 	Said(String, bool),
+	/// The remote SDP answer for a `VoiceConnect` call.
+	Answer(String),
 	/// The voice stopped, with why when it failed.
 	Ended(Option<String>),
 }
@@ -242,6 +244,7 @@ mod tests {
 			Event::Voice(Voice::Levels(0.25, 0.5)),
 			Event::Voice(Voice::Heard(String::from("hello"), true)),
 			Event::Voice(Voice::Said(String::from("hi"), false)),
+			Event::Voice(Voice::Answer(String::from("v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"))),
 			Event::Voice(Voice::Ended(Some(String::from("no microphone")))),
 			Event::Voice(Voice::Ended(None)),
 			Event::Dictation(Dictation::Phase(String::from("recording"))),

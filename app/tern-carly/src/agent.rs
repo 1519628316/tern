@@ -126,7 +126,7 @@ struct Child {
 	job:      Option<(String, Job)>,
 	/// The agent run streaming now.
 	turn:     Option<Turn>,
-	/// The id of a `live_start` waiting for its response.
+	/// The id of a `live_start` or `live_connect` waiting for its response.
 	live:     Option<String>,
 	/// The selector this child was launched with.
 	model:    String,
@@ -198,6 +198,11 @@ pub struct Agent {
 	active:       Instant,
 	/// The voice is on (or starting).
 	voice:        bool,
+	/// The voice's microphone and speaker are the window's
+	/// ([`Agent::voice_connect`]). Held until the call has ended, not only
+	/// been told to stop: a child replaced meanwhile must not restart it as a
+	/// local voice, which would open this machine's microphone.
+	voice_remote: bool,
 	/// The user stopped the voice: whatever omp then says failed (a start it
 	/// cut short, the session it could not close cleanly) is no news.
 	voice_quit:   bool,
@@ -229,6 +234,7 @@ impl Agent {
 			turn: 0,
 			active: Instant::now(),
 			voice: false,
+			voice_remote: false,
 			voice_quit: false,
 			voice_name: String::new(),
 			voice_resume: None,
@@ -273,7 +279,8 @@ impl Agent {
 	}
 
 	/// Uses `model` for the next request, after any in-flight work settles.
-	/// Voice is stopped and restored across the child replacement.
+	/// Voice is stopped and restored across the child replacement; a call
+	/// whose media is the window's ([`Self::voice_connect`]) ends instead.
 	pub fn set_model(&mut self, model: &str) {
 		if self.config.model != model {
 			model.clone_into(&mut self.config.model);
@@ -410,12 +417,48 @@ impl Agent {
 		if self.voice {
 			return;
 		}
+		voice.clone_into(&mut self.voice_name);
+		self.voice_open("live_start", None, voice);
+	}
+
+	/// Starts the realtime voice over the window's own WebRTC offer (`voice`
+	/// names it; empty: omp's setting): the window owns the microphone and
+	/// speaker, omp the signaling. Reports omp's [`Voice::Answer`].
+	///
+	/// A blank offer is refused here, so omp never opens this machine's
+	/// microphone for it. An offer while the voice is on is refused too and
+	/// ends the call under way, whose window has moved on to another.
+	pub fn voice_connect(&mut self, sdp_offer: &str, voice: &str) {
+		if sdp_offer.trim().is_empty() {
+			self
+				.events
+				.push(Event::Voice(Voice::Ended(Some("missing SDP offer".into()))));
+			return;
+		}
+		if self.voice {
+			if !self.voice_quit {
+				self.voice_stop();
+			}
+			self
+				.events
+				.push(Event::Voice(Voice::Ended(Some("the last voice call is still ending".into()))));
+			return;
+		}
+		self.voice_remote = true;
+		self.voice_resume = None;
+		self.voice_open("live_connect", Some(sdp_offer), voice);
+	}
+
+	/// Sends the command that turns the voice on, starting the child first.
+	fn voice_open(&mut self, command: &str, sdp_offer: Option<&str>, voice: &str) {
 		self.voice = true;
 		self.voice_quit = false;
-		voice.clone_into(&mut self.voice_name);
 		self.ensure_child();
 		let id = self.id();
-		let mut frame = json!({ "id": id, "type": "live_start", "instructions": prompt::LIVE });
+		let mut frame = json!({ "id": id, "type": command, "instructions": prompt::LIVE });
+		if let Some(offer) = sdp_offer {
+			frame["sdpOffer"] = json!(offer);
+		}
 		if !voice.trim().is_empty() {
 			frame["voice"] = json!(voice.trim());
 		}
@@ -423,6 +466,12 @@ impl Agent {
 			child.process.send(&frame);
 			child.live = Some(id);
 		}
+	}
+
+	/// Marks the voice ended; whether it was on.
+	fn voice_off(&mut self) -> bool {
+		self.voice_remote = false;
+		std::mem::take(&mut self.voice)
 	}
 
 	/// Stops the realtime voice.
@@ -569,7 +618,7 @@ impl Agent {
 		self.child = None;
 		self.queue.clear();
 		self.calls.clear();
-		self.voice = false;
+		self.voice_off();
 		self.voice_resume = None;
 		self.dictation = None;
 		self.refresh = false;
@@ -611,7 +660,11 @@ impl Agent {
 				return;
 			}
 			if self.voice {
-				self.voice_resume = Some(self.voice_name.clone());
+				// The window's call ends here: its offer is spent, and restarting
+				// it as a local voice would open this machine's microphone.
+				if !self.voice_remote {
+					self.voice_resume = Some(self.voice_name.clone());
+				}
 				let id = self.id();
 				if let Some(child) = &mut self.child {
 					child
@@ -704,7 +757,7 @@ impl Agent {
 				.push(Event::Dictation(Dictation::Ended(String::new(), Some(why.clone()))));
 		}
 		let said = dropped || dictated;
-		if std::mem::take(&mut self.voice) {
+		if self.voice_off() {
 			self.voice_resume = None;
 			self.events.push(Event::Voice(Voice::Ended(Some(why))));
 		} else if !said {
@@ -887,7 +940,10 @@ impl Agent {
 				if self.child.as_ref().is_some_and(|c| c.stopping.is_some()) {
 					return;
 				}
-				self.voice = false;
+				// Its end was reported already (a call omp gave no answer for).
+				if !self.voice_off() {
+					return;
+				}
 				let error = frame
 					.get("error")
 					.and_then(Value::as_str)
@@ -946,9 +1002,10 @@ impl Agent {
 		if child.stopping.as_deref() == Some(id) {
 			child.stopping = None;
 			if ok {
-				self.voice = false;
-				// The user stopped the voice while it moved: it ends here, the
-				// session's `live_end` having gone unreported.
+				self.voice_off();
+				// The user stopped the voice while it moved, or its media is the
+				// window's: it ends here, the session's `live_end` having gone
+				// unreported.
 				if self.voice_resume.is_none() {
 					self.events.push(Event::Voice(Voice::Ended(None)));
 				}
@@ -956,7 +1013,7 @@ impl Agent {
 				// No agent work is in flight; retire the failed bridge without
 				// silently reconnecting it. Queued prompts still use the new child.
 				self.voice_resume = None;
-				self.voice = false;
+				self.voice_off();
 				self
 					.events
 					.push(Event::Voice(Voice::Ended(Some(stencil_i18n::tr!(
@@ -970,8 +1027,25 @@ impl Agent {
 			child.live = None;
 			// A start that ended before its answer (`live_end` came first)
 			// was reported then; this failure only says it was cut short.
-			if !ok && self.voice {
-				self.voice = false;
+			if ok {
+				if !self.voice || str_of(frame, "command") != "live_connect" {
+					return;
+				}
+				let answer = frame
+					.pointer("/data/sdpAnswer")
+					.and_then(Value::as_str)
+					.filter(|answer| !answer.trim().is_empty());
+				if let Some(answer) = answer {
+					self
+						.events
+						.push(Event::Voice(Voice::Answer(answer.to_owned())));
+				} else {
+					child.process.send(&json!({ "type": "live_stop" }));
+					self.voice_off();
+					let error = (!self.voice_quit).then(|| "omp sent no SDP answer".into());
+					self.events.push(Event::Voice(Voice::Ended(error)));
+				}
+			} else if self.voice_off() {
 				let error = error();
 				let error = if error.starts_with("Unknown command") {
 					String::from(stencil_i18n::tr!("status.voice_update"))
@@ -1323,8 +1397,7 @@ impl Agent {
 			let origin = turn.origin.unwrap_or(Origin::Voice);
 			self.settle(origin, Some(turn), Some(why.to_owned()));
 		}
-		if self.voice {
-			self.voice = false;
+		if self.voice_off() {
 			self
 				.events
 				.push(Event::Voice(Voice::Ended(Some(why.to_owned()))));
@@ -1364,8 +1437,7 @@ impl Agent {
 			self.settle(origin, Some(turn), Some(why.clone()));
 			said |= origin.shown();
 		}
-		if self.voice {
-			self.voice = false;
+		if self.voice_off() {
 			self
 				.events
 				.push(Event::Voice(Voice::Ended(Some(why.clone()))));
@@ -1632,6 +1704,22 @@ while IFS= read -r line; do
 				call read_block '{"block":"3"}'
 				echo '{"type":"agent_end","isTerminal":true}' ;;
 			esac ;;
+		esac ;;
+	*'"type":"live_connect"'*)
+		case $line in
+		*slow-voice*)
+			starting="{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":false,\"error\":\"Live session stopped while connecting\"}" ;;
+		*refused-voice*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":false,\"error\":\"No voice access\"}" ;;
+		*no-answer*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":true,\"data\":{}}" ;;
+		*blank-answer*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":true,\"data\":{\"sdpAnswer\":\" \"}}" ;;
+		*)
+			echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":true,\"data\":{\"sdpAnswer\":\"v=0 answer\"}}"
+			echo '{"type":"live_phase","phase":"listening"}'
+			echo '{"type":"live_transcript","role":"user","turn":1,"text":"what is running","final":true}'
+			echo '{"type":"live_transcript","role":"assistant","turn":2,"text":"Two builds","final":false}' ;;
 		esac ;;
 	*'"type":"live_stop"'*)
 		if [ -n "$starting" ]; then
@@ -2105,6 +2193,192 @@ done
 			"the window must keep showing the voice: {events:?}"
 		);
 		assert_eq!(fake.log().matches(r#""type":"live_start""#).count(), 2);
+	}
+
+	/// The voice events of `events`.
+	fn voices(events: &[Event]) -> Vec<&Voice> {
+		events
+			.iter()
+			.filter_map(|event| match event {
+				Event::Voice(voice) => Some(voice),
+				_ => None,
+			})
+			.collect()
+	}
+
+	/// Whether the call's last scripted frame arrived.
+	fn talking(_: &Agent, events: &[Event]) -> bool {
+		events
+			.iter()
+			.any(|event| matches!(event, Event::Voice(Voice::Said(..))))
+	}
+
+	impl Fake {
+		/// Asks a question and waits for it to settle, so the log holds every
+		/// frame sent before it; its log and what was heard meanwhile.
+		fn asked(&mut self) -> (String, Vec<Event>) {
+			self.carly.ask("hi", Vec::new(), "");
+			let events = self.settled();
+			(self.log(), events)
+		}
+	}
+
+	#[test]
+	fn a_windows_call_is_answered_heard_and_stopped() {
+		let mut fake = Fake::new();
+		let offer = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n";
+		fake.carly.voice_connect(offer, " marin ");
+		assert!(fake.carly.voice());
+		let events = fake.until(talking);
+		assert_eq!(voices(&events), [
+			&Voice::Answer(String::from("v=0 answer")),
+			&Voice::Phase(String::from("listening")),
+			&Voice::Heard(String::from("what is running"), true),
+			&Voice::Said(String::from("Two builds"), false),
+		]);
+		let log = fake.log();
+		let sent: Value = log
+			.lines()
+			.find(|line| line.contains(r#""type":"live_connect""#))
+			.map(|line| serde_json::from_str(line).unwrap())
+			.expect("the connect");
+		assert_eq!(sent["sdpOffer"], offer);
+		assert_eq!(sent["voice"], "marin");
+		assert_eq!(sent["instructions"], prompt::LIVE);
+		assert!(!log.contains(r#""type":"live_stop""#), "{log}");
+
+		fake.carly.voice_stop();
+		let events = fake.until(|agent, _| !agent.voice());
+		assert_eq!(voices(&events), [&Voice::Ended(None)]);
+		let (log, _) = fake.asked();
+		assert_eq!(log.matches(r#""type":"live_stop""#).count(), 1, "{log}");
+		assert!(!log.contains(r#""type":"live_start""#), "{log}");
+	}
+
+	#[test]
+	fn a_blank_offer_is_refused_without_omp() {
+		for offer in ["", " \r\n\t"] {
+			let mut fake = Fake::new();
+			fake.carly.voice_connect(offer, "marin");
+			assert!(!fake.carly.voice());
+			assert!(!fake.carly.running());
+			let events = fake.carly.poll(Instant::now());
+			assert!(matches!(voices(&events)[..], [Voice::Ended(Some(_))]), "{events:?}");
+			let (log, _) = fake.asked();
+			assert!(!log.contains(r#""type":"live_"#), "{log}");
+		}
+	}
+
+	#[test]
+	fn a_windows_call_ends_with_the_child_it_ran_on() {
+		let changes: [fn(&mut Agent); 3] = [
+			|carly| carly.set_model("@other"),
+			|carly| {
+				let host =
+					prompt::Host { name: String::from("Tern"), guide: String::from("Other tabs.") };
+				carly.configure(host, Vec::new());
+			},
+			// Taken by another window whose model differs: the stop is still
+			// under way when the child is replaced.
+			|carly| {
+				carly.voice_stop();
+				carly.set_model("@other");
+			},
+		];
+		for change in changes {
+			let mut fake = Fake::new();
+			// A local voice before it leaves nothing to restore.
+			fake.carly.voice_name = String::from("local-voice");
+			fake.carly.voice_connect("v=0 offer", "");
+			fake.until(talking);
+			change(&mut fake.carly);
+			let mut events = fake.until(|agent, _| !agent.voice());
+			let (log, rest) = fake.asked();
+			events.extend(rest);
+			assert_eq!(voices(&events), [&Voice::Ended(None)]);
+			assert!(!fake.carly.voice());
+			assert_eq!(log.matches("args:").count(), 2, "{log}");
+			let stop = log.find(r#""type":"live_stop""#).expect("the stop");
+			assert!(stop < log.rfind("args:").unwrap(), "{log}");
+			assert!(!log.contains(r#""type":"live_start""#), "{log}");
+			assert_eq!(log.matches(r#""type":"live_connect""#).count(), 1, "{log}");
+		}
+	}
+
+	#[test]
+	fn a_reset_during_a_windows_call_ends_it() {
+		let mut fake = Fake::new();
+		fake.asked();
+		fake.carly.voice_connect("v=0 offer", "");
+		fake.until(talking);
+		fake.carly.new_conversation();
+		let events = fake.until(|agent, _| agent.conversation() == 1 && !agent.voice());
+		assert_eq!(voices(&events), [&Voice::Ended(None)]);
+		let (log, _) = fake.asked();
+		assert_eq!(log.matches("args:").count(), 2, "{log}");
+		assert!(log.contains(r#""type":"live_stop""#), "{log}");
+		assert!(!log.contains(r#""type":"live_start""#), "{log}");
+	}
+
+	#[test]
+	fn a_call_omp_gives_no_answer_for_stops_and_ends_once() {
+		for voice in ["no-answer", "blank-answer"] {
+			let mut fake = Fake::new();
+			fake.carly.voice_connect("v=0 offer", voice);
+			let mut events = fake.until(|agent, _| !agent.voice());
+			let (log, rest) = fake.asked();
+			events.extend(rest);
+			assert!(matches!(voices(&events)[..], [Voice::Ended(Some(_))]), "{events:?}");
+			assert_eq!(log.matches(r#""type":"live_stop""#).count(), 1, "{log}");
+		}
+	}
+
+	#[test]
+	fn a_refused_call_ends_with_omps_reason_and_the_next_voice_is_local() {
+		let mut fake = Fake::new();
+		fake.carly.voice_connect("v=0 offer", "refused-voice");
+		let events = fake.until(|agent, _| !agent.voice());
+		assert_eq!(voices(&events), [&Voice::Ended(Some(String::from("No voice access")))]);
+		// A local voice after it is restored across a new child again.
+		fake.carly.voice_start("");
+		fake.until(|agent, _| agent.child.as_ref().is_some_and(|c| c.live.is_none()));
+		fake.carly.set_model("@other");
+		fake.until(|agent, _| {
+			agent
+				.child
+				.as_ref()
+				.is_some_and(|c| c.model == "@other" && c.live.is_none())
+		});
+		assert!(fake.carly.voice());
+	}
+
+	#[test]
+	fn a_call_stopped_while_connecting_ends_without_a_failure() {
+		let mut fake = Fake::new();
+		fake.carly.voice_connect("v=0 offer", "slow-voice");
+		fake.carly.voice_stop();
+		let events = fake.until(|agent, _| {
+			!agent.voice() && agent.child.as_ref().is_some_and(|c| c.live.is_none())
+		});
+		assert_eq!(voices(&events), [&Voice::Ended(None)]);
+	}
+
+	#[test]
+	fn an_offer_during_a_call_ends_it_and_the_next_one_connects() {
+		let mut fake = Fake::new();
+		fake.carly.voice_connect("v=0 first", "");
+		fake.until(talking);
+		fake.carly.voice_connect("v=0 second", "");
+		let events = fake.until(|agent, _| !agent.voice());
+		assert!(
+			matches!(voices(&events)[..], [Voice::Ended(Some(_)), Voice::Ended(None)]),
+			"{events:?}"
+		);
+		fake.carly.voice_connect("v=0 third", "");
+		fake.until(talking);
+		let log = fake.log();
+		assert!(!log.contains("v=0 second"), "{log}");
+		assert!(log.contains("v=0 third"), "{log}");
 	}
 
 	/// The dictation events of `events`.

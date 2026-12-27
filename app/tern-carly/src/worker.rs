@@ -171,6 +171,12 @@ impl Worker {
 		let _ = self.tx.send(Msg::Request(request));
 	}
 
+	/// Ends the realtime voice, if on (its window let go of her, and the
+	/// call's microphone and speaker went with it).
+	pub fn stop_voice(&self) {
+		self.send(Request::VoiceStop);
+	}
+
 	/// The replies queued since the last call, oldest first.
 	pub fn take(&self) -> Vec<Reply> {
 		self.outbox.lock().replies.drain(..).collect()
@@ -297,6 +303,10 @@ impl Runner {
 				self.applied = seq;
 				self.push_schedule();
 			},
+			Request::VoiceConnect { sdp_offer, voice } => {
+				self.agent.voice_connect(&sdp_offer, &voice);
+			},
+			Request::VoiceStop => self.agent.voice_stop(),
 		}
 	}
 
@@ -357,7 +367,7 @@ mod tests {
 	use super::*;
 	use crate::{
 		agent::tests::FAKE_OMP,
-		event::{Answer, Tool},
+		event::{Answer, Tool, Voice},
 		prompt,
 	};
 
@@ -461,6 +471,30 @@ mod tests {
 		});
 		assert!(worker.pending_calls().is_empty());
 		assert!(!worker.state().busy);
+	}
+
+	#[test]
+	fn stopping_the_voice_ends_a_hosted_call() {
+		let dir = tempfile::tempdir().unwrap();
+		let (worker, log) = worker(&dir);
+		worker.send(Request::VoiceConnect {
+			sdp_offer: String::from("v=0 offer"),
+			voice:     String::new(),
+		});
+		let mut seen = Vec::new();
+		until(|| {
+			seen.extend(events(&worker.take()));
+			seen.contains(&Event::Voice(Voice::Answer(String::from("v=0 answer"))))
+		});
+		assert!(!seen.contains(&Event::Voice(Voice::Ended(None))), "{seen:?}");
+		worker.stop_voice();
+		until(|| {
+			seen.extend(events(&worker.take()));
+			seen.contains(&Event::Voice(Voice::Ended(None)))
+		});
+		let log = fs::read_to_string(log).unwrap();
+		assert_eq!(log.matches(r#""type":"live_stop""#).count(), 1, "{log}");
+		assert!(!log.contains(r#""type":"live_start""#), "{log}");
 	}
 
 	#[test]

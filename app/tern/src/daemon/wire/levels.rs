@@ -217,13 +217,24 @@ use super::*;
 /// ([`super::super::omp::OmpFailure`], [`OMP_FAILURE_LEVEL`]).
 /// 99: the web server's scripts say whom they act for
 /// ([`Request::ActFor`]).
+/// 100: hosted Carly takes realtime voice calls whose microphone and
+/// speaker are the window's (`tern_carly::remote::Request::VoiceConnect`,
+/// [`CARLY_VOICE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 99;
+pub const VERSION: u32 = 100;
+
+/// The first level whose daemons connect a hosted Carly's realtime voice to
+/// a window's own microphone and speaker
+/// (`tern_carly::remote::Request::VoiceConnect`).
+///
+/// An older one drops the request as malformed, so a window offers the
+/// voice only on daemons from here on.
+pub const CARLY_VOICE_LEVEL: u32 = 100;
 
 /// The first level whose windows read
 /// [`OmpFailure::Failed`](super::super::omp::OmpFailure::Failed) and
