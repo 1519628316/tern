@@ -22,6 +22,10 @@ versions (`src/changelog.rs`).
 - Long agent chats could freeze or drop frames while receiving large updates or running with Clawdi open
 - Text just typed in omp's composer disappeared for a moment after an arrow key, a paste or a word delete while omp was busy
 
+#### iOS & Android
+
+- The context share and window hung off the bottom of an omp chat's message box, onto the keys under it; they stand over its top edge again
+
 ## 1.0.5
 
 ### Changed
