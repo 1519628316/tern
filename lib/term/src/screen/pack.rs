@@ -47,15 +47,16 @@ impl std::fmt::Display for Corrupt {
 
 impl std::error::Error for Corrupt {}
 
-/// Maximum uncompressed size of a packed page or snapshot section (64 MiB).
-const MAX_PAGE_UNPACKED: usize = 64 << 20;
+/// Maximum uncompressed size of a packed page or snapshot section (256 MiB),
+/// matching `surface::chunks::MAX_UNPACKED`.
+pub(crate) const MAX_PAGE_UNPACKED: usize = 256 << 20;
 
 /// Parses the 4-byte LE uncompressed length prefix of an LZ4 block and rejects
-/// payloads claiming more than [`MAX_PAGE_UNPACKED`] bytes.
-fn lz4_unpacked_len(packed: &[u8]) -> Result<(usize, &[u8]), Corrupt> {
+/// payloads claiming more than `limit` bytes.
+fn lz4_unpacked_len(packed: &[u8], limit: usize) -> Result<(usize, &[u8]), Corrupt> {
 	let (size, body) = packed.split_first_chunk::<4>().ok_or(Corrupt)?;
 	let len = usize::try_from(u32::from_le_bytes(*size)).map_err(|_| Corrupt)?;
-	if len > MAX_PAGE_UNPACKED {
+	if len > limit {
 		return Err(Corrupt);
 	}
 	Ok((len, body))
@@ -688,23 +689,26 @@ impl Codec {
 		}
 	}
 
-	/// The raw bytes [`Codec::compress`] compressed, bounded by
-	/// [`MAX_PAGE_UNPACKED`].
+	/// The raw bytes [`Codec::compress`] compressed, bounding decompressed
+	/// output to [`MAX_PAGE_UNPACKED`].
 	pub(crate) fn decompress(self, packed: &[u8]) -> Result<Vec<u8>, Corrupt> {
+		self.decompress_with_limit(packed, MAX_PAGE_UNPACKED)
+	}
+
+	/// Like [`Self::decompress`], with an explicit uncompressed-byte `limit`.
+	pub(crate) fn decompress_with_limit(
+		self,
+		packed: &[u8],
+		limit: usize,
+	) -> Result<Vec<u8>, Corrupt> {
 		match self {
-			Self::Wire | Self::Live => {
-				if packed.len() > MAX_PAGE_UNPACKED {
-					return Err(Corrupt);
-				}
-				Ok(packed.to_vec())
-			},
+			Self::Wire | Self::Live => Ok(packed.to_vec()),
 			Self::WireLz4 | Self::LiveLz4 => {
-				let (len, body) = lz4_unpacked_len(packed)?;
+				let (len, body) = lz4_unpacked_len(packed, limit)?;
 				lz4_flex::block::decompress(body, len).map_err(|_| Corrupt)
 			},
 			Self::Deflate => {
-				miniz_oxide::inflate::decompress_to_vec_with_limit(packed, MAX_PAGE_UNPACKED)
-					.map_err(|_| Corrupt)
+				miniz_oxide::inflate::decompress_to_vec_with_limit(packed, limit).map_err(|_| Corrupt)
 			},
 		}
 	}
@@ -1099,7 +1103,7 @@ pub(crate) fn compress_live_lz4_into<'a>(
 /// Decompresses [`Codec::LiveLz4`] `packed` bytes into `out`, reusing its
 /// capacity across pages.
 pub(crate) fn decompress_live_lz4_into(packed: &[u8], out: &mut Vec<u8>) -> Result<(), Corrupt> {
-	let (len, body) = lz4_unpacked_len(packed)?;
+	let (len, body) = lz4_unpacked_len(packed, MAX_PAGE_UNPACKED)?;
 	if out.len() < len {
 		out.resize(len, 0);
 	}
@@ -1899,9 +1903,38 @@ mod tests {
 			assert!(scratch.is_empty());
 		}
 
-		// A raw-deflate stream expanding past MAX_PAGE_UNPACKED must fail with
-		// Corrupt instead of inflating unboundedly.
-		let bomb = miniz_oxide::deflate::compress_to_vec(&vec![0u8; MAX_PAGE_UNPACKED + 1], 1);
+		// A valid encoded history payload (even count of zero bytes = empty
+		// lines, which decode_lines accepts) round-trips at the exact limit and
+		// fails with Corrupt one byte below it.
+		let lines = vec![Line::default(); 64];
+		let mut w = Writer::default();
+		encode_lines(&mut w, &lines);
+		let exact = w.0.len();
+		let deflated = Codec::Deflate.compress(&w.0);
+		let lz4 = Codec::WireLz4.compress(&w.0);
+		assert_eq!(
+			decode_lines(
+				&Codec::Deflate
+					.decompress_with_limit(&deflated, exact)
+					.expect("at limit")
+			),
+			Ok(lines.clone())
+		);
+		assert_eq!(
+			decode_lines(
+				&Codec::WireLz4
+					.decompress_with_limit(&lz4, exact)
+					.expect("at limit")
+			),
+			Ok(lines)
+		);
+		assert_eq!(Codec::Deflate.decompress_with_limit(&deflated, exact - 1), Err(Corrupt));
+		assert_eq!(Codec::WireLz4.decompress_with_limit(&lz4, exact - 1), Err(Corrupt));
+
+		// A valid encoded stream of empty lines expanding past MAX_PAGE_UNPACKED
+		// (even byte length so decode_lines would succeed if uncapped) must fail
+		// with Corrupt instead of inflating unboundedly.
+		let bomb = miniz_oxide::deflate::compress_to_vec(&vec![0u8; MAX_PAGE_UNPACKED + 2], 1);
 		assert_eq!(Codec::Deflate.decompress(&bomb), Err(Corrupt));
 		assert_eq!(unpack_lines(&bomb), Err(Corrupt));
 	}

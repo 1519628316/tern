@@ -303,7 +303,13 @@ impl Page {
 	/// those are unknown.
 	fn save(&self) -> (Box<[u8]>, pb::Landmarks) {
 		let bytes = match (&self.packed, self.lines.get()) {
-			(Some(packed), _) => packed.deflated(self.links_cleared),
+			(Some(packed), _) => match packed.deflated(self.links_cleared) {
+				Ok(bytes) => bytes,
+				Err(e) => {
+					tracing::warn!(error = %e, "cannot transcode scrollback page");
+					return (pack::pack_lines(&vec![Line::default(); PAGE]), pb::Landmarks::default());
+				},
+			},
 			(None, Some(lines)) => pack::pack_lines(lines),
 			(None, None) => pack::pack_lines(&[]),
 		};
@@ -1058,7 +1064,7 @@ impl Scrollback {
 	/// the caller): the cold pages as they are stored with their landmarks,
 	/// then the hot tail as one more page (see [`Scrollback::restore`]).
 	pub(crate) fn save(&self) -> pb::History {
-		let (pages, landmarks) = self
+		let (mut pages, mut landmarks): (Vec<_>, Vec<_>) = self
 			.pages
 			.iter()
 			.map(|page| {
@@ -1066,12 +1072,37 @@ impl Scrollback {
 				(bytes.into_vec(), landmarks)
 			})
 			.unzip();
+		let mut hot_raw = pack::Writer::default();
+		pack::encode_lines(&mut hot_raw, &self.hot);
+		if hot_raw.0.len() > pack::MAX_PAGE_UNPACKED && self.hot.len() >= PAGE {
+			let (front, back) = self.hot.as_slices();
+			let mut all = Vec::with_capacity(self.hot.len());
+			all.extend(front.iter());
+			all.extend(back.iter());
+			let mut chunks = all.chunks_exact(PAGE);
+			for chunk in chunks.by_ref() {
+				let owned: Vec<Line> = chunk.iter().map(|l| (*l).clone()).collect();
+				pages.push(pack::pack_lines(&owned).into_vec());
+				landmarks.push((&Landmarks::of(&owned)).into());
+			}
+			let rem = chunks.remainder();
+			return pb::History {
+				cols: 0,
+				skip: wire_size(self.skip),
+				pages,
+				hot_lines: wire_size(rem.len()),
+				hot: pack::pack_lines(rem.iter().copied()).into_vec(),
+				landmarks,
+				hot_statuses: pack::bar_statuses(rem.iter().copied()),
+				blocks: None,
+			};
+		}
 		pb::History {
 			cols: 0,
 			skip: wire_size(self.skip),
 			pages,
 			hot_lines: wire_size(self.hot.len()),
-			hot: pack::pack_lines(&self.hot).into_vec(),
+			hot: pack::Codec::Deflate.compress(&hot_raw.0).into_vec(),
 			landmarks,
 			hot_statuses: pack::bar_statuses(&self.hot),
 			blocks: None,
@@ -1777,5 +1808,47 @@ mod tests {
 		assert_eq!(all.len(), PAGE * 2 + 3);
 		assert_eq!(all[0], line(0));
 		assert_eq!(all[all.len() - 1], line(8));
+	}
+	#[test]
+	fn saving_oversized_cold_page_returns_blank_instead_of_panicking() {
+		let mut bad_lz4 = u32::MAX.to_le_bytes().to_vec();
+		bad_lz4.push(0);
+		let lz4_page = Page {
+			packed:        Some(Packed::new(bad_lz4.into_boxed_slice(), Codec::LiveLz4)),
+			lines:         OnceCell::new(),
+			landmarks:     None,
+			links_cleared: false,
+		};
+		let (bytes, landmarks) = lz4_page.save();
+		assert_eq!(pack::unpack_lines(&bytes), Ok(vec![Line::default(); PAGE]));
+		assert_eq!(landmarks, pb::Landmarks::default());
+
+		let deflate_bomb =
+			miniz_oxide::deflate::compress_to_vec(&vec![0u8; pack::MAX_PAGE_UNPACKED + 2], 1);
+		let deflate_page = Page {
+			packed:        Some(Packed::new(deflate_bomb.into_boxed_slice(), Codec::Deflate)),
+			lines:         OnceCell::new(),
+			landmarks:     None,
+			links_cleared: true,
+		};
+		let (bytes, landmarks) = deflate_page.save();
+		assert_eq!(pack::unpack_lines(&bytes), Ok(vec![Line::default(); PAGE]));
+		assert_eq!(landmarks, pb::Landmarks::default());
+	}
+
+	#[test]
+	fn save_and_restore_round_trips_full_burst_tail() {
+		let mut sb = Scrollback::new();
+		// Push enough pages to enter burst mode (BURST_THRESHOLD cold pages)
+		// plus a maximum burst hot tail (HOT + BURST_PAGES * PAGE - 1 = 639).
+		let total = BURST_THRESHOLD * PAGE + HOT + BURST_PAGES * PAGE - 1;
+		for i in 0..total {
+			sb.push_back(line(i));
+		}
+		assert_eq!(sb.hot.len(), HOT + BURST_PAGES * PAGE - 1);
+		let restored = Scrollback::restore(sb.save()).expect("burst tail restores");
+		assert_eq!(restored.len(), total);
+		assert_eq!(restored.get(0), sb.get(0));
+		assert_eq!(restored.get(total - 1), sb.get(total - 1));
 	}
 }
