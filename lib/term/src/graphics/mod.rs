@@ -627,13 +627,15 @@ impl Graphics {
 			&& cmd.format == 0
 	}
 
-	/// The action of a command, filling in the default for a chunk that carries
-	/// no `a` key: a chunk of an animation frame upload continues that upload,
-	/// everything else is a transmission.
+	/// Whether the last upload started was an animation frame's (`a=f`); it may
+	/// already have ended.
 	fn is_loading_frame(&self) -> bool {
 		self.loading.start_command.action == Some(Action::Frame)
 	}
 
+	/// The action of a command, filling in the default for a chunk that carries
+	/// no `a` key: a chunk of an animation frame upload continues that upload,
+	/// everything else is a transmission.
 	fn effective_action(&self, cmd: &Command) -> Action {
 		if let Some(action) = cmd.action {
 			return action;
@@ -902,14 +904,13 @@ impl Graphics {
 		let image = self.images.get_mut(&image_id).expect("the image exists");
 		let frame_id = image.next_frame_id();
 		let old_gap = image.root_frame.gap;
-		let old_storage = image.used_storage;
 		image.width = width;
 		image.height = height;
 		image.root_frame = Frame { id: frame_id, data: pixels, is_opaque, gap: 0, transient };
 		image.animation_duration = image.animation_duration.saturating_sub(old_gap);
 		if !is_query {
 			image.used_storage = required;
-			self.used_storage = self.used_storage.saturating_sub(old_storage) + required;
+			self.used_storage += required;
 		}
 		image.root_frame_data_loaded = true;
 	}
@@ -1550,7 +1551,7 @@ impl Graphics {
 			command = start;
 			&command
 		} else {
-			self.loading.loading_for = None;
+			self.loading.release_buffers();
 			cmd
 		};
 		if orphaned {
@@ -4359,5 +4360,54 @@ mod tests {
 		img.animation_duration = 100;
 		assert_eq!(g.animate(1000.0), None);
 		assert_eq!(g.images.values().next().unwrap().animation_duration, 0);
+	}
+
+	#[test]
+	fn store_root_frame_subtracts_gap_set_between_transmit_chunks() {
+		let mut g = Graphics::new();
+		let c = ctx();
+		let _ = g.handle_command(b"a=t,i=1,f=32,s=1,v=1,m=1;AAA=", &c);
+		let _ = g.handle_command(b"a=a,i=1,r=1,z=100", &c);
+		let _ = g.handle_command(b"m=0;AAA=", &c);
+		let img = g
+			.images
+			.values()
+			.find(|i| i.client_id == 1)
+			.expect("image 1 loaded");
+		assert!(img.root_frame_data_loaded);
+		assert_eq!(img.root_frame.gap, 0);
+		assert_eq!(img.animation_duration, 0);
+	}
+
+	#[test]
+	fn transmit_interrupted_by_frame_upload_updates_target_image_only() {
+		let mut g = Graphics::new();
+		let c = ctx();
+		let _ = send(&mut g, &c, "a=T,i=2,f=32,s=1,v=1", &[0, 0, 0, 0]);
+		// Start a chunked transmit for image 1, then interrupt with an invalid
+		// a=f to verify the abandoned transmit buffer is released immediately.
+		let _ = g.handle_command(b"a=t,i=1,f=32,s=1,v=1,m=1;AAA=", &c);
+		assert!(!g.loading.buf.is_empty());
+		let _ = g.handle_command(b"a=f,i=999,f=32,s=1,v=1;AAAAAA==", &c);
+		assert!(g.loading.buf.is_empty());
+		assert!(g.loading.loading_for.is_none());
+
+		// Start another chunked transmit for image 1, then interrupt with a valid
+		// complete a=f targeting image 2: the frame must land on image 2 while
+		// image 1 remains unloaded.
+		let _ = g.handle_command(b"a=t,i=1,f=32,s=1,v=1,m=1;AAA=", &c);
+		let _ = g.handle_command(b"a=f,i=2,f=32,s=1,v=1;AAAAAA==", &c);
+		let img2 = g
+			.images
+			.values()
+			.find(|i| i.client_id == 2)
+			.expect("image 2 exists");
+		assert_eq!(img2.frames.len(), 1);
+		assert!(
+			g.images
+				.values()
+				.find(|i| i.client_id == 1)
+				.is_none_or(|i| !i.root_frame_data_loaded)
+		);
 	}
 }
