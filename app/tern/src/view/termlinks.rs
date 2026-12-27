@@ -64,7 +64,8 @@ use stencil_termview::{
 	pathlink::{Found, at, breaks, expanded},
 };
 use stencil_ui::{
-	Document, EventKind, Modifiers, NodeId, PointerButton, Tag, css::Property as P, gfx::Rect, ui,
+	Document, EventKind, Modifiers, NodeId, PointerButton, ScrollPhase, SwipeKind, Tag,
+	css::Property as P, gfx::Rect, ui,
 };
 use stencil_window::{Extension, Lent};
 
@@ -98,6 +99,14 @@ pub(in crate::view) fn install(app: &mut Tern) {
 			});
 		});
 	}
+	// Only the document tells a swipe from a palm beside two scrolling fingers
+	// or swipes turned off, so [`Interrupts`] leaves it to this. One that ends
+	// `Canceled` took the click back when it began.
+	app.ui.on_capture(body, EventKind::Swipe, |doc, ev| {
+		if ev.swipe_kind == SwipeKind::Fingers && ev.phase != ScrollPhase::Canceled {
+			super::defer_tracked(doc, interrupt);
+		}
+	});
 }
 
 /// How long a click on a path whose existence is still being checked waits
@@ -496,6 +505,8 @@ impl<D: 'static> Extension<D> for Interrupts {
 			Event::Key { key, down: true, .. } => key.modifier().is_none(),
 			Event::PointerDown { .. } | Event::Text(_) | Event::Command(_) => true,
 			Event::Preedit { text, .. } => !text.is_empty(),
+			// These show or change something else without a press or key here.
+			Event::Menu(_) | Event::Drop { .. } | Event::NotificationClicked { .. } => true,
 			_ => false,
 		};
 		if went_on && let Some(app) = doc.any().downcast_mut::<Tern>() {

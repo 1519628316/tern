@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- A file path clicked in a terminal could still open after you chose a menu item, dropped something, swiped with three fingers or clicked a notification
 
 #### omp & agent chats
 
