@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
 - Searching panes in the command palette also finds them by their tab's name and folder
+- Command palette search lists exact names first, then names with a word that starts with your text, then the rest
 
 ### Fixed
 
