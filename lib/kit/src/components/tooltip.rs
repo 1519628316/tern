@@ -472,8 +472,10 @@ fn clamp(doc: &mut Document, row: NodeId, height: f32) {
 	}
 	#[expect(clippy::cast_possible_truncation, reason = "a few lines")]
 	let lines = ((height / line + 0.01) as i32).max(1);
-	for label in labels(doc, row).collect::<Vec<_>>() {
-		doc.style(label).set(Property::LineClamp, lines);
+	for part in doc.children(row).to_vec() {
+		if doc.has_class(part, "tt-lbl") {
+			doc.style(part).set(Property::LineClamp, lines);
+		}
 	}
 }
 
