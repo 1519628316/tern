@@ -100,6 +100,9 @@ const TALL: f32 = 48.0;
 const WIDE: f32 = 160.0;
 /// Tallest a tooltip gets, CSS px: 24 rows of one line.
 const MAX_H: f32 = 442.0;
+/// A tooltip up to this tall is never cut for room, CSS px (8 rows of one
+/// line): beside a popover as tall as the window it covers some of it.
+const MIN_H: f32 = 154.0;
 /// Longest key of a shortcut after the two-space separator (longer = plain
 /// text); a `+`-joined chord (`Ctrl+Shift+Enter`) counts each key.
 const KEYS_MAX: usize = 12;
@@ -239,10 +242,11 @@ fn clear_of(tip: &Tooltip, banded: bool) -> (f32, f32) {
 }
 
 /// The most height `tip` has on either side of its anchor in a window
-/// `height` px tall.
+/// `height` px tall, [`MIN_H`] at least where the window has that.
 fn room(tip: &Tooltip, banded: bool, height: f32) -> f32 {
 	let (top, bottom) = clear_of(tip, banded);
-	top.max(height - bottom) - GAP - EDGE
+	let whole = 2.0f32.mul_add(-EDGE, height);
+	(top.max(height - bottom) - GAP - EDGE).max(MIN_H.min(whole))
 }
 
 fn position(doc: &mut Document, node: NodeId, tip: &Tooltip, side: Side, banded: bool) {
@@ -630,6 +634,26 @@ mod tests {
 		let (Vec2 { y, .. }, above) = place(&at, Side::Above, Vec2::new(80.0, 24.0), viewport, true);
 		assert!(above);
 		assert_eq!(y, 656.0 - GAP - 24.0);
+	}
+
+	/// A popover as tall as the window leaves no room beside it: an ordinary
+	/// tooltip in it still shows whole.
+	#[test]
+	fn a_short_tip_in_a_tall_container_is_not_cut() {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		let (body, pop, button) = (doc.body(), doc.create(Tag::Div), doc.create(Tag::Button));
+		doc.add_class(pop, "pop");
+		doc.set_style(pop, "position:absolute;top:4px;width:300px;height:292px");
+		doc.append(body, pop);
+		doc.append(pop, button);
+		doc.update(0.0);
+		let at = doc.rect_now(button).raw();
+		let mut layer = TooltipLayer::default();
+		let text = String::from("Context 11% used\n105K of 1M tokens\nCache 80%");
+		layer.show(&mut doc, Some(Tooltip { text, anchor: button, rect: at, pointer: at.center() }));
+		let shown = doc.text_content(layer.node.expect("a tooltip"));
+		assert_eq!(shown, "Context 11% used105K of 1M tokensCache 80%");
 	}
 
 	#[test]
