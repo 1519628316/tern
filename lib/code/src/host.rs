@@ -158,11 +158,6 @@ impl CodeHandle {
 		self.with_view(doc, |ui, view| view.focus(ui));
 	}
 
-	/// Drops any IME composition in progress without committing it.
-	pub fn clear_preedit(self, doc: &mut stencil_ui::Document) {
-		crate::input::clear_preedit(doc, self.root);
-	}
-
 	/// Runs an editor chord as its keys would, emitting any resulting
 	/// [`CodeAction`]s.
 	pub fn run_chord(self, doc: &mut stencil_ui::Document, c: Chord) {

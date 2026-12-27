@@ -18,7 +18,7 @@ versions (`src/changelog.rs`).
 - Edit predictions could linger or fail to appear after changing focus, composing with an IME, using a snippet, or triggering them from the Command Palette
 - Ghost text could intercept snippet keys or stay on screen while typing over it on a phone
 - Ghost text could linger after jumping the caret or Select All, and predictions could still appear after turning them off in Settings
-- Edit predictions could trigger from rendered Markdown's hidden source view or include snippets from files you had already closed
+- Edit predictions and inline AI could trigger from rendered Markdown's hidden source view, or include snippets from files you had already closed
 
 ## 1.0.5
 

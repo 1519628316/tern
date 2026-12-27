@@ -654,8 +654,8 @@ pub fn on_preedit(app: &mut Tern, id: u64) {
 	app.files.predict.cancel_block(id);
 }
 
-/// Cancels predictions and drops in-progress composition and ghost text when
-/// the window loses focus.
+/// Cancels predictions and drops ghost text when the window loses focus. An
+/// open IME composition stays with the input method, like text fields.
 pub fn on_window_blur(app: &mut Tern) {
 	cancel(app);
 	let Some(id) = super::focused(app) else {
@@ -664,7 +664,6 @@ pub fn on_window_blur(app: &mut Tern) {
 	let Some(code) = super::views::code_handle(app, id) else {
 		return;
 	};
-	code.clear_preedit(&mut app.ui);
 	let doc_rc = app.files.doc_of_block(id).and_then(|d| d.text.clone());
 	if let Some(doc_rc) = doc_rc {
 		let doc = doc_rc.borrow();

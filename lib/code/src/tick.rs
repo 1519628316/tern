@@ -37,19 +37,9 @@ impl CodeView {
 		}
 		self.carets.window = window;
 		let mut dropped = false;
-		if !window {
-			if self.input.preedit.take().is_some() {
-				for row in &mut self.rows.frame.borrow_mut().rows {
-					if row.preedit.is_some() {
-						row.line = usize::MAX;
-					}
-				}
-				dropped = true;
-			}
-			if self.has_ghost() {
-				self.drop_ghost_quiet();
-				dropped = true;
-			}
+		if !window && self.has_ghost() {
+			self.drop_ghost_quiet();
+			dropped = true;
 		}
 		let mut relayout = self.fit(ui, doc, now);
 		relayout |= dropped;

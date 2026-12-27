@@ -1453,7 +1453,23 @@ pub(crate) fn type_text(ui: &mut stencil_ui::Document, root: NodeId, s: &str) {
 	let overwrite = ui
 		.state::<host::CodeNode>(root)
 		.is_some_and(|n| n.view.overwrite());
-	clear_preedit(ui, root);
+	let preedit = ui.state_mut::<host::CodeNode>(root).and_then(|n| {
+		let (text, _) = n.view.input.preedit.take()?;
+		for row in &mut n.view.rows.frame.borrow_mut().rows {
+			if row.preedit.is_some() {
+				row.line = usize::MAX;
+			}
+		}
+		n.view.rows.stale = true;
+		Some((text, n.view.nodes.text))
+	});
+	if let Some((text, node)) = preedit {
+		ui.mark_paint(node);
+		ui.end_edit_composition();
+		if run_edit(ui, root, |cx| edit::insert(cx, &text)) {
+			ui.emit(root, CodeAction::LspTyped(text));
+		}
+	}
 	let saved_ghost = take_ghost_prefix(ui, root, s, overwrite);
 	if run_edit(ui, root, |cx| edit::insert(cx, s)) {
 		ui.emit(root, CodeAction::LspTyped(s.to_owned()));
@@ -1728,8 +1744,21 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		ev.stop();
 		return;
 	}
+	// Active ghost text takes Tab, ⌥→ / ⌘→, ⌥] / ⌥[, and Esc without ever
+	// interfering when no ghost text is visible.
+	if handle_ghost_key(ui, root, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
+	}
+	if ui
+		.context::<CodePolicy>(root)
+		.is_some_and(|p| p.keeps.as_ref().is_some_and(|f| f(ui, root, &press)))
+	{
+		return;
+	}
 	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
-	// choices) before ghost text, default indentation or Vim commands.
+	// choices) before default indentation or Vim commands.
 	let snippet_active = ui
 		.state::<host::CodeNode>(root)
 		.is_some_and(|n| n.view.snippet_active());
@@ -1780,19 +1809,6 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 			},
 			_ => {},
 		}
-	}
-	// Active ghost text takes Tab, ⌥→ / ⌘→, ⌥] / ⌥[, and Esc without ever
-	// interfering when no ghost text is visible.
-	if handle_ghost_key(ui, root, &press) {
-		ev.prevent();
-		ev.stop();
-		return;
-	}
-	if ui
-		.context::<CodePolicy>(root)
-		.is_some_and(|p| p.keeps.as_ref().is_some_and(|f| f(ui, root, &press)))
-	{
-		return;
 	}
 	// Vim modal editing intercepts keys before default editor chords.
 	if crate::vim::handle_keydown(ui, root, &press) {

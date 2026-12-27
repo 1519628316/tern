@@ -2,20 +2,25 @@
 //! a real file hub.
 
 use std::{
+	sync::{
+		Arc,
+		atomic::{AtomicBool, AtomicUsize, Ordering},
+	},
 	thread,
 	time::{Duration, Instant},
 };
 
+use stencil_code::{CodeAction, CodeView};
 #[cfg(all(desktop, unix))]
 use stencil_math::Vec2;
 #[cfg(all(desktop, unix))]
 use stencil_platform::Event;
 #[cfg(all(desktop, unix))]
 use stencil_ui::{Key, Modifiers, Pointer, PointerButton};
-use stencil_code::{CodeAction, CodeView};
 
 use super::{
 	paths::{file_url_text, fold_posix, linked_path},
+	predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest},
 	*,
 };
 use crate::{
@@ -1964,52 +1969,98 @@ fn deliver(app: &mut Tern) {
 	app.drain_deferred();
 }
 
-/// A pause in typing asks the configured provider for a prediction and shows
-/// its ghost text; the selection change each edit emits for its own caret
-/// must not cancel the debounce, while moving the caret still does.
-#[test]
-fn typing_pause_shows_ghost_text_until_the_caret_moves() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
+struct Reply {
+	text:  &'static str,
+	calls: Arc<AtomicUsize>,
+}
 
-	use stencil_ui::EditCommand;
-
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
+impl Reply {
+	fn new(text: &'static str) -> Self {
+		Self { text, calls: Arc::new(AtomicUsize::new(0)) }
 	}
 
-	let dir = tempfile::tempdir().expect("tmp");
+	fn counted(text: &'static str, calls: Arc<AtomicUsize>) -> Self {
+		Self { text, calls }
+	}
+}
+
+impl PredictProvider for Reply {
+	fn name(&self) -> &str {
+		"reply"
+	}
+
+	fn predict(
+		&self,
+		_req: &PredictRequest,
+		cancel: &AtomicBool,
+	) -> Result<Vec<String>, PredictError> {
+		self.calls.fetch_add(1, Ordering::SeqCst);
+		if cancel.load(Ordering::Relaxed) {
+			return Err(PredictError::Cancelled);
+		}
+		Ok(vec![self.text.to_owned()])
+	}
+}
+
+struct Blocking {
+	started: flume::Sender<()>,
+	release: flume::Receiver<()>,
+}
+
+impl Blocking {
+	fn new() -> (Self, flume::Receiver<()>, flume::Sender<()>) {
+		let (started, started_rx) = flume::unbounded();
+		let (release_tx, release) = flume::unbounded();
+		(Self { started, release }, started_rx, release_tx)
+	}
+}
+
+impl PredictProvider for Blocking {
+	fn name(&self) -> &str {
+		"blocking"
+	}
+
+	fn predict(
+		&self,
+		_req: &PredictRequest,
+		cancel: &AtomicBool,
+	) -> Result<Vec<String>, PredictError> {
+		let _ = self.started.send(());
+		if self.release.recv_timeout(Duration::from_secs(5)).is_err() {
+			return Err(PredictError::Http(String::from("release timed out")));
+		}
+		if cancel.load(Ordering::Relaxed) {
+			return Err(PredictError::Cancelled);
+		}
+		Ok(vec![String::from(" + 1")])
+	}
+}
+
+fn code_fixture(dir: &Path, name: &str, contents: &str) -> (Tern, u64, stencil_code::CodeHandle) {
+	code_fixture_in_mode(dir, name, contents, None)
+}
+
+fn code_fixture_in_mode(
+	dir: &Path,
+	name: &str,
+	contents: &str,
+	mode: Option<Mode>,
+) -> (Tern, u64, stencil_code::CodeHandle) {
 	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
+	let (mut app, _) = window_on(&hub, dir);
 	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let file = file_in(dir, name, contents);
 	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some(contents));
+	if let Some(mode) = mode {
+		app.session.set_file_mode(id, mode);
+		app.render();
+	}
 	until(&mut app, "code view", |app| {
 		super::views::code_handle(app, id)
 			.and_then(|code| code.view(&app.ui))
 			.is_some()
 	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
 	let code = super::views::code_handle(&app, id).expect("code view");
 	code
 		.with(&mut app.ui, |ui, view, doc| {
@@ -2017,6 +2068,21 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 			view.set_caret(ui, doc, doc.text.len());
 		})
 		.expect("mounted code view");
+	(app, id, code)
+}
+
+/// A pause in typing asks the configured provider for a prediction and shows
+/// its ghost text; the selection change each edit emits for its own caret
+/// must not cancel the debounce, while moving the caret still does.
+#[test]
+fn typing_pause_shows_ghost_text_until_the_caret_moves() {
+	use stencil_ui::EditCommand;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new(" + 1"))));
 
 	// Typing schedules a debounced prediction for the caret it leaves.
 	code.type_text(&mut app.ui, "1");
@@ -2062,54 +2128,13 @@ fn typing_pause_shows_ghost_text_until_the_caret_moves() {
 /// of asking the provider for a replacement once the pause elapses.
 #[test]
 fn ghost_preserving_edits_keep_the_suggestion_past_the_pause() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
-
 	use stencil_ui::{EditCommand, InputEvent};
 
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from("alpha beta")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new("alpha beta"))));
 
 	// Type, wait out the pause, and let the ghost suggestion land.
 	code.type_text(&mut app.ui, "1");
@@ -2423,58 +2448,12 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 /// not dispatch one when its pause elapses.
 #[test]
 fn focus_loss_cancels_pending_prediction() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, AtomicUsize, Ordering},
-	};
-
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply {
-		calls: Arc<AtomicUsize>,
-	}
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			self.calls.fetch_add(1, Ordering::SeqCst);
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
+	let (mut app, _id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
 	let calls = Arc::new(AtomicUsize::new(0));
 	app.files
 		.predict
-		.set_provider(Some(Arc::new(Reply { calls: Arc::clone(&calls) })));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+		.set_provider(Some(Arc::new(Reply::counted(" + 1", Arc::clone(&calls)))));
 
 	// Blurring the view cancels its pending debounce.
 	code.type_text(&mut app.ui, "1");
@@ -2548,54 +2527,13 @@ fn synced_selection_keeps_prediction_but_selection_change_cancels() {
 /// scheduled or applied inside it.
 #[test]
 fn snippet_sessions_do_not_schedule_predictions() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
-
 	use stencil_ui::{InputEvent, Key, Modifiers};
 
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new(" + 1"))));
 
 	super::actions::insert_snippet(&mut app, id, "let x = $1; let y = $2;");
 	deliver(&mut app);
@@ -2654,54 +2592,13 @@ fn snippet_sessions_do_not_schedule_predictions() {
 /// while it is active.
 #[test]
 fn preedit_cancels_and_blocks_predictions() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
-
 	use stencil_ui::InputEvent;
 
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new(" + 1"))));
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -2740,30 +2637,14 @@ fn preedit_cancels_and_blocks_predictions() {
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_preedit()));
 }
 
-/// Losing window focus clears an active composition and ghost text.
+/// Losing window focus clears ghost text but leaves an active composition to
+/// the input method, like text fields.
 #[test]
-fn window_blur_clears_preedit_and_ghost() {
+fn window_blur_keeps_preedit_and_clears_ghost() {
 	use stencil_ui::InputEvent;
 
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
-
+	let (mut app, _id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
 	app.ui
 		.handle_input(InputEvent::Preedit { text: "ni".into(), cursor: None });
 	deliver(&mut app);
@@ -2777,7 +2658,7 @@ fn window_blur_clears_preedit_and_ghost() {
 
 	app.session.set_window_focused(false);
 	super::predict::on_window_blur(&mut app);
-	assert!(code.view(&app.ui).is_some_and(|view| !view.has_preedit()));
+	assert!(code.view(&app.ui).is_some_and(CodeView::has_preedit));
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 }
 
@@ -2785,52 +2666,11 @@ fn window_blur_clears_preedit_and_ghost() {
 /// palette cleared widget focus.
 #[test]
 fn trigger_now_works_without_widget_focus() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
-
-	use super::predict::{PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, _id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new(" + 1"))));
 
 	app.ui.blur();
 	assert!(
@@ -2857,58 +2697,16 @@ fn trigger_now_works_without_widget_focus() {
 /// being swallowed by Tern's NavigateForward binding.
 #[test]
 fn ghost_keys_win_over_host_keeps() {
-	use std::{
-		rc::Rc,
-		sync::{
-			Arc,
-			atomic::{AtomicBool, Ordering},
-		},
-	};
+	use std::rc::Rc;
 
 	use stencil_code::CodePolicy;
 	use stencil_ui::{InputEvent, Key, Modifiers};
 
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from("alpha beta")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new("alpha beta"))));
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -2946,73 +2744,12 @@ fn ghost_keys_win_over_host_keeps() {
 /// IME composition cancels an in-flight prediction as well as a pending one.
 #[test]
 fn preedit_cancels_in_flight_prediction() {
-	use std::sync::{
-		Arc, Mutex,
-		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, Sender},
-	};
-
 	use stencil_ui::InputEvent;
 
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Blocking {
-		started: Mutex<Sender<()>>,
-		release: Mutex<Receiver<()>>,
-	}
-
-	impl PredictProvider for Blocking {
-		fn name(&self) -> &str {
-			"blocking"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			let _ = self.started.lock().unwrap().send(());
-			if self
-				.release
-				.lock()
-				.unwrap()
-				.recv_timeout(Duration::from_secs(5))
-				.is_err()
-			{
-				return Err(PredictError::Http(String::from("release timed out")));
-			}
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let (started_tx, started_rx) = mpsc::channel();
-	let (release_tx, release_rx) = mpsc::channel();
-	app.files.predict.set_provider(Some(Arc::new(Blocking {
-		started: Mutex::new(started_tx),
-		release: Mutex::new(release_rx),
-	})));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, _id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	let (blocking, started_rx, release_tx) = Blocking::new();
+	app.files.predict.set_provider(Some(Arc::new(blocking)));
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -3045,52 +2782,11 @@ fn preedit_cancels_in_flight_prediction() {
 /// matching prefix typing just like keyboard input does.
 #[test]
 fn phone_typing_through_ghost_keeps_the_suggestion() {
-	use std::sync::{
-		Arc,
-		atomic::{AtomicBool, Ordering},
-	};
-
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Reply;
-
-	impl PredictProvider for Reply {
-		fn name(&self) -> &str {
-			"reply"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from("alpha beta")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	app.files.predict.set_provider(Some(Arc::new(Reply)));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.files
+		.predict
+		.set_provider(Some(Arc::new(Reply::new("alpha beta"))));
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -3121,6 +2817,25 @@ fn phone_typing_through_ghost_keeps_the_suggestion() {
 	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
 }
 
+/// A phone key-strip tap commits an active IME composition before inserting
+/// the tapped key.
+#[test]
+fn phone_key_strip_commits_preedit_before_typing() {
+	use stencil_ui::InputEvent;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
+	app.ui
+		.handle_input(InputEvent::Preedit { text: "ni".into(), cursor: None });
+	deliver(&mut app);
+	assert!(code.view(&app.ui).is_some_and(CodeView::has_preedit));
+
+	code.type_text(&mut app.ui, "x");
+	deliver(&mut app);
+	assert_eq!(text(&app, id).as_deref(), Some("let total = nix"));
+	assert!(!code.view(&app.ui).is_some_and(CodeView::has_preedit));
+}
+
 /// Direct selection changes (Select All, Go to Line) drop ghost text and
 /// cancel pending predictions.
 #[test]
@@ -3128,23 +2843,9 @@ fn direct_caret_jumps_drop_ghost_and_cancel_pending_prediction() {
 	use stencil_ui::EditCommand;
 
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = \nlet other = 1\n");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| {
-		text(app, id).as_deref() == Some("let total = \nlet other = 1\n")
-	});
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let code = super::views::code_handle(&app, id).expect("code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = \nlet other = 1\n");
 	code
 		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
 			view.set_caret(ui, doc, 12);
 			view.set_ghost_candidates(ui, doc, vec![String::from(" + 1")]);
 		})
@@ -3182,24 +2883,7 @@ fn direct_caret_jumps_drop_ghost_and_cancel_pending_prediction() {
 #[test]
 fn prediction_settings_changes_cancel_and_clear_state() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, _id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -3224,24 +2908,7 @@ fn prediction_settings_changes_cancel_and_clear_state() {
 #[test]
 fn recent_edits_follow_open_prediction_files() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "sum.rs", "let total = ");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) = code_fixture(dir.path(), "sum.rs", "let total = ");
 
 	code.type_text(&mut app.ui, "1");
 	deliver(&mut app);
@@ -3267,26 +2934,14 @@ fn recent_edits_follow_open_prediction_files() {
 #[test]
 fn rendered_markdown_does_not_trigger_prediction() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "note.md", "# Title\n\nbody\n");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("# Title\n\nbody\n"));
-	app.session.set_file_mode(id, Mode::Source);
-	app.render();
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
+	let (mut app, id, code) =
+		code_fixture_in_mode(dir.path(), "note.md", "# Title\n\nbody\n", Some(Mode::Source));
 	app.session.set_file_mode(id, Mode::Rendered);
 	app.render();
 	crate::view::stage::focus_grid(&mut app);
 	app.session.set_window_focused(true);
 
 	assert!(!super::inline_ai::available(&app));
-	let code = super::views::code_handle(&app, id).expect("code view");
 	assert!(
 		code
 			.view(&app.ui)
@@ -3311,73 +2966,11 @@ fn rendered_markdown_does_not_trigger_prediction() {
 /// to Rendered before the worker finishes.
 #[test]
 fn in_flight_prediction_is_dropped_after_switching_to_rendered() {
-	use std::sync::{
-		Arc, Mutex,
-		atomic::{AtomicBool, Ordering},
-		mpsc::{self, Receiver, Sender},
-	};
-
-	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
-
-	struct Blocking {
-		started: Mutex<Sender<()>>,
-		release: Mutex<Receiver<()>>,
-	}
-
-	impl PredictProvider for Blocking {
-		fn name(&self) -> &str {
-			"blocking"
-		}
-
-		fn predict(
-			&self,
-			_req: &PredictRequest,
-			cancel: &AtomicBool,
-		) -> Result<Vec<String>, PredictError> {
-			let _ = self.started.lock().unwrap().send(());
-			if self
-				.release
-				.lock()
-				.unwrap()
-				.recv_timeout(Duration::from_secs(5))
-				.is_err()
-			{
-				return Err(PredictError::Http(String::from("release timed out")));
-			}
-			if cancel.load(Ordering::Relaxed) {
-				return Err(PredictError::Cancelled);
-			}
-			Ok(vec![String::from(" + 1")])
-		}
-	}
-
 	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let (mut app, _) = window_on(&hub, dir.path());
-	app.session.settings.files.edit_predictions = true;
-	let file = file_in(dir.path(), "note.md", "# Title\n\nbody\n");
-	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
-	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("# Title\n\nbody\n"));
-	app.session.set_file_mode(id, Mode::Source);
-	app.render();
-	until(&mut app, "code view", |app| {
-		super::views::code_handle(app, id)
-			.and_then(|code| code.view(&app.ui))
-			.is_some()
-	});
-	let (started_tx, started_rx) = mpsc::channel();
-	let (release_tx, release_rx) = mpsc::channel();
-	app.files.predict.set_provider(Some(Arc::new(Blocking {
-		started: Mutex::new(started_tx),
-		release: Mutex::new(release_rx),
-	})));
-	let code = super::views::code_handle(&app, id).expect("code view");
-	code
-		.with(&mut app.ui, |ui, view, doc| {
-			view.focus(ui);
-			view.set_caret(ui, doc, doc.text.len());
-		})
-		.expect("mounted code view");
+	let (mut app, id, code) =
+		code_fixture_in_mode(dir.path(), "note.md", "# Title\n\nbody\n", Some(Mode::Source));
+	let (blocking, started_rx, release_tx) = Blocking::new();
+	app.files.predict.set_provider(Some(Arc::new(blocking)));
 	code.type_text(&mut app.ui, "x");
 	deliver(&mut app);
 	let typed_at = app.ui.now;
