@@ -104,6 +104,12 @@ impl App {
 		}
 	}
 
+	/// Keep the adapter's own /resume when it advertises one.
+	fn resume_alias(&self) -> bool {
+		let commands = &self.transcript.session.commands;
+		self.launch.agent.id == CLAUDE && !commands.iter().any(|c| c.name == "resume")
+	}
+
 	/// A local slash command; false when `name` isn't one (it goes to the
 	/// agent as prompt text).
 	pub(super) fn local(&mut self, ui: &mut Ui, name: &str, arg: &str) -> bool {
@@ -126,7 +132,8 @@ impl App {
 						.open(Picker::config(config, self.thinking_slider().as_ref()));
 				}
 			},
-			"sessions" if self.agent.can_list() || self.session.index.is_some() => {
+			"resume" if !arg.is_empty() || !self.resume_alias() => return false,
+			"sessions" | "resume" if self.agent.can_list() || self.session.index.is_some() => {
 				let current = self.session.id.as_ref().map(|s| s.0.to_string());
 				let picker = Picker::sessions(current.as_deref())
 					.scoped(overlay::Scope::Here)
@@ -213,8 +220,10 @@ impl App {
 		let fork = self.agent.can_fork() && self.launch.fork.is_some();
 		let logout = self.agent.can_logout();
 		let news = self.has_news();
+		let resume = (list && self.resume_alias()).then_some(&("resume", "commands.sessions"));
 		COMMANDS
 			.iter()
+			.chain(resume)
 			.filter(|(name, _)| match *name {
 				"sessions" => list,
 				"fork" => fork,

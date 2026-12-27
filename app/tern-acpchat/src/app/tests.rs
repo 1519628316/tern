@@ -2222,6 +2222,56 @@ fn turns_settle_the_program_status() {
 	);
 }
 
+fn claude_with_sessions() -> Chat {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}}}
+	}));
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat
+}
+
+#[test]
+fn claude_resume_opens_the_current_folders_sessions() {
+	use crate::overlays::picker::SESSIONS;
+
+	let mut chat = claude_with_sessions();
+	chat.app.draft.composer.set("/resume", None);
+	chat.app.render(&mut chat.ui);
+	assert!(chat.app.draft.completion.is_open());
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["method"], "session/list");
+	assert_eq!(sent[0]["params"]["cwd"], json!(chat.app.launch.cwd));
+	assert!(chat.app.overlays.contains(SESSIONS));
+}
+
+#[test]
+fn an_agent_keeps_its_own_resume() {
+	let mut chat = claude_with_sessions();
+	chat.update_in(
+		"s1",
+		json!({
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": [{"name": "resume", "description": "Agent resume"}]
+		}),
+	);
+	let commands = chat.app.all_commands();
+	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "resume").collect();
+	assert!(matches!(own[..], [(_, about)] if about == "Agent resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume");
+}
+
+#[test]
+fn resume_with_arguments_still_reaches_the_agent() {
+	let mut chat = claude_with_sessions();
+	chat.submit("/resume my session", Delivery::Interrupt);
+	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume my session");
+}
+
 #[test]
 fn sessions_from_elsewhere_open_in_their_own_folder() {
 	let here = Path::new("/work/app");

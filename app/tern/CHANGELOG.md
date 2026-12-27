@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- In Claude Code ACP chats, `/resume` opens the session list when the agent has no command of its own by that name
 - Code blocks in the Reader and Spine chat styles show their language as an icon in its GitHub color, and Copy and Run as icons that slide out on hover in Spine
 
 #### Tabs
