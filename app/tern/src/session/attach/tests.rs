@@ -72,6 +72,86 @@ fn sleeping_paste_keeps_image_only_clipboard_data() {
 			&& flavors[0].1.as_ref() == [7, 8, 9]));
 }
 
+/// A sleeping pane's screen, rebuilt as the pane comes into sight, stays as
+/// the pane's daemon answers. When that is over another connection, the
+/// images it asked the last one for are asked for again.
+#[cfg(desktop)]
+#[test]
+fn a_sleeping_screen_kept_over_a_reconnect_asks_for_its_images_again() {
+	use stencil_term::{Config, Screen, SurfaceEnv};
+
+	use crate::daemon::{
+		client,
+		identity::Identity,
+		wire::{Reply, Request, VERSION},
+	};
+
+	let (client, sent) = client::recording(VERSION, None);
+	let mut session = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+	session.attach(client.clone(), Welcome {
+		ids:      1,
+		layout:   None,
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  VERSION,
+		plugins:  None,
+		window:   Some(String::new()),
+	});
+	session.set_wake(stencil_thread::Wake::Noop);
+	let id = session.focus_id().unwrap();
+
+	let mut screen = Screen::with_config(20, 4, Config { surfaces: true, ..Config::default() });
+	screen.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+	let blob = "0".repeat(64);
+	let node = serde_json::json!({"id": "main", "k": "image", "p": {"blob": blob}});
+	let frame = serde_json::json!({"sf": "s1", "s": 0, "ops": [["add", "main", "s1", null, node]]});
+	screen.feed(format!("\x1b_tsp;o;{{\"id\":\"s1\"}}\x1b\\\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	let answer = || {
+		client.hear(Reply::Hibernated {
+			pane:             native(id),
+			snapshot:         1,
+			title:            String::new(),
+			cwd:              String::new(),
+			cols:             20,
+			rows:             4,
+			omp_session_file: None,
+			keep_awake:       false,
+			header:           Bytes::new(),
+			tail_screen:      Bytes::from(screen.save()),
+			tail_chunks:      0,
+			loaded_chunks:    Vec::new(),
+			wake_error:       None,
+			instance:         0,
+			history_lines:    0,
+		});
+	};
+	let asked = |session: &mut Session| {
+		session.poll();
+		let sent = std::mem::take(&mut *sent.lock());
+		sent
+			.iter()
+			.filter(|r| matches!(r, Request::Blobs { ids, .. } if *ids == [blob.as_str()]))
+			.count()
+	};
+	let screen = |session: &Session| session.pane(id).unwrap().term.as_ref().unwrap().screen_id();
+	answer();
+	asked(&mut session);
+	for (dropped, again) in [(false, 0), (true, 1)] {
+		session.evict_hibernated_pane(id);
+		session.hydrate_hibernated_pane(id);
+		assert_eq!(asked(&mut session), 1);
+		let shown = screen(&session);
+		if dropped {
+			client.relink(false);
+			client.relink(true);
+		}
+		answer();
+		assert_eq!(asked(&mut session), again, "dropped: {dropped}");
+		assert_eq!(screen(&session), shown, "dropped: {dropped}");
+	}
+}
+
 /// A remote host whose connection drops says so unless its notices are
 /// off (that host's, or every host's); its status says it either way.
 #[test]

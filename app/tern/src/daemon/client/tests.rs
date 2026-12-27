@@ -2360,6 +2360,68 @@ fn a_metered_reconnect_resumes_mirrors_and_returns_the_replays_credit() {
 	);
 }
 
+/// A screen that outlives its connection asked that one for its images: those
+/// that did not come are asked for again, once.
+#[test]
+fn images_lost_with_their_connection_are_asked_for_again() {
+	let level = wire::BLOBS_LEVEL.max(wire::PULL_LEVEL);
+	let (client, sent) = recording(level, None);
+	let mut link = PaneLink { pane: 1, shared: Arc::clone(&client.shared) };
+	let resumed = || Reply::Synced {
+		pane:       1,
+		seq:        4,
+		lines:      0,
+		replayed:   true,
+		gone:       false,
+		generation: 0,
+		child_pid:  None,
+	};
+	client.prioritize(&[1], 1);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	client.shared.apply(synced(1, 4, 0));
+	let [came, lost, away] = ["came", "lost", "away"].map(String::from);
+	link.want_blobs(vec![came.clone(), lost.clone()]);
+	client.shared.apply(Reply::Blob {
+		pane:  1,
+		id:    came,
+		mime:  String::new(),
+		bytes: Bytes::new(),
+	});
+	drain(&sent);
+	client.shared.apply(resumed());
+	assert_eq!(drain(&sent), none(), "this connection still owes it");
+
+	client.shared.end_pending("the connection dropped");
+	link.want_blobs(vec![away.clone()]);
+	client.shared.welcomed(2, level, None);
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: vec![1] });
+	drain(&sent);
+	client.shared.apply(resumed());
+	assert_eq!(drain(&sent), [Request::Blobs { pane: 1, ids: vec![lost, away] }]);
+}
+
+#[test]
+fn only_the_current_sleeping_screens_unanswered_images_are_retried() {
+	let (client, sent) = recording(wire::HIBERNATE_LEVEL, None);
+	let shared = &client.shared;
+	let answer = || shared.schedule(|panes, out| panes.pull.hibernated(1, out));
+	for image in ["old", "current", "current"] {
+		answer();
+		client.register_cold_inbox(1, &Inbox::new());
+		client.want_blobs(1, vec![image.to_owned()]);
+		client.relink(false);
+		client.relink(true);
+	}
+	answer();
+	drain(&sent);
+	client.keep_hibernated_mirror(1);
+	assert_eq!(drain(&sent), [Request::Blobs { pane: 1, ids: vec!["current".to_owned()] }]);
+}
+
 /// Scrollback comes a page at a time: a shown pane's first page right
 /// after its screen, the others' once every screen came, older pages
 /// only as the view scrolls up, until none remain.

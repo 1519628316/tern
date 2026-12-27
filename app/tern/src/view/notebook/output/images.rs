@@ -310,6 +310,12 @@ impl Images {
 		std::mem::take(&mut self.0.borrow_mut().wanted)
 	}
 
+	/// File `path` is to be read for `block` after all, as its host's link is
+	/// down or took the read with it.
+	pub fn want(&self, block: u64, path: PathBuf) {
+		self.0.borrow_mut().wanted.push((block, path));
+	}
+
 	/// The bytes of file `path` on host `host` (or why none), read for
 	/// [`Self::wanted`]: decoded next.
 	pub fn arrived(&self, host: HostId, path: &str, bytes: Result<Arc<[u8]>, String>) {

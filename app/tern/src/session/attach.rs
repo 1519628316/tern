@@ -3428,6 +3428,7 @@ impl Session {
 					p.ended = None;
 					p.hibernate_meta = Some(meta);
 					if on_screen && current {
+						daemon.keep_hibernated_mirror(pane);
 						seed(p);
 					} else if on_screen {
 						let queue = p.wake_queue().clone();

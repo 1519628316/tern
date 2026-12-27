@@ -1077,21 +1077,33 @@ pub fn poll(app: &mut Tern) {
 /// and show in whatever names them, panes out of sight included.
 fn fetch_images(app: &mut Tern) {
 	// The pane's other file reads (a surface's) come back under it too:
-	// the images' keys say which are theirs.
+	// the images' keys say which are theirs, and the connection asked.
 	const IMAGE: &str = "image:";
-	for (block, path) in app.notebooks.images.wanted() {
-		let key = format!("{IMAGE}{}", path.to_string_lossy());
-		let file = FileRef { host: hosts::host_of(block), path };
-		super::file::fetch_bytes(app, block, &file, key);
-	}
+	let connection = |app: &Tern, host| {
+		let client = app.session.host(host)?.link.client()?;
+		app.files.reaches(host).then(|| client.generation())
+	};
 	let panes: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
 	for id in panes {
+		let host = hosts::host_of(id);
 		for (key, bytes) in super::file::fetched_bytes_under(app, id, IMAGE) {
-			let path = &key[IMAGE.len()..];
-			app.notebooks
-				.images
-				.arrived(hosts::host_of(id), path, bytes);
+			let (conn, path) = key[IMAGE.len()..].split_once(':').expect("keyed below");
+			if bytes.is_err() && connection(app, host) != conn.parse().ok() {
+				// The connection took the read with it.
+				app.notebooks.images.want(id, path.into());
+			} else {
+				app.notebooks.images.arrived(host, path, bytes);
+			}
 		}
+	}
+	for (block, path) in app.notebooks.images.wanted() {
+		let host = hosts::host_of(block);
+		let Some(conn) = connection(app, host) else {
+			app.notebooks.images.want(block, path);
+			continue;
+		};
+		let key = format!("{IMAGE}{conn}:{}", path.to_string_lossy());
+		super::file::fetch_bytes(app, block, &FileRef { host, path }, key);
 	}
 	// A browser tab decodes in the cooperative work queue.
 	stencil_code::work::drive(&mut app.ui);
@@ -2667,6 +2679,80 @@ pub(super) mod tests {
 			assert_eq!(app.system.dialogs().count(), 0, "button {button}");
 			assert_eq!(app.session.pane(id).is_none(), closes, "button {button}");
 		}
+	}
+
+	/// A picture whose read a dropped connection took with it is read over
+	/// the next one, even when the window hears of both at once. One the host
+	/// has no file for is not asked for again.
+	#[cfg(desktop)]
+	#[test]
+	fn a_picture_outlasts_a_dropped_connection() {
+		use std::path::Path;
+
+		use stencil_markdown_view::Picture;
+
+		use crate::{
+			daemon::{client, identity::Identity, wire},
+			files::wire as files,
+			session::Session,
+			settings::Settings,
+			view::Tern,
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (client, sent) = client::recording(wire::VERSION, None);
+		let welcome = client::Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  wire::VERSION,
+			plugins:  None,
+			window:   None,
+		};
+		let host = app
+			.session
+			.attach_client("box", client.clone(), welcome)
+			.expect("the host attaches");
+		app.session.new_space_on(host, None);
+		let pane = app.session.focus_id().expect("its pane");
+		app.poll();
+		let show = |app: &mut Tern| {
+			let images = app.notebooks.images.clone();
+			images
+				.lookup(&mut app.ui, pane, Path::new("/srv"), None, "/srv/a.png")
+				.1
+		};
+		// Only what was woken runs, as in a window.
+		let asked = |app: &mut Tern| -> Vec<u64> {
+			app.deliver_services();
+			let sent = std::mem::take(&mut *sent.lock());
+			sent
+				.into_iter()
+				.filter_map(|request| match request {
+					wire::Request::File(files::Request::Bytes { id, .. }) => Some(id),
+					_ => None,
+				})
+				.collect()
+		};
+
+		assert!(matches!(show(&mut app), Picture::Loading { .. }));
+		assert_eq!(asked(&mut app).len(), 1);
+		client.relink(false);
+		assert!(asked(&mut app).is_empty());
+		client.relink(true);
+		assert_eq!(asked(&mut app).len(), 1);
+		client.relink(false);
+		client.relink(true);
+		let [id] = asked(&mut app)[..] else {
+			panic!("asked for once more")
+		};
+		assert!(matches!(show(&mut app), Picture::Loading { .. }));
+		let error = files::Error::NotFound;
+		client.hear(wire::Reply::File(files::Reply::Failed { id, error }));
+		assert!(asked(&mut app).is_empty());
+		assert!(matches!(show(&mut app), Picture::Missing));
 	}
 
 	/// A notebook on a host whose daemon predates notebook sessions loads

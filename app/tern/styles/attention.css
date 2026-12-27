@@ -58,6 +58,10 @@
 		#panel.lk-lost .tn-pane {
 			opacity: 0.42;
 		}
+		/* its pictures wait for the link: a pulse would draw every frame meanwhile */
+		#panel.lk-lost .md-img.loading {
+			animation: none;
+		}
 		/* the stage's own reconnecting chip: the pill below says it */
 		.tn-wait-chip.link {
 			display: none;

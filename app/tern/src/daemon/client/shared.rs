@@ -941,7 +941,9 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Blob { pane, id, mime, bytes } => {
-				if let Some(inbox) = self.panes.lock().blob_inbox(pane) {
+				let mut panes = self.panes.lock();
+				panes.pull.blob(pane, &id);
+				if let Some(inbox) = panes.blob_inbox(pane) {
 					inbox.push_blob(RelayedBlob { id, mime, bytes: Arc::from(&*bytes) });
 					self.notify(Capability::Session);
 				}
@@ -1784,7 +1786,9 @@ impl Link for PaneLink {
 	fn want_blobs(&mut self, ids: Vec<String>) {
 		if self.shared.level() >= wire::BLOBS_LEVEL {
 			tracing::debug!(pane = self.pane, ids = ids.len(), "asking the daemon for blobs");
-			self.shared.send(&Request::Blobs { pane: self.pane, ids });
+			self
+				.shared
+				.schedule(|panes, out| panes.pull.want_blobs(self.pane, ids, out));
 		}
 	}
 
