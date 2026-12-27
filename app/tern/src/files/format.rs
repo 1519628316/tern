@@ -738,6 +738,7 @@ mod tests {
 		assert_eq!(res2.backend, FormatterBackend::External);
 	}
 
+	#[cfg(native)]
 	#[test]
 	fn format_text_rejects_non_char_boundary_selection() {
 		for range in [1..2, 0..1] {

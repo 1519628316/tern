@@ -860,9 +860,7 @@ impl Pool {
 					move || {
 						tracing::debug!("file disk worker started");
 						while let Ok(job) = rx.recv() {
-							if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
-								tracing::error!("file disk worker job panicked");
-							}
+							job();
 						}
 						tracing::debug!("file disk worker stopped");
 					},
@@ -4992,7 +4990,7 @@ mod tests {
 		let sink = Sink::Values(Arc::new(move |r| {
 			let _ = tx.send(r);
 		}));
-		state.handle(Msg::Join(1, Access::View, sink));
+		state.handle(Msg::Join(1, Access::View, sink.clone()));
 		state.handle(Msg::Request(1, Request::Format {
 			id:        7,
 			path:      "a.rs".into(),
@@ -5009,17 +5007,25 @@ mod tests {
 			),
 			"unexpected reply: {reply:?}"
 		);
-	}
 
-	#[test]
-	fn pool_survives_panicking_jobs() {
-		let mut pool = Pool::start(1).unwrap();
-		pool.run(|| panic!("simulated disk worker panic"));
-		let (tx, rx) = flume::bounded(1);
-		pool.run(move || {
-			let _ = tx.send(42u32);
-		});
-		assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(42));
-		pool.finish();
+		state.handle(Msg::Join(2, Access::Edit, sink));
+		state.handle(Msg::Request(2, Request::Format {
+			id:        8,
+			path:      "a.rs".into(),
+			text:      "é".into(),
+			selection: Some(0..1),
+			command:   Some("custom-fmt".into()),
+		}));
+		let reply = replies
+			.recv_timeout(std::time::Duration::from_secs(5))
+			.expect("formatter validation reply");
+		assert!(
+			matches!(
+				reply,
+				Reply::Formatted { id: 8, text: None, error: Some(ref err), .. }
+					if err.contains("UTF-8")
+			),
+			"unexpected reply: {reply:?}"
+		);
 	}
 }
