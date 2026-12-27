@@ -263,6 +263,8 @@ fn listen(cx: &mut Cx<'_>, el: NodeId, asked: &Rc<RefCell<Asked>>) {
 		}
 		h.won = true;
 		ev.prevent();
+		// The chat around the ask would pan by the way it slants.
+		ev.stop();
 		let dx = h.track.drag().x;
 		let side = if dx < 0.0 { Side::Left } else { Side::Right };
 		let share = if h.from.toward(side).is_some() {
@@ -287,6 +289,8 @@ fn listen(cx: &mut Cx<'_>, el: NodeId, asked: &Rc<RefCell<Asked>>) {
 			return;
 		};
 		ev.prevent();
+		// Nor does the chat take it for a flick or a tap.
+		ev.stop();
 		// Another question opened under the finger: this swipe was not for it.
 		if from != a.place {
 			return;
