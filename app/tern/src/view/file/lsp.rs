@@ -1068,16 +1068,19 @@ fn step_diagnostic(app: &mut Tern, backward: bool) {
 		return;
 	};
 	if let Some(code) = views::code_handle(app, id) {
-		if !code
+		match code
 			.with_view(&mut app.ui, |ui, view| view.step_diagnostic(ui, &text.borrow(), backward))
-			.unwrap_or(true)
 		{
-			toast_level(
-				&mut app.ui,
-				ToastLevel::Info,
-				&stencil_i18n::tr!("files_carly.editor.diagnostics"),
-				&stencil_i18n::tr!("files_carly.editor.no_diagnostics"),
-			);
+			Some(true) => super::code_host::selection_changed(app, id),
+			Some(false) => {
+				toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					&stencil_i18n::tr!("files_carly.editor.diagnostics"),
+					&stencil_i18n::tr!("files_carly.editor.no_diagnostics"),
+				);
+			},
+			None => {},
 		}
 	}
 }
@@ -2773,6 +2776,8 @@ fn finish_landing(app: &mut Tern) {
 			view.goto_byte(ui, &doc, byte);
 			view.focus(ui);
 		});
+		drop(doc);
+		super::code_host::selection_changed(app, block);
 	}
 	app.files.lsp.landing = None;
 }

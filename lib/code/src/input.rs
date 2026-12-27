@@ -1222,6 +1222,7 @@ pub(crate) fn command(ui: &mut stencil_ui::Document, root: NodeId, cmd: EditComm
 			host::run(ui, root, |ui, view, doc, out| {
 				let whole = view.whole(doc);
 				view.sels = Selections::single(Selection::new(whole.start, whole.end));
+				view.drop_ghost_if_detached();
 				view.layout(ui, doc);
 				report_into(out, Did::Moved);
 			});

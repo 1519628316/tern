@@ -3109,3 +3109,186 @@ fn phone_typing_through_ghost_keeps_the_suggestion() {
 	crate::view::stage::tick(&mut app);
 	assert_eq!(code.view(&app.ui).and_then(|view| view.ghost_text()), Some(" beta"));
 }
+
+/// Direct selection changes (Select All, Go to Line) drop ghost text and
+/// cancel pending predictions.
+#[test]
+fn direct_caret_jumps_drop_ghost_and_cancel_pending_prediction() {
+	use stencil_ui::EditCommand;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = \nlet other = 1\n");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| {
+		text(app, id).as_deref() == Some("let total = \nlet other = 1\n")
+	});
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, 12);
+			view.set_ghost_candidates(ui, doc, vec![String::from(" + 1")]);
+		})
+		.expect("mounted code view");
+	assert!(code.view(&app.ui).is_some_and(CodeView::has_ghost));
+
+	code.command(&mut app.ui, EditCommand::SelectAll);
+	assert!(!code.view(&app.ui).is_some_and(CodeView::has_ghost));
+	assert!(
+		code
+			.view(&app.ui)
+			.is_some_and(|view| !view.selections().primary().is_empty())
+	);
+
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_caret(ui, doc, 12);
+			view.set_ghost_candidates(ui, doc, vec![String::from(" + 1")]);
+		})
+		.expect("mounted code view");
+	assert!(code.view(&app.ui).is_some_and(CodeView::has_ghost));
+	super::opening::goto(&mut app, id, 2, 0);
+	assert!(!code.view(&app.ui).is_some_and(CodeView::has_ghost));
+
+	// A pending debounce is cancelled by a direct caret jump too.
+	code.type_text(&mut app.ui, "2");
+	deliver(&mut app);
+	assert!(app.files.predict.has_pending());
+	super::opening::goto(&mut app, id, 1, 0);
+	assert!(!app.files.predict.has_pending());
+}
+
+/// Changing prediction settings cancels pending work, clears ghosts and drops
+/// recent cross-file context.
+#[test]
+fn prediction_settings_changes_cancel_and_clear_state() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	code.type_text(&mut app.ui, "1");
+	deliver(&mut app);
+	assert!(app.files.predict.has_pending());
+	assert!(!app.files.predict.recent_edits().is_empty());
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.set_ghost_candidates(ui, doc, vec![String::from(" + 1")]);
+		})
+		.expect("mounted code view");
+	assert!(code.view(&app.ui).is_some_and(CodeView::has_ghost));
+
+	app.session.settings.files.edit_predictions = false;
+	super::predict::settings_changed(&mut app);
+	assert!(!app.files.predict.has_pending());
+	assert!(app.files.predict.recent_edits().is_empty());
+	assert!(!code.view(&app.ui).is_some_and(CodeView::has_ghost));
+}
+
+/// Recent-edit snippets are not recorded while predictions are disabled and
+/// are dropped when their file closes.
+#[test]
+fn recent_edits_follow_open_prediction_files() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "sum.rs", "let total = ");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("let total = "));
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+
+	code.type_text(&mut app.ui, "1");
+	deliver(&mut app);
+	assert!(!app.files.predict.recent_edits().is_empty());
+
+	app.session.settings.files.edit_predictions = false;
+	super::predict::settings_changed(&mut app);
+	assert!(app.files.predict.recent_edits().is_empty());
+	code.type_text(&mut app.ui, "2");
+	deliver(&mut app);
+	assert!(app.files.predict.recent_edits().is_empty());
+
+	app.session.settings.files.edit_predictions = true;
+	code.type_text(&mut app.ui, "3");
+	deliver(&mut app);
+	assert!(!app.files.predict.recent_edits().is_empty());
+	super::close::close_now(&mut app, id);
+	assert!(app.files.predict.recent_edits().is_empty());
+}
+
+/// Rendered Markdown does not expose prediction commands through its hidden
+/// source code view.
+#[test]
+fn rendered_markdown_does_not_trigger_prediction() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "note.md", "# Title\n\nbody\n");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("# Title\n\nbody\n"));
+	app.session.set_file_mode(id, Mode::Source);
+	app.render();
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	app.session.set_file_mode(id, Mode::Rendered);
+	app.render();
+	crate::view::stage::focus_grid(&mut app);
+	app.session.set_window_focused(true);
+
+	assert!(!super::inline_ai::available(&app));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	assert!(
+		code
+			.view(&app.ui)
+			.is_some_and(|view| !view.focused(&app.ui))
+	);
+	super::predict::trigger_now(&mut app);
+	assert!(!app.files.predict.has_pending());
+	assert!(
+		code
+			.view(&app.ui)
+			.is_some_and(|view| !view.focused(&app.ui)),
+		"triggering must not focus the hidden source view"
+	);
+	super::predict::on_edited(&mut app, id);
+	assert!(app.files.predict.recent_edits().is_empty());
+}

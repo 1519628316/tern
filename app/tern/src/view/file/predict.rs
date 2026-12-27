@@ -145,9 +145,11 @@ pub trait PredictProvider: Send + Sync {
 /// Returns `true` when `path` appears to be a secret, key, credential, or
 /// environment file that must never be sent to an AI provider.
 pub fn is_sensitive_path(path: &Path) -> bool {
-	const SENSITIVE_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube", "secrets", "credentials"];
+	const SENSITIVE_DIRS: &[&str] =
+		&[".ssh", ".gnupg", ".aws", ".kube", ".direnv", "secrets", "credentials"];
 	const SENSITIVE_NAMES: &[&str] = &[
 		".env",
+		".envrc",
 		".netrc",
 		".npmrc",
 		".pypirc",
@@ -200,6 +202,7 @@ pub fn is_sensitive_path(path: &Path) -> bool {
 	};
 	if SENSITIVE_NAMES.contains(&name.as_str())
 		|| name.starts_with(".env.")
+		|| name.starts_with(".envrc.")
 		|| name.ends_with(".env")
 	{
 		return true;
@@ -400,9 +403,10 @@ impl PredictEngine {
 	}
 
 	/// Records a recent edit snippet around `caret` for cross-file context.
-	/// Sensitive files are silently skipped.
+	/// Sensitive files and empty buffers are skipped and drop any stale entry.
 	pub fn note_edit(&mut self, path: &Path, language: &str, rope: &Rope, caret: usize) {
 		if is_sensitive_path(path) || rope.is_empty() {
+			self.recent_edits.retain(|e| e.path != path);
 			return;
 		}
 		let half = RECENT_SNIPPET_BYTES / 2;
@@ -418,6 +422,16 @@ impl PredictEngine {
 		while self.recent_edits.len() > MAX_RECENT_EDITS {
 			self.recent_edits.pop_back();
 		}
+	}
+
+	/// Drops recent-edit snippets whose path no longer matches `keep`.
+	pub fn retain_recent_edits(&mut self, keep: impl Fn(&Path) -> bool) {
+		self.recent_edits.retain(|edit| keep(&edit.path));
+	}
+
+	/// Forgets all recent-edit snippets.
+	pub fn clear_recent_edits(&mut self) {
+		self.recent_edits.clear();
 	}
 
 	/// Cancels any pending debounce timer and in-flight worker request.
@@ -557,6 +571,11 @@ fn run_provider(
 /// Whether block `id` is the focused code view in a focused window.
 fn active_for_prediction(app: &Tern, id: u64) -> bool {
 	app.session.window_focused
+		&& app
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.is_some_and(|block| block.mode.is_code())
 		&& super::focused(app) == Some(id)
 		&& super::views::code_handle(app, id)
 			.and_then(|code| code.view(&app.ui))
@@ -566,8 +585,10 @@ fn active_for_prediction(app: &Tern, id: u64) -> bool {
 /// Schedules a debounced edit prediction after a local edit on file block `id`.
 pub fn on_edited(app: &mut Tern, id: u64) {
 	let snapshot = snapshot_for_block(app, id);
-	// Always record cross-file context for non-sensitive text files.
-	if let Some((path, lang, rope, caret)) = &snapshot {
+	// Record cross-file context only while predictions are enabled.
+	if app.session.settings.files.edit_predictions
+		&& let Some((path, lang, rope, caret)) = &snapshot
+	{
 		app.files.predict.note_edit(path, lang, rope, *caret);
 	}
 	// An edit outside the focused code view does not disturb that view's
@@ -611,6 +632,19 @@ pub fn on_blur(app: &mut Tern, id: u64) {
 	app.files.predict.cancel_block(id);
 }
 
+/// Drops recent-edit snippets for files that are no longer open.
+pub(in crate::view) fn prune_recent_edits(app: &mut Tern) {
+	let open: Vec<PathBuf> = app
+		.session
+		.panes
+		.iter()
+		.filter_map(|pane| pane.file().map(|block| block.file.path.clone()))
+		.collect();
+	app.files
+		.predict
+		.retain_recent_edits(|path| open.iter().any(|p| p == path));
+}
+
 /// Cancels any pending or in-flight prediction when IME composition starts.
 pub fn on_preedit(app: &mut Tern, id: u64) {
 	app.files.predict.cancel_block(id);
@@ -651,6 +685,14 @@ pub fn trigger_now(app: &mut Tern) {
 	if !app.session.window_focused {
 		return;
 	}
+	if !app
+		.session
+		.pane(id)
+		.and_then(Pane::file)
+		.is_some_and(|block| block.mode.is_code())
+	{
+		return;
+	}
 	if let Some(code) = super::views::code_handle(app, id) {
 		code.focus(&mut app.ui);
 	}
@@ -667,26 +709,37 @@ pub fn toggle(app: &mut Tern) {
 		files.edit_predictions
 	};
 	app.session.save_settings();
-	if !enabled {
-		app.files.predict.cancel();
-		let ids: Vec<u64> = app
-			.stage
-			.registered_entries::<stencil_editor::FileHandle>()
-			.map(|(id, _)| id)
-			.collect();
-		for id in ids {
-			let text = app.files.doc_of_block(id).and_then(|d| d.text.clone());
-			if let (Some(code), Some(doc)) = (super::views::code_handle(app, id), text) {
-				code.with_view(&mut app.ui, |ui, code| code.clear_ghost_text(ui, &doc.borrow()));
-			}
-		}
-	}
+	settings_changed(app);
 	let title = if enabled {
 		stencil_i18n::tr!("files_carly.editor.prediction_enabled")
 	} else {
 		stencil_i18n::tr!("files_carly.editor.prediction_disabled")
 	};
 	stencil_kit::toast(&mut app.ui, &title, "");
+}
+
+/// Clears all visible ghost text after prediction settings change.
+fn clear_ghosts(app: &mut Tern) {
+	let ids: Vec<u64> = app
+		.stage
+		.registered_entries::<stencil_editor::FileHandle>()
+		.map(|(id, _)| id)
+		.collect();
+	for id in ids {
+		let text = app.files.doc_of_block(id).and_then(|d| d.text.clone());
+		if let (Some(code), Some(doc)) = (super::views::code_handle(app, id), text) {
+			code.with_view(&mut app.ui, |ui, code| code.clear_ghost_text(ui, &doc.borrow()));
+		}
+	}
+}
+
+/// Cancels prediction work after the feature or its provider settings change.
+pub fn settings_changed(app: &mut Tern) {
+	app.files.predict.cancel();
+	if !app.session.settings.files.edit_predictions {
+		app.files.predict.clear_recent_edits();
+	}
+	clear_ghosts(app);
 }
 
 /// Advances the prediction engine each frame: fires due debounced requests and
@@ -729,8 +782,9 @@ pub fn tick(app: &mut Tern) -> bool {
 					continue;
 				};
 				let doc = doc_rc.borrow();
-				let focused =
-					app.session.window_focused && super::focused(app) == Some(outcome.block_id);
+				let focused = app.session.window_focused
+					&& app.session.settings.files.edit_predictions
+					&& super::focused(app) == Some(outcome.block_id);
 				let applied = code
 					.with_view(&mut app.ui, |ui, code| {
 						if !focused
@@ -777,6 +831,7 @@ fn dispatch_for_block(app: &mut Tern, id: u64, generation: u64, interactive: boo
 		}
 		return;
 	}
+	prune_recent_edits(app);
 	let recent = app.files.predict.recent_edits();
 	let Some(req) = gather_context(&path, &lang, &rope, caret, version, &recent) else {
 		return;
@@ -807,7 +862,7 @@ fn snapshot_for_block(app: &Tern, id: u64) -> Option<(PathBuf, String, Rope, usi
 
 fn snapshot_with_version(app: &Tern, id: u64) -> Option<(PathBuf, String, Rope, usize, u64)> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
-	if !block.mode.is_text() {
+	if !block.mode.is_code() {
 		return None;
 	}
 	let doc_rc = app.files.doc_of_block(id)?.text.clone()?;
@@ -1188,6 +1243,9 @@ mod tests {
 		assert!(is_sensitive_path(Path::new("/repo/.env")));
 		assert!(is_sensitive_path(Path::new("/repo/.env.local")));
 		assert!(is_sensitive_path(Path::new("/repo/.env.production")));
+		assert!(is_sensitive_path(Path::new("/repo/.envrc")));
+		assert!(is_sensitive_path(Path::new("/repo/.envrc.local")));
+		assert!(is_sensitive_path(Path::new("/repo/.direnv/cache.toml")));
 		assert!(is_sensitive_path(Path::new("/home/u/server.pem")));
 		assert!(is_sensitive_path(Path::new("/home/u/tls/private.key")));
 		assert!(is_sensitive_path(Path::new("/repo/config/db_secret.toml")));

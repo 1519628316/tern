@@ -271,6 +271,7 @@ pub(super) fn apply(doc: &mut Document, root: NodeId, op: &Op, select: Option<us
 				at_ms: doc.now,
 			}),
 		);
+		doc.emit(root, EditorAction::SelectionSynced);
 	}
 	true
 }
