@@ -611,8 +611,11 @@ pub struct System {
 	accent:            Option<stencil_ui::color::Rgba>,
 	/// The displays at attach or their last change.
 	displays:          Vec<Display>,
-	/// The share UI shown (what it shares, its anchor), until it finishes.
+	/// The share UI shown last (what it shares, its anchor), until no share
+	/// is unanswered.
 	sharing:           Option<(ShareData, Rect)>,
+	/// Shares whose outcome has not arrived.
+	unanswered:        usize,
 	/// The associations are registered (headless state; windows follow the
 	/// results).
 	registered:        bool,
@@ -948,7 +951,11 @@ impl System {
 	/// viewport CSS px (= view points), once the current handler returns;
 	/// the outcome arrives as [`SystemEvent::ShareFinished`], a refusal as
 	/// [`SystemEvent::Failed`].
-	pub fn share(&mut self, data: ShareData, anchor: Rect) {
+	///
+	/// Returns how many outcomes of earlier shares arrive before this one's
+	/// (Android answers a share as another replaces it). Always 0 on iOS,
+	/// where an outcome may never arrive.
+	pub fn share(&mut self, data: ShareData, anchor: Rect) -> usize {
 		#[cfg(native)]
 		{
 			let mut entry = share_json(&data);
@@ -957,6 +964,21 @@ impl System {
 		}
 		self.sharing = Some((data.clone(), anchor));
 		self.queue.push(Request::Share(data, anchor));
+		let earlier = if cfg!(target_os = "ios") {
+			0
+		} else {
+			self.unanswered
+		};
+		self.unanswered = earlier + 1;
+		earlier
+	}
+
+	/// A share's outcome arrived.
+	fn share_answered(&mut self) {
+		self.unanswered = self.unanswered.saturating_sub(1);
+		if self.unanswered == 0 {
+			self.sharing = None;
+		}
 	}
 
 	/// Registers the app's URL schemes and file types
@@ -1347,7 +1369,7 @@ impl System {
 					tracing::debug!("system request: share");
 					if let Err(error) = host.share(&data, anchor) {
 						tracing::warn!(%error, "the host failed to share");
-						self.sharing = None;
+						self.share_answered();
 						self
 							.events
 							.push(SystemEvent::Failed { call: Call::Share(data), error });
@@ -1591,7 +1613,7 @@ impl System {
 		match event {
 			SystemEvent::AccentColor(color) => self.accent = Some(*color),
 			SystemEvent::NotificationClicked { id, .. } => self.posted.retain(|n| n.id != *id),
-			SystemEvent::ShareFinished(_) => self.sharing = None,
+			SystemEvent::ShareFinished(_) => self.share_answered(),
 			SystemEvent::Associations { registered } => self.registered = *registered,
 			_ => {},
 		}

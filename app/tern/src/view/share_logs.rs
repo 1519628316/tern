@@ -29,17 +29,23 @@ const LOGS: [&str; 2] = ["tern.log", "tern.1.log"];
 pub struct ShareLogs {
 	/// The copies being made.
 	copying: Option<Handle<Result<Vec<PathBuf>, String>>>,
-	/// The share sheet has them.
-	shown:   bool,
+	/// The share sheet has them, once this many answers to earlier shares
+	/// came.
+	shown:   Option<usize>,
 }
 
 /// Copies the logs in `dir` and shows the share sheet once they are written
 /// ([`tick`]).
+///
+/// Does nothing while a sheet offers the copies, which a second share would
+/// write anew under it. An iOS sheet can close without an answer
+/// ([`finished`]), so there an earlier share holds nothing up.
 pub fn start(app: &mut Tern, dir: PathBuf) {
-	if app.share_logs.copying.is_some() {
+	let offered = !cfg!(target_os = "ios") && app.share_logs.shown.is_some();
+	if offered || app.share_logs.copying.is_some() {
 		return;
 	}
-	app.share_logs.shown = false;
+	app.share_logs.shown = None;
 	let task = CopyLogs { from: dir, to: folder(), open: None, copies: Vec::new() };
 	app.share_logs.copying = Some(work::spawn(task, file::editor_host::waker(app)));
 	app.render();
@@ -58,13 +64,14 @@ pub fn tick(app: &mut Tern) -> bool {
 	app.share_logs.copying = None;
 	match copied {
 		Some(Ok(files)) => {
-			app.share_logs.shown = true;
 			// No control stays to point at (the search closed): an iPad's
 			// popover points at the window's middle.
 			let window = app.ui.viewport;
 			let anchor = Rect::new(window.w / 2.0, window.h / 2.0, 1.0, 1.0);
-			app.system
+			let earlier = app
+				.system
 				.share(ShareData { files, ..ShareData::default() }, anchor);
+			app.share_logs.shown = Some(earlier);
 		},
 		Some(Err(why)) => {
 			tracing::warn!(error = %why, "cannot copy the logs to share");
@@ -81,11 +88,22 @@ pub fn tick(app: &mut Tern) -> bool {
 	false
 }
 
-/// The share sheet closed (`picked`: with a target chosen) or never showed:
-/// the copies go. Android's sheet closes as the target opens, before it read
-/// them: there they stay until the next share or launch.
+/// A share sheet closed (`picked`: with a target chosen) or never showed: if
+/// it offered the copies, they go.
+///
+/// Android's sheet closes as the target opens, before it read them: there
+/// they stay until the next share or launch.
 pub fn finished(app: &mut Tern, picked: bool) {
-	if std::mem::take(&mut app.share_logs.shown) && !(picked && cfg!(target_os = "android")) {
+	match &mut app.share_logs.shown {
+		None => return,
+		// The answer to another share, which this one replaced.
+		Some(earlier @ 1..) => {
+			*earlier -= 1;
+			return;
+		},
+		shown => *shown = None,
+	}
+	if !(picked && cfg!(target_os = "android")) {
 		clear();
 	}
 }

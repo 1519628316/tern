@@ -9,6 +9,8 @@ use std::{
 
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
+use stencil_ui::gfx::Rect;
+use stencil_window::ShareData;
 use tern::view::{Tern, commands::Command};
 
 fn run(session: &mut Session<Tern>, line: &str) {
@@ -16,22 +18,38 @@ fn run(session: &mut Session<Tern>, line: &str) {
 	result.unwrap_or_else(|e| panic!("{line}: {e}"));
 }
 
-/// The files the share sheet last got.
-fn shared(session: &mut Session<Tern>) -> Option<Vec<PathBuf>> {
+/// The files of each share sheet shown so far.
+fn shared(session: &mut Session<Tern>) -> Vec<Vec<PathBuf>> {
 	let json = session.app().system.json();
-	let entry = json["log"]
-		.as_array()?
-		.iter()
-		.rev()
-		.find(|entry| entry["op"] == "share")?;
-	Some(
-		entry["files"]
-			.as_array()?
-			.iter()
-			.filter_map(Value::as_str)
-			.map(PathBuf::from)
-			.collect(),
-	)
+	let log = json["log"].as_array().expect("the system log");
+	log.iter()
+		.filter(|entry| entry["op"] == "share")
+		.map(|entry| {
+			let files = entry["files"].as_array().expect("shared files");
+			files
+				.iter()
+				.filter_map(Value::as_str)
+				.map(PathBuf::from)
+				.collect()
+		})
+		.collect()
+}
+
+/// Waits until `count` share sheets were shown, `limit` at most, and whether
+/// they were. The copies are made in real time, which app time does not
+/// follow.
+fn shows(session: &mut Session<Tern>, count: usize, limit: Duration) -> bool {
+	let deadline = Instant::now() + limit;
+	loop {
+		run(session, "wait 0");
+		if shared(session).len() >= count {
+			return true;
+		}
+		if Instant::now() >= deadline {
+			return false;
+		}
+		thread::sleep(Duration::from_millis(10));
+	}
 }
 
 #[test]
@@ -67,16 +85,8 @@ fn a_phone_shares_its_logs_without_leaving_the_session() {
 	}
 
 	Command::OpenLogs.run(session.app());
-	// The copies are made in real time, which app time does not follow.
-	let deadline = Instant::now() + Duration::from_secs(10);
-	let files = loop {
-		run(&mut session, "wait 0");
-		if let Some(files) = shared(&mut session) {
-			break files;
-		}
-		assert!(Instant::now() < deadline, "the share sheet did not show");
-		thread::sleep(Duration::from_millis(10));
-	};
+	assert!(shows(&mut session, 1, Duration::from_secs(10)), "the share sheet did not show");
+	let files = shared(&mut session).remove(0);
 	assert_eq!(session.app().session.current_host(), host, "the host's session stays");
 	let [log, older] = &files[..] else {
 		panic!("expected the log and the one before it, got {files:?}");
@@ -92,6 +102,30 @@ fn a_phone_shares_its_logs_without_leaving_the_session() {
 	assert_eq!(std::fs::read_to_string(older).expect("a copy"), "older line\n");
 	assert!(!logs.path().join("tern-state.json").exists(), "no snapshot is written");
 
+	// Tapped again while the sheet shows: a second sheet would lose its copies
+	// to the answer for the one it replaced.
+	Command::OpenLogs.run(session.app());
+	assert!(!shows(&mut session, 2, Duration::from_millis(500)), "one sheet at a time");
+	assert!(files.iter().all(|file| file.exists()), "the sheet still offers its copies");
+
 	run(&mut session, "share-finish cancel");
 	assert!(files.iter().all(|file| !file.exists()), "the copies go with the sheet");
+
+	Command::OpenLogs.run(session.app());
+	assert!(shows(&mut session, 2, Duration::from_secs(10)), "a closed sheet can show again");
+	assert!(files.iter().all(|file| file.exists()), "with new copies");
+	run(&mut session, "share-finish cancel");
+
+	// The logs' sheet replaces another share's, which is answered first.
+	let text = ShareData { text: Some("hello".to_owned()), ..ShareData::default() };
+	session
+		.app()
+		.system
+		.share(text, Rect::new(0.0, 0.0, 1.0, 1.0));
+	Command::OpenLogs.run(session.app());
+	assert!(shows(&mut session, 4, Duration::from_secs(10)), "the logs' sheet shows");
+	run(&mut session, "share-finish cancel");
+	assert!(files.iter().all(|file| file.exists()), "the other share's answer spares the copies");
+	run(&mut session, "share-finish cancel");
+	assert!(files.iter().all(|file| !file.exists()), "the logs' own answer deletes them");
 }
