@@ -594,6 +594,9 @@ impl Looper {
 		if self.state.ime.memory_short() {
 			self.low_memory();
 		}
+		if self.attached && self.state.ime.keyboard_changed() {
+			self.app.wake(&mut self.host);
+		}
 		self.picked();
 		#[cfg(feature = "share")]
 		self.shared();

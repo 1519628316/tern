@@ -375,6 +375,12 @@ impl Host {
 		});
 	}
 
+	/// Whether the software keyboard is up over the window, which ends above
+	/// it. [`App::wake`](crate::App::wake) follows a change.
+	pub fn keyboard_up(&self) -> bool {
+		super::ime::keyboard_visible()
+	}
+
 	/// No-op: the window stops above the navigation bar.
 	pub const fn set_under_home_indicator(&mut self, _under: bool) {}
 

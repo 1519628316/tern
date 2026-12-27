@@ -583,6 +583,11 @@ impl StencilViewController {
 		}
 	}
 
+	/// Whether the software keyboard takes room from the app's view.
+	pub(crate) fn keyboard_up(&self) -> bool {
+		self.ivars().keyboard.get() > 0.0
+	}
+
 	/// Lets the app's view run under the home indicator, down to the
 	/// screen's foot while the keyboard is down, or keeps it above.
 	pub(crate) fn set_under_home_indicator(&self, under: bool) {

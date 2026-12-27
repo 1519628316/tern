@@ -753,7 +753,11 @@
 		/* a short window's Medium has room for the words over the dock, not the mark */
 		@media (max-height: 700px) {
 			.at-empty {
-				padding: 12px 24px 8px;
+				padding: 8px 24px;
+			}
+			/* alone, the words end right over the dock */
+			.at-list:has(> .at-empty:last-child) {
+				padding-bottom: 0;
 			}
 			.at-empty-ic {
 				display: none;

@@ -98,9 +98,6 @@ const MEDIUM_MIN: f32 = 300.0;
 /// How far under Large Medium must sit to be a detent of its own (px): a
 /// short window (the keyboard up) keeps Large only.
 const DISTINCT: f32 = 48.0;
-/// The most the system's bars take off a turned window's height (px): less
-/// than any keyboard does.
-const BARS: f32 = 100.0;
 /// How far below its lowest detent a released sheet must be, as a share of
 /// its height there, to close.
 const DISMISS: f32 = 0.3;
@@ -275,7 +272,9 @@ pub struct Parts {
 #[derive(Default)]
 pub struct PhoneSheet {
 	/// The sheet that shows.
-	open: Option<Open>,
+	open:     Option<Open>,
+	/// The software keyboard is up, as the host says ([`set_keyboard`]).
+	keyboard: bool,
 }
 
 struct Departure {
@@ -299,9 +298,13 @@ struct Open {
 	detent:   Detent,
 	/// Where its first page belongs, whatever raised the sheet since.
 	home:     Home,
-	/// The window's width and height before the keyboard raised the sheet to
-	/// Large.
-	raised:   Option<[f32; 2]>,
+	/// The keyboard was up when the sheet was last measured.
+	keyboard: bool,
+	/// The keyboard raised the sheet to Large and is still up.
+	raised:   bool,
+	/// What of the first page shows whole at Medium, however tall
+	/// ([`keep_whole`]).
+	whole:    Option<NodeId>,
 	/// Where it is: its offset below Large (px).
 	at:       f32,
 	/// Its detents' offsets.
@@ -328,14 +331,10 @@ impl Open {
 	/// page at its [`Home`], unless the keyboard that raised it is still up.
 	fn rest(&mut self) -> Detent {
 		let Geom { vw, vh, h, content, fit, .. } = self.geom;
-		// Turned, the window is as tall as it was wide, less the system's bars.
-		let typing = self
-			.raised
-			.is_some_and(|[w, full]| vh < if vw == w { full } else { w - BARS });
-		if !self.stay_low || self.pages.len() > 1 || typing {
+		self.raised &= self.keyboard;
+		if !self.stay_low || self.pages.len() > 1 || self.raised {
 			return self.detent;
 		}
-		self.raised = None;
 		let short = match &mut self.home {
 			Home::Low => true,
 			Home::Picked(_, picked) => fit && content < *picked,
@@ -354,10 +353,13 @@ impl Open {
 		}
 	}
 
-	/// The user chose `detent`.
+	/// The user chose `detent` for the shown page. On a pushed one that says
+	/// nothing about the first page.
 	const fn pick(&mut self, detent: Detent) {
-		self.home = Home::Picked(detent, self.geom.content);
-		self.raised = None;
+		if self.pages.len() == 1 {
+			self.home = Home::Picked(detent, self.geom.content);
+			self.raised = false;
+		}
 	}
 
 	/// The detent a release at `at` moving `v` px/s lands on ([`Geom::land`]):
@@ -452,7 +454,18 @@ impl Geom {
 	/// The detents of a sheet `h` px tall whose page asks for `content` px,
 	/// in a window `vw` × `vh` px; `medium`: whether it offers Medium.
 	fn of(vw: f32, vh: f32, h: f32, content: f32, medium: bool) -> Self {
-		let room = (vh * MEDIUM).max(MEDIUM_MIN);
+		Self::showing(vw, vh, h, content, 0.0, medium)
+	}
+
+	/// [`Self::of`], Medium at least `least` px tall, or as tall as the page
+	/// where that is hardly more.
+	fn showing(vw: f32, vh: f32, h: f32, content: f32, least: f32, medium: bool) -> Self {
+		let least = if least > 0.0 && content - least < DISTINCT {
+			content
+		} else {
+			least
+		};
+		let room = (vh * MEDIUM).max(MEDIUM_MIN).max(least);
 		let fits = content <= room;
 		let shown = if fits { content } else { room };
 		let medium = (medium && h - shown >= DISTINCT).then_some(h - shown);
@@ -827,7 +840,9 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 			Detent::Medium => Home::Low,
 			Detent::Large => Home::Unjudged(f32::INFINITY),
 		},
-		raised: None,
+		keyboard: app.phone_ui.sheet.keyboard,
+		raised: false,
+		whole: None,
 		at: 0.0,
 		geom: Geom::default(),
 		field: None,
@@ -910,6 +925,24 @@ pub fn lower(app: &mut Tern) {
 	}
 }
 
+/// Has Medium show the first page down to the end of `node`, however tall
+/// that is; `None`: as much as fits. Call before the page is laid out.
+pub const fn keep_whole(app: &mut Tern, node: Option<NodeId>) {
+	if let Some(o) = app.phone_ui.sheet.open.as_mut() {
+		o.whole = node;
+	}
+}
+
+/// The host says whether the software keyboard is `up`; `phone keyboard`
+/// stands in for it.
+pub fn set_keyboard(app: &mut Tern, up: bool) {
+	if std::mem::replace(&mut app.phone_ui.sheet.keyboard, up) != up
+		&& let Some(o) = app.phone_ui.sheet.open.as_ref()
+	{
+		schedule_refit(&mut app.ui, o.root, false);
+	}
+}
+
 /// Where the open sheet's first page belongs, to take before an action that
 /// shortens it and can be undone.
 pub fn height(app: &Tern) -> Option<Height> {
@@ -969,6 +1002,7 @@ fn refit(app: &mut Tern, focus: bool) {
 	}
 	let was = o.geom;
 	measure(app);
+	let keyboard = app.phone_ui.sheet.keyboard;
 	let Some(o) = app.phone_ui.sheet.open.as_mut() else {
 		return;
 	};
@@ -994,11 +1028,23 @@ fn refit(app: &mut Tern, focus: bool) {
 		let top = ui.scrolled_offset_in(f.node, body).y;
 		top < 0.0 || top + f.h > f.room - o.geom.offset(o.detent)
 	});
-	// A window that turned got lower without a keyboard.
-	let turned = o.stay_low && o.geom.vw != was.vw;
-	let grow = !o.geom.fit && (covered || (typing.is_some() && o.geom.vh < was.vh && !turned));
+	let lower = o.geom.vh < was.vh;
+	let rose = !std::mem::replace(&mut o.keyboard, keyboard) && keyboard;
+	// Android's Back can take a browser's keyboard away from a field that
+	// keeps the focus: the page only gets taller.
+	if cfg!(wasm) && o.geom.vw == was.vw && o.geom.vh > was.vh {
+		o.raised = false;
+	}
+	// A sheet that stays low tells the keyboard from a window that turned or
+	// shares the screen. The host may say so after the window got lower.
+	let over = if o.stay_low {
+		keyboard && (lower || rose)
+	} else {
+		lower
+	};
+	let grow = !o.geom.fit && (covered || (typing.is_some() && over));
 	let detent = if grow {
-		o.raised.get_or_insert([was.vw, was.vh]);
+		o.raised = keyboard;
 		Detent::Large
 	} else {
 		o.rest()
@@ -1163,7 +1209,14 @@ fn measure(app: &mut Tern) {
 	let footed = h - ui.client_size(body).h + ui.box_size(foot).h;
 	let content = paged.max(footed);
 	let was = o.geom.shown();
-	o.geom = Geom::of(vw, vh, h, content, o.medium);
+	let least = o
+		.whole
+		.filter(|&node| o.pages.len() == 1 && ui.contains(node))
+		.map_or(0.0, |node| {
+			let end = ui.offset_in(node, page).y + ui.box_size(node).h;
+			content - (ui.box_size(page).h - end)
+		});
+	o.geom = Geom::showing(vw, vh, h, content, least, o.medium);
 	let shown = o.geom.shown();
 	if (shown - was).abs() >= 0.5 {
 		let html = ui.root();
@@ -1370,10 +1423,7 @@ fn wheel(app: &mut Tern, dy: f32) {
 		&& !o.geom.fit
 		&& dy > 0.0
 	{
-		// Reading on in a pushed page says nothing about the one under it.
-		if o.pages.len() == 1 {
-			o.pick(Detent::Large);
-		}
+		o.pick(Detent::Large);
 		set_detent(app, Detent::Large);
 	}
 }

@@ -510,6 +510,9 @@ fn fill(app: &mut Tern, want: &List) {
 	if phone_sheet::depth(app) == 1 {
 		phone_sheet::retitle(app, tr!("phone.attention.needs_you"), sub);
 	}
+	// With nothing listed, all of what says so shows over the dock.
+	let empty = app.ui.query_all_in(page, ".at-empty").expect("a selector");
+	phone_sheet::keep_whole(app, empty.first().copied());
 	// Carly's pill names what she'd be asked about.
 	app.carly.aside = (total > 0).then(|| aside(&want.groups));
 }

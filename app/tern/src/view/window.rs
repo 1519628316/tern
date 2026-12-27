@@ -2174,6 +2174,8 @@ impl Tern {
 				#[cfg(target_os = "ios")]
 				set_overscan(self, host.overscan());
 			}
+			#[cfg(not(desktop))]
+			super::phone_sheet::set_keyboard(self, host.keyboard_up());
 			let lights =
 				tabbar::titlebar_height(super::shell::chrome(self), super::zoom::factor(self));
 			if self.lights != Some(lights) {

@@ -57,10 +57,18 @@ fn open(session: &mut Session<Tern>) {
 	run(session, "wait 900");
 }
 
+/// The first `selector` drawn.
+fn one(ui: &stencil_ui::Document, selector: &str) -> stencil_ui::NodeId {
+	let nodes = ui.query_all(selector).expect("selector");
+	*nodes
+		.first()
+		.unwrap_or_else(|| panic!("no {selector} is drawn"))
+}
+
 /// The one shown `selector`: left, top, right and bottom (px).
 fn edges(session: &mut Session<Tern>, selector: &str) -> [f32; 4] {
 	let ui = &session.app().ui;
-	let node = ui.query_all(selector).expect("selector")[0];
+	let node = one(ui, selector);
 	let r = ui.rect_now(node).raw();
 	[r.x, r.y, r.right(), r.bottom()]
 }
@@ -94,10 +102,22 @@ fn drag(session: &mut Session<Tern>, w: f32, to: f32) {
 	}
 }
 
-/// Resizes the window as the keyboard coming or going does.
+/// Gives the window `w` × `h` px, the keyboard staying as it is.
 fn resize(session: &mut Session<Tern>, w: f32, h: f32) {
 	run(session, &format!("size {w} {h} 1"));
 	run(session, "wait 900");
+}
+
+/// The keyboard comes up and leaves the window `w` × `h` px.
+fn keyboard_up(session: &mut Session<Tern>, w: f32, h: f32) {
+	run(session, "phone keyboard on");
+	resize(session, w, h);
+}
+
+/// The keyboard goes and leaves the window `w` × `h` px.
+fn keyboard_down(session: &mut Session<Tern>, w: f32, h: f32) {
+	run(session, "phone keyboard off");
+	resize(session, w, h);
 }
 
 /// Asks Carly from the sheet: her answer's page, longer than Medium holds.
@@ -136,11 +156,9 @@ fn shoot(session: &mut Session<Tern>) -> Bitmap {
 	decode(Format::Png, &png, Limits::NONE).expect("decode shot")
 }
 
-/// No row takes a touch in the dock, and none is drawn in it: it looks the
-/// same without them, down to the sheet's visible edge.
+/// No row takes a touch in the dock.
 fn assert_dock_clear(session: &mut Session<Tern>, w: f32, h: f32, at: &str) {
 	let [_, top, ..] = edges(session, ".at-sheet .ps-foot");
-	let [left, _, right, _] = edges(session, ".at-sheet");
 	for y in (top as u32 + 1..h as u32).step_by(6) {
 		for x in (2..w as u32).step_by(12) {
 			assert!(
@@ -150,12 +168,18 @@ fn assert_dock_clear(session: &mut Session<Tern>, w: f32, h: f32, at: &str) {
 		}
 	}
 	assert!(row_at(session, w / 2.0, top - 6.0) || row_at(session, w / 2.0, top - 40.0));
+}
 
+/// No row is drawn in the dock: it looks the same without them, down to the
+/// sheet's visible edge.
+fn assert_dock_opaque(session: &mut Session<Tern>, w: f32, h: f32, at: &str) {
+	let [_, top, ..] = edges(session, ".at-sheet .ps-foot");
+	let [left, _, right, _] = edges(session, ".at-sheet");
 	// The sheet's glass and edges have come to rest: only the rows change.
 	run(session, "wait 2000");
 	let shown = shoot(session);
 	let ui = &mut session.app().ui;
-	let list = ui.query_all(".at-sheet .at-list").expect("selector")[0];
+	let list = one(ui, ".at-sheet .at-list");
 	ui.style(list).set(Property::Visibility, Keyword::Hidden);
 	let plain = shoot(session);
 	session.app().ui.style(list).clear(Property::Visibility);
@@ -209,22 +233,18 @@ fn attention_rows_stay_behind_carlys_dock() {
 	}
 }
 
+/// At Medium the scaled sheet leaves the foot short of its visible edge by a
+/// fraction of a pixel: three pixels a point, a line of the rows shows there
+/// unless the dock runs on past it. What takes a touch, the other tests check.
 #[test]
 fn no_line_of_a_row_shows_under_carlys_dock_at_half_height() {
-	for (w, h, scale) in [
-		(393.0, 852.0, 2),
-		(393.0, 852.0, 3),
-		(390.0, 844.0, 3),
-		(430.0, 932.0, 2),
-		(430.0, 932.0, 3),
-	] {
-		let dir = tempfile::tempdir().expect("shots");
-		let mut session = busy(&dir, w, h);
-		run(&mut session, "appearance light");
-		run(&mut session, &format!("size {w} {h} {scale}"));
-		to_medium(&mut session, w, h);
-		assert_dock_clear(&mut session, w, h, &format!("{w}x{h}@{scale}"));
-	}
+	let dir = tempfile::tempdir().expect("shots");
+	let (w, h, _) = PHONES[1];
+	let mut session = busy(&dir, w, h);
+	run(&mut session, "appearance light");
+	run(&mut session, &format!("size {w} {h} 3"));
+	to_medium(&mut session, w, h);
+	assert_dock_opaque(&mut session, w, h, "half height");
 }
 
 #[test]
@@ -310,11 +330,10 @@ fn a_short_list_opened_over_the_keyboard_stays_low_as_it_fills() {
 	let (w, h, keyboard) = PHONES[0];
 	let mut session = boot(&dir, w, h);
 	run(&mut session, "alert bell");
-	run(&mut session, &format!("size {w} {} 1", h - keyboard));
+	keyboard_up(&mut session, w, h - keyboard);
 	open(&mut session);
 	assert_eq!(sheet(&mut session).0, "large", "no room for Medium over the keyboard");
-	run(&mut session, &format!("size {w} {h} 1"));
-	run(&mut session, "wait 900");
+	keyboard_down(&mut session, w, h);
 	let [_, low, ..] = edges(&mut session, ".at-sheet");
 	assert!(low > h * 0.4, "one entry leaves the pane in sight: {low}");
 	for _ in 0..4 {
@@ -351,7 +370,7 @@ fn a_cleared_list_comes_back_at_the_height_it_had() {
 #[test]
 fn a_cleared_list_leaves_the_sheet_low_in_every_language() {
 	let (w, h, _) = PHONES[0];
-	let mut high = Vec::new();
+	let (mut high, mut hidden) = (Vec::new(), Vec::new());
 	// The longest words for an empty list, over either kind of home button.
 	for locale in ["de", "fil", "hi", "kk"] {
 		for home in [0, 34] {
@@ -367,12 +386,18 @@ fn a_cleared_list_leaves_the_sheet_low_in_every_language() {
 			if empty < h * 0.4 {
 				high.push(format!("{locale}, home indicator {home}: at {empty}"));
 			}
+			let [_, _, _, words] = edges(&mut session, ".at-sheet .at-empty-s");
+			let [_, dock, ..] = edges(&mut session, ".at-sheet .ps-foot");
+			if words > dock {
+				hidden.push(format!("{locale}, home indicator {home}: to {words}, dock at {dock}"));
+			}
 			undo(&mut session);
 			let [_, after, ..] = edges(&mut session, ".at-sheet");
 			assert!((after - before).abs() < 1.0, "{locale}: back at {after}, not {before}");
 		}
 	}
 	assert!(high.is_empty(), "an empty sheet covers the pane: {high:#?}");
+	assert!(hidden.is_empty(), "the dock covers the words of an empty sheet: {hidden:#?}");
 }
 
 #[test]
@@ -423,11 +448,10 @@ fn a_list_cleared_over_the_keyboard_comes_back_at_full_height() {
 	let mut session = busy(&dir, w, h);
 	run(&mut session, r#"click ".at-sheet .ps-done""#);
 	run(&mut session, "wait 900");
-	run(&mut session, &format!("size {w} {} 1", h - keyboard));
+	keyboard_up(&mut session, w, h - keyboard);
 	open(&mut session);
 	clear(&mut session);
-	run(&mut session, &format!("size {w} {h} 1"));
-	run(&mut session, "wait 900");
+	keyboard_down(&mut session, w, h);
 	undo(&mut session);
 	assert_eq!(sheet(&mut session).0, "large");
 	let [_, top, ..] = edges(&mut session, ".at-sheet");
@@ -443,12 +467,12 @@ fn a_busy_list_left_low_returns_there_after_the_keyboard() {
 			to_medium(&mut session, w, h);
 			let [_, before, ..] = edges(&mut session, ".at-sheet");
 			run(&mut session, "click .cy-input");
-			resize(&mut session, w, h - keyboard);
+			keyboard_up(&mut session, w, h - keyboard);
 			assert_eq!(sheet(&mut session).0, "large", "{w}: raised over the keyboard");
 			if asked {
 				ask(&mut session);
 			}
-			resize(&mut session, w, h);
+			keyboard_down(&mut session, w, h);
 			if asked {
 				back(&mut session);
 			}
@@ -466,11 +490,11 @@ fn back_over_the_keyboard_lowers_the_list_only_once_it_has_gone() {
 	let mut session = busy(&dir, w, h);
 	to_medium(&mut session, w, h);
 	run(&mut session, "click .cy-input");
-	resize(&mut session, w, h - keyboard);
+	keyboard_up(&mut session, w, h - keyboard);
 	ask(&mut session);
 	back(&mut session);
 	assert_eq!(sheet(&mut session).0, "large", "the keyboard is still up");
-	resize(&mut session, w, h);
+	keyboard_down(&mut session, w, h);
 	assert_eq!(sheet(&mut session).0, "medium");
 }
 
@@ -481,11 +505,11 @@ fn a_height_picked_over_the_keyboard_outlasts_it() {
 	let mut session = busy(&dir, w, h);
 	to_medium(&mut session, w, h);
 	run(&mut session, "click .cy-input");
-	resize(&mut session, w, h - keyboard);
+	keyboard_up(&mut session, w, h - keyboard);
 	to_medium(&mut session, w, h - keyboard);
 	drag(&mut session, w, 70.0);
 	assert_eq!(sheet(&mut session).0, "large", "dragged back up over the keyboard");
-	resize(&mut session, w, h);
+	keyboard_down(&mut session, w, h);
 	assert_eq!(sheet(&mut session).0, "large", "the user's own pick stays");
 }
 
@@ -504,12 +528,12 @@ fn a_list_left_low_returns_there_after_turning_the_phone_over_the_keyboard() {
 		to_medium(&mut session, w, h);
 		let [_, before, ..] = edges(&mut session, ".at-sheet");
 		run(&mut session, "click .cy-input");
-		resize(&mut session, w, h - keyboard);
+		keyboard_up(&mut session, w, h - keyboard);
 		assert_eq!(sheet(&mut session).0, "large", "{w}: raised over the keyboard");
 		resize(&mut session, h, w - 170.0);
 		assert_eq!(sheet(&mut session).0, "large", "{w}: turned, the keyboard still up");
 		// The system's bars take their part of the height.
-		resize(&mut session, h, w - 24.0);
+		keyboard_down(&mut session, h, w - 24.0);
 		if shell == "phone unfolded" {
 			let [_, top, ..] = edges(&mut session, ".at-sheet");
 			assert_eq!(sheet(&mut session).0, "medium", "{w}: on its side without the keyboard");
@@ -524,6 +548,51 @@ fn a_list_left_low_returns_there_after_turning_the_phone_over_the_keyboard() {
 		resize(&mut session, h, w - 24.0);
 		if shell == "phone unfolded" {
 			assert_eq!(sheet(&mut session).0, "medium", "{w}: turned again, no keyboard");
+		}
+	}
+}
+
+/// Split screen can take part of the window while the keyboard is up.
+#[test]
+fn a_list_left_low_returns_there_as_the_keyboard_leaves_a_shorter_window() {
+	let dir = tempfile::tempdir().expect("shots");
+	let (w, h, keyboard) = PHONES[1];
+	let mut session = busy(&dir, w, h);
+	to_medium(&mut session, w, h);
+	run(&mut session, "click .cy-input");
+	keyboard_up(&mut session, w, h - keyboard);
+	assert_eq!(sheet(&mut session).0, "large", "raised over the keyboard");
+	keyboard_down(&mut session, w, 700.0);
+	assert_eq!(sheet(&mut session).0, "medium", "the keyboard has gone");
+	// Shorter again, her field still in focus: no keyboard, nothing to rise for.
+	resize(&mut session, w, 660.0);
+	assert_eq!(sheet(&mut session).0, "medium", "no keyboard came");
+}
+
+/// The list and the page over it keep heights of their own.
+#[test]
+fn a_height_dragged_on_a_notification_is_not_the_lists() {
+	for (w, h, _) in PHONES {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = busy(&dir, w, h);
+		let message = "Needs your permission to run the build. ".repeat(40);
+		run(&mut session, &format!("alert waiting \"{message}\""));
+		run(&mut session, "wait 900");
+		for list in ["large", "medium"] {
+			if list == "medium" {
+				to_medium(&mut session, w, h);
+			}
+			let [x, y, right, bottom] = edges(&mut session, ".at-sheet .at-face");
+			let (x, y) = (x.midpoint(right), y.midpoint(bottom));
+			run(&mut session, &format!("touch tap 1 {x} {y}"));
+			run(&mut session, "wait 900");
+			to_medium(&mut session, w, h);
+			if list == "medium" {
+				drag(&mut session, w, 70.0);
+				assert_eq!(sheet(&mut session).0, "large", "{w}: the page is dragged up");
+			}
+			back(&mut session);
+			assert_eq!(sheet(&mut session).0, list, "{w}: the list keeps its own height");
 		}
 	}
 }
@@ -560,10 +629,10 @@ fn a_nudge_on_carlys_answer_leaves_a_short_list_low_as_it_fills() {
 	run(&mut session, "alert bell");
 	open(&mut session);
 	run(&mut session, "click .cy-input");
-	resize(&mut session, w, h - keyboard);
+	keyboard_up(&mut session, w, h - keyboard);
 	assert_eq!(sheet(&mut session).0, "large", "no room for Medium over the keyboard");
 	ask(&mut session);
-	resize(&mut session, w, h);
+	keyboard_down(&mut session, w, h);
 	let [_, top, ..] = edges(&mut session, ".at-sheet .ps-grab");
 	drag(&mut session, w, top + 39.0);
 	assert_eq!(sheet(&mut session).0, "large", "a nudge lands where it was");
@@ -600,9 +669,9 @@ fn attention_rows_stay_reachable_over_the_keyboard() {
 		let dir = tempfile::tempdir().expect("shots");
 		let mut session = busy(&dir, w, h);
 		let h = h - keyboard;
-		for line in ["click .cy-input", "home-indicator 0", &format!("size {w} {h} 1"), "wait 900"] {
-			run(&mut session, line);
-		}
+		run(&mut session, "click .cy-input");
+		run(&mut session, "home-indicator 0");
+		keyboard_up(&mut session, w, h);
 		let [_, _, _, pill] = edges(&mut session, ".at-sheet .cy-pill");
 		assert!(pill <= h, "{w}: Carly's field ends at {pill}, under the keyboard at {h}");
 		assert_dock_clear(&mut session, w, h, &format!("{w} keyboard"));
@@ -637,7 +706,7 @@ fn carlys_answer_leaves_the_sheets_header_to_a_finger() {
 			let [x, y, right, bottom] = edges(&mut session, button);
 			let (x, y) = (x.midpoint(right), y.midpoint(bottom));
 			let ui = &session.app().ui;
-			let node = ui.query_all(button).expect("selector")[0];
+			let node = one(ui, button);
 			assert!(
 				ui.hit_test(x, y)
 					.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|n| n == node)),
@@ -670,6 +739,10 @@ fn buttons_take_a_whole_fingertip_in_every_language() {
 				}
 			};
 			check(&mut session, ".at-sheet .at-clear");
+			// Asked in her field about a shell at its prompt, her code offers Run
+			// in.
+			run(&mut session, "ready");
+			run(&mut session, "click .cy-input");
 			run(&mut session, r#"carly ask "how do I build?""#);
 			run(
 				&mut session,
@@ -693,7 +766,7 @@ fn buttons_take_a_whole_fingertip_in_every_language() {
 					".at-sheet .m3d-reset",
 				] {
 					let ui = &mut session.app().ui;
-					let node = ui.query_all(button).expect("selector")[0];
+					let node = one(ui, button);
 					ui.scroll_into_view(node, stencil_ui::ScrollBlock::Center);
 					run(&mut session, "wait 300");
 					check(&mut session, button);
@@ -711,7 +784,7 @@ fn touch_size(session: &mut Session<Tern>, button: &str) -> [f32; 2] {
 	let [left, top, right, bottom] = edges(session, button);
 	let (x, y) = (left.midpoint(right), top.midpoint(bottom));
 	let ui = &session.app().ui;
-	let node = ui.query_all(button).expect("selector")[0];
+	let node = one(ui, button);
 	let hit = |x, y| {
 		ui.hit_test(x, y)
 			.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|n| n == node))

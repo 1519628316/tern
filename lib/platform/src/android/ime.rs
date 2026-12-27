@@ -92,6 +92,10 @@ static BRIDGE: OnceLock<Bridge> = OnceLock::new();
 /// The software keyboard is visible, as the activity last pushed it.
 static KEYBOARD_VISIBLE: AtomicBool = AtomicBool::new(false);
 
+/// [`KEYBOARD_VISIBLE`] changed since the native loop last looked
+/// ([`Ime::keyboard_changed`]).
+static KEYBOARD_CHANGED: AtomicBool = AtomicBool::new(false);
+
 /// The activity heard the system run short of memory
 /// (`onTrimMemory`) since the native loop last looked ([`Ime::memory_short`]).
 static MEMORY_SHORT: AtomicBool = AtomicBool::new(false);
@@ -378,6 +382,11 @@ impl Ime {
 		MEMORY_SHORT.swap(false, Ordering::Relaxed)
 	}
 
+	/// Whether the software keyboard came or went since the last call.
+	pub fn keyboard_changed(&self) -> bool {
+		KEYBOARD_CHANGED.swap(false, Ordering::Acquire)
+	}
+
 	/// The next edit to handle, counted as handled for the reports that
 	/// follow. Discards callbacks from connections invalidated by blur or
 	/// suspend; edit menu picks pass.
@@ -518,7 +527,12 @@ extern "system" fn native_insets<'local>(
 	left: jint,
 	right: jint,
 ) {
-	KEYBOARD_VISIBLE.store(keyboard, Ordering::Relaxed);
 	BACK_INSETS[0].store(left, Ordering::Relaxed);
 	BACK_INSETS[1].store(right, Ordering::Relaxed);
+	if KEYBOARD_VISIBLE.swap(keyboard, Ordering::Relaxed) != keyboard {
+		KEYBOARD_CHANGED.store(true, Ordering::Release);
+		if let Some(bridge) = BRIDGE.get() {
+			bridge.wake.wake();
+		}
+	}
 }

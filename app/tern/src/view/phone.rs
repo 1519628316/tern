@@ -2182,6 +2182,10 @@ pub enum Script {
 	/// at any width.
 	#[op("phone unfolded [{on}]")]
 	Unfolded(Option<OnOff>),
+	/// Has the software keyboard up (bare: on), or not, as the host would
+	/// say; `size` gives the window the room it leaves.
+	#[op("phone keyboard [{on}]")]
+	Keyboard(Option<OnOff>),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -2203,6 +2207,9 @@ impl Script {
 			},
 			Self::Large(on) => app.phone_ui.bar.large = on.is_none_or(OnOff::on),
 			Self::Unfolded(on) => app.phone_ui.bar.unfolded = on.is_none_or(OnOff::on),
+			Self::Keyboard(on) => {
+				super::phone_sheet::set_keyboard(app, on.is_none_or(OnOff::on));
+			},
 			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}
 		app.render();
