@@ -683,7 +683,7 @@ fn build(
 		doc.on_event(node, EventKind::PointerDown, move |doc: &mut Document, ev: &mut Event| {
 			ev.prevent();
 			if doc.user_scrollable(root)[1] {
-				doc.let_press_pan();
+				doc.let_press_pan(root);
 			}
 		});
 		let index = entries.len();
