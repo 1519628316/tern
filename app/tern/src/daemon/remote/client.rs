@@ -864,7 +864,11 @@ enum Outgoing {
 	/// An encoded daemon request.
 	Frame(Vec<u8>),
 	/// Native, instance-pinned input; numbered in the order it goes out.
-	Plugin(wire::PluginInput),
+	Plugin {
+		input:  wire::PluginInput,
+		/// Only a lost user action warrants a warning, not e.g. a hover.
+		intent: bool,
+	},
 	/// An encoded git request ([`Request::Git`]) and the git epoch it was
 	/// made in ([`Shared::git_current`]): once the link dropped since, it
 	/// is dropped instead of reaching the next connection.
@@ -893,7 +897,7 @@ impl Outgoing {
 	fn len(&self) -> usize {
 		match self {
 			Self::Frame(frame) | Self::Git { frame, .. } | Self::Pull { frame, .. } => frame.len(),
-			Self::Plugin(input) => input.reservation(),
+			Self::Plugin { input, .. } => input.reservation(),
 			Self::Close => 0,
 		}
 	}
@@ -905,24 +909,34 @@ struct PendingInput {
 	sequence: u64,
 	reserved: usize,
 	frame:    Bytes,
+	intent:   bool,
+}
+
+/// The last user action on a link without receipts. A slow write can
+/// outlive many replies, so start looking for progress only once it ends.
+#[derive(Default)]
+enum LegacyInput {
+	#[default]
+	Idle,
+	Writing,
+	Written { received: u64, at: Instant },
 }
 
 /// The link's request stream outlives individual connections. The daemon
 /// sees each connection in order, and returns receipts on control in that
 /// same order. On a fresh connection the unanswered suffix goes first.
 struct Requests<'a> {
-	rx:        mpsc::UnboundedReceiver<Outgoing>,
-	queued:    &'a BoundedQueue,
-	writer:    u64,
-	sequence:  u64,
-	pending:   VecDeque<PendingInput>,
+	rx:       mpsc::UnboundedReceiver<Outgoing>,
+	queued:   &'a BoundedQueue,
+	writer:   u64,
+	sequence: u64,
+	pending:  VecDeque<PendingInput>,
 	/// How many at the front have gone to this connection's writer.
-	sent:      usize,
-	tracked:   bool,
-	/// An older daemon cannot confirm input. Never retry it blindly.
-	uncertain: bool,
+	sent:     usize,
+	tracked:  bool,
+	legacy:   LegacyInput,
 	/// Report a run of refused inputs (e.g. after a plugin reload) once.
-	refused:   bool,
+	refused:  bool,
 }
 
 impl<'a> Requests<'a> {
@@ -939,7 +953,7 @@ impl<'a> Requests<'a> {
 			pending: VecDeque::new(),
 			sent: 0,
 			tracked: false,
-			uncertain: false,
+			legacy: LegacyInput::Idle,
 			refused: false,
 		}
 	}
@@ -950,19 +964,39 @@ impl<'a> Requests<'a> {
 		self.sent = 0;
 		self.refused = false;
 		self.tracked = state.level() >= wire::PLUGIN_UI_ACK_LEVEL;
-		if !self.tracked && !self.pending.is_empty() {
+		if !self.tracked {
+			let mut lost = false;
 			for input in self.pending.drain(..) {
 				self.queued.took(input.reserved);
+				lost |= input.intent;
 			}
-			state.push(Update::InputLost);
-			state.wake();
+			if lost {
+				state.push(Update::InputLost);
+				state.wake();
+			}
 		}
 	}
 
-	/// Legacy input has neither a receipt nor a safe way to resend. The
-	/// host might already have acted on it, so warn rather than guessing.
+	fn written(&mut self, sample: impl FnOnce() -> (u64, Instant)) {
+		if matches!(self.legacy, LegacyInput::Writing) {
+			let (received, at) = sample();
+			self.legacy = LegacyInput::Written { received, at };
+		}
+	}
+
+	/// A legacy host cannot confirm delivery. Once it has answered beyond
+	/// a round trip after the write, no longer warn on a later disconnect.
+	fn heard(&mut self, received: u64, now: Instant, rtt: Option<Duration>) {
+		if let LegacyInput::Written { received: before, at } = self.legacy
+			&& received != before
+			&& now.duration_since(at) >= rtt.unwrap_or(TICK)
+		{
+			self.legacy = LegacyInput::Idle;
+		}
+	}
+
 	fn disconnected(&mut self, state: &Shared) {
-		if std::mem::take(&mut self.uncertain) {
+		if !matches!(std::mem::take(&mut self.legacy), LegacyInput::Idle) {
 			state.push(Update::InputLost);
 		}
 	}
@@ -978,19 +1012,24 @@ impl<'a> Requests<'a> {
 			let outgoing = self.rx.recv().await?;
 			let reserved = outgoing.len();
 			let frame = match outgoing {
-				Outgoing::Plugin(input) if self.tracked => {
+				Outgoing::Plugin { input, intent } if self.tracked => {
 					self.sequence += 1;
 					let sequence = self.sequence;
-					let frame = input.encode(self.writer, sequence);
-					self
-						.pending
-						.push_back(PendingInput { sequence, reserved, frame: frame.clone() });
+					let frame = Bytes::from(input.encode(self.writer, sequence));
+					self.pending.push_back(PendingInput {
+						sequence,
+						reserved,
+						frame: frame.clone(),
+						intent,
+					});
 					self.sent += 1;
 					return Some(frame);
 				},
-				Outgoing::Plugin(input) => {
-					self.uncertain = true;
-					Some(input.encode(0, 0))
+				Outgoing::Plugin { input, intent } => {
+					if intent {
+						self.legacy = LegacyInput::Writing;
+					}
+					Some(input.encode(0, 0).into())
 				},
 				Outgoing::Frame(frame) => Some(frame.into()),
 				Outgoing::Git { frame, epoch } => {
@@ -1015,10 +1054,12 @@ impl<'a> Requests<'a> {
 		{
 			self.queued.took(input.reserved);
 			self.sent -= 1;
-			if !accepted && !self.refused {
-				state.push(Update::InputLost);
+			if input.intent {
+				if !accepted && !self.refused {
+					state.push(Update::InputLost);
+				}
+				self.refused = !accepted;
 			}
-			self.refused = !accepted;
 		}
 	}
 
@@ -1093,8 +1134,31 @@ impl Remote {
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
 		match request {
-			Request::PluginUiInput { pane, input, .. } if !input.headless => {
-				self.enqueue(Outgoing::Plugin(wire::PluginInput::new(*pane, input)));
+			Request::PluginUiInput { pane, input, writer, sequence } => {
+				let packed = match wire::PluginInput::new(*pane, input) {
+					Ok(packed) => packed,
+					Err(error) => {
+						tracing::warn!(%error, "dropping invalid plugin input");
+						return;
+					},
+				};
+				if input.headless {
+					self.enqueue(Outgoing::Frame(packed.encode(*writer, *sequence)));
+				} else {
+					let intent = matches!(
+						input.event.name.as_str(),
+						"input"
+							| "change"
+							| "click"
+							| "dblclick"
+							| "submit"
+							| "keydown"
+							| "keyup"
+							| "shortcut"
+							| "drop"
+					);
+					self.enqueue(Outgoing::Plugin { input: packed, intent });
+				}
 			},
 			_ => self.enqueue(Outgoing::Frame(request.encode())),
 		}
@@ -1884,7 +1948,10 @@ impl Link {
 					writing = true;
 				},
 				written = session.written.recv(), if writing => match written {
-					Some(Ok(())) => writing = false,
+					Some(Ok(())) => {
+						requests.written(|| (session.conn.received(), Instant::now()));
+						writing = false;
+					},
 					Some(Err(error)) => return Pumped::Lost(error.to_string()),
 					None => return Pumped::Lost(gone()),
 				},
@@ -1922,6 +1989,7 @@ impl Link {
 					let quiet = if woke { WAKE_STALL } else { live::stall_after(rtt) };
 					look.as_mut().reset(tokio::time::Instant::now() + look_after(quiet));
 					if watch.moved(received) {
+						requests.heard(received, now, rtt);
 						woke = false;
 					} else if woke && watch.silent(now) >= live::stall_after(rtt) {
 						tracing::info!(
@@ -2041,9 +2109,9 @@ impl Link {
 					let state = shared.upgrade()?;
 					tracing::warn!(kind = ?std::mem::discriminant(&failure), "remote reconnect refused");
 					requests.rx.close();
-					if !requests.pending.is_empty()
+					if requests.pending.iter().any(|input| input.intent)
 						|| std::iter::from_fn(|| requests.rx.try_recv().ok())
-							.any(|item| matches!(item, Outgoing::Plugin(_)))
+							.any(|item| matches!(item, Outgoing::Plugin { intent: true, .. }))
 					{
 						state.push(Update::InputLost);
 					}
@@ -3052,6 +3120,69 @@ mod tests {
 		requests.connected(&state);
 		requests.rx.close();
 		assert!(requests.next(&weak).await.is_none());
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_oversized_paste_cannot_block_or_replay_a_later_edit() {
+		let budget = Arc::new(BoundedQueue::new(128));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		for headless in [false, true] {
+			let mut paste = input("");
+			paste.headless = headless;
+			paste.event.value = "x".repeat(tern_plugins::replica::MAX_PACKET / 2 + 1);
+			client.plugin_ui_input(1, paste);
+		}
+		client.plugin_ui_input(1, input("edited"));
+		requests.rx.close();
+		let frame = requests.next(&weak).await.unwrap();
+		let Request::PluginUiInput { input: edit, sequence, .. } = Request::decode(frame).unwrap()
+		else {
+			panic!("expected plugin input");
+		};
+		assert_eq!(edit, input("edited"));
+		requests.ack(sequence, true, &state);
+		requests.connected(&state);
+		assert!(requests.next(&weak).await.is_none());
+		assert!(!budget.is_closed());
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_refused_passive_events_release_budget_without_masking_a_lost_click() {
+		let budget = Arc::new(BoundedQueue::new(128));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		for name in ["pointermove", "pointerleave", "blur", "focusout", "scroll", "click"] {
+			let mut event = input("");
+			event.event.name = name.into();
+			client.plugin_ui_input(1, event);
+			assert!(!budget.is_closed());
+			let frame = requests.next(&weak).await.unwrap();
+			let Request::PluginUiInput { sequence, .. } = Request::decode(frame).unwrap() else {
+				panic!("expected plugin input");
+			};
+			requests.ack(sequence, false, &state);
+			assert_eq!(client.updates().contains(&Update::InputLost), name == "click", "{name}");
+		}
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_legacy_loss_requires_a_write_still_in_flight() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL - 1, None);
+		let rtt = Duration::from_millis(200);
+		for (received, elapsed, lost) in [(10, 3600, true), (11, 0, true), (11, 3600, false)] {
+			requests.connected(&state);
+			client.plugin_ui_input(1, input("legacy"));
+			requests.next(&weak).await.unwrap();
+			let at = Instant::now();
+			requests.written(|| (10, at));
+			requests.heard(received, at + Duration::from_secs(elapsed), Some(rtt));
+			requests.disconnected(&state);
+			assert_eq!(client.updates().contains(&Update::InputLost), lost);
+		}
 	}
 
 	#[tokio::test(flavor = "current_thread")]

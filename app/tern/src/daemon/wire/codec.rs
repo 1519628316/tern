@@ -2,8 +2,10 @@
 
 use super::*;
 
-impl From<&Request> for pb::Request {
-	fn from(request: &Request) -> Self {
+impl TryFrom<&Request> for pb::Request {
+	type Error = io::Error;
+
+	fn try_from(request: &Request) -> io::Result<Self> {
 		use request::Kind;
 		let kind = match request {
 			Request::Hello { version, identity, kind, window, fresh, every, native } => {
@@ -202,7 +204,7 @@ impl From<&Request> for pb::Request {
 				Kind::PluginLocale(request::PluginLocale { tag: locale.tag().to_owned() })
 			},
 			Request::PluginUiInput { pane, input, writer, sequence } => {
-				PluginInput::new(*pane, input).kind(*writer, *sequence)
+				PluginInput::new(*pane, input)?.kind(*writer, *sequence)
 			},
 			Request::PluginUiSync { pane, headless } => {
 				Kind::PluginUiSync(request::PluginUiSync { pane: *pane, headless: *headless })
@@ -339,7 +341,7 @@ impl From<&Request> for pb::Request {
 				})
 			},
 		};
-		Self { kind: Some(kind) }
+		Ok(Self { kind: Some(kind) })
 	}
 }
 
@@ -630,19 +632,26 @@ impl TryFrom<pb::Request> for Request {
 }
 
 impl Request {
-	/// The message as a frame payload.
+	/// The message as a frame payload. An invalid plugin event becomes a
+	/// request without a kind, which peers ignore ([`DecodeError::Unknown`]).
 	pub fn encode(&self) -> Vec<u8> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
-		pb::Request::from(self).encode_to_vec()
+		match pb::Request::try_from(self) {
+			Ok(request) => request.encode_to_vec(),
+			Err(error) => {
+				tracing::warn!(%error, "dropping invalid plugin input");
+				Vec::new()
+			},
+		}
 	}
 
 	/// The message as a whole frame (length prefix and payload), built once.
 	///
 	/// # Errors
-	/// When the payload passes `u32::MAX` bytes.
+	/// When a plugin event is invalid or the payload passes `u32::MAX` bytes.
 	pub fn frame(&self) -> io::Result<Bytes> {
 		let _span = tracing::trace_span!("daemon_wire_encode").entered();
-		encode_frame(&pb::Request::from(self))
+		encode_frame(&pb::Request::try_from(self)?)
 	}
 
 	/// Decodes a frame payload; its byte strings are slices of `payload`,

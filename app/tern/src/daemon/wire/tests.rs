@@ -1276,6 +1276,21 @@ fn screen_messages_round_trip_with_sound_on_a_separate_stream() {
 }
 
 #[test]
+fn plugin_input_rejects_oversized_values_without_sending_a_malformed_event() {
+	use tern_plugins::replica::{MAX_PACKET, UiEvent, UiInput};
+	let mut event = UiEvent::named("field", "input", "");
+	event.value = "x".repeat(MAX_PACKET / 2 + 1);
+	let request = Request::PluginUiInput {
+		pane:     1,
+		input:    UiInput::new(2, true, event),
+		writer:   0,
+		sequence: 0,
+	};
+	assert_eq!(request.frame().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+	assert_eq!(Request::decode(request.encode().into()), Err(DecodeError::Unknown));
+}
+
+#[test]
 fn unknown_kinds_and_values_are_a_newer_peers_and_garbage_is_malformed() {
 	let none = pb::Request { kind: None };
 	assert_eq!(Request::decode(none.encode_to_vec().into()), Err(DecodeError::Unknown));

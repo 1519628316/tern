@@ -29,14 +29,21 @@ impl std::error::Error for DecodeError {}
 pub(in crate::daemon) struct PluginInput(request::PluginUiInput);
 
 impl PluginInput {
-	pub(in crate::daemon) fn new(pane: u64, input: &tern_plugins::replica::UiInput) -> Self {
-		Self(request::PluginUiInput {
+	pub(in crate::daemon) fn new(
+		pane: u64,
+		input: &tern_plugins::replica::UiInput,
+	) -> io::Result<Self> {
+		let event = input
+			.event
+			.encode()
+			.map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+		Ok(Self(request::PluginUiInput {
 			pane,
 			epoch: input.epoch,
 			headless: input.headless,
-			event: input.event.encode().unwrap_or_default().into(),
+			event: event.into(),
 			..Default::default()
-		})
+		}))
 	}
 
 	pub(super) fn kind(mut self, writer: u64, sequence: u64) -> request::Kind {
@@ -52,10 +59,8 @@ impl PluginInput {
 	}
 
 	#[cfg(native)]
-	pub(in crate::daemon) fn encode(self, writer: u64, sequence: u64) -> Bytes {
-		pb::Request { kind: Some(self.kind(writer, sequence)) }
-			.encode_to_vec()
-			.into()
+	pub(in crate::daemon) fn encode(self, writer: u64, sequence: u64) -> Vec<u8> {
+		pb::Request { kind: Some(self.kind(writer, sequence)) }.encode_to_vec()
 	}
 }
 
