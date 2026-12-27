@@ -61,6 +61,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- The + and drag grip beside rendered Markdown blocks could sit too high or too low at non-default text sizes
 - The Laravel version prompt reads the installed framework version without running project code, and prompt segments skip special files
 - Toggling, resizing or moving the Files sidebar, side tab bar, widget bar, Agent Inspector or parked pile in one window changed every other window; each window now keeps its own, also after a relaunch
 - On a shared computer, another user could run code in your account when you opened a binary with IDA, Ghidra or Binary Ninja
