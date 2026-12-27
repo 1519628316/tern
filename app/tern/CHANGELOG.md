@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Project search could show duplicate result lines for end-of-line regex matches or falsely match inside non-ASCII words when matching whole words
+
 ## 1.0.5
 
 ### Changed
