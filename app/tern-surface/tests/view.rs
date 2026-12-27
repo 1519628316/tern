@@ -11273,6 +11273,23 @@ fn a_picker_update_keeps_a_scrolled_list_where_it_is() {
 }
 
 #[test]
+fn a_repeated_picker_id_keeps_its_first_slot_and_latest_label() {
+	// omp's /effort can list "off" both before and after "auto".
+	let mut pane = Pane::new();
+	let items = json!([
+		{"id": "off", "label": "Disabled"}, {"id": "auto", "label": "Auto"},
+		{"id": "off", "label": "Off"}, {"id": "low", "label": "Low"}
+	]);
+	open_picker(&mut pane, json!({"items": items, "selected": "off"}));
+
+	assert_eq!(only_text(&pane, ".pk-count"), "3");
+	assert_eq!(only_text(&pane, "#pk-off .pk-label"), "Off");
+	let [off, auto, low] =
+		["#pk-off", "#pk-auto", "#pk-low"].map(|sel| pane.app.ui.rect(all(&pane, sel)[0]).raw());
+	assert!(off.bottom() <= auto.y && auto.bottom() <= low.y);
+}
+
+#[test]
 fn a_picker_filtered_in_place_draws_each_row_at_its_own_slot() {
 	// Typing in omp's /history: the rows mounted stay `0..n` while the
 	// items under them change, and a row whose item left must not stack

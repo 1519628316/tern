@@ -686,15 +686,14 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 				})
 				.collect()
 		} else {
-			let mut ids: Vec<(usize, String)> = p
-				.arr("items")
+			// Each id gets one row at its first position.
+			let mut seen = HashSet::default();
+			p.arr("items")
 				.iter()
-				.enumerate()
-				.filter_map(|(i, v)| Some((i, v.get("id")?.as_str()?.to_owned())))
-				.filter(|(_, id)| ps.items.contains_key(id))
-				.collect();
-			ids.sort_by_key(|(i, _)| *i);
-			ids.into_iter().map(|(_, id)| Entry::Item(id)).collect()
+				.filter_map(|item| item.get("id")?.as_str())
+				.filter(|&id| ps.items.contains_key(id) && seen.insert(id))
+				.map(|id| Entry::Item(id.to_owned()))
+				.collect()
 		};
 		if ps.up {
 			entries.reverse();

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Repeated options in pickers could overlap other rows, including `off` and `low` in omp's `/effort` menu
+
 ## 1.0.5
 
 ### Changed
