@@ -65,13 +65,24 @@
 	}
 	/* a vertical nav's selection is one card under the rows (prefs.rs `place_plate`) that glides to each page chosen on the
    snappy spring, its look unchanged as it travels; the open row clears its own card, and its hover and press tints, while
-   the plate is under it */
-	.pf-plate {
+   the plate is under it. The wake is the clicked row's tint until the plate is there: its leading edge wipes it away
+   (`wipe`), and at rest nothing of it shows */
+	.pf-plate,
+	.pf-wake {
 		display: none;
 	}
 	.pf-groups.plated {
 		position: relative;
 		isolation: isolate;
+		> .pf-wake {
+			display: block;
+			position: absolute;
+			z-index: -1;
+			border-radius: 8px;
+			background: var(--fill-2);
+			clip-path: inset(0 0 100% 0);
+			pointer-events: none;
+		}
 		> .pf-plate {
 			display: block;
 			position: absolute;
