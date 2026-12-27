@@ -135,6 +135,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- On phones, dragging a plugin's page while typing in it put the keyboard away instead of only scrolling; a tap off the field still does
 - Samsung phones could stay at 60 Hz on 120 Hz displays, and Android phones with PowerVR graphics could flash blank areas as the keyboard opened or closed
 - On phones, file controls, the text selection menu, the message bar and long menus could be cut off or have items out of reach
 - Closing a tab with a running program from the phone sidebar could leave the confirmation off screen, with its buttons out of reach
