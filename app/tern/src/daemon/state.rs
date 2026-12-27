@@ -1693,8 +1693,12 @@ impl Store {
 	}
 
 	/// Whether the next autosave would have to wait for the writer.
+	/// A full slot can outlive the writer. Let `save` report its exit.
 	pub(super) fn pending(&self) -> bool {
-		self.tx.as_ref().is_some_and(Sender::is_full)
+		self
+			.tx
+			.as_ref()
+			.is_some_and(|tx| tx.is_full() && !tx.is_disconnected())
 	}
 
 	/// Connects the single producer to its writer.

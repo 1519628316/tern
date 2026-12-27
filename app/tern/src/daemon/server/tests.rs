@@ -4104,6 +4104,22 @@ fn run_until(
 }
 
 #[test]
+fn a_queued_save_does_not_hide_a_disconnected_writer() {
+	let dir = tempfile::tempdir().expect("run dir");
+	let (_wakeup, notes) = channel().expect("channel");
+	let store = Store::new(Some(dir.path().join("daemon.state")));
+	let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
+	let writer = daemon.saves.store.connect_writer();
+	daemon.windows.layouts.insert(String::new(), "first".into());
+	daemon.saves.relaid = true;
+	daemon.autosave();
+	assert!(daemon.saves.store.pending());
+
+	drop(writer);
+	assert!(!daemon.saves.store.pending());
+}
+
+#[test]
 fn a_stalled_writer_leaves_changes_in_the_daemon_until_the_next_snapshot() {
 	let dir = tempfile::tempdir().expect("run dir");
 	let (_wakeup, notes) = channel().expect("channel");
@@ -4133,12 +4149,16 @@ fn a_stalled_writer_leaves_changes_in_the_daemon_until_the_next_snapshot() {
 		daemon.autosave();
 	}
 	assert!(retired.exists());
+	assert!(!daemon.poll_soon(), "a blocked layout can wait");
+	daemon.panes.get_mut(&3).expect("pane").open = false;
+	assert!(daemon.poll_soon(), "reaping cannot wait for the writer");
+	daemon.panes.remove(&3);
 	let (_, first) = writer.try_recv().expect("first snapshot");
+	assert!(daemon.poll_soon(), "the layout can be saved again");
 	let state::StateUpdateKind::Delta(first) = first.kind else {
 		panic!("expected the original layout");
 	};
 	assert_eq!(first.layouts[""], "initial");
-	daemon.panes.remove(&3);
 	let expected = daemon.state().expect("live panes");
 	daemon.autosave();
 	let (_, deferred) = writer.try_recv().expect("deferred changes");
