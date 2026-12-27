@@ -721,6 +721,10 @@ fn pack_fax_row(changes: &[usize], columns: usize, black_is_1: bool, out: &mut V
 	}
 }
 
+/// Hard cap on decoded CCITT output bytes (64 MiB) to prevent capacity
+/// overflow panics and OOMs from crafted `rows`/`columns` parameters.
+const MAX_CCITT_OUTPUT_BYTES: usize = 64 << 20;
+
 /// Decodes a CCITT Group 3 (1D/2D, Modified Huffman) or Group 4 (2D) bilevel
 /// bitstream into packed 1-bit-per-pixel rows (MSB-first, byte-aligned rows).
 ///
@@ -734,7 +738,21 @@ pub fn decode_ccitt(data: &[u8], params: CcittParams) -> Vec<u8> {
 	let columns = params.columns;
 	let rows = params.rows;
 	let row_bytes = columns.div_ceil(8);
-	let max_rows = if rows > 0 { rows } else { 100_000 };
+	if row_bytes > MAX_CCITT_OUTPUT_BYTES {
+		return Vec::new();
+	}
+	if rows > 0
+		&& rows
+			.checked_mul(row_bytes)
+			.is_none_or(|n| n > MAX_CCITT_OUTPUT_BYTES)
+	{
+		return Vec::new();
+	}
+	let max_rows = if rows > 0 {
+		rows
+	} else {
+		(MAX_CCITT_OUTPUT_BYTES / row_bytes).min(100_000)
+	};
 	let initial_cap = if rows > 0 {
 		rows.saturating_mul(row_bytes).min(16 << 20)
 	} else {
@@ -871,9 +889,13 @@ pub fn decode_ccitt(data: &[u8], params: CcittParams) -> Vec<u8> {
 	if rows > 0
 		&& decoded_rows < rows
 		&& let Some(target_len) = rows.checked_mul(row_bytes)
+		&& target_len <= MAX_CCITT_OUTPUT_BYTES
+		&& target_len > out.len()
 	{
 		let white_fill = if params.black_is_1 { 0x00u8 } else { 0xffu8 };
-		out.resize(target_len, white_fill);
+		if out.try_reserve(target_len - out.len()).is_ok() {
+			out.resize(target_len, white_fill);
+		}
 	}
 
 	out
@@ -1017,5 +1039,29 @@ mod tests {
 			assert_eq!(out.len(), 2);
 		}
 		assert!(decode_ccitt(&stream, CcittParams::tiff_group4(0, 2, false)).is_empty());
+	}
+
+	#[test]
+	fn decode_ccitt_rejects_excessive_output_dimensions() {
+		assert!(
+			decode_ccitt(b"", CcittParams {
+				columns: 1728,
+				rows: 50_000_000_000_000_000,
+				..Default::default()
+			})
+			.is_empty()
+		);
+		assert!(
+			decode_ccitt(b"", CcittParams { columns: 1728, rows: 50_000_000, ..Default::default() })
+				.is_empty()
+		);
+		assert!(
+			decode_ccitt(b"", CcittParams { columns: 1_000_000_000, rows: 0, ..Default::default() })
+				.is_empty()
+		);
+		assert_eq!(
+			decode_ccitt(b"", CcittParams { columns: 8, rows: 3, ..Default::default() }),
+			vec![0xff, 0xff, 0xff]
+		);
 	}
 }
