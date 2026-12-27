@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- After the session daemon restarted, PowerShell could replace a chat’s title with its resume command
+
 ## 1.0.5
 
 ### Changed
