@@ -27,6 +27,7 @@ prost.workspace = true
 dunce.workspace = true
 # Canvas blocks: the canvas editor's view and page points.
 jiff.workspace = true
+indexmap.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
@@ -71,6 +72,8 @@ stencil-math = { workspace = true, features = ["serde"] }
 stencil-media.workspace = true
 stencil-path.workspace = true
 stencil-platform = { workspace = true, features = ["associations", "audio", "camera", "locale", "tray"] }
+# The demo computer a phone can open without one of its own.
+tern-demo.workspace = true
 tern-lens.workspace = true
 stencil-lsp.workspace = true
 stencil-markdown.workspace = true
@@ -201,6 +204,10 @@ sha1.workspace = true
 # agent hooks and usage limits, on the hosts that open its window. tempfile:
 # the launch record's atomic rewrite (`launch_guard`), and on macOS a private,
 # short-lived editor for `crontab -e` when the user opts into a boot-time host.
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+# The remote login helper's bounded connect to a user's socket.
+socket2.workspace = true
+
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
 tempfile.workspace = true
 tern-clawdi = { workspace = true, default-features = false }

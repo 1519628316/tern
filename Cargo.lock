@@ -8022,6 +8022,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "flume",
+ "getrandom 0.4.3",
  "libc",
  "parking_lot",
  "serde",
@@ -8073,6 +8074,7 @@ dependencies = [
  "stencil-av",
  "stencil-cache",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-code",
  "stencil-color",
  "stencil-data",
@@ -8262,6 +8264,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "flume",
+ "gix",
  "jiff",
  "parking_lot",
  "regex",
@@ -8586,6 +8589,7 @@ name = "stencil-media"
 version = "0.1.0"
 dependencies = [
  "parking_lot",
+ "stencil-checkout",
  "stencil-color",
  "stencil-css",
  "stencil-gfx",
@@ -8870,6 +8874,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-bindgen-test",
  "wayland-backend",
  "wayland-client",
  "wayland-cursor",
@@ -9827,6 +9832,7 @@ dependencies = [
  "flate2",
  "flume",
  "getrandom 0.4.3",
+ "indexmap 2.14.2",
  "jiff",
  "js-sys",
  "libc",
@@ -9853,6 +9859,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.1",
  "smallvec",
+ "socket2",
  "stencil-acp",
  "stencil-archive",
  "stencil-ast",
@@ -9924,6 +9931,7 @@ dependencies = [
  "tern-ask",
  "tern-carly",
  "tern-clawdi",
+ "tern-demo",
  "tern-docs",
  "tern-icons",
  "tern-lens",
@@ -10067,6 +10075,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "tern-demo"
+version = "0.1.0"
+dependencies = [
+ "flume",
+ "hashbrown 0.17.1",
+ "indexmap 2.14.2",
+ "jiff",
+ "num-bigint 0.5.1",
+ "num-traits",
+ "parking_lot",
+ "png",
+ "regex",
+ "rusqlite",
+ "serde_json",
+ "stencil-diff",
+ "stencil-encoding",
+ "stencil-filetype",
+ "stencil-git",
+ "stencil-hash",
+ "stencil-os",
+ "stencil-term",
+ "stencil-textbuf",
+ "stencil-thread",
+ "stencil-time",
+ "tempfile",
+ "tern-sdk",
+ "tracing",
+ "xutf",
+]
+
+[[package]]
 name = "tern-docs"
 version = "0.1.0"
 
@@ -10139,6 +10178,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "stencil-cfg",
+ "stencil-checkout",
  "stencil-diagram-view",
  "stencil-encoding",
  "stencil-hash",
