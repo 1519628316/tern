@@ -114,6 +114,9 @@ const FLOAT_R: f32 = 20.0;
 /// A sheet's top corners at Large, where it runs edge to edge (px); phone.css
 /// `--ph-sheet-top-r`.
 const TOP_R: f32 = 12.0;
+/// The least of a longer title a header shows beside Back's name (px); with
+/// less room Back is its arrow alone.
+const TITLE_MIN: f32 = 44.0;
 /// How long the exit spring takes (s): about half the entrance.
 const EXIT: f64 = 0.25;
 /// How far a pushed page slides in, as a share of the window's width.
@@ -1090,6 +1093,7 @@ pub fn retitle(app: &mut Tern, title: impl Into<String>, sub: Option<String>) {
 		top.sub = sub;
 	}
 	show_head(&mut app.ui, o);
+	fit_head(&mut app.ui, o);
 }
 
 /// How many pages the open sheet shows stacked (none while closed).
@@ -1147,6 +1151,23 @@ pub fn state(app: &Tern) -> Value {
 	})
 }
 
+/// Has Back drop its name (`.ps-tight`) where that would leave the shown
+/// page's title no room, or push Done out of the window.
+fn fit_head(ui: &mut Document, o: &Open) {
+	let title = ui.get_element_by_id("ps-title").expect("sheet title");
+	let Some(head) = ui.closest(title, ".ps-head") else {
+		return;
+	};
+	ui.remove_class(head, "ps-tight");
+	if o.pages.len() > 1 {
+		ui.rect(head).raw();
+		let shown = ui.box_size(title).w;
+		if shown < TITLE_MIN && ui.scroll_size(title).w > shown + 0.5 {
+			ui.add_class(head, "ps-tight");
+		}
+	}
+}
+
 /// Shows the header for the shown page: its title and line, Back naming
 /// the page under it (Cancel gives way to it), the lead only on the first.
 fn show_head(ui: &mut Document, o: &Open) {
@@ -1197,6 +1218,7 @@ fn measure(app: &mut Tern) {
 	};
 	let (vw, vh) = (app.ui.viewport.w, app.ui.viewport.h);
 	let ui = &mut app.ui;
+	fit_head(ui, o);
 	// Laid out, untransformed: the sheet's height at Large, and what it asks
 	// for: the sheet less the body's room plus the page, or its header over
 	// a foot that holds more (Carly's conversation docks in the foot).

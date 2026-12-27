@@ -720,6 +720,64 @@ fn carlys_answer_leaves_the_sheets_header_to_a_finger() {
 	}
 }
 
+/// Back drops its name where it would push the title and Done out, and says
+/// it to a screen reader still; with room it keeps it.
+#[test]
+fn a_long_name_on_back_leaves_the_title_and_done_in_the_header() {
+	for (w, h, _) in PHONES {
+		for (locale, needs_you) in [("en", "Needs you"), ("de", "Braucht deine Aufmerksamkeit")] {
+			let dir = tempfile::tempdir().expect("shots");
+			let mut session = boot(&dir, w, h);
+			run(&mut session, &format!("locale {locale}"));
+			run(&mut session, "alert bell");
+			open(&mut session);
+			ask(&mut session);
+			let named = assert_head_fits(&mut session, w, &format!("{w} {locale}: Carly"));
+			assert_eq!(named, locale == "en", "{w} {locale}: Back shows its name");
+			let ui = &session.app().ui;
+			let back = one(ui, ".at-sheet .ps-back");
+			let label = ui
+				.attr(back, "aria-label")
+				.and_then(|name| name.text())
+				.expect("a name");
+			assert!(label.contains(needs_you), "{w} {locale}: Back is {label:?}");
+			run(&mut session, r#"click ".at-sheet .ps-done""#);
+			run(&mut session, "wait 900");
+
+			// Another sheet with the same header.
+			for line in [
+				format!("touch down 1 {} {}", w / 2.0, h * 0.7),
+				"wait 600".to_owned(),
+				format!("touch up 1 {} {}", w / 2.0, h * 0.7),
+				"wait 600".to_owned(),
+				r#"click ".ps-row[data-key=history]""#.to_owned(),
+				"wait 900".to_owned(),
+			] {
+				run(&mut session, &line);
+			}
+			assert_eq!(sheet(&mut session).1, 2, "{w} {locale}: History is a page");
+			assert_head_fits(&mut session, w, &format!("{w} {locale}: History"));
+		}
+	}
+}
+
+/// The pushed page's Back, title and Done lie in the window beside each
+/// other, the title whole; whether Back shows its name.
+fn assert_head_fits(session: &mut Session<Tern>, w: f32, at: &str) -> bool {
+	let [left, top, back, bottom] = edges(session, ".ps-sheet .ps-back");
+	let [title, _, title_end, _] = edges(session, ".ps-sheet .ps-title");
+	let [done, _, right, _] = edges(session, ".ps-sheet .ps-done");
+	assert!(left >= 0.0 && back <= title + 0.5, "{at}: Back {left} to {back}, title at {title}");
+	assert!(title_end <= done + 0.5, "{at}: the title ends at {title_end}, Done starts at {done}");
+	assert!(right <= w, "{at}: Done ends at {right}");
+	let ui = &session.app().ui;
+	let node = one(ui, ".ps-sheet .ps-title");
+	let (shown, text) = (ui.box_size(node).w, ui.scroll_size(node).w);
+	assert!(shown > 0.0 && text <= shown + 0.5, "{at}: the title shows {shown} of {text}px");
+	let [_, name, _, name_end] = edges(session, ".ps-sheet .ps-back-t");
+	name >= top - 0.5 && name_end <= bottom + 0.5
+}
+
 #[test]
 fn buttons_take_a_whole_fingertip_in_every_language() {
 	let mut short = Vec::new();

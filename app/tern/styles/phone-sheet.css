@@ -100,6 +100,11 @@
 		/* symmetric, so the middle column is the sheet's middle */
 		padding: 0 var(--ps-card-in) 8px;
 	}
+	/* no room for Back's whole name beside the title and Done (phone_sheet.rs `fit_head`): its
+	   column gives way, and the name drops out of sight (.ps-back) */
+	.ps-head.ps-tight {
+		grid-template-columns: minmax(44px, 1fr) minmax(0, auto) minmax(max-content, 1fr);
+	}
 	/* the pane & tab sheet heads with what it acts on: the pane's icon, then
 	   its name and line read from it, left-aligned, out to Done (a share
 	   sheet's header), so a long name ellipsizes in all the room there is */
