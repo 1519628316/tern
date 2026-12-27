@@ -458,7 +458,7 @@ fn fill(app: &mut Tern, want: &List) {
 		ui.set_attr(clear, "disabled", total == 0);
 	}
 	ui!(retain ui, page =>
-		<div class="at-list">
+		<div class="at-list" class:bare={total == 0 && want.plans.is_empty()}>
 			if total == 0 {
 				<div class="at-empty" role="status">
 					<span class="at-empty-ic" aria-hidden="true"><i:check/></span>

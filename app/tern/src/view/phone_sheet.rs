@@ -312,6 +312,8 @@ struct Open {
 	at:       f32,
 	/// Its detents' offsets.
 	geom:     Geom,
+	/// The shown page's own height, without the header and foot (px).
+	page:     f32,
 	/// Last field layout we revealed, independent of the user's scrolling.
 	field:    Option<FieldLayout>,
 	/// What had focus before it opened.
@@ -333,26 +335,29 @@ impl Open {
 	/// Where the sheet rests as measured: a [`Spec::stay_low`] sheet's first
 	/// page at its [`Home`], unless the keyboard that raised it is still up.
 	fn rest(&mut self) -> Detent {
-		let Geom { vw, vh, h, content, fit, .. } = self.geom;
 		self.raised &= self.keyboard;
-		if !self.stay_low || self.pages.len() > 1 || self.raised {
+		if !self.stay_low || self.pages.len() > 1 {
 			return self.detent;
 		}
+		let Geom { vw, vh, h, content, .. } = self.geom;
 		let short = match &mut self.home {
 			Home::Low => true,
-			Home::Picked(_, picked) => fit && content < *picked,
-			Home::Unjudged(least) => {
-				*least = least.min(content);
-				Geom::of(vw, vh, h, *least, self.medium).fit
+			Home::At(_, least) => {
+				*least = least.min(self.page);
+				Geom::of(vw, vh, h, content - self.page + *least, self.medium).fit
 			},
 		};
-		if short {
+		if self.raised {
+			return self.detent;
+		}
+		// The keyboard covers the home indicator, so the foot is shorter over
+		// it: whether the page is short is settled once it has gone.
+		if short && !self.keyboard {
 			self.home = Home::Low;
 		}
 		match self.home {
-			Home::Low => Detent::Medium,
-			Home::Picked(detent, _) => detent,
-			Home::Unjudged(_) => Detent::Large,
+			Home::At(detent, _) if !short => detent,
+			_ => Detent::Medium,
 		}
 	}
 
@@ -360,7 +365,7 @@ impl Open {
 	/// nothing about the first page.
 	const fn pick(&mut self, detent: Detent) {
 		if self.pages.len() == 1 {
-			self.home = Home::Picked(detent, self.geom.content);
+			self.home = Home::At(detent, self.page);
 			self.raised = false;
 		}
 	}
@@ -385,12 +390,10 @@ impl Open {
 enum Home {
 	/// Medium: the page fit under it, or was put there ([`lower`]).
 	Low,
-	/// The detent the user chose with a page asking for this height
-	/// ([`Geom::content`]), until a shorter one fits under Medium.
-	Picked(Detent, f32),
-	/// Large: it has had no room to fit under Medium since it opened, asking
-	/// for this height at the least. A taller window judges that again.
-	Unjudged(f32),
+	/// The detent it opened at or the user chose, and the least height its page
+	/// ([`Open::page`]) has had since. Once that fits under Medium, also in a
+	/// window that got taller, it is [`Self::Low`].
+	At(Detent, f32),
 }
 
 /// Where a sheet's first page belonged ([`height`]), for Undo to put it back
@@ -841,13 +844,14 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 		detent,
 		home: match detent {
 			Detent::Medium => Home::Low,
-			Detent::Large => Home::Unjudged(f32::INFINITY),
+			Detent::Large => Home::At(detent, f32::INFINITY),
 		},
 		keyboard: app.phone_ui.sheet.keyboard,
 		raised: false,
 		whole: None,
 		at: 0.0,
 		geom: Geom::default(),
+		page: 0.0,
 		field: None,
 		prev,
 		typing,
@@ -959,9 +963,15 @@ pub fn restore_height(app: &mut Tern, height: Option<Height>) {
 	if let Some(o) = app.phone_ui.sheet.open.as_mut()
 		&& let Some(height) = height
 		&& o.root == height.root
-		&& o.home == Home::Low
 	{
-		o.home = height.home;
+		let chosen = match (o.home, height.home) {
+			(Home::Low, _) => false,
+			(Home::At(now, _), Home::At(was, _)) => now != was,
+			(Home::At(..), Home::Low) => true,
+		};
+		if !chosen {
+			o.home = height.home;
+		}
 	}
 }
 
@@ -1227,7 +1237,8 @@ fn measure(app: &mut Tern) {
 	let body = body_node(ui, o.root);
 	let foot = foot_node(ui, o.root);
 	let page = ui.children(body).last().copied().unwrap_or(body);
-	let paged = h - ui.content_size(body).h + ui.box_size(page).h;
+	o.page = ui.box_size(page).h;
+	let paged = h - ui.content_size(body).h + o.page;
 	let footed = h - ui.client_size(body).h + ui.box_size(foot).h;
 	let content = paged.max(footed);
 	let was = o.geom.shown();
@@ -1236,7 +1247,7 @@ fn measure(app: &mut Tern) {
 		.filter(|&node| o.pages.len() == 1 && ui.contains(node))
 		.map_or(0.0, |node| {
 			let end = ui.offset_in(node, page).y + ui.box_size(node).h;
-			content - (ui.box_size(page).h - end)
+			content - (o.page - end)
 		});
 	o.geom = Geom::showing(vw, vh, h, content, least, o.medium);
 	let shown = o.geom.shown();

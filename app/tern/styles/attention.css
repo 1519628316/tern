@@ -755,8 +755,8 @@
 			.at-empty {
 				padding: 8px 24px;
 			}
-			/* alone, the words end right over the dock */
-			.at-list:has(> .at-empty:last-child) {
+			/* no notification and no schedule: the words end right over the dock */
+			.at-list.bare {
 				padding-bottom: 0;
 			}
 			.at-empty-ic {

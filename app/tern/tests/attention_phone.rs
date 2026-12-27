@@ -108,15 +108,19 @@ fn resize(session: &mut Session<Tern>, w: f32, h: f32) {
 	run(session, "wait 900");
 }
 
-/// The keyboard comes up and leaves the window `w` × `h` px.
+/// The keyboard comes up over the home indicator and leaves the window
+/// `w` × `h` px.
 fn keyboard_up(session: &mut Session<Tern>, w: f32, h: f32) {
 	run(session, "phone keyboard on");
+	run(session, "home-indicator 0");
 	resize(session, w, h);
 }
 
-/// The keyboard goes and leaves the window `w` × `h` px.
+/// The keyboard goes, the home indicator shows again, and the window is
+/// `w` × `h` px.
 fn keyboard_down(session: &mut Session<Tern>, w: f32, h: f32) {
 	run(session, "phone keyboard off");
+	run(session, "home-indicator 34");
 	resize(session, w, h);
 }
 
@@ -346,6 +350,48 @@ fn a_short_list_opened_over_the_keyboard_stays_low_as_it_fills() {
 	assert_eq!(sheet(&mut session).0, "medium");
 }
 
+/// Over the keyboard the sheet has no home indicator to clear, so the same
+/// list asks for less there than it does once the keyboard has gone.
+#[test]
+fn a_list_too_tall_for_half_height_opens_full_over_the_keyboard_too() {
+	let (w, h, keyboard) = PHONES[1];
+	let filled = |dir: &tempfile::TempDir| {
+		let mut session = boot(dir, w, h);
+		for tab in 0..4 {
+			if tab > 0 {
+				run(&mut session, "tab new");
+				run(&mut session, "ready");
+			}
+			run(&mut session, r#"alert failed "Failed""#);
+		}
+		session
+	};
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = filled(&dir);
+	open(&mut session);
+	assert_eq!(sheet(&mut session).0, "large", "a little too tall for half height");
+	let [_, full, ..] = edges(&mut session, ".at-sheet");
+	let size = format!("size {w} {h} 1");
+	// What the host says of a keyboard leaving, in either order.
+	for leaving in [["phone keyboard off", "home-indicator 34", &size], [
+		&size,
+		"home-indicator 34",
+		"phone keyboard off",
+	]] {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = filled(&dir);
+		keyboard_up(&mut session, w, h - keyboard);
+		open(&mut session);
+		for line in leaving {
+			run(&mut session, line);
+		}
+		run(&mut session, "wait 900");
+		let [_, top, ..] = edges(&mut session, ".at-sheet");
+		assert!((top - full).abs() < 1.0, "{leaving:?}: at {top}, not {full}");
+		assert_eq!(sheet(&mut session).0, "large", "{leaving:?}");
+	}
+}
+
 #[test]
 fn a_cleared_list_comes_back_at_the_height_it_had() {
 	for (w, h, _) in PHONES {
@@ -458,6 +504,52 @@ fn a_list_cleared_over_the_keyboard_comes_back_at_full_height() {
 	assert!(top < h * 0.2, "the busy list came back low, at {top}");
 }
 
+/// Muting the busiest tab over the keyboard leaves a list short enough to
+/// lower the sheet; taken back, the list is as tall as it was.
+#[test]
+fn a_mute_taken_back_over_the_keyboard_leaves_the_list_at_full_height() {
+	let dir = tempfile::tempdir().expect("shots");
+	// The largest iPhone: over its keyboard one entry fits half height.
+	let (w, h, keyboard) = (440.0, 956.0, 346.0);
+	let mut session = boot(&dir, w, h);
+	for line in [
+		"alert bell",
+		"tab new",
+		"ready",
+		"alert bell",
+		r#"alert finished "Finished""#,
+		r#"alert failed "Failed""#,
+		r#"alert waiting "Needs you""#,
+	] {
+		run(&mut session, line);
+	}
+	keyboard_up(&mut session, w, h - keyboard);
+	open(&mut session);
+	assert_eq!(sheet(&mut session).0, "large", "too tall for half height");
+	let rows = |session: &mut Session<Tern>| {
+		let ui = &session.app().ui;
+		ui.query_all(".at-row").expect("selector").len()
+	};
+	let listed = rows(&mut session);
+	// Swiped right, a row uncovers Mute; all the way, it mutes.
+	let [x, y, right, bottom] = edges(&mut session, ".at-sheet .at-face");
+	let y = y.midpoint(bottom);
+	for line in [
+		format!("touch down 1 {} {y}", x + 20.0),
+		format!("touch move 1 {} {y} steps 12", right - 10.0),
+		format!("touch up 1 {} {y}", right - 10.0),
+		"wait 900".to_owned(),
+	] {
+		run(&mut session, &line);
+	}
+	assert_eq!(rows(&mut session), 1, "the muted tab's entries go");
+	assert_eq!(sheet(&mut session).0, "medium", "what is left fits");
+	undo(&mut session);
+	assert_eq!(rows(&mut session), listed, "and come back");
+	keyboard_down(&mut session, w, h);
+	assert_eq!(sheet(&mut session).0, "large");
+}
+
 #[test]
 fn a_busy_list_left_low_returns_there_after_the_keyboard() {
 	for (w, h, keyboard) in PHONES {
@@ -511,6 +603,41 @@ fn a_height_picked_over_the_keyboard_outlasts_it() {
 	assert_eq!(sheet(&mut session).0, "large", "dragged back up over the keyboard");
 	keyboard_down(&mut session, w, h);
 	assert_eq!(sheet(&mut session).0, "large", "the user's own pick stays");
+}
+
+#[test]
+fn a_short_list_pulled_up_over_the_keyboard_is_low_again_without_it() {
+	let (w, h, keyboard) = PHONES[1];
+	let over = h - keyboard;
+	for scrolled in [false, true] {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = boot(&dir, w, h);
+		for line in
+			[r#"alert failed "Failed""#, "alert bell", "tab new", "ready", r#"alert failed "Failed""#]
+		{
+			run(&mut session, line);
+		}
+		open(&mut session);
+		assert_eq!(sheet(&mut session).0, "medium", "three entries fit half height");
+		run(&mut session, "click .cy-input");
+		keyboard_up(&mut session, w, over);
+		to_medium(&mut session, w, over);
+		if scrolled {
+			run(&mut session, &format!("move {} {}", w / 2.0, over * 0.7));
+			run(&mut session, "wheel 0 60");
+			run(&mut session, "wait 900");
+		} else {
+			drag(&mut session, w, 70.0);
+		}
+		assert_eq!(sheet(&mut session).0, "large", "pulled up, scrolled {scrolled}");
+		keyboard_down(&mut session, w, h);
+		assert_eq!(sheet(&mut session).0, "medium", "it fits again, scrolled {scrolled}");
+		for line in ["tab new", "ready", r#"alert failed "Failed""#, "wait 900"] {
+			run(&mut session, line);
+		}
+		let [_, top, ..] = edges(&mut session, ".at-sheet");
+		assert!(top > h * 0.4, "scrolled {scrolled}: a new entry threw it up to {top}");
+	}
 }
 
 #[test]
@@ -670,7 +797,6 @@ fn attention_rows_stay_reachable_over_the_keyboard() {
 		let mut session = busy(&dir, w, h);
 		let h = h - keyboard;
 		run(&mut session, "click .cy-input");
-		run(&mut session, "home-indicator 0");
 		keyboard_up(&mut session, w, h);
 		let [_, _, _, pill] = edges(&mut session, ".at-sheet .cy-pill");
 		assert!(pill <= h, "{w}: Carly's field ends at {pill}, under the keyboard at {h}");
