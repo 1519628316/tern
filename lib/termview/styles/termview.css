@@ -916,10 +916,11 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 		background: var(--fill-2);
 		transition: background 0s;
 	}
-	/* the keyboard's: a neutral card lifted off the bar */
+	/* the keyboard's: a neutral plate lifted off the bar, which is as light as
+	   a selected card */
 	&:focus-visible {
 		outline: none;
-		background: var(--sel-bg);
+		background: var(--fill-3);
 		box-shadow: var(--sel-shadow);
 		transition: background 0s;
 	}
