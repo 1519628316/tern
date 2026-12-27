@@ -31,7 +31,7 @@ use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Kind, Node, surface::Derived};
 use stencil_ui::{
-	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, Tag, css::Length,
+	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind, Tag, css::Length,
 };
 use tern_icons::Icon;
 
@@ -126,6 +126,8 @@ struct Carousel {
 	local:  Option<usize>,
 	/// The slide shown.
 	shown:  usize,
+	/// Only follow a swipe that this stage claimed on Began.
+	held:   bool,
 	/// The strip's mounted thumbnail keys ([`media::thumb`]).
 	thumbs: Vec<String>,
 	/// Props epoch last drawn.
@@ -464,11 +466,28 @@ fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 		Some(SwipeDirection::Right) => (To::Prev, -1.0),
 		_ => return,
 	};
-	let Some(c) = st.nodes.get(id).and_then(|m| m.get::<Carousel>()) else {
+	let Some(c) = st
+		.nodes
+		.get_mut(id)
+		.and_then(|m| m.state.as_mut())
+		.and_then(|s| s.downcast_mut::<Carousel>())
+	else {
 		return;
 	};
 	let (view, track) = (c.view, c.track);
-	let movable = target(to, c.shown, c.slides.len(), c.looped).is_some();
+	// A parent can claim a swipe we declined. Its later phases still
+	// bubble through the stage. Only a discrete finger swipe skips Began.
+	if ev.phase == ScrollPhase::Began
+		|| (!c.held && ev.phase == ScrollPhase::Ended && ev.swipe_kind == SwipeKind::Fingers)
+	{
+		c.held = st.host.listens && target(to, c.shown, c.slides.len(), c.looped).is_some();
+	}
+	if !c.held {
+		return;
+	}
+	if matches!(ev.phase, ScrollPhase::Ended | ScrollPhase::Canceled) {
+		c.held = false;
+	}
 	let follow = |ui: &mut Document, pull: Option<f32>| {
 		if let (Some(view), Some(track)) = (view, track) {
 			match pull {
@@ -484,11 +503,9 @@ fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	};
 	match ev.phase {
 		ScrollPhase::Began => {
-			if st.host.listens && movable {
-				ev.prevent();
-				ev.stop();
-				follow(ui, Some(0.0));
-			}
+			ev.prevent();
+			ev.stop();
+			follow(ui, Some(0.0));
 		},
 		ScrollPhase::Changed => {
 			ev.stop();

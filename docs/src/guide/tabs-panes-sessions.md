@@ -56,7 +56,11 @@ list every session's tabs. With **Hide side tabs** on, the list tucks into
 a strip at the window's edge and slides out while the pointer rests there;
 **Show/hide sidebar** ⌘B (Ctrl+Alt+Shift+\\) hides or shows it. On a
 trackpad, a two-finger swipe left hides the sidebar and a swipe right
-shows it, when nothing under the pointer scrolled. The same
+shows it. The gesture leaves the sidebar alone if content scrolled or
+the pointer is over a horizontal scroller, Git block or carousel, even
+at the end. Turn this gesture off in **Settings › Terminal › Scrolling ›
+Two-finger sidebar swipes** without changing three-finger gestures.
+The same
 section has **Scroll over side tabs to switch tabs**, **Number side tabs
 across sessions** and **Show agent activity in tabs**: while an agent works
 or waits on you, its tab says under its name what the agent reports doing

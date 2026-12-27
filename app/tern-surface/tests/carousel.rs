@@ -142,6 +142,46 @@ fn a_changed_index_wins_over_the_local_position() {
 }
 
 #[test]
+fn a_swipe_past_the_last_slide_belongs_to_the_parent() {
+	use std::{cell::RefCell, rc::Rc};
+
+	use stencil_ui::{
+		EventKind, InputEvent, Modifiers,
+		ScrollPhase::{Began, Changed, Ended, None},
+	};
+
+	let mut p = pane(json!({"variant": "arrows", "index": 2}));
+	let stage = part(&p, ".sf-carousel-stage", 0);
+	let track = part(&p, ".sf-carousel-track", 0);
+	let ui = &mut p.app.ui;
+	let at = ui.rect(stage).raw().center();
+	let hit = ui.hit_test(at.x, at.y).expect("slide");
+	assert!(ui.inclusive_ancestors(hit).any(|n| n == stage));
+	let phases = Rc::new(RefCell::new(Vec::new()));
+	let seen = Rc::clone(&phases);
+	ui.on_event(ui.body(), EventKind::Swipe, move |_, ev| {
+		seen.borrow_mut().push(ev.phase);
+		ev.prevent();
+	});
+	for (dx, phase) in [(0.0, Began), (12.0, Changed), (160.0, Changed), (0.0, Ended)] {
+		ui.handle_input(InputEvent::Wheel {
+			x: at.x,
+			y: at.y,
+			dx,
+			dy: 0.0,
+			precise: true,
+			phase,
+			momentum: None,
+			mods: Modifiers::default(),
+		});
+		assert!(!ui.has_class(track, "drag"), "the last slide must not pull past the end");
+	}
+	assert_eq!(*phases.borrow(), [Began, Changed, Ended]);
+	assert_eq!(shown(&p), 2);
+	assert!(events(&mut p).is_empty());
+}
+
+#[test]
 fn an_inert_carousel_draws_but_never_moves() {
 	let mut p = Pane::new();
 	p.screen
