@@ -617,6 +617,7 @@ impl Screen {
 	/// homes the cursor and clears origin mode, reverse video and the
 	/// charsets, keeping the pen and shape.
 	pub(super) fn restore_cursor(&mut self) {
+		self.shell.finished_lens = None;
 		let Some(saved) = self.vt.saved[self.alt_screen() as usize] else {
 			self.cursor_position(1, 1);
 			self.modes.origin = false;

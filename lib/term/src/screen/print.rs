@@ -653,12 +653,15 @@ impl Screen {
 		// A precmd hook can step back up to append a time to the last
 		// output line. A lens took that line out of the grid. Give the
 		// annotation the empty row below it, keeping its column.
-		if let Some(key) = self.shell.finished_lens.take()
+		if let Some(key) = self.shell.finished_lens
 			&& self.grid[self.cursor.row].surface == Some(key)
-			&& self.cursor.row < self.vt.bottom
-			&& super::surface::holds_nothing(&self.grid[self.cursor.row + 1])
 		{
-			self.cursor.row += 1;
+			self.shell.finished_lens = None;
+			if self.cursor.row < self.vt.bottom
+				&& super::surface::holds_nothing(&self.grid[self.cursor.row + 1])
+			{
+				self.cursor.row += 1;
+			}
 		}
 		let row = self.cursor.row;
 		self.clear_selection_on_line(row);
