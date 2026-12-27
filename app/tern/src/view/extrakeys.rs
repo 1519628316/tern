@@ -1639,6 +1639,7 @@ mod tests {
 		let plus = app.ui.query_all(".sf-attach").expect("selector")[0];
 		super::super::attach::menu(&mut app, id, plus);
 		let now = app.ui.now;
+		app.ui.begin_layout_batch();
 		app.ui.update(now + 1000.0);
 		app.ui.finish_layout(|_| {});
 		let menu = app.ui.query_all(".tn-attach-menu").expect("selector")[0];
@@ -1667,6 +1668,7 @@ mod tests {
 		let plus = app.ui.query_all(".sf-attach").expect("selector")[0];
 		super::super::attach::menu(&mut app, id, plus);
 		let now = app.ui.now;
+		app.ui.begin_layout_batch();
 		app.ui.update(now + 1000.0);
 		app.ui.finish_layout(|_| {});
 		let menu = app.ui.query_all(".tn-attach-menu").expect("selector")[0];
