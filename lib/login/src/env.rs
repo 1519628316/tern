@@ -320,6 +320,15 @@ struct Answer {
 #[cfg(unix)]
 const MARK: &str = "__stencil_login_env__";
 
+/// A login shell that did not report a usable path.
+#[cfg(unix)]
+const NO_PATH: &str = "the shell ended without printing a PATH";
+
+/// A capture that ran out of space before the closing mark arrived.
+#[cfg(unix)]
+const CAPTURE_LIMIT_REACHED: &str =
+	"the login environment reached the 8 MiB limit before the closing mark";
+
 /// Where nearly every Unix system has `env` (a NixOS may not), run by path
 /// so no alias or function stands in ([`env_program`]).
 #[cfg(unix)]
@@ -983,7 +992,7 @@ fn login_vars(
 	});
 	let vars = match reader {
 		Some(Ok(_)) => match rx.recv_timeout(timeout) {
-			Ok(Some(mut vars)) => {
+			Ok(Ok(mut vars)) => {
 				vars
 					.exported
 					.retain(|(key, _)| Some(key.as_str()) != marker);
@@ -996,7 +1005,7 @@ fn login_vars(
 				}
 				Ok(vars)
 			},
-			Ok(None) => Err("the shell ended without printing a PATH"),
+			Ok(Err(reason)) => Err(reason),
 			Err(_) => Err("the shell took too long"),
 		},
 		Some(Err(error)) => {
@@ -1031,7 +1040,7 @@ fn login_vars(
 /// A startup file may print before the opening mark. Inside the environment
 /// only a NUL ends a value, so a mark on a line in a value closes nothing.
 #[cfg(unix)]
-fn marked(stdout: impl io::Read) -> Option<Answer> {
+fn marked(stdout: impl io::Read) -> Result<Answer, &'static str> {
 	const CHUNK: u64 = 8 * 1024;
 	let mut reader = io::BufReader::new(stdout).take(CHUNK);
 	let mark = format!("{MARK}\n");
@@ -1043,9 +1052,9 @@ fn marked(stdout: impl io::Read) -> Option<Answer> {
 			.inspect_err(|error| {
 				tracing::warn!(error = %error, "cannot read login environment capture");
 			})
-			.ok()?;
+			.map_err(|_| "cannot read login environment capture")?;
 		if n == 0 {
-			return None;
+			return Err(NO_PATH);
 		}
 		if !in_env {
 			if out.ends_with(mark.as_bytes()) {
@@ -1062,6 +1071,8 @@ fn marked(stdout: impl io::Read) -> Option<Answer> {
 			&& (env.is_empty() || env.ends_with(b"\0"))
 		{
 			break env;
+		} else if reader.limit() == 0 {
+			return Err(CAPTURE_LIMIT_REACHED);
 		}
 	};
 	let mut vars: Vec<_> = CAPTURED_VARS.into_iter().map(|key| (key, None)).collect();
@@ -1081,8 +1092,8 @@ fn marked(stdout: impl io::Read) -> Option<Answer> {
 			exported.push((key.to_owned(), String::from_utf8_lossy(value).into_owned()));
 		}
 	}
-	vars[0].1.as_ref()?;
-	Some(Answer { vars, exported })
+	vars[0].1.as_ref().ok_or(NO_PATH)?;
+	Ok(Answer { vars, exported })
 }
 
 /// `env` with what a login shell answered ([`login_vars`]): the
@@ -1530,7 +1541,7 @@ mod tests {
 				"motd\n#\nHOME=/h\0XDG_DATA_HOME=/d\0PATH=/a:/b\0XDG_CONFIG_HOME=\0",
 				"SHLVL=1\0EMPTY=\0#\nbye\0\n",
 			)),
-			Some(Answer {
+			Ok(Answer {
 				vars:     vec![
 					("PATH", Some(String::from("/a:/b"))),
 					("XDG_CONFIG_HOME", None),
@@ -1541,13 +1552,13 @@ mod tests {
 				exported: vec![(String::from("HOME"), String::from("/h"))],
 			})
 		);
-		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), None, "the end may still come");
-		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), None, "no PATH");
+		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), Err(NO_PATH));
+		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), Err(NO_PATH));
 		let odd = mark("#\nPATH=/a\0F=x\n#\nPATH=/no\0XDG_DATA_HOME= /c=\n/d \0#\n").expect("closed");
 		assert_eq!(odd.vars[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
 		assert_eq!(odd.exported, [(String::from("F"), format!("x\n{MARK}\nPATH=/no"))]);
 		assert_eq!(odd.vars[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
-		assert_eq!(mark("no marks at all\n"), None);
+		assert_eq!(mark("no marks at all\n"), Err(NO_PATH));
 	}
 
 	#[test]
@@ -1571,8 +1582,23 @@ mod tests {
 
 		let mut oversized = io::repeat(b'x').take(16 * 1024 * 1024);
 		let start = format!("{MARK}\nPATH=/bin\0A=");
-		assert_eq!(marked(start.as_bytes().chain(&mut oversized)), None);
+		assert_eq!(marked(start.as_bytes().chain(&mut oversized)), Err(CAPTURE_LIMIT_REACHED));
 		assert!(oversized.limit() > 0);
+	}
+
+	#[test]
+	fn the_capture_limit_includes_the_closing_newline() {
+		let prefix = "PWD=/";
+		let start = format!("{MARK}\n{prefix}");
+		let end = format!("\0PATH=/bin\0{MARK}\n");
+		let capture = |size: usize| {
+			let padding = io::repeat(b'x').take((size - prefix.len() - end.len()) as u64);
+			marked(start.as_bytes().chain(padding).chain(end.as_bytes()))
+		};
+		let limit = 8 * 1024 * 1024;
+		let answer = capture(limit).expect("the closing newline fits");
+		assert_eq!(answer.vars[0].1.as_deref(), Some("/bin"));
+		assert_eq!(capture(limit + 1), Err(CAPTURE_LIMIT_REACHED));
 	}
 
 	#[test]
