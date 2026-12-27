@@ -47,7 +47,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Opening PDF or TIFF images with malformed fax compression dimensions no longer crashes or runs out of memory
+- Opening a PDF with a malformed fax-compressed image could crash Tern or run out of memory
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
