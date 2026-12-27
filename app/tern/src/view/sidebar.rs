@@ -211,9 +211,7 @@ fn swipe(doc: &mut Document, ev: &mut Event) {
 			|| !gate.allows(direction)
 			|| doc.scroll_latched()
 			|| doc.inclusive_ancestors(ev.target).any(|n| {
-				doc.user_scrollable(n)[0]
-					|| doc.has_class(n, "gb")
-					|| doc.has_class(n, "sf-carousel-stage")
+				doc.user_scrollable(n)[0] || doc.has_class(n, "gb") || doc.has_class(n, "sf-carousel")
 			}) {
 			return;
 		}
@@ -1022,6 +1020,22 @@ mod tests {
 		assert_eq!(hidden(&app), Some(false));
 		swipe_x(&mut app, 90.0);
 		assert_eq!(hidden(&app), Some(true), "the next gesture starts fresh");
+	}
+
+	#[test]
+	fn carousel_controls_keep_the_sidebar_from_swiping() {
+		let mut app = app(Layout::Studio, TabOrientation::Vertical);
+		let body = app.ui.body();
+		let carousel = ui!(retain &mut app.ui, body =>
+			<div class="sf-carousel" style="position:fixed;inset:300px 500px;z-index:999">
+				<button style="width:100%;height:100%">"Next"</button>
+			</div>
+		);
+		app.ui.update(200.0);
+		let hit = app.ui.hit_test(640.0, 400.0).expect("control");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == carousel));
+		swipe_x(&mut app, 90.0);
+		assert_eq!(hidden(&app), Some(false));
 	}
 
 	#[test]

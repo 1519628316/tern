@@ -182,6 +182,37 @@ fn a_swipe_past_the_last_slide_belongs_to_the_parent() {
 }
 
 #[test]
+fn changing_index_does_not_steal_a_parent_swipe_on_release() {
+	use std::{cell::Cell, rc::Rc};
+
+	use stencil_ui::{
+		EventKind, InputEvent,
+		ScrollPhase::{Began, Changed, Ended},
+	};
+
+	let mut p = pane(json!({"variant":"arrows", "index":2}));
+	let stage = part(&p, ".sf-carousel-stage", 0);
+	let at = p.app.ui.rect(stage).raw().center();
+	let ended = Rc::new(Cell::new(false));
+	let seen = ended.clone();
+	p.app
+		.ui
+		.on_event(p.app.ui.body(), EventKind::Swipe, move |_, ev| {
+			ev.prevent();
+			seen.set(ev.phase == Ended);
+		});
+	let fingers = |dx, phase| InputEvent::FingerSwipe { x: at.x, y: at.y, dx, dy: 0.0, phase };
+	p.app.ui.handle_input(fingers(0.0, Began));
+	p.app.ui.handle_input(fingers(-160.0, Changed));
+	p.frame(json!([["set", "c", {"index": 0}]]));
+	p.sync();
+	p.app.ui.handle_input(fingers(0.0, Ended));
+	assert!(ended.get());
+	assert_eq!(shown(&p), 0);
+	assert!(events(&mut p).is_empty());
+}
+
+#[test]
 fn an_inert_carousel_draws_but_never_moves() {
 	let mut p = Pane::new();
 	p.screen

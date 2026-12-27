@@ -31,7 +31,7 @@ use serde_json::json;
 use stencil_i18n::tr;
 use stencil_term::{Kind, Node, surface::Derived};
 use stencil_ui::{
-	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, SwipeKind, Tag, css::Length,
+	Document, Event, EventKind, NodeId, ScrollPhase, SwipeDirection, Tag, css::Length,
 };
 use tern_icons::Icon;
 
@@ -477,9 +477,7 @@ fn swipe(st: &mut State, ui: &mut Document, id: &str, ev: &mut Event) {
 	let (view, track) = (c.view, c.track);
 	// A parent can claim a swipe we declined. Its later phases still
 	// bubble through the stage. Only a discrete finger swipe skips Began.
-	if ev.phase == ScrollPhase::Began
-		|| (!c.held && ev.phase == ScrollPhase::Ended && ev.swipe_kind == SwipeKind::Fingers)
-	{
+	if ev.phase == ScrollPhase::Began || ev.discrete_swipe {
 		c.held = st.host.listens && target(to, c.shown, c.slides.len(), c.looped).is_some();
 	}
 	if !c.held {
