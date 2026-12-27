@@ -68,8 +68,8 @@ motion** pauses animations and videos and switches slides without fading.
 ## Mobile key row
 
 **Settings › Keyboard › Key row › Show key row** (`show_key_row`) says where
-the iOS and Android apps show a row of keys above the keyboard: `"always"`,
-`"terminals"` (the default) or `"never"`. In a chat without the row, **+** in
+the iOS and Android apps show a row of keys above the keyboard: `"always"`
+(the default), `"terminals"` or `"never"`. In a chat without the row, **+** in
 the message box has **New line** and **Escape**, and a tap on the
 conversation hides the keyboard. With `"terminals"`, the row still shows
 where there is no **+**, such as while you answer a question from omp.

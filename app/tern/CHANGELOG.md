@@ -31,7 +31,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- The key row above the keyboard now hides while you write a chat message; **+** there has New line and Escape. Choose where it shows in Settings › Keyboard › Key row › Show key row
+- The key row above the keyboard can stay out of chats, where **+** then has New line and Escape, or hide everywhere: Settings › Keyboard › Key row › Show key row
 
 ### Fixed
 
@@ -157,7 +157,6 @@ versions (`src/changelog.rs`).
 - Swiping after selecting terminal text cleared the selection instead of scrolling, and tapping a picker row twice quickly could apply the choice three times
 - Restart shell could end a program without asking or warn wrongly about scrollback, and Run again or Carly's Run in could type into a running program
 - Agent notifications could arrive nearly a minute late or linger after the agent moved on, and iPhone and iPad could repeat alerts already shown in the app
-- Menus taller than the screen, such as on a phone on its side, did not scroll under a finger
 
 ## 1.0.4
 

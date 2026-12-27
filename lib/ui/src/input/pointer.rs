@@ -231,14 +231,15 @@ impl Document {
 		}
 	}
 
-	/// Lets a finger's drag pan although a handler prevents the press under
-	/// way. A row of a list keeps its press this way (it takes no focus, opens
-	/// no context menu and clicks however long the finger rested) in a list
-	/// that scrolls. The drag stays in `within`: it pans that or a scroll
-	/// container inside it and goes to no `data-gesture-drag` owner or
-	/// `data-gesture-edge` strip outside it, so at its end a menu stretches and
-	/// the page or sheet behind stays still. A handler preventing a move still
-	/// takes the drag.
+	/// Lets a drag of a finger, or of a pen where pens touch the screen
+	/// ([`HostCaps::direct_pens`](crate::HostCaps::direct_pens)), pan although
+	/// a handler prevents the press under way. A row of a list keeps its press
+	/// this way (it takes no focus, opens no context menu and clicks however
+	/// long the finger rested) in a list that scrolls. The drag stays in
+	/// `within`: it pans that or a scroll container inside it and goes to no
+	/// `data-gesture-drag` owner or `data-gesture-edge` strip outside it, so at
+	/// its end a menu stretches and the page or sheet behind stays still. A
+	/// handler preventing a move still takes the drag.
 	pub const fn let_press_pan(&mut self, within: NodeId) {
 		if let Some(press) = &mut self.input.press {
 			press.pans = Some(within);

@@ -9,10 +9,10 @@
 //! the foot there too ([`place_row`]). The row scrolls horizontally when
 //! the selected caps don't fit.
 //!
-//! Settings › Keyboard › Show key row says where: in terminals (the default),
-//! everywhere or nowhere ([`crate::settings::ShowKeyRow`]). The user's own keys
-//! go with it. By default only a chat's composer whose + menu has New line and
-//! Escape in its place ([`super::attach`]) goes without.
+//! Settings › Keyboard › Show key row says where: everywhere (the default), in
+//! terminals or nowhere ([`crate::settings::ShowKeyRow`]). The user's own keys
+//! go with it. In terminals only, a chat's composer whose + menu has New line
+//! and Escape in its place ([`super::attach`]) goes without.
 //!
 //! - By default: `esc tab ctrl alt ← ↓ ↑ →`, Paste, Enter and Hide keyboard.
 //!   The arrows edit a command line as well as moving in a full-screen program.

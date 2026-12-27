@@ -423,10 +423,10 @@ pub enum CrossSessionClick {
 #[serde(rename_all = "snake_case")]
 pub enum ShowKeyRow {
 	/// Over every pane being typed in, chats too.
+	#[default]
 	Always,
 	/// In terminals: over a chat's composer the row takes room from the
-	/// conversation, and + has its keys.
-	#[default]
+	/// conversation, and + has New line and Escape.
 	Terminals,
 	/// Nowhere.
 	Never,
