@@ -1013,7 +1013,7 @@ fn a_watched_binary_hears_every_rewrite_until_it_closes() {
 			wait(
 				&mut files,
 				&mut heard,
-				|e| matches!(e, FileEvent::Failed { ticket, error: Error::Binary(_) } if *ticket == doc),
+				|e| matches!(e, FileEvent::Failed { ticket, error: Error::Binary(_), .. } if *ticket == doc),
 			);
 			files.watch(doc, &file);
 			(files, doc, Vec::new())
@@ -1627,7 +1627,7 @@ fn a_search_brings_the_projects_matching_lines_and_a_newer_one_silences_it() {
 	wait(
 		&mut files,
 		&mut heard,
-		|e| matches!(e, FileEvent::Failed { ticket, error: Error::NotFound } if *ticket == missing),
+		|e| matches!(e, FileEvent::Failed { ticket, error: Error::NotFound, .. } if *ticket == missing),
 	);
 }
 

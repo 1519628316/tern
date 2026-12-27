@@ -2480,6 +2480,7 @@ impl Session {
 		}
 		let at = self.hosts.iter().position(|h| h.id == id)?;
 		let mut host = self.hosts.remove(at);
+		self.out.removed_hosts.push(id);
 		tracing::info!(host = id, "remote daemon detached");
 		if let Some(client) = host.link.client.take() {
 			client.detach();

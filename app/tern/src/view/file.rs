@@ -205,7 +205,7 @@ pub use actions::{
 	run_markdown_chord, toggle_vim_mode, toggle_wrap, wraps,
 };
 pub(crate) use bind::shown_kind;
-pub(super) use bind::{sync_preview, text_prefs};
+pub(super) use bind::{forget_removed_hosts, sync_preview, text_prefs};
 pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};
@@ -231,8 +231,8 @@ pub(crate) use fetch::{
 	cancel_fetches, fetch_asset, inspect, read_through, stream_copy, worker_io,
 };
 pub(super) use fetch::{
-	end_search, end_workspace_symbols, read_profile, replace, search, search_with_options,
-	workspace_symbols,
+	end_search, end_workspace_symbols, fetch_image, read_profile, replace, search,
+	search_with_options, workspace_symbols,
 };
 pub use fetch::{
 	fetch_bytes, fetch_range, fetch_thumbnail, fetched_bytes, fetched_bytes_under, stat,
@@ -630,6 +630,8 @@ enum Fetching {
 	Thumbnail(ThumbnailReply),
 	/// A bounded read for a viewer; the callback receives the file's whole size.
 	Read(ReadOwner, ReadReply),
+	/// A Markdown image shared by all panes on the host.
+	Image(FileRef),
 	/// Bytes block `block` asked for under a key ([`fetch_bytes`]).
 	Block(u64, String),
 	/// Profile block `block`'s file, parsed as its pieces come

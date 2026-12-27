@@ -1072,38 +1072,10 @@ pub fn poll(app: &mut Tern) {
 /// Reads the image files other hosts' panes name through their hubs, and
 /// hands the cache what arrived.
 ///
-/// A pane asks as itself, whether a notebook's Markdown or a chat's
-/// ([`crate::view::surface::Cx::images`]): the bytes come back under the pane
-/// and show in whatever names them, panes out of sight included.
+/// A notebook and a chat can share an image even after the first pane closes.
 fn fetch_images(app: &mut Tern) {
-	// The pane's other file reads (a surface's) come back under it too:
-	// the images' keys say which are theirs, and the connection asked.
-	const IMAGE: &str = "image:";
-	let connection = |app: &Tern, host| {
-		let client = app.session.host(host)?.link.client()?;
-		app.files.reaches(host).then(|| client.generation())
-	};
-	let panes: Vec<u64> = app.session.panes.iter().map(|p| p.id).collect();
-	for id in panes {
-		let host = hosts::host_of(id);
-		for (key, bytes) in super::file::fetched_bytes_under(app, id, IMAGE) {
-			let (conn, path) = key[IMAGE.len()..].split_once(':').expect("keyed below");
-			if bytes.is_err() && connection(app, host) != conn.parse().ok() {
-				// The connection took the read with it.
-				app.notebooks.images.want(id, path.into());
-			} else {
-				app.notebooks.images.arrived(host, path, bytes);
-			}
-		}
-	}
-	for (block, path) in app.notebooks.images.wanted() {
-		let host = hosts::host_of(block);
-		let Some(conn) = connection(app, host) else {
-			app.notebooks.images.want(block, path);
-			continue;
-		};
-		let key = format!("{IMAGE}{conn}:{}", path.to_string_lossy());
-		super::file::fetch_bytes(app, block, &FileRef { host, path }, key);
+	for file in app.notebooks.images.wanted(|host| app.files.reaches(host)) {
+		super::file::fetch_image(app, file);
 	}
 	// A browser tab decodes in the cooperative work queue.
 	stencil_code::work::drive(&mut app.ui);
@@ -2585,6 +2557,8 @@ pub fn code_exit(app: &mut Tern, id: u64, exit: stencil_code::Exit) {
 
 #[cfg(test)]
 pub(super) mod tests {
+	#[cfg(desktop)]
+	use super::{HostId, Tern};
 	use super::{code_id, code_of};
 
 	/// A new notebook in window `app`, with an unsaved cell.
@@ -2681,6 +2655,99 @@ pub(super) mod tests {
 		}
 	}
 
+	#[cfg(desktop)]
+	fn image_host(
+		app: &mut Tern,
+		name: &str,
+		client: crate::daemon::client::Client,
+	) -> (HostId, u64) {
+		use crate::daemon::{client::Welcome, identity::Identity, wire};
+
+		let welcome = Welcome {
+			ids:      1 << 20,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  wire::VERSION,
+			plugins:  None,
+			window:   None,
+		};
+		let host = app.session.attach_client(name, client, welcome).unwrap();
+		app.session.new_space_on(host, None);
+		(host, app.session.focus_id().unwrap())
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn a_reused_host_slot_inherits_no_image_reads() {
+		use std::path::Path;
+
+		use stencil_term::{Config, Inbox, Screen, SurfaceEnv, Terminal};
+
+		use crate::{
+			daemon::{client, wire},
+			files::wire as files,
+			session::{Session, tests::Played},
+			settings::Settings,
+		};
+
+		for render_between in [false, true] {
+			let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+			app.ui.set_viewport(1280.0, 800.0, 1.0);
+			let (first, sent) = client::recording(wire::VERSION, None);
+			let (host, pane) = image_host(&mut app, "first", first);
+			app.poll();
+			let images = app.notebooks.images.clone();
+			let show = |app: &mut Tern, pane, name: &str| {
+				images.lookup(&mut app.ui, pane, Path::new("/srv"), None, name);
+			};
+			show(&mut app, pane, "private.png");
+			app.deliver_services();
+			assert!(
+				sent
+					.lock()
+					.iter()
+					.any(|r| matches!(r, wire::Request::File(files::Request::Bytes { .. })))
+			);
+			show(&mut app, pane, "queued.png");
+			app.session.detach_host(host);
+			if render_between {
+				app.poll();
+			}
+			let (second, sent) = client::recording(wire::VERSION, None);
+			let (reused, pane) = image_host(&mut app, "second", second);
+			assert_eq!(reused, host);
+			// Unlike the virtual transcript, the chat dock resolves its
+			// images during stage sync, before document bindings run.
+			let mut screen =
+				Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+			screen.set_surface_env(SurfaceEnv { enabled: true, ..SurfaceEnv::default() });
+			let open = serde_json::json!({"id": "s1", "mode": "inline", "chat": true});
+			let frame = serde_json::json!({"sf": "s1", "s": 1, "ops": [
+				["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+					{"id": "preview", "k": "md", "p": {"text": "![a](/srv/private.png) ![b](/srv/new.png)"}}
+				]}]
+			]});
+			screen.feed(format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+			app.session.pane_mut(pane).unwrap().term =
+				Some(Terminal::remote(screen, Played, &Inbox::new()));
+			app.render();
+			assert_eq!(app.ui.query_all(".md-img").unwrap().len(), 2);
+			app.deliver_services();
+			let mut reads = sent
+				.lock()
+				.iter()
+				.filter_map(|r| match r {
+					wire::Request::File(files::Request::Bytes { path, .. }) => Some(path.clone()),
+					_ => None,
+				})
+				.collect::<Vec<_>>();
+			reads.sort();
+			assert_eq!(reads, ["/srv/new.png", "/srv/private.png"]);
+		}
+	}
+
 	/// A picture whose read a dropped connection took with it is read over
 	/// the next one, even when the window hears of both at once. One the host
 	/// has no file for is not asked for again.
@@ -2692,36 +2759,20 @@ pub(super) mod tests {
 		use stencil_markdown_view::Picture;
 
 		use crate::{
-			daemon::{client, identity::Identity, wire},
+			daemon::{client, wire},
 			files::wire as files,
 			session::Session,
 			settings::Settings,
-			view::Tern,
 		};
 
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		let (client, sent) = client::recording(wire::VERSION, None);
-		let welcome = client::Welcome {
-			ids:      1 << 20,
-			layout:   None,
-			identity: Identity::local(),
-			conn:     1,
-			build:    None,
-			version:  wire::VERSION,
-			plugins:  None,
-			window:   None,
-		};
-		let host = app
-			.session
-			.attach_client("box", client.clone(), welcome)
-			.expect("the host attaches");
-		app.session.new_space_on(host, None);
-		let pane = app.session.focus_id().expect("its pane");
+		let (host, pane) = image_host(&mut app, "box", client.clone());
 		app.poll();
-		let show = |app: &mut Tern| {
+		let show = |app: &mut Tern, pane, path: &str| {
 			let images = app.notebooks.images.clone();
 			images
-				.lookup(&mut app.ui, pane, Path::new("/srv"), None, "/srv/a.png")
+				.lookup(&mut app.ui, pane, Path::new("/srv"), None, path)
 				.1
 		};
 		// Only what was woken runs, as in a window.
@@ -2737,10 +2788,16 @@ pub(super) mod tests {
 				.collect()
 		};
 
-		assert!(matches!(show(&mut app), Picture::Loading { .. }));
+		let path = "/srv/a.svg";
+		assert!(matches!(show(&mut app, pane, path), Picture::Loading { .. }));
 		assert_eq!(asked(&mut app).len(), 1);
+		app.session.new_space_on(host, None);
+		let other = app.session.focus_id().unwrap();
+		assert!(matches!(show(&mut app, other, path), Picture::Loading { .. }));
 		client.relink(false);
 		assert!(asked(&mut app).is_empty());
+		app.session.close_pane(pane);
+		assert!(app.session.pane(pane).is_none());
 		client.relink(true);
 		assert_eq!(asked(&mut app).len(), 1);
 		client.relink(false);
@@ -2748,11 +2805,40 @@ pub(super) mod tests {
 		let [id] = asked(&mut app)[..] else {
 			panic!("asked for once more")
 		};
-		assert!(matches!(show(&mut app), Picture::Loading { .. }));
-		let error = files::Error::NotFound;
-		client.hear(wire::Reply::File(files::Reply::Failed { id, error }));
+		let (tx, rx) = flume::unbounded();
+		let images = app.notebooks.images.clone();
+		images.set_wake(stencil_thread::Wake::Channel(tx));
+		let bytes = bytes::Bytes::from_static(
+			br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><path d="M0 0H4V4Z"/></svg>"#,
+		);
+		client.hear(wire::Reply::File(files::Reply::Bytes {
+			id,
+			offset: 0,
+			size: bytes.len() as u64,
+			bytes,
+			last: true,
+		}));
 		assert!(asked(&mut app).is_empty());
-		assert!(matches!(show(&mut app), Picture::Missing));
+		// Only the decoder keeps a sender now: a dropped reply fails instead of
+		// hanging.
+		images.set_wake(app.notebooks.wake());
+		rx.recv().unwrap();
+		images.poll();
+		assert!(matches!(show(&mut app, other, path), Picture::Vector { .. }));
+		for (path, dropped) in [("/srv/b.png", false), ("/srv/c.png", true)] {
+			assert!(matches!(show(&mut app, other, path), Picture::Loading { .. }));
+			let [id] = asked(&mut app)[..] else {
+				panic!("asked once")
+			};
+			let error = files::Error::NotFound;
+			client.hear(wire::Reply::File(files::Reply::Failed { id, error }));
+			if dropped {
+				client.relink(false);
+				client.relink(true);
+			}
+			assert!(asked(&mut app).is_empty());
+			assert!(matches!(show(&mut app, other, path), Picture::Missing));
+		}
 	}
 
 	/// A notebook on a host whose daemon predates notebook sessions loads

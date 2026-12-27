@@ -327,9 +327,11 @@ pub enum FileEvent {
 	/// Request `ticket` failed (an open: the document is gone).
 	Failed {
 		/// The request.
-		ticket: u64,
+		ticket:      u64,
 		/// Why ([`Error::Binary`]: read it with [`Files::bytes`]).
-		error:  Error,
+		error:       Error,
+		/// The link dropped the request, rather than the host answering it.
+		interrupted: bool,
 	},
 	/// Answer to [`Files::lsp_request`] `ticket`.
 	LspResponse {
@@ -811,7 +813,7 @@ impl Files {
 			.map(|(&id, _)| id)
 			.collect();
 		for ticket in lost {
-			self.fail(ticket, Error::Io(why.to_owned()));
+			self.fail(ticket, Error::Io(why.to_owned()), true);
 		}
 	}
 
@@ -928,7 +930,7 @@ impl Files {
 		if let Some(Link::Daemon { client, .. }) = self.links.get(&file.host)
 			&& client.level() < crate::daemon::wire::THUMBNAIL_LEVEL
 		{
-			self.fail(ticket, Error::Io(String::from("the host does not support thumbnails")));
+			self.fail(ticket, Error::Io(String::from("the host does not support thumbnails")), false);
 		} else {
 			self.ask(file.host, ticket, Request::Thumbnail {
 				id:   ticket,
@@ -995,7 +997,7 @@ impl Files {
 			&& !client.runs_search()
 		{
 			let why = "the host runs an older Tern that cannot search; update it";
-			self.fail(ticket, Error::Io(String::from(why)));
+			self.fail(ticket, Error::Io(String::from(why)), false);
 			return ticket;
 		}
 		let request =
@@ -1207,16 +1209,18 @@ impl Files {
 			Some(_) => self.fail(
 				ticket,
 				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_s_link_is_down").into_owned()),
+				true,
 			),
 			None => self.fail(
 				ticket,
 				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_is_not_connected").into_owned()),
+				true,
 			),
 		}
 	}
 
 	/// Ends request `ticket` with `error`.
-	fn fail(&mut self, ticket: u64, error: Error) {
+	fn fail(&mut self, ticket: u64, error: Error, interrupted: bool) {
 		let what = self.tickets.remove(&ticket);
 		if matches!(what, Some(Ticket::LspQuery(_))) {
 			self.events.push(FileEvent::LspQueryResponse {
@@ -1229,7 +1233,9 @@ impl Files {
 		if matches!(what, Some(Ticket::Open)) {
 			self.forget(ticket);
 		}
-		self.events.push(FileEvent::Failed { ticket, error });
+		self
+			.events
+			.push(FileEvent::Failed { ticket, error, interrupted });
 		if matches!(what, Some(Ticket::Thumbnail(..))) {
 			// A disconnected or older host never sends a reply to wake the
 			// Files subscriber that delivers this thumbnail's callback.
@@ -1903,7 +1909,7 @@ impl Files {
 							|| end > size
 							|| last != (end == size)
 						{
-							self.fail(id, Error::Io(String::from("invalid thumbnail response")));
+							self.fail(id, Error::Io(String::from("invalid thumbnail response")), false);
 							return;
 						}
 						*received = end;
@@ -2081,10 +2087,12 @@ impl Files {
 					Some(doc) => {
 						self.tickets.remove(&id);
 						self.forget(doc);
-						self.events.push(FileEvent::Failed { ticket: doc, error });
+						self
+							.events
+							.push(FileEvent::Failed { ticket: doc, error, interrupted: false });
 					},
 					None => {
-						self.fail(id, error);
+						self.fail(id, error, false);
 						// A failed read leaves room for another of the host's.
 						self.ask_reads(host);
 					},

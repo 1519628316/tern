@@ -1466,12 +1466,6 @@ impl Client {
 		self.shared.meta.conn.load(Ordering::Relaxed)
 	}
 
-	/// Counts its connections, up as one is welcomed or lost: a daemon that
-	/// restarted gives out the numbers of [`Self::conn_id`] again.
-	pub fn generation(&self) -> u64 {
-		self.shared.meta.pull_gen.load(Ordering::Relaxed)
-	}
-
 	/// The number its messages carry in a `tern record` recording
 	/// ([`crate::record`]).
 	pub fn recording_number(&self) -> u64 {
