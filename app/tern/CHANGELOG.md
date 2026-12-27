@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Two-finger swipe left hides the side tabs and swipe right shows them, same as ⌘B, when nothing under the pointer scrolled
+
 - Relayout on close setting (Settings › General › Tabs and splits): re-arrange remaining blocks into an even layout when closing one leaves fewer than the set count (off by default)
 
 ### Changed
