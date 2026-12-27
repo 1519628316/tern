@@ -106,7 +106,7 @@ versions (`src/changelog.rs`).
 - An agent's failure you had already seen could come back on its tab when the next command in that terminal reported its status
 - A tab didn't show that its agent rang the bell when you had already seen that agent finish
 - A bell replaced a tab's waiting or failed mark, so you could miss that a program needed you
-- Muting a tab from a notification banner had no Undo
+- Muting a tab from a notification banner, a card that needs you or the Notification Center had no Undo
 - Color, vCPU and RAM were out of line with the other rows of a tab's menu
 - On phones, sliders in a menu slid sideways under the finger as their value changed
 

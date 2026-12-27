@@ -822,26 +822,53 @@ pub(super) fn mute(app: &mut Tern, pane: u64) {
 	set_alerts(app, tab, false);
 }
 
+/// On the toast a mute raised: the tab it muted, and what its Undo runs.
+struct MuteUndo {
+	tab:  u64,
+	undo: Rc<dyn Fn(&mut Tern)>,
+}
+
 /// Lets tab `tab`'s alerts through (`on`), or mutes it: its entries go, with
-/// Undo, and nothing it does is recorded.
+/// Undo, and nothing it does is recorded. Letting them through while that Undo
+/// still stands is that Undo: its toast goes and the entries come back.
 pub(super) fn set_alerts(app: &mut Tern, tab: u64, on: bool) {
+	if on {
+		if let Some(undo) = take_mute_undo(app, tab) {
+			undo(app);
+		} else {
+			app.session.mute_tab(tab, false);
+			app.render();
+		}
+		return;
+	}
 	let Some(name) = app.session.tab_by_id(tab).map(|t| app.session.tab_title(t)) else {
 		return;
 	};
-	let taken = app.session.mute_tab(tab, !on);
+	let taken = RefCell::new(app.session.mute_tab(tab, true));
 	app.render();
-	if on {
-		return;
-	}
-	let taken = Rc::new(RefCell::new(Some(taken)));
-	phone_sheet::undo_toast(app, &tr!("phone.attention.muted_alerts", name = &name), move |app| {
+	let undo: Rc<dyn Fn(&mut Tern)> = Rc::new(move |app| {
 		app.session.mute_tab(tab, false);
-		if let Some(taken) = taken.borrow_mut().take() {
-			app.session.restore_entries(taken);
-		}
+		app.session.restore_entries(taken.take());
 		super::phone_actions::sync_alerts(app);
 		app.render();
 	});
+	let run = Rc::clone(&undo);
+	let text = tr!("phone.attention.muted_alerts", name = &name);
+	if let Some(toast) = phone_sheet::undo_toast(app, &text, move |app| run(app)) {
+		app.ui.set_state(toast, MuteUndo { tab, undo });
+	}
+}
+
+/// Takes down the toast that tab `tab`'s mute raised, if it still stands
+/// (shown, or held behind a sheet); returns what its Undo runs.
+fn take_mute_undo(app: &mut Tern, tab: u64) -> Option<Rc<dyn Fn(&mut Tern)>> {
+	let toasts = app.ui.query_all(".toast").unwrap_or_default();
+	let (toast, undo) = toasts.into_iter().find_map(|toast| {
+		let mute = app.ui.state::<MuteUndo>(toast)?;
+		(mute.tab == tab && !app.ui.is_exiting(toast)).then(|| (toast, Rc::clone(&mute.undo)))
+	})?;
+	stencil_kit::close_toast(&mut app.ui, toast);
+	Some(undo)
 }
 
 /// Clear: every listed entry goes, with Undo.

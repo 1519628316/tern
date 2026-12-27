@@ -1669,8 +1669,12 @@ pub fn primary(
 /// over a terminal's key row or a chat's composer.
 ///
 /// Over the Hosts page's bar of pills it is marked `.ps-over-bar`
-/// (`phone-settings-hosts.css`).
-pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static) {
+/// (`phone-settings-hosts.css`). Returns the toast's element.
+pub fn undo_toast(
+	app: &mut Tern,
+	text: &str,
+	undo: impl Fn(&mut Tern) + 'static,
+) -> Option<NodeId> {
 	let undo = Rc::new(undo);
 	let notice = ToastSpec { level: ToastLevel::Success, text, ..ToastSpec::default() };
 	let toast = notice.action(&mut app.ui, &tr!("phone.sheet.undo"), "", move |doc| {
@@ -1679,11 +1683,10 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 			touch::haptic(app, Haptic::Selection);
 			undo(app);
 		});
-	});
+	})?;
 	if !super::phone::on(app) {
-		return;
+		return Some(toast);
 	}
-	let Some(toast) = toast else { return };
 	app.ui
 		.attach_component_sheets(toast, stencil_kit::TOAST_HOST, &[
 			SHEET,
@@ -1700,6 +1703,7 @@ pub fn undo_toast(app: &mut Tern, text: &str, undo: impl Fn(&mut Tern) + 'static
 	if let Some(bottom) = clear_of(app) {
 		app.ui.style(toast).set(P::Bottom, bottom);
 	}
+	Some(toast)
 }
 
 /// How far from the window's foot a toast clears what sits there: a

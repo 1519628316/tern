@@ -191,6 +191,29 @@ fn undo_puts_the_open_sheets_switch_back_on() {
 	assert_eq!(listed(&mut session).len(), 1);
 }
 
+#[test]
+fn turning_alerts_back_on_under_a_tall_sheet_takes_its_held_undo_along() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let mut session = boot(&dir, PHONE);
+	run(&mut session, ALERT);
+	run(&mut session, "wait 20000");
+	open_sheet(&mut session);
+	let before = listed(&mut session);
+	assert_eq!(before.len(), 1);
+	run(&mut session, &format!("click \"{SWITCH}\""));
+	run(&mut session, "wait 400");
+	assert!(listed(&mut session).is_empty());
+	assert_eq!(count(&mut session, ".toast.held"), 1, "Undo waits behind the sheet");
+	run(&mut session, &format!("click \"{SWITCH}\""));
+	run(&mut session, "wait 400");
+	assert!(checked(&mut session, SWITCH));
+	assert_eq!(listed(&mut session), before, "the same step back as Undo");
+	assert_eq!(count(&mut session, ".toast"), 0);
+	drag_sheet(&mut session, 400.0);
+	run(&mut session, "wait 400");
+	assert_eq!(count(&mut session, ".toast"), 0, "nothing shows late");
+}
+
 /// Holds the drawer's first tab until its menu opens.
 fn open_drawer_menu(session: &mut Session<Tern>) {
 	let (x, y) = middle(session, ".dw-tab", 0);
@@ -355,4 +378,99 @@ fn a_desktop_tabs_menu_mutes_it_marks_it_and_lets_it_through_again() {
 		run(&mut session, ALERT);
 		assert_eq!(listed(&mut session).is_empty(), !now);
 	}
+}
+
+/// Turns the alerts of the `nth` tab off or on from its menu.
+fn switch_from_menu(session: &mut Session<Tern>, nth: usize) {
+	let (x, y) = middle(session, ".tt", nth);
+	run(session, &format!("click {x} {y} right"));
+	run(session, "wait 400");
+	run(session, r#"click ".mi[role=menuitemcheckbox]""#);
+	run(session, "wait 400");
+}
+
+#[test]
+fn turning_alerts_back_on_takes_down_only_its_own_undo() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let mut session = boot(&dir, DESKTOP);
+	run(&mut session, ALERT);
+	let first = listed(&mut session);
+	assert_eq!(first.len(), 1);
+
+	switch_from_menu(&mut session, 0);
+	assert!(listed(&mut session).is_empty());
+	assert_eq!(count(&mut session, ".toast"), 1);
+	switch_from_menu(&mut session, 0);
+	assert_eq!(count(&mut session, ".toast"), 0, "no Undo for a tab that is heard");
+	assert_eq!(listed(&mut session), first, "the same step back as Undo");
+
+	run(&mut session, "tab new");
+	run(&mut session, ALERT);
+	let second: Vec<_> = listed(&mut session)
+		.into_iter()
+		.filter(|e| !first.contains(e))
+		.collect();
+	assert_eq!(second.len(), 1);
+	switch_from_menu(&mut session, 0);
+	switch_from_menu(&mut session, 1);
+	assert!(listed(&mut session).is_empty());
+	// The second tab's toast replaced the first's.
+	switch_from_menu(&mut session, 0);
+	assert_eq!(count(&mut session, ".toast"), 1, "the other tab's Undo stays");
+	assert!(listed(&mut session).is_empty(), "the first tab's Undo was gone");
+	run(&mut session, r#"click ".toast .toast-act""#);
+	run(&mut session, "wait 400");
+	assert_eq!(listed(&mut session), second);
+}
+
+/// Clicks Undo, expecting `before` back in the inbox and the tab heard.
+fn undo_restores(session: &mut Session<Tern>, before: &[(u64, String)]) {
+	assert!(listed(session).is_empty(), "muting takes the tab's alerts out");
+	assert_eq!(count(session, ".toast .toast-act"), 1, "with Undo");
+	run(session, r#"click ".toast .toast-act""#);
+	run(session, "wait 400");
+	assert_eq!(listed(session), before);
+	assert_eq!(count(session, ".tt .tn-muted"), 0);
+}
+
+#[test]
+fn muting_from_a_needs_you_card_offers_undo() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let mut session = boot(&dir, DESKTOP);
+	run(&mut session, r#"alert waiting "Deploy?""#);
+	let before = listed(&mut session);
+	assert_eq!(before.len(), 1);
+	run(&mut session, "inbox");
+	run(&mut session, "wait 900");
+	run(&mut session, r#"click ".tn-ib .tn-nd-opt""#);
+	run(&mut session, "wait 400");
+	// Mute this tab closes the menu.
+	let last = count(&mut session, "body > .pop > .mi") - 1;
+	let (x, y) = middle(&mut session, "body > .pop > .mi", last);
+	run(&mut session, &format!("click {x} {y}"));
+	run(&mut session, "wait 400");
+	undo_restores(&mut session, &before);
+}
+
+#[test]
+fn muting_a_chatty_tab_offers_undo() {
+	let dir = tempfile::tempdir().expect("a directory");
+	let mut session = boot(&dir, DESKTOP);
+	for _ in 0..10 {
+		run(&mut session, "alert bell");
+	}
+	let before = listed(&mut session);
+	assert!(!before.is_empty());
+	run(&mut session, "inbox");
+	run(&mut session, "wait 900");
+	assert_eq!(count(&mut session, ".tn-ib-act"), 2, "Keep and Mute this tab");
+	let (x, y) = middle(&mut session, ".tn-ib-act", 1);
+	run(&mut session, &format!("click {x} {y}"));
+	run(&mut session, "wait 900");
+	assert_eq!(count(&mut session, ".tn-ib-act"), 0, "its card is gone");
+	undo_restores(&mut session, &before);
+	// The press on Undo, outside the Center, closed it.
+	run(&mut session, "inbox");
+	run(&mut session, "wait 900");
+	assert_eq!(count(&mut session, ".tn-ib-act"), 2, "and is back");
 }
