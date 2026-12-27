@@ -655,12 +655,12 @@ pub const fn seldom(mode: BlendMode) -> Option<usize> {
 		BlendMode::Normal | BlendMode::DestinationIn => return None,
 		BlendMode::DestinationOut => 0,
 		BlendMode::Plus => 1,
-		BlendMode::Screen => 2,
-		BlendMode::SourceOut => 4,
-		BlendMode::Xor => 5,
+		BlendMode::Xor => 2,
+		BlendMode::Screen => 3,
+		BlendMode::SourceOut => 5,
 		BlendMode::Exclusion => 6,
 		// The shader mixes the rest with a copy of what lies below.
-		_ => 3,
+		_ => 4,
 	})
 }
 
@@ -2903,10 +2903,10 @@ impl Raster {
 		let seldom: [Spec<'_>; SELDOM] = [
 			comp_knockout,
 			comp_plus,
+			comp_xor,
 			comp_screen,
 			comp_blend,
 			comp_source_out,
-			comp_xor,
 			comp_exclusion,
 		];
 		let narrow = (samples == 1).then_some([
