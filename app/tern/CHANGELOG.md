@@ -31,12 +31,12 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Native command output could disappear when a shell plugin such as Oh My Zsh’s `timer` printed the elapsed time above the prompt
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
 
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- Native command output could disappear when a shell plugin such as Oh My Zsh’s `timer` printed the elapsed time above the prompt
 - A malformed TIFF image could crash Tern by running it out of memory
 
 #### omp & agent chats
