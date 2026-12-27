@@ -585,6 +585,60 @@ fn replicas_have_private_events_replay_checkpoints_and_retire_on_reload() {
 }
 
 #[test]
+fn plugin_input_rejects_the_displayed_checkpoint_until_a_replacement_draws() {
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	let write = |model: &str| {
+		plugin(
+			&plugins,
+			"model",
+			"[ui.main]\nentry=\"ui.luau\"\n[[blocks]]\nid=\"demo\"\ntitle=\"Demo\"",
+			&format!(
+				r#"tern.block.define("demo", {{init=function() return {{}} end,
+				model=function() {model} end}})"#
+			),
+		);
+	};
+	write("return 1");
+	fs::write(plugins.join("model/ui.luau"), "return {mount=function() end}").unwrap();
+	let mut rt = runtime(&plugins, &tmp.path().join("data"));
+	let launch = BlockLaunch { kind: "model.demo".into(), ..Default::default() };
+	let _link = rt.start_block(1, &launch, 80, 24).unwrap();
+	let drawn = |out: &[Out]| out.iter().any(|o| matches!(o, Out::UiFrame { .. }));
+	collect(&rt, Duration::from_secs(2), drawn);
+	let old = rt.ui_checkpoint(1).unwrap().epoch;
+	let router = rt.ui_router();
+	let send = |epoch, sequence| {
+		router.deliver_ui_event(
+			1,
+			crate::replica::UiInput::new(
+				epoch,
+				false,
+				crate::replica::UiEvent::named("field", "input", "edit"),
+			),
+			None,
+			7,
+			sequence,
+		)
+	};
+	assert!(send(old, 1));
+	// A model error holds the gap open without racing the replacement worker.
+	write("error('no model')");
+	rt.reload_one("model", Switches::default());
+	ready(&rt, "model");
+	assert_eq!(rt.ui_checkpoint(1).unwrap().epoch, old);
+	assert!(!send(old, 1), "even a replay must check the live instance first");
+	assert!(!send(old, 2));
+	write("return 2");
+	rt.reload(Switches::default());
+	collect(&rt, Duration::from_secs(2), drawn);
+	let new = rt.ui_checkpoint(1).unwrap();
+	assert_eq!(new.data, json!(2));
+	assert!(send(new.epoch, 1));
+	assert!(!send(old, 3));
+}
+
+#[test]
 fn a_view_block_a_model_block_and_a_mount_only_entry_share_a_package() {
 	let tmp = tempfile::tempdir().unwrap();
 	let plugins = tmp.path().join("plugins");
