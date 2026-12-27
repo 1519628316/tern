@@ -10724,9 +10724,10 @@ fn a_click_on_a_skill_chip_in_the_composer_opens_its_skill_file() {
 	}]);
 }
 
-#[test]
-fn a_click_on_a_chat_chip_in_the_composer_opens_the_chat() {
-	let chat = "tern://omp?v=1&pane=7&session=%2Fs%2Fa.jsonl";
+const KNOWN_CHAT: &str = "tern://omp?v=1&pane=7&session=%2Fs%2Fa.jsonl";
+const OTHER_CHAT: &str = "tern://omp?v=1&pane=8&session=%2Fs%2Fb.jsonl";
+
+fn composer_with_chats() -> Pane {
 	let mention = |label: &str, url: &str, link: Option<&str>| {
 		let mut atom = json!({"type": "mention", "url": url, "category": "chat", "label": label});
 		if let Some(link) = link {
@@ -10739,12 +10740,12 @@ fn a_click_on_a_chat_chip_in_the_composer_opens_the_chat() {
 	pane.frame(json!([
 		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
 			{"id": "ed", "k": "editor", "p": {
-				"text": "known other plain", "cursor": 17, "decor": [
+				"text": "knownother plain", "cursor": 16, "decor": [
 					{"from": 0, "to": 5, "s": "accent strong", "atom": true,
-					 "richAtom": mention("known", "session://a", Some(chat)), "plain": "session://a"},
-					{"from": 6, "to": 11, "s": "accent strong", "atom": true,
-					 "richAtom": mention("other", chat, None), "plain": chat},
-					{"from": 12, "to": 17, "s": "accent strong", "atom": true,
+					 "richAtom": mention("known", "session://a", Some(KNOWN_CHAT)), "plain": "session://a"},
+					{"from": 5, "to": 10, "s": "accent strong", "atom": true,
+					 "richAtom": mention("other", OTHER_CHAT, None), "plain": OTHER_CHAT},
+					{"from": 11, "to": 16, "s": "accent strong", "atom": true,
 					 "richAtom": mention("plain", "session://b", None), "plain": "session://b"},
 				],
 			}},
@@ -10753,26 +10754,85 @@ fn a_click_on_a_chat_chip_in_the_composer_opens_the_chat() {
 	]));
 	pane.sync();
 	pane.view.take();
-	for chip in ["known", "other"] {
-		pane.click(link_text(&pane, chip));
-		pane.sync();
-		let opened: Vec<_> = pane
-			.view
-			.take()
-			.into_iter()
-			.filter(|out| matches!(out, Output::Open { .. }))
-			.collect();
-		let open = Output::Open { target: chat.into(), mods: Modifiers::default() };
-		assert_eq!(opened, [open], "{chip}");
-	}
+	pane
+}
+
+fn chat_chip(pane: &Pane, label: &str) -> NodeId {
 	let ui = &pane.app.ui;
-	let plain_links = ui
+	ui.query_all(".sf-ed-text span")
+		.expect("selector")
+		.into_iter()
+		.find(|&id| ui.text_content(id) == label)
+		.expect("visible label in the draft")
+}
+
+fn opened_chats(pane: &mut Pane) -> Vec<String> {
+	pane.sync();
+	pane
+		.view
+		.take()
+		.into_iter()
+		.filter_map(|out| match out {
+			Output::Open { target, .. } => Some(target),
+			_ => None,
+		})
+		.collect()
+}
+
+#[test]
+fn a_click_on_a_chat_chip_in_the_composer_opens_the_chat() {
+	let mut pane = composer_with_chats();
+	for (chip, chat) in [("known", KNOWN_CHAT), ("other", OTHER_CHAT)] {
+		let el = chat_chip(&pane, chip);
+		assert!(pane.app.ui.closest(el, "[title]").is_none());
+		pane.click(el);
+		assert_eq!(opened_chats(&mut pane), [chat], "{chip}");
+	}
+	pane.click(chat_chip(&pane, "plain"));
+	assert!(opened_chats(&mut pane).is_empty(), "a session:// mention opens nothing in Tern");
+}
+
+#[test]
+fn a_chat_chip_opens_from_the_keyboard_and_accessibility_tree() {
+	use stencil_ui::{
+		Key,
+		a11y::accesskit::{Action, ActionRequest, Role, TreeId},
+	};
+
+	let mut pane = composer_with_chats();
+	pane.plain = false;
+	pane.sync();
+	let known = chat_chip(&pane, "known");
+	assert!(pane.app.ui.tab_focus(true));
+	assert_eq!(pane.app.ui.focused(), Some(known));
+	pane.key(Key::Enter);
+	assert_eq!(opened_chats(&mut pane), [KNOWN_CHAT]);
+	let tree = pane.app.ui.accessibility_tree(None);
+	let (target, _) = tree
 		.nodes
 		.iter()
-		.filter(|(id, _)| ui.is_attached(*id) && ui.has_class(*id, "sf-link"))
-		.filter(|(id, _)| ui.text_content(*id) == "plain")
-		.count();
-	assert_eq!(plain_links, 0, "a session:// mention opens nothing in Tern");
+		.find(|(_, n)| {
+			n.role() == Role::Link && n.label() == Some("other") && n.supports_action(Action::Click)
+		})
+		.expect("a named, actionable link");
+	assert!(pane.app.ui.accessibility_action(&ActionRequest {
+		action:      Action::Click,
+		target_tree: TreeId::ROOT,
+		target_node: *target,
+		data:        None,
+	}));
+	assert_eq!(opened_chats(&mut pane), [OTHER_CHAT]);
+}
+
+#[test]
+fn a_phone_tap_on_a_chat_chip_opens_the_chat() {
+	let mut pane = composer_with_chats();
+	pane.phone = true;
+	pane.app.ui.set_viewport(390.0, 844.0, 1.0);
+	pane.sync();
+	let at = pane.app.ui.rect(chat_chip(&pane, "known")).raw().center();
+	pane.tap_at(at);
+	assert_eq!(opened_chats(&mut pane), [KNOWN_CHAT]);
 }
 
 #[test]
