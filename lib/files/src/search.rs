@@ -915,16 +915,13 @@ mod native {
 
 	/// Checks word boundaries at `start..end` in UTF-8-ish `bytes`.
 	fn bytes_on_word_boundaries(bytes: &[u8], start: usize, end: usize) -> bool {
-		if start > end || end > bytes.len() {
-			return false;
-		}
 		let before_ok = if start == 0 {
 			true
 		} else if bytes[start - 1].is_ascii() {
 			!is_ascii_word_byte(bytes[start - 1])
 		} else {
 			let mut i = start - 1;
-			while i > start.saturating_sub(4) && bytes[i] & 0xc0 == 0x80 {
+			while i > start.saturating_sub(4) && !starts_char(bytes[i]) {
 				i -= 1;
 			}
 			std::str::from_utf8(&bytes[i..start])
