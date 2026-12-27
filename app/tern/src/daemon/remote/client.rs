@@ -919,7 +919,10 @@ enum LegacyInput {
 	#[default]
 	Idle,
 	Writing,
-	Written { received: u64, at: Instant },
+	Written {
+		received: u64,
+		at:       Instant,
+	},
 }
 
 /// The link's request stream outlives individual connections. The daemon
