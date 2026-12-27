@@ -167,6 +167,7 @@ fn swipe_free(app: &Tern) -> bool {
 	app.session.settings.sidebar_swipes
 		&& hidden(app).is_some()
 		&& super::tabswipe::overlays_clear(app)
+		&& app.ui.modal_root().is_none()
 		&& !super::git::dialog::is_open(app)
 		&& !super::lightbox::is_open(app)
 		&& !super::prefs::is_open(app)
@@ -209,6 +210,7 @@ fn swipe(doc: &mut Document, ev: &mut Event) {
 		// diagonal scroll and an outward swipe at a local edge alone.
 		if ev.is_prevented()
 			|| !gate.allows(direction)
+			|| doc.modal_root().is_some()
 			|| doc.scroll_latched()
 			|| doc.inclusive_ancestors(ev.target).any(|n| {
 				doc.user_scrollable(n)[0] || doc.has_class(n, "gb") || doc.has_class(n, "sf-carousel")
@@ -1055,6 +1057,26 @@ mod tests {
 		for (dx, phase) in [(0.0, Began), (12.0, Changed), (160.0, Changed), (0.0, Ended)] {
 			play(&mut app, &[pad_at(at.x, at.y, dx, 0.0, phase)]);
 		}
+		assert_eq!(hidden(&app), Some(false));
+	}
+
+	#[test]
+	fn a_modal_toolbar_keeps_swipes_even_before_the_gate_refreshes() {
+		use stencil_ui::top_layer::{InputTrap, LayerTier};
+
+		let mut app = app(Layout::Studio, TabOrientation::Vertical);
+		let body = app.ui.body();
+		let modal = ui!(retain &mut app.ui, body =>
+			<div style="position:fixed;inset:0">
+				<button style="width:100%;height:100%">"Annotate"</button>
+			</div>
+		);
+		app.ui
+			.show_top_layer(modal, LayerTier::Modal, InputTrap::Modal);
+		app.ui.update(200.0);
+		let hit = app.ui.hit_test(640.0, 400.0).expect("modal toolbar");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == modal));
+		swipe_x(&mut app, 90.0);
 		assert_eq!(hidden(&app), Some(false));
 	}
 

@@ -60,8 +60,8 @@ shows it. The gesture leaves the sidebar alone if content scrolled or
 the pointer is over a horizontal scroller, Git block or carousel, even
 at the end. Turn this gesture off in **Settings › Terminal › Scrolling ›
 Two-finger sidebar swipes** without changing three-finger gestures.
-The same
-section has **Scroll over side tabs to switch tabs**, **Number side tabs
+
+**Settings › Appearance › Interface style** has **Scroll over side tabs to switch tabs**, **Number side tabs
 across sessions** and **Show agent activity in tabs**: while an agent works,
 waits on you, has failed, or has finished and you haven't looked yet, its tab
 says under its name what the agent reports (its OSC 7501 status message). When

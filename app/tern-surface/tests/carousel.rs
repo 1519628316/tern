@@ -182,6 +182,44 @@ fn a_swipe_past_the_last_slide_belongs_to_the_parent() {
 }
 
 #[test]
+fn movable_carousel_handles_discrete_and_phased_swipes_once() {
+	use stencil_ui::{
+		EventKind, InputEvent,
+		ScrollPhase::{Began, Canceled, Changed, Ended},
+		SwipeDirection,
+	};
+
+	let mut p = pane(json!({"variant": "arrows"}));
+	let stage = part(&p, ".sf-carousel-stage", 0);
+	let ui = &mut p.app.ui;
+	let at = ui.rect(stage).raw().center();
+	ui.on_event(ui.body(), EventKind::Swipe, |_, _| panic!("carousel swipe escaped"));
+	ui.handle_input(InputEvent::Swipe {
+		x:         at.x,
+		y:         at.y,
+		direction: SwipeDirection::Left,
+	});
+	p.sync();
+	assert_eq!(shown(&p), 1);
+	assert_eq!(events(&mut p), [change(1)]);
+	for end in [Canceled, Ended] {
+		for (dx, phase) in [(0.0, Began), (-160.0, Changed), (0.0, end)] {
+			p.app
+				.ui
+				.handle_input(InputEvent::FingerSwipe { x: at.x, y: at.y, dx, dy: 0.0, phase });
+		}
+		p.sync();
+		if end == Canceled {
+			assert_eq!(shown(&p), 1);
+			assert!(events(&mut p).is_empty());
+		} else {
+			assert_eq!(shown(&p), 2);
+			assert_eq!(events(&mut p), [change(2)]);
+		}
+	}
+}
+
+#[test]
 fn changing_index_does_not_steal_a_parent_swipe_on_release() {
 	use std::{cell::Cell, rc::Rc};
 
