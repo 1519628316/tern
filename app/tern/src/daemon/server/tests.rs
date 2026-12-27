@@ -1511,6 +1511,7 @@ fn folder_window(daemon: &mut Daemon, id: u64, version: u32, window: &str, every
 		window: window.into(),
 		fresh: false,
 		every,
+		native: false,
 	}));
 	inbox
 }
@@ -9219,6 +9220,7 @@ fn local_pane_gets_clients_session_env_without_mutating_daemon_or_leaking_to_rem
 	let spawn = |pane, script: String| Spawn {
 		pane,
 		cwd: dir.path().to_string_lossy().into_owned(),
+		folder_of: None,
 		program: String::from("/bin/sh"),
 		args: vec![String::from("-c"), script],
 		cols: 80,

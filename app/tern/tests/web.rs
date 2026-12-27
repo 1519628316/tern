@@ -715,6 +715,7 @@ fn a_browser_tab_cannot_inject_or_inherit_graphical_session_env_over_the_websock
 		&Request::Spawn(Spawn {
 			pane:      native_pane,
 			cwd:       dir.path().to_string_lossy().into_owned(),
+			folder_of: None,
 			program:   String::from("/bin/sh"),
 			args:      vec![String::from("-c"), env_script(&native_out)],
 			cols:      80,
@@ -760,6 +761,7 @@ fn a_browser_tab_cannot_inject_or_inherit_graphical_session_env_over_the_websock
 	browser.send_wire(&Request::Spawn(Spawn {
 		pane:      ids + 1,
 		cwd:       dir.path().to_string_lossy().into_owned(),
+		folder_of: None,
 		program:   String::from("/bin/sh"),
 		args:      vec![String::from("-c"), env_script(&spawn_out)],
 		cols:      80,
@@ -786,6 +788,7 @@ fn a_browser_tab_cannot_inject_or_inherit_graphical_session_env_over_the_websock
 		spawn: Spawn {
 			pane:      native_pane,
 			cwd:       dir.path().to_string_lossy().into_owned(),
+			folder_of: None,
 			program:   String::from("/bin/sh"),
 			args:      vec![String::from("-c"), env_script(&restart_out)],
 			cols:      80,
@@ -837,6 +840,7 @@ fn the_web_api_does_not_leak_the_relays_desktop_environment() {
 	window.start(Spawn {
 		pane:      shell,
 		cwd:       tmp.clone(),
+		folder_of: None,
 		program:   String::from("/bin/sh"),
 		args:      vec![String::from("-i")],
 		cols:      80,
