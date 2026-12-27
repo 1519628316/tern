@@ -141,10 +141,10 @@ end
 
 # With `TERN_LENSES=1`, the variables that keep command line `$argv[1]` from
 # paging or redrawing its progress, as name/value pairs, so Tern can show its
-# output natively. Lines with pipes, lists or redirections get none.
+# output natively. Multiline input and lines with pipes, lists or redirections get none.
 function __ksi_hints --description "Pager hints for a command line"
 	test "$TERN_LENSES" = 1; or return
-	string match -qr '[|;&<>]' -- $argv[1]; and return
+	string match -qr '[\n|;&<>]' -- "$argv[1]"; and return
 	set --local w (string split --no-empty ' ' -- $argv[1])
 	while set -q w[1]
 		switch $w[1]

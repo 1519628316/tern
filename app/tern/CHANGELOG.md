@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- Pasting and running multiple commands at once in fish could print a shell error
 
 #### omp & agent chats
 
