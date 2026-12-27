@@ -10,8 +10,6 @@
 //! any later input can change the alignment after the first mismatch.
 
 use std::{
-	fs::File,
-	path::Path,
 	process::Stdio,
 	sync::atomic::{AtomicBool, Ordering},
 	time::{Duration, Instant},
@@ -26,6 +24,7 @@ use crate::{
 	asset::{self, MAX_FILE_BYTES, Sides, Source},
 	diff,
 	model::{DiffDoc, DiffRequest, Progress, Scope, Side, Update, Whitespace, short},
+	worktree::Item,
 };
 
 /// Bytes read per chunk.
@@ -266,25 +265,30 @@ fn side_lines(s: &SideState, from: usize, encoding: Encoding) -> Vec<String> {
 }
 
 /// Reads worktree file `path` into `side` in chunks: too large past
-/// `max_bytes`, stopping early at binary content; a symlink reads as its
-/// target path (as git stores it) and a missing file as empty.
+/// `max_bytes`, stopping early at binary content.
+///
+/// A symlink reads as its target path (as git stores it), a missing file as
+/// empty, and so does one behind a symlink, which git calls deleted.
 pub fn read_file(
+	repo: &Repo,
 	stream: &DiffStream,
 	side: Side,
-	path: &Path,
+	path: &str,
 	max_bytes: u64,
 	cancel: &AtomicBool,
 ) -> std::io::Result<()> {
-	let meta = match std::fs::symlink_metadata(path) {
-		Ok(meta) => meta,
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+	let found = Item::open(repo, path).and_then(|item| Ok((item.metadata()?, item)));
+	let (meta, item) = match found {
+		Ok(found) => found,
+		Err(GitError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
 			stream.finish_side(side);
 			return Ok(());
 		},
-		Err(error) => return Err(error),
+		Err(GitError::Io(error)) => return Err(error),
+		Err(error) => return Err(std::io::Error::other(error)),
 	};
-	if meta.file_type().is_symlink() {
-		let target = std::fs::read_link(path)?;
+	if meta.is_symlink() {
+		let target = item.read_link()?;
 		stream.push(side, target.as_os_str().as_encoded_bytes());
 		stream.finish_side(side);
 		return Ok(());
@@ -293,8 +297,7 @@ pub fn read_file(
 		stream.mark_too_large(side);
 		return Ok(());
 	}
-	let file = File::open(path)?;
-	read_chunks(stream, side, file, max_bytes, cancel)?;
+	read_chunks(stream, side, item.open_file()?, max_bytes, cancel)?;
 	stream.finish_side(side);
 	Ok(())
 }
@@ -388,7 +391,7 @@ fn read_source(
 			Ok(Read::Missing)
 		},
 		Source::Worktree(path) => {
-			read_file(stream, side, &repo.abs(path), MAX_FILE_BYTES, cancel).map(|()| Read::Nothing)
+			read_file(repo, stream, side, path, MAX_FILE_BYTES, cancel).map(|()| Read::Nothing)
 		},
 		Source::Blob(spec) => read_blob(repo, stream, side, spec, MAX_FILE_BYTES, cancel),
 	}
@@ -694,9 +697,10 @@ mod tests {
 		temp.write("big.txt", &text);
 		let stream = DiffStream::new();
 		read_file(
+			&temp.repo(),
 			&stream,
 			Side::New,
-			&temp.dir.join("big.txt"),
+			"big.txt",
 			MAX_FILE_BYTES,
 			&AtomicBool::new(false),
 		)
@@ -855,6 +859,24 @@ mod tests {
 		let assets = huge.assets.unwrap();
 		assert_eq!(assets.old, asset::Side::Text { size: 128, lfs: None });
 		assert_eq!(assets.new, asset::Side::TooLarge { size: MAX_FILE_BYTES + 64, lfs: None });
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_streamed_file_behind_a_symlink_is_deleted() {
+		let temp = TempRepo::new();
+		let target = TempRepo::new();
+		let text = "line\n".repeat(STREAM_BYTES as usize / 4);
+		temp.write("dir/a.txt", &text);
+		temp.commit("base");
+		std::fs::remove_dir_all(temp.dir.join("dir")).unwrap();
+		target.write("a.txt", format!("{text}outside\n"));
+		std::os::unix::fs::symlink(&target.dir, temp.dir.join("dir")).unwrap();
+
+		let (doc, updates) = run(&temp, &request("dir/a.txt", Scope::Unstaged));
+		assert!(!updates.is_empty(), "streams");
+		assert!(updates.iter().all(|update| update.new_lines.is_empty()));
+		assert_eq!((doc.adds, doc.dels), (0, STREAM_BYTES as u32 / 4));
 	}
 
 	#[test]

@@ -4,8 +4,9 @@
 //! from the handle of the one before it, following no symbolic link (on
 //! Windows no junction either). What is then read or removed is the item of
 //! that name in the directory that was opened, so a directory swapped for a
-//! link in the meantime does not lead out of the worktree. Git itself refuses
-//! paths beyond a symbolic link, so no path it lists is lost.
+//! link in the meantime does not lead out of the worktree. A path behind a link
+//! is missing, as it is for git, which reports the files of a folder replaced
+//! by a link as deleted.
 //!
 //! On Unix everything goes through the handles. On Windows the handles are
 //! held without sharing deletion, which keeps their directories from being
@@ -13,7 +14,7 @@
 
 use std::{
 	ffi::OsString,
-	fs::{Dir, Metadata, OpenOptions},
+	fs::{Dir, File, Metadata, OpenOptions},
 	io::{self, Read as _},
 	path::{Component, Path, PathBuf},
 };
@@ -39,9 +40,9 @@ impl Item {
 	/// itself may be missing, and is not followed if it is a link.
 	///
 	/// # Errors
-	/// [`GitError::Invalid`] when `path` names no item (`.`), is absolute, has
-	/// a `..` or goes through a link; [`GitError::Io`] when a directory of it
-	/// cannot be opened.
+	/// [`GitError::Invalid`] when `path` names no item (`.`), is absolute or
+	/// has a `..`; [`GitError::Io`] when a directory of it cannot be opened,
+	/// [`io::ErrorKind::NotFound`] if it is a link.
 	pub fn open(repo: &Repo, path: &str) -> Result<Self, GitError> {
 		let refused = || GitError::Invalid(format!("path {path} is not inside the repository"));
 		let mut names = Vec::new();
@@ -64,9 +65,12 @@ impl Item {
 					.symlink_metadata(folder)
 					.is_ok_and(|meta| meta.is_symlink())
 				{
-					refused()
+					io::Error::new(
+						io::ErrorKind::NotFound,
+						format!("path {path} is beyond a symbolic link"),
+					)
 				} else {
-					error.into()
+					error
 				}
 			})?;
 			dirs.push(next);
@@ -91,6 +95,14 @@ impl Item {
 		&self.dirs[self.dirs.len() - 1]
 	}
 
+	/// [`Self::metadata`] of the item at `path`.
+	///
+	/// # Errors
+	/// Those of [`Self::open`] and [`Self::metadata`].
+	pub fn look(repo: &Repo, path: &str) -> Result<Metadata, GitError> {
+		Ok(Self::open(repo, path)?.metadata()?)
+	}
+
 	/// What the item is, a link being a link.
 	///
 	/// # Errors
@@ -104,16 +116,26 @@ impl Item {
 		Ok(meta)
 	}
 
-	/// The content of the file.
+	/// Opens the file for reading.
 	///
 	/// # Errors
-	/// When it cannot be read, or is a link by now.
-	pub fn read(&self) -> io::Result<Vec<u8>> {
-		let mut bytes = Vec::new();
+	/// When it cannot be opened, or is a link by now.
+	pub fn open_file(&self) -> io::Result<File> {
 		self
 			.dir()
-			.open_file_with(&self.name, OpenOptions::new().read(true).nofollow(true))?
-			.read_to_end(&mut bytes)?;
+			.open_file_with(&self.name, OpenOptions::new().read(true).nofollow(true))
+	}
+
+	/// The content as git stores it: a file's bytes, a link's target path.
+	///
+	/// # Errors
+	/// When it cannot be read, or is a directory.
+	pub fn content(&self) -> io::Result<Vec<u8>> {
+		if self.metadata()?.is_symlink() {
+			return Ok(self.read_link()?.into_os_string().into_encoded_bytes());
+		}
+		let mut bytes = Vec::new();
+		self.open_file()?.read_to_end(&mut bytes)?;
 		Ok(bytes)
 	}
 

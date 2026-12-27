@@ -31,6 +31,7 @@ use crate::{
 	GitError, Repo,
 	diff::{EMPTY_TREE, first_parent},
 	model::DiffRequest,
+	worktree::Item,
 };
 
 /// Files larger than this show a placeholder instead of a diff.
@@ -288,7 +289,10 @@ impl Known {
 			None => return Content::Missing,
 			Some(size) if size > MAX_FILE_BYTES => return Content::Large(size),
 			Some(_) => match &self.source {
-				Source::Worktree(path) => fs::read(repo.abs(path)).ok().map(Cow::Owned),
+				Source::Worktree(path) => Item::open(repo, path)
+					.and_then(|item| Ok(item.content()?))
+					.ok()
+					.map(Cow::Owned),
 				Source::Blob(_) => self.bytes.as_deref().map(Cow::Borrowed),
 				Source::None => None,
 			},
@@ -416,14 +420,12 @@ impl Sides {
 			if known.size == Size::Unknown {
 				known.size = match &known.source {
 					Source::None => Size::Missing,
-					Source::Worktree(path) => {
-						Size::of(fs::metadata(repo.abs(path)).ok().map(|m| m.len()))
-					},
+					Source::Worktree(path) => Size::of(Item::look(repo, path).ok().map(|m| m.len())),
 					Source::Blob(_) => Size::Unknown,
 				};
 			}
 		}
-		if self.untracked.is_none() && fs::symlink_metadata(repo.abs(&req.path)).is_err() {
+		if self.untracked.is_none() && Item::look(repo, &req.path).is_err() {
 			self.untracked = Some(false);
 		}
 		let pending = [self.old.size, self.new.size].map(|size| size == Size::Unknown);
@@ -873,6 +875,45 @@ mod tests {
 		assert_eq!(side_rev(&Scope::Staged, true).as_deref(), Some(":0"));
 		assert_eq!(side_rev(&Scope::Unstaged, false).as_deref(), Some(":0"));
 		assert_eq!(side_rev(&Scope::Unstaged, true), None);
+	}
+
+	/// A linked image shows what git compares, the link's target path, and one
+	/// behind a linked folder is gone: neither is read from outside.
+	#[cfg(unix)]
+	#[test]
+	fn an_image_outside_is_not_read_through_a_link() {
+		use std::os::unix::fs::symlink;
+
+		use crate::{diff::tests::TempRepo, model::Whitespace};
+
+		let temp = TempRepo::new();
+		let target = TempRepo::new();
+		temp.write("a.png", "one");
+		temp.write("dir/b.png", "one");
+		temp.commit("base");
+		target.write("b.png", "outside");
+		fs::remove_file(temp.dir.join("a.png")).unwrap();
+		fs::remove_dir_all(temp.dir.join("dir")).unwrap();
+		symlink(target.dir.join("b.png"), temp.dir.join("a.png")).unwrap();
+		symlink(&target.dir, temp.dir.join("dir")).unwrap();
+
+		let repo = temp.repo();
+		let new = |path: &str| {
+			let req = DiffRequest {
+				path:       path.to_owned(),
+				old_path:   None,
+				scope:      Scope::Unstaged,
+				whitespace: Whitespace::Exact,
+			};
+			let mut sides = Sides::of(&repo, &req).unwrap();
+			sides.probe(&repo, &req).unwrap();
+			match sides.new.content(&repo) {
+				Content::Bytes(bytes) => Some(String::from_utf8(bytes.into_owned()).unwrap()),
+				_ => None,
+			}
+		};
+		assert_eq!(new("a.png").as_deref(), target.dir.join("b.png").to_str());
+		assert_eq!(new("dir/b.png"), None);
 	}
 
 	#[test]

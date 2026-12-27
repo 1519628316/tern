@@ -16,7 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
-- Viewing a whole file, deleting and discarding in git blocks no longer reach files outside the repository through `..`, absolute or symlinked paths
+- Diffs, whole files, deleting and discarding in git blocks no longer reach files outside the repository through `..`, absolute or symlinked paths
 
 #### omp & agent chats
 

@@ -423,7 +423,7 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		.partition(|path| indexed.contains(path.trim_end_matches('/')));
 	// Refuse a bad path before anything is changed.
 	for path in &untracked {
-		unless_missing(Item::open(repo, path).and_then(|item| Ok(item.metadata()?)))?;
+		unless_missing(Item::look(repo, path))?;
 	}
 	if !tracked.is_empty() {
 		git(repo, &with_paths(&["checkout", "-q"], &tracked))?;
@@ -1876,10 +1876,13 @@ pub mod tests {
 		let link = || symlink(&target, t.repo.abs("link")).unwrap();
 		link();
 
-		// Through the link.
-		refused(view(&t.repo, "link/victim/keep.txt"));
-		refused(execute(&t.repo, &Op::DeleteFile("link/victim/keep.txt".into())));
-		refused(execute(&t.repo, &Op::Discard(vec!["link/victim".into()])));
+		// Nothing is behind the link.
+		let missing = |error: GitError| matches!(error, GitError::Io(error) if error.kind() == std::io::ErrorKind::NotFound);
+		assert!(view(&t.repo, "link/victim/keep.txt").is_err_and(missing));
+		let delete = Op::DeleteFile("link/victim/keep.txt".into());
+		assert!(execute(&t.repo, &delete).is_err_and(missing));
+		t.exec(Op::Discard(vec!["link/victim".into()]));
+		assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep\n");
 		// As the directory it is not.
 		for path in ["link/", "link/.", "link//"] {
 			assert!(matches!(view(&t.repo, path), Err(GitError::Io(_))), "{path}");
@@ -1923,7 +1926,7 @@ pub mod tests {
 		std::fs::rename(t.repo.abs("dir"), t.repo.abs("moved")).unwrap();
 		std::os::unix::fs::symlink(&outside, t.repo.abs("dir")).unwrap();
 
-		assert_eq!(file.read().unwrap(), b"inside\n");
+		assert_eq!(file.content().unwrap(), b"inside\n");
 		assert_eq!(link.read_link().unwrap(), Path::new("inside"));
 		file.remove_file().unwrap();
 		link.remove().unwrap();

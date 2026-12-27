@@ -1,7 +1,7 @@
 //! Running `git diff` and reading files for [`super::diff`] and the file
 //! view. Native only ([`crate::IN_PROCESS`]).
 
-use std::{fs, process::Command};
+use std::process::Command;
 
 use stencil_i18n::tr;
 
@@ -145,7 +145,7 @@ fn no_index(mut command: Command, program: &str, args: &[&str]) -> Result<Vec<u8
 
 /// Whether `path` exists in the worktree but not in the index.
 fn untracked(repo: &Repo, path: &str) -> Result<bool, GitError> {
-	if fs::symlink_metadata(repo.abs(path)).is_err() {
+	if Item::look(repo, path).is_err() {
 		return Ok(false);
 	}
 	Ok(repo
@@ -376,8 +376,8 @@ fn new_side(scope: &Scope) -> Rev {
 fn present(repo: &Repo, path: &str, rev: &Rev) -> bool {
 	match rev {
 		Rev::Worktree => !matches!(
-			fs::symlink_metadata(repo.abs(path)),
-			Err(error) if error.kind() == std::io::ErrorKind::NotFound
+			Item::look(repo, path),
+			Err(GitError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound
 		),
 		Rev::Index => repo.git(&["cat-file", "-e", &format!(":0:{path}")]).is_ok(),
 		Rev::Commit(id) => repo
@@ -421,21 +421,17 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 /// checkout, a directory, its [`subproject`] line).
 pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
 	let item = Item::open(repo, path)?;
-	let meta = item.metadata()?;
-	if meta.is_symlink() {
-		return Ok(item.read_link()?.into_os_string().into_encoded_bytes());
-	}
-	if meta.is_dir() {
+	if item.metadata()?.is_dir() {
 		// `-C` stacks on the repository's own, so `path` stays relative.
 		let head = repo.git(&["-C", path, "rev-parse", "HEAD"])?;
 		// Git takes a path, not a handle: use its answer only if the path
 		// still leads to a directory inside.
-		if !Item::open(repo, path)?.metadata()?.is_dir() {
+		if !Item::look(repo, path)?.is_dir() {
 			return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
 		}
 		return Ok(subproject(&head));
 	}
-	Ok(item.read()?)
+	Ok(item.content()?)
 }
 
 /// The blob `spec` (`:0:path`, `<rev>:path`) names; a gitlink (a submodule
@@ -603,6 +599,35 @@ pub mod tests {
 			whole(&t.repo(), &request("guide.md", Scope::Unstaged)).is_err(),
 			"File mode still fails"
 		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn a_folder_replaced_by_a_symlink_reads_as_deleted_files() {
+		let t = TempRepo::new();
+		let target = TempRepo::new();
+		t.write("dir/a.txt", "one\n");
+		t.commit("add");
+		std::fs::remove_dir_all(t.dir.join("dir")).unwrap();
+		target.write("a.txt", "outside\n");
+		std::os::unix::fs::symlink(&target.dir, t.dir.join("dir")).unwrap();
+
+		assert!(file(&t.repo(), "dir/a.txt", &Rev::Worktree).is_err());
+		let req = request("dir/a.txt", Scope::Unstaged);
+		let whole = whole_sides(&t.repo(), &req).unwrap();
+		assert_eq!(whole.text.to_string(), "");
+		assert_eq!(whole.bases.index.unwrap().to_string(), "one\n");
+		let doc = diff(&t.repo(), &req).unwrap();
+		assert_eq!((doc.adds, doc.dels), (0, 1));
+	}
+
+	#[test]
+	fn whole_sides_refuse_a_path_outside_the_worktree() {
+		let t = TempRepo::new();
+		for path in ["../a.txt", ".", t.dir.join("a.txt").to_str().unwrap()] {
+			let sides = whole_sides(&t.repo(), &request(path, Scope::Unstaged));
+			assert!(matches!(sides, Err(GitError::Invalid(_))), "{path}");
+		}
 	}
 
 	#[test]
