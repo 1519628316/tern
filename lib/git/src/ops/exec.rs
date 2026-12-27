@@ -13,6 +13,7 @@ use crate::{
 		LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Scope, Upstream, short,
 	},
 	run, undo,
+	worktree::Item,
 };
 
 /// Runs `op` in `repo`.
@@ -420,32 +421,31 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		.iter()
 		.cloned()
 		.partition(|path| indexed.contains(path.trim_end_matches('/')));
+	// Refuse a bad path before anything is changed.
+	for path in &untracked {
+		unless_missing(Item::open(repo, path).and_then(|item| Ok(item.metadata()?)))?;
+	}
 	if !tracked.is_empty() {
 		git(repo, &with_paths(&["checkout", "-q"], &tracked))?;
 	}
 	for path in &untracked {
-		remove_path(&repo.checked_abs(path)?)?;
+		unless_missing(Item::open(repo, path).and_then(|item| Ok(item.remove()?)))?;
 	}
 	Ok(toast(tr!("outcome.discarded-files", count = paths.len())))
 }
 
-/// Removes a file, symlink or directory tree; a missing path is fine.
-fn remove_path(path: &Path) -> Result<(), GitError> {
-	let result = match std::fs::symlink_metadata(path) {
-		Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
-		Ok(_) => std::fs::remove_file(path),
-		Err(error) => Err(error),
-	};
+/// The result, an item that does not exist being fine.
+fn unless_missing<T>(result: Result<T, GitError>) -> Result<(), GitError> {
 	match result {
-		Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-		_ => Ok(()),
+		Err(GitError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+		result => result.map(drop),
 	}
 }
 
 /// Deletes a worktree file.
 fn delete_file(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
 	let path = required(path, "error.empty-path")?;
-	std::fs::remove_file(repo.checked_abs(path)?)?;
+	Item::open(repo, path)?.remove_file()?;
 	Ok(toast(tr!("outcome.deleted-item", name = path)))
 }
 
@@ -1070,7 +1070,7 @@ pub mod tests {
 	};
 
 	use super::*;
-	use crate::GitConfig;
+	use crate::{GitConfig, diff, model::Rev};
 
 	/// Distinguishes temp repositories created by one test process.
 	static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1804,6 +1804,147 @@ pub mod tests {
 
 		t.exec(Op::DeleteFile(String::from("keep.txt")));
 		assert_eq!(t.read("keep.txt"), None);
+	}
+
+	fn refused<T: std::fmt::Debug>(result: Result<T, GitError>) {
+		assert!(matches!(result, Err(GitError::Invalid(_))), "{result:?}");
+	}
+
+	/// The text the file view shows for `path`.
+	fn view(repo: &Repo, path: &str) -> Result<String, GitError> {
+		diff::file(repo, path, &Rev::Worktree).map(|doc| doc.text.to_string())
+	}
+
+	#[test]
+	fn paths_outside_the_worktree_are_refused() {
+		let t = TempRepo::with_commit();
+		let outside = t.dir.join("outside.txt");
+		std::fs::write(&outside, "keep\n").unwrap();
+		for path in ["../outside.txt", "dir/../../outside.txt", outside.to_str().unwrap()] {
+			refused(view(&t.repo, path));
+			refused(execute(&t.repo, &Op::DeleteFile(path.to_owned())));
+			// Git refuses these itself when asked which paths are tracked.
+			assert!(execute(&t.repo, &Op::Discard(vec![path.to_owned()])).is_err(), "{path}");
+		}
+		assert_eq!(std::fs::read_to_string(outside).unwrap(), "keep\n");
+	}
+
+	#[test]
+	fn discard_of_the_worktree_itself_changes_nothing() {
+		let t = TempRepo::with_commit();
+		t.write("a.txt", "changed\n");
+		t.write("new.txt", "new\n");
+		t.write("staged.txt", "staged\n");
+		t.git(&["add", "staged.txt"]);
+		let status = t.git(&["status", "--porcelain"]);
+		for root in [".", "./", "./.", ""] {
+			// Good paths before and after it are left alone too.
+			let paths = ["a.txt", "new.txt", root, "staged.txt"].map(String::from);
+			assert!(execute(&t.repo, &Op::Discard(paths.to_vec())).is_err(), "{root:?}");
+			assert_eq!(t.git(&["status", "--porcelain"]), status, "{root:?}");
+			assert_eq!(t.read("a.txt").as_deref(), Some("changed\n"));
+			assert_eq!(t.read("new.txt").as_deref(), Some("new\n"));
+		}
+	}
+
+	#[test]
+	fn dots_and_separators_name_the_same_item() {
+		let t = TempRepo::with_commit();
+		assert_eq!(view(&t.repo, "./a.txt").unwrap(), "one\n");
+		t.write("dir/deep/new.txt", "new\n");
+		t.write("other/new.txt", "new\n");
+		// A file is no directory, and a missing path is still a path inside.
+		assert!(matches!(view(&t.repo, "a.txt/"), Err(GitError::Io(_))));
+		assert!(matches!(view(&t.repo, "gone/none.txt"), Err(GitError::Io(_))));
+		t.exec(Op::Discard(vec!["dir/".into(), "./other/.".into(), "gone/none.txt".into()]));
+		assert!(!t.repo.abs("dir").exists() && !t.repo.abs("other").exists());
+		assert_eq!(t.read("a.txt").as_deref(), Some("one\n"));
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn links_are_items_and_never_followed() {
+		use std::os::unix::fs::symlink;
+
+		let t = TempRepo::with_commit();
+		let target = t.dir.join("target");
+		let victim = target.join("victim/keep.txt");
+		std::fs::create_dir_all(victim.parent().unwrap()).unwrap();
+		std::fs::write(&victim, "keep\n").unwrap();
+		// Git would answer for this directory if the link were followed.
+		init(&GitConfig::default(), &target, "main").unwrap();
+		let link = || symlink(&target, t.repo.abs("link")).unwrap();
+		link();
+
+		// Through the link.
+		refused(view(&t.repo, "link/victim/keep.txt"));
+		refused(execute(&t.repo, &Op::DeleteFile("link/victim/keep.txt".into())));
+		refused(execute(&t.repo, &Op::Discard(vec!["link/victim".into()])));
+		// As the directory it is not.
+		for path in ["link/", "link/.", "link//"] {
+			assert!(matches!(view(&t.repo, path), Err(GitError::Io(_))), "{path}");
+			assert!(execute(&t.repo, &Op::DeleteFile(path.into())).is_err(), "{path}");
+			assert!(execute(&t.repo, &Op::Discard(vec![path.into()])).is_err(), "{path}");
+			assert!(t.repo.abs("link").is_symlink(), "{path}");
+		}
+		// As itself.
+		assert_eq!(view(&t.repo, "link").unwrap(), target.to_str().unwrap());
+		t.exec(Op::DeleteFile("link".into()));
+		assert!(!t.repo.abs("link").is_symlink());
+		link();
+		t.exec(Op::Discard(vec!["link".into()]));
+		assert!(!t.repo.abs("link").is_symlink());
+		// In a directory that is removed.
+		t.write("dir/new.txt", "new\n");
+		symlink(&target, t.repo.abs("dir/link")).unwrap();
+		t.exec(Op::Discard(vec!["dir/".into()]));
+		assert!(!t.repo.abs("dir").exists());
+
+		assert_eq!(std::fs::read_to_string(victim).unwrap(), "keep\n");
+	}
+
+	/// The directory is exchanged after the path was accepted and before the
+	/// item is used.
+	#[cfg(unix)]
+	#[test]
+	fn a_directory_swapped_for_a_link_does_not_lead_out() {
+		let t = TempRepo::with_commit();
+		let outside = t.dir.join("outside");
+		for file in ["file.txt", "tree/file.txt"] {
+			t.write(&format!("dir/{file}"), "inside\n");
+			std::fs::create_dir_all(outside.join("tree")).unwrap();
+			std::fs::write(outside.join(file), "outside\n").unwrap();
+		}
+		std::os::unix::fs::symlink("inside", t.repo.abs("dir/link")).unwrap();
+		std::os::unix::fs::symlink("outside", outside.join("link")).unwrap();
+		let open = |path| Item::open(&t.repo, path).unwrap();
+		let (file, link, tree) = (open("dir/file.txt"), open("dir/link"), open("dir/tree"));
+
+		std::fs::rename(t.repo.abs("dir"), t.repo.abs("moved")).unwrap();
+		std::os::unix::fs::symlink(&outside, t.repo.abs("dir")).unwrap();
+
+		assert_eq!(file.read().unwrap(), b"inside\n");
+		assert_eq!(link.read_link().unwrap(), Path::new("inside"));
+		file.remove_file().unwrap();
+		link.remove().unwrap();
+		tree.remove().unwrap();
+		assert_eq!(std::fs::read_dir(t.repo.abs("moved")).unwrap().count(), 0);
+		assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 3);
+		assert!(outside.join("tree/file.txt").exists());
+	}
+
+	#[test]
+	fn a_submodule_reads_as_its_commit() {
+		let t = TempRepo::with_commit();
+		let sub = Repo {
+			root:   init(&GitConfig::default(), &t.repo.abs("sub"), "main").unwrap(),
+			config: GitConfig::default(),
+		};
+		configure(&sub.root);
+		sub.git(&["commit", "-q", "--allow-empty", "-m", "sub"])
+			.unwrap();
+		let head = sub.git(&["rev-parse", "HEAD"]).unwrap();
+		assert_eq!(view(&t.repo, "sub").unwrap(), format!("Subproject commit {head}"));
 	}
 
 	#[test]

@@ -8254,6 +8254,7 @@ dependencies = [
  "bytemuck",
  "flume",
  "jiff",
+ "libc",
  "parking_lot",
  "regex",
  "serde",

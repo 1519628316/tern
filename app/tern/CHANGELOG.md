@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Git blocks no longer read or delete files outside the repository through `..`, absolute or symlinked paths
+- Viewing a whole file, deleting and discarding in git blocks no longer reach files outside the repository through `..`, absolute or symlinked paths
 
 ## 1.0.5
 

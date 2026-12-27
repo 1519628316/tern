@@ -9,6 +9,7 @@ use super::*;
 use crate::{
 	GitError, Repo, asset, formatting,
 	model::{DiffDoc, DiffRequest, FileBases, FileDoc, Rev, Scope, Whitespace, short},
+	worktree::Item,
 };
 
 /// The empty tree: the base of a root commit.
@@ -419,16 +420,22 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 /// The worktree content of `path` (a symlink's target path; a submodule's
 /// checkout, a directory, its [`subproject`] line).
 pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
-	let abs = repo.checked_abs(path)?;
-	let meta = fs::symlink_metadata(&abs)?;
-	if meta.file_type().is_symlink() {
-		return Ok(fs::read_link(&abs)?.into_os_string().into_encoded_bytes());
+	let item = Item::open(repo, path)?;
+	let meta = item.metadata()?;
+	if meta.is_symlink() {
+		return Ok(item.read_link()?.into_os_string().into_encoded_bytes());
 	}
 	if meta.is_dir() {
 		// `-C` stacks on the repository's own, so `path` stays relative.
-		return Ok(subproject(&repo.git(&["-C", path, "rev-parse", "HEAD"])?));
+		let head = repo.git(&["-C", path, "rev-parse", "HEAD"])?;
+		// Git takes a path, not a handle: use its answer only if the path
+		// still leads to a directory inside.
+		if !Item::open(repo, path)?.metadata()?.is_dir() {
+			return Err(std::io::Error::from(std::io::ErrorKind::NotADirectory).into());
+		}
+		return Ok(subproject(&head));
 	}
-	Ok(fs::read(abs)?)
+	Ok(item.read()?)
 }
 
 /// The blob `spec` (`:0:path`, `<rev>:path`) names; a gitlink (a submodule

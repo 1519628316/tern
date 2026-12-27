@@ -51,5 +51,9 @@ stencil-thread = { workspace = true, features = ["ureq"] }
 tokio.workspace = true
 # The working tree's change stamps (`read`), kept by reviews across runs.
 
+[target.'cfg(all(unix, not(any(target_os = "ios", target_os = "android"))))'.dependencies]
+# Directory listings and link targets below a directory handle (`worktree`).
+libc.workspace = true
+
 [lints]
 workspace = true
