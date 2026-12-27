@@ -17,22 +17,24 @@
 //! added, changed or removed since the daemon started is so in each new
 //! pane.
 //!
-//! `PATH` is [`DEFAULT_PATH`] for an interactive login shell, which builds
-//! its own from the system's and the user's startup files (a longer one would
-//! come back with their entries twice). Anything else gets the `PATH` and the
-//! XDG base directories ([`CAPTURED_VARS`]) an interactive login shell builds
-//! ([`login_vars`]), and lacks those it unsets or empties, with every other
-//! variable it exports but those of its own session ([`SESSION_VARS`]): the
-//! ones a terminal's prompt has: a program run directly, a shell named
-//! without a path, and a login shell running a command (`$SHELL -l -c
-//! COMMAND`, an agent block), which reads the profile but not `.zshrc` and
-//! the like, where installers such as bun's put their directories (entries
-//! the profile adds may then come twice) and users export the API keys
-//! agents read (omp's `CLINE_API_KEY`, Copilot's `COPILOT_PROVIDER_*`);
-//! omp, for one, keeps its data under `$XDG_DATA_HOME/omp` when that is
-//! set. It is asked for once, and again until it answers ([`direct`]);
-//! until then such a program gets [`fallback_path`], which on Linux puts the
-//! Nix profiles first, where NixOS keeps nearly every program.
+//! `PATH` is [`DEFAULT_PATH`] for an interactive login shell (followed by
+//! WSL's Windows interop directories on WSL unless disabled in
+//! `/etc/wsl.conf`), which builds its own from the system's and the user's
+//! startup files (a longer one would come back with their entries twice).
+//! Anything else gets the `PATH` and the XDG base directories
+//! ([`CAPTURED_VARS`]) an interactive login shell builds ([`login_vars`]), and
+//! lacks those it unsets or empties, with every other variable it exports but
+//! those of its own session ([`SESSION_VARS`]): the ones a terminal's prompt
+//! has: a program run directly, a shell named without a path, and a login shell
+//! running a command (`$SHELL -l -c COMMAND`, an agent block), which reads the
+//! profile but not `.zshrc` and the like, where installers such as bun's put
+//! their directories (entries the profile adds may then come twice) and users
+//! export the API keys agents read (omp's `CLINE_API_KEY`, Copilot's
+//! `COPILOT_PROVIDER_*`); omp, for one, keeps its data under
+//! `$XDG_DATA_HOME/omp` when that is set. It is asked for once, and again until
+//! it answers ([`direct`]); until then such a program gets [`fallback_path`],
+//! which on Linux puts the Nix profiles first, where NixOS keeps nearly every
+//! program.
 //!
 //! On Unix an app that asks for it ([`App::own_bin`]) has the folder of its
 //! command line ([`own_bin`]: a macOS app bundle's `Contents/MacOS`, else its
@@ -685,9 +687,10 @@ fn fallback() -> &'static [(String, String)] {
 /// The `PATH` a program other than an interactive login shell gets until it
 /// answers.
 ///
-/// [`DEFAULT_PATH`], after the Nix profiles that exist on Linux
-/// ([`nix_dirs`]): where a caller that cannot wait for [`shell_path`] looks
-/// for programs.
+/// [`LOGIN`]'s `PATH` ([`DEFAULT_PATH`], with WSL's Windows interop
+/// directories after it on WSL unless disabled in `/etc/wsl.conf`), after the
+/// Nix profiles that exist on Linux ([`nix_dirs`]): where a caller that cannot
+/// wait for [`shell_path`] looks for programs.
 #[cfg(unix)]
 pub fn fallback_path() -> &'static str {
 	fallback()
@@ -713,11 +716,15 @@ pub(crate) fn nix_dirs(home: Option<&str>, user: Option<&str>) -> Vec<PathBuf> {
 		.collect()
 }
 
-/// `base` after those of `dirs` that `exists` says are there, in their order
-/// and each once; a directory already on `base`, or whose name holds the
-/// separator, is left out.
+/// Those of `dirs` that `exists` says are there, in their order and each
+/// once; a directory already on `base`, or whose name holds the separator, is
+/// left out.
 #[cfg(unix)]
-fn path_before_base(dirs: &[PathBuf], base: &str, exists: &dyn Fn(&Path) -> bool) -> String {
+fn filter_path_dirs<'a>(
+	dirs: &'a [PathBuf],
+	base: &str,
+	exists: &dyn Fn(&Path) -> bool,
+) -> Vec<&'a str> {
 	let mut entries: Vec<&str> = Vec::new();
 	for dir in dirs {
 		let Some(name) = dir.to_str() else {
@@ -732,29 +739,24 @@ fn path_before_base(dirs: &[PathBuf], base: &str, exists: &dyn Fn(&Path) -> bool
 		}
 		entries.push(name);
 	}
+	entries
+}
+
+/// `base` after those of `dirs` that `exists` says are there, in their order
+/// and each once ([`filter_path_dirs`]).
+#[cfg(unix)]
+fn path_before_base(dirs: &[PathBuf], base: &str, exists: &dyn Fn(&Path) -> bool) -> String {
+	let mut entries = filter_path_dirs(dirs, base, exists);
 	entries.push(base);
 	entries.join(":")
 }
 
-/// `base` followed by those of `dirs` that `exists` says are there, in their
-/// order and each once; a directory already on `base`, or whose name holds
-/// the separator, is left out.
+/// `base` followed by `extra` (already filtered by [`filter_path_dirs`]).
 #[cfg(unix)]
-fn path_after_base(base: &str, dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool) -> String {
-	let mut entries: Vec<&str> = vec![base];
-	for dir in dirs {
-		let Some(name) = dir.to_str() else {
-			continue;
-		};
-		if name.contains(':')
-			|| entries.contains(&name)
-			|| base.split(':').any(|entry| entry == name)
-			|| !exists(dir)
-		{
-			continue;
-		}
-		entries.push(name);
-	}
+fn path_after_filtered(base: &str, extra: &[&str]) -> String {
+	let mut entries = Vec::with_capacity(extra.len() + 1);
+	entries.push(base);
+	entries.extend_from_slice(extra);
 	entries.join(":")
 }
 
@@ -764,9 +766,9 @@ fn path_after_base(base: &str, dirs: &[PathBuf], exists: &dyn Fn(&Path) -> bool)
 struct WslConf {
 	/// `[automount] root`, defaulting to `/mnt/`.
 	automount_root:      PathBuf,
-	/// Whether `[interop] enabled` is not explicitly `false`.
+	/// Whether `[interop] enabled` is not explicitly `false`/`0`.
 	interop_enabled:     bool,
-	/// Whether `[interop] appendWindowsPath` is not explicitly `false`.
+	/// Whether `[interop] appendWindowsPath` is not explicitly `false`/`0`.
 	append_windows_path: bool,
 }
 
@@ -778,6 +780,19 @@ impl Default for WslConf {
 			interop_enabled:     true,
 			append_windows_path: true,
 		}
+	}
+}
+
+/// Parses a boolean value as WSL's `ParseBool` does: case-insensitive
+/// `true`/`false` as well as `1`/`0`.
+#[cfg(unix)]
+fn parse_wsl_bool(value: &str) -> Option<bool> {
+	if value.eq_ignore_ascii_case("true") || value == "1" {
+		Some(true)
+	} else if value.eq_ignore_ascii_case("false") || value == "0" {
+		Some(false)
+	} else {
+		None
 	}
 }
 
@@ -803,12 +818,14 @@ fn parse_wsl_conf(conf: &str) -> WslConf {
 				out.automount_root = PathBuf::from(value);
 			}
 		} else if section.eq_ignore_ascii_case("interop") {
-			if key.eq_ignore_ascii_case("enabled") && value.eq_ignore_ascii_case("false") {
-				out.interop_enabled = false;
-			} else if key.eq_ignore_ascii_case("appendWindowsPath")
-				&& value.eq_ignore_ascii_case("false")
+			if key.eq_ignore_ascii_case("enabled")
+				&& let Some(enabled) = parse_wsl_bool(value)
 			{
-				out.append_windows_path = false;
+				out.interop_enabled = enabled;
+			} else if key.eq_ignore_ascii_case("appendWindowsPath")
+				&& let Some(append) = parse_wsl_bool(value)
+			{
+				out.append_windows_path = append;
 			}
 		}
 	}
@@ -829,37 +846,40 @@ fn is_wsl_drive_path(dir: &Path, automount_root: &Path) -> bool {
 	drive.len() == 1 && drive.as_bytes()[0].is_ascii_alphabetic()
 }
 
-/// Windows interop directories to append after [`DEFAULT_PATH`] on WSL:
-/// drive-mount entries already on `parent_path` (which WSL's `/init` sets
-/// before startup files run), or, when a service such as `systemd --user`
-/// started with no Windows entries on `PATH`, Windows' core system folders
-/// under `<automount_root>/c`. Returns empty when `[interop]` disables
-/// interop or `appendWindowsPath`.
+/// `base` followed by WSL's Windows interop directories: drive-mount entries
+/// already on `parent_path` (which WSL's `/init` sets before startup files
+/// run), or, when a service such as `systemd --user` started with no Windows
+/// entries on `PATH`, Windows' core system folders under `<automount_root>/c`.
+/// Returns `base` unchanged when `[interop]` disables interop or
+/// `appendWindowsPath`. Each candidate is checked with `exists` at most once.
 #[cfg(unix)]
-fn wsl_interop_dirs(
+fn append_wsl_interop_dirs(
+	base: &str,
 	parent_path: Option<&str>,
 	wsl_conf: &str,
 	exists: &dyn Fn(&Path) -> bool,
-) -> Vec<PathBuf> {
+) -> String {
 	let conf = parse_wsl_conf(wsl_conf);
 	if !conf.interop_enabled || !conf.append_windows_path {
-		return Vec::new();
+		return base.to_owned();
 	}
-	let mut dirs: Vec<PathBuf> = parent_path
+	let inherited: Vec<PathBuf> = parent_path
 		.into_iter()
 		.flat_map(std::env::split_paths)
-		.filter(|dir| is_wsl_drive_path(dir, &conf.automount_root) && exists(dir))
+		.filter(|dir| is_wsl_drive_path(dir, &conf.automount_root))
 		.collect();
-	if dirs.is_empty() {
-		let c_drive = conf.automount_root.join("c");
-		for rel in ["Windows/System32", "Windows", "Windows/System32/WindowsPowerShell/v1.0"] {
-			let dir = c_drive.join(rel);
-			if exists(&dir) {
-				dirs.push(dir);
-			}
-		}
+	let kept = filter_path_dirs(&inherited, base, exists);
+	if !kept.is_empty() {
+		return path_after_filtered(base, &kept);
 	}
-	dirs
+	let c_drive = conf.automount_root.join("c");
+	let fallback: Vec<PathBuf> =
+		["Windows/System32", "Windows", "Windows/System32/WindowsPowerShell/v1.0"]
+			.into_iter()
+			.map(|rel| c_drive.join(rel))
+			.collect();
+	let kept = filter_path_dirs(&fallback, base, exists);
+	path_after_filtered(base, &kept)
 }
 
 /// Whether this Linux host is WSL with Windows binary interop enabled.
@@ -895,8 +915,7 @@ fn default_path_for_host() -> String {
 	}
 	let parent_path = std::env::var("PATH").ok();
 	let conf = std::fs::read_to_string("/etc/wsl.conf").unwrap_or_default();
-	let dirs = wsl_interop_dirs(parent_path.as_deref(), &conf, &|dir: &Path| dir.is_dir());
-	path_after_base(DEFAULT_PATH, &dirs, &|dir: &Path| dir.is_dir())
+	append_wsl_interop_dirs(DEFAULT_PATH, parent_path.as_deref(), &conf, &|dir: &Path| dir.is_dir())
 }
 
 /// How the script [`login_vars`] runs in `shell` names `env`: by path
@@ -1763,52 +1782,76 @@ mod tests {
 		);
 		assert_eq!(nix_dirs(None, Some("../x")), [PathBuf::from("/run/current-system/sw/bin")]);
 		assert_eq!(nix_dirs(Some(""), None), [PathBuf::from("/run/current-system/sw/bin")]);
+		// Trailing WSL Windows directories on `base` survive Nix prepending.
+		let wsl_base = format!("{DEFAULT_PATH}:/mnt/c/Windows/System32");
+		assert_eq!(
+			path_before_base(&dirs, &wsl_base, &system),
+			format!("/etc/profiles/per-user/me/bin:/run/current-system/sw/bin:{wsl_base}")
+		);
 	}
 
 	#[test]
 	fn wsl_interop_dirs_keeps_windows_path_and_falls_back_for_services() {
 		let all = |_: &Path| true;
-		// Inherited WSL PATH entries under /mnt/<drive> are preserved.
-		let inherited = wsl_interop_dirs(
-			Some("/usr/bin:/mnt/c/Windows/System32:/mnt/d/tools:/mnt/wslg/runtime"),
-			"",
-			&all,
-		);
-		assert_eq!(inherited, [
-			PathBuf::from("/mnt/c/Windows/System32"),
-			PathBuf::from("/mnt/d/tools"),
-		]);
+		// Inherited WSL PATH entries under /mnt/<drive> are preserved, deduped,
+		// and each candidate is checked with `exists` at most once.
+		let checks = std::sync::atomic::AtomicUsize::new(0);
+		let counting = |_: &Path| {
+			checks.fetch_add(1, Ordering::Relaxed);
+			true
+		};
 		assert_eq!(
-			path_after_base(DEFAULT_PATH, &inherited, &all),
+			append_wsl_interop_dirs(
+				DEFAULT_PATH,
+				Some(
+					"/usr/bin:/mnt/c/Windows/System32:/mnt/d/tools:/mnt/c/Windows/System32:/mnt/wslg/\
+					 runtime"
+				),
+				"",
+				&counting,
+			),
 			format!("{DEFAULT_PATH}:/mnt/c/Windows/System32:/mnt/d/tools")
 		);
+		assert_eq!(checks.load(Ordering::Relaxed), 2, "each unique Windows dir is statted once");
 
 		// A systemd --user service starts without Windows dirs on PATH: fall back
 		// to the core Windows system directories under the configured automount
 		// root.
-		let service = wsl_interop_dirs(
-			Some("/usr/local/bin:/usr/bin:/bin"),
-			"[automount]\nroot = \"/win/\"\n",
-			&all,
-		);
-		assert_eq!(service, [
-			PathBuf::from("/win/c/Windows/System32"),
-			PathBuf::from("/win/c/Windows"),
-			PathBuf::from("/win/c/Windows/System32/WindowsPowerShell/v1.0"),
-		]);
-
-		// Respect [interop] appendWindowsPath = false and enabled = false.
-		assert!(
-			wsl_interop_dirs(
-				Some("/mnt/c/Windows/System32"),
-				"[interop]\nappendWindowsPath = false\n",
+		assert_eq!(
+			append_wsl_interop_dirs(
+				DEFAULT_PATH,
+				Some("/usr/local/bin:/usr/bin:/bin"),
+				"[automount]\nroot = \"/win/\"\n",
 				&all,
+			),
+			format!(
+				"{DEFAULT_PATH}:/win/c/Windows/System32:/win/c/Windows:/win/c/Windows/System32/\
+				 WindowsPowerShell/v1.0"
 			)
-			.is_empty()
 		);
-		assert!(
-			wsl_interop_dirs(Some("/mnt/c/Windows/System32"), "[interop]\nenabled = false\n", &all,)
-				.is_empty()
+
+		// Respect [interop] appendWindowsPath and enabled for both false and 0,
+		// and let a later true/1 override an earlier false/0.
+		for disabled in [
+			"[interop]\nappendWindowsPath = false\n",
+			"[interop]\nappendWindowsPath = 0\n",
+			"[interop]\nenabled = false\n",
+			"[interop]\nenabled = 0\n",
+		] {
+			assert_eq!(
+				append_wsl_interop_dirs(DEFAULT_PATH, Some("/mnt/c/Windows/System32"), disabled, &all),
+				DEFAULT_PATH,
+				"{disabled}"
+			);
+		}
+		assert_eq!(
+			append_wsl_interop_dirs(
+				DEFAULT_PATH,
+				Some("/mnt/c/Windows/System32"),
+				"[interop]\nappendWindowsPath = 0\nappendWindowsPath = 1\n",
+				&all,
+			),
+			format!("{DEFAULT_PATH}:/mnt/c/Windows/System32")
 		);
 	}
 

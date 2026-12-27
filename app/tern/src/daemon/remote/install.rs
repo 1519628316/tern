@@ -553,7 +553,10 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 		args.push(String::from("--state-dir"));
 		args.push(service.state.to_string_lossy().into_owned());
 	}
-	let restricted = !service.env.is_empty();
+	let restricted = service
+		.env
+		.iter()
+		.any(|(k, _)| PROXY_VARS.contains(&k.as_str()));
 	// Proxy URLs may carry credentials.
 	let mode = if restricted { 0o600 } else { 0o644 };
 	let mut out = Vec::new();
@@ -1002,6 +1005,24 @@ fn proxy_env() -> Vec<(String, String)> {
 		.collect()
 }
 
+/// Environment variables recorded in the installed Unix service file.
+///
+/// Includes [`proxy_env`] plus `WSL_DISTRO_NAME` on Linux when set, since
+/// systemd services start from a clean environment and WSL shell integration
+/// reads the distro name. `WSL_INTEROP` is intentionally omitted because it
+/// names a per-session socket.
+#[cfg(unix)]
+fn service_env() -> Vec<(String, String)> {
+	let mut env = proxy_env();
+	if cfg!(target_os = "linux")
+		&& let Ok(distro) = std::env::var("WSL_DISTRO_NAME")
+		&& !distro.is_empty()
+	{
+		env.push((String::from("WSL_DISTRO_NAME"), distro));
+	}
+	env
+}
+
 /// Makes the host key in `keys` unless there is one, and prints its
 /// fingerprint and the endpoint id clients reach the host by.
 ///
@@ -1112,7 +1133,7 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	{
 		allow.push(user);
 	}
-	let env = proxy_env();
+	let env = service_env();
 	let service = Service {
 		exe:   &exe,
 		state: &state,
@@ -1169,13 +1190,17 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	if let Err(why) = show_host_key(&under(&prefix, &state)) {
 		return fail(&why);
 	}
-	if !env.is_empty() {
-		let names: Vec<&str> = env.iter().map(|(k, _)| k.as_str()).collect();
+	let proxy_names: Vec<&str> = env
+		.iter()
+		.filter(|(k, _)| PROXY_VARS.contains(&k.as_str()))
+		.map(|(k, _)| k.as_str())
+		.collect();
+	if !proxy_names.is_empty() {
 		stencil_trace::outln!(
 			"{}",
 			stencil_i18n::tr!(
 				"daemon.remote_install.service_gets_shell_s_relay",
-				names = stencil_i18n::Arg::display(&names.join(", ")),
+				names = stencil_i18n::Arg::display(&proxy_names.join(", ")),
 			)
 		);
 	}
@@ -1461,7 +1486,7 @@ pub(super) fn enable_user() -> Result<(), String> {
 	})?;
 	let state = serve::state_dir(true, None)
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_config_directory_host_key"))?;
-	let env = proxy_env();
+	let env = service_env();
 	let service = Service {
 		exe:   &exe,
 		state: &state,
@@ -2249,6 +2274,16 @@ mod tests {
 		assert_eq!(wanted, ["WantedBy=default.target"], "user managers never start multi-user");
 		assert!(text.contains("\nKillMode=process\n"), "the session daemon outlives a stop");
 		assert!(text.contains("\nEnvironment=HTTPS_PROXY=http://u:p@proxy:3128\n"));
+
+		// A non-secret environment entry like WSL_DISTRO_NAME is written into
+		// the unit without forcing 0o600 permissions.
+		let wsl_env = [(String::from("WSL_DISTRO_NAME"), String::from("Ubuntu"))];
+		let wsl_service = system(&[], &wsl_env);
+		let wsl_files = files(&wsl_service, Path::new("/"));
+		let wsl_unit = service_file(&wsl_files);
+		assert_eq!(wsl_unit.mode, 0o644, "WSL_DISTRO_NAME is not a credential");
+		let wsl_text = unit(UNIT, &wsl_service, &[]);
+		assert!(wsl_text.contains("\nEnvironment=WSL_DISTRO_NAME=Ubuntu\n"));
 	}
 
 	#[cfg(unix)]
