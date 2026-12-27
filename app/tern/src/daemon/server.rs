@@ -609,6 +609,9 @@ struct Hubs {
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(hosts)]
 	plugins:       Option<tern_plugins::host::Runtime>,
+	/// Remote plugin input links across transport reconnects.
+	#[cfg(hosts)]
+	ui_writers:    plugins::UiWriters,
 	/// The last locale accepted from a window, also used if plugins load later.
 	#[cfg(hosts)]
 	plugin_locale: Option<stencil_i18n::Locale>,
@@ -1151,6 +1154,8 @@ impl Daemon {
 				relay: Relay::default(),
 				#[cfg(hosts)]
 				plugins: None,
+				#[cfg(hosts)]
+				ui_writers: Default::default(),
 				#[cfg(hosts)]
 				plugin_locale: None,
 				#[cfg(hosts)]
@@ -2328,6 +2333,9 @@ impl Daemon {
 					#[cfg(hosts)]
 					if let Some(rt) = &self.hubs.plugins {
 						rt.ui_disconnect(id);
+						if let Some(writer) = self.hubs.ui_writers.leave(id) {
+							rt.ui_router().forget_ui_writer(writer);
+						}
 					}
 					#[cfg(hosts)]
 					self.refresh_board_targets();

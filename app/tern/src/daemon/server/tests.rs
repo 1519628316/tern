@@ -78,28 +78,6 @@ fn received(rx: &Frames) -> impl Iterator<Item = Reply> {
 	})
 }
 
-#[test]
-fn plugin_input_reconnect_refuses_a_missing_block_without_acknowledging_legacy_input() {
-	let (_, notes) = channel().unwrap();
-	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-	let frames = join(&mut daemon, 1);
-	daemon.request(1, remote_hello(wire::VERSION, "1"));
-	let _ = heard(&frames);
-	for sequence in [0, 7] {
-		daemon.request(1, Request::PluginUiInput {
-			pane: 123,
-			input: tern_plugins::replica::UiInput::new(
-				1,
-				false,
-				tern_plugins::replica::UiEvent::named("field", "input", "abc"),
-			),
-			writer: 9,
-			sequence,
-		});
-	}
-	assert_eq!(heard(&frames), [Reply::PluginUiAck { sequence: 7, accepted: false }]);
-}
-
 #[cfg(hosts)]
 #[test]
 fn only_windows_that_own_host_looks_change_the_plugin_locale() {
@@ -133,6 +111,135 @@ fn only_windows_that_own_host_looks_change_the_plugin_locale() {
 	daemon.note(Note::Gone(3));
 	daemon.request(2, Request::PluginLocale(Locale::AR_XB));
 	assert_eq!(daemon.hubs.plugin_locale, Some(Locale::AR_XB));
+}
+
+#[test]
+fn plugin_input_reconnect_refuses_a_missing_block_without_acknowledging_legacy_input() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let frames = join(&mut daemon, 1);
+	daemon.request(1, remote_hello(wire::VERSION, "1"));
+	let _ = heard(&frames);
+	for sequence in [0, 7] {
+		daemon.request(1, Request::PluginUiInput {
+			pane: 123,
+			input: tern_plugins::replica::UiInput::new(
+				1,
+				false,
+				tern_plugins::replica::UiEvent::named("field", "input", "abc"),
+			),
+			writer: 9,
+			sequence,
+		});
+	}
+	assert_eq!(heard(&frames), [Reply::PluginUiAck { sequence: 7, accepted: false }]);
+}
+
+#[cfg(hosts)]
+#[test]
+fn plugin_input_reconnect_scopes_receipts_and_keeps_live_links_through_churn() {
+	use tern_plugins::{
+		clock::Clock,
+		host::{BlockLaunch, Runtime},
+		manifest::{Paths, Switches},
+		replica::{UiEvent, UiInput},
+	};
+
+	let tmp = tempfile::tempdir().unwrap();
+	let plugins = tmp.path().join("plugins");
+	let dir = plugins.join("counter");
+	std::fs::create_dir_all(&dir).unwrap();
+	std::fs::write(
+		dir.join("plugin.toml"),
+		concat!(
+			"schema=1\nid='counter'\nname='Counter'\nversion='1'\nhost='host.luau'\n",
+			"[ui.main]\nentry='ui.luau'\n[[blocks]]\nid='demo'\ntitle='Demo'\n"
+		),
+	)
+	.unwrap();
+	std::fs::write(dir.join("ui.luau"), "return {mount=function() end}").unwrap();
+	std::fs::write(
+		dir.join("host.luau"),
+		r#"
+		tern.block.define("demo", {init=function() return {n=0} end,
+			model=function(s) return s.n end, event=function(s,e) s.n+=1 end})
+	"#,
+	)
+	.unwrap();
+	let runtime = Runtime::load(
+		Paths { plugins, data: tmp.path().join("data") },
+		Switches::default(),
+		stencil_thread::Wake::Noop,
+		Clock::default(),
+	);
+	let launch = BlockLaunch { kind: "counter.demo".into(), ..BlockLaunch::default() };
+	let _link = runtime.start_block(7, &launch, 80, 24).unwrap();
+	let checkpoint = |rt: &Runtime| {
+		let until = Instant::now() + Duration::from_secs(5);
+		while !rt.quiet() {
+			assert!(Instant::now() < until, "counter plugin busy");
+			rt.drain();
+		}
+		rt.ui_checkpoint(7).unwrap()
+	};
+	let epoch = checkpoint(&runtime).epoch;
+	let (_wake, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon.hubs.plugins = Some(runtime);
+	fed_pane(&mut daemon, 7, "1");
+	let connect = |daemon: &mut Daemon, id, principal: &str, window: &str| {
+		let rx = join(daemon, id);
+		daemon.request(id, Request::Hello {
+			version:  wire::VERSION,
+			identity: Some(Identity::chain(
+				Vec::new(),
+				Hop::new(principal, Method::SshKey, &id.to_string(), "host", "me"),
+			)),
+			kind:     ClientKind::Window,
+			window:   window.to_owned(),
+			every:    true,
+			fresh:    false,
+			native:   false,
+		});
+		let _ = heard(&rx);
+		(id, rx)
+	};
+	let send = |daemon: &mut Daemon, (id, rx): &(u64, Frames), writer, sequence| {
+		daemon.request(*id, Request::PluginUiInput {
+			pane: 7,
+			input: UiInput::new(epoch, false, UiEvent::named("n", "increment", "")),
+			writer,
+			sequence,
+		});
+		received(rx)
+			.find_map(|r| match r {
+				Reply::PluginUiAck { sequence: seq, accepted } if seq == sequence => Some(accepted),
+				_ => None,
+			})
+			.expect("input receipt")
+	};
+	let first = connect(&mut daemon, 1, "alice", "1");
+	assert!(send(&mut daemon, &first, 7, 1));
+	assert!(!send(&mut daemon, &first, 8, 2), "one writer per connection");
+	let replacement = connect(&mut daemon, 2, "alice", "1");
+	assert!(send(&mut daemon, &replacement, 7, 1));
+	daemon.note(Note::Gone(1));
+	let other = connect(&mut daemon, 3, "bob", "1");
+	let window = connect(&mut daemon, 4, "alice", "2");
+	assert!(send(&mut daemon, &other, 7, 1));
+	assert!(send(&mut daemon, &window, 7, 1));
+	for id in 5..1030 {
+		let link = connect(&mut daemon, id, "alice", "1");
+		assert!(send(&mut daemon, &link, id + 100, 1), "link {id}");
+		daemon.note(Note::Gone(id));
+	}
+	assert!(send(&mut daemon, &replacement, 7, 1));
+	daemon.note(Note::Gone(2));
+	let resumed = connect(&mut daemon, 1030, "alice", "1");
+	assert!(send(&mut daemon, &resumed, 7, 1));
+	assert!(send(&mut daemon, &resumed, 7, 2));
+	let model = checkpoint(daemon.hubs.plugins.as_ref().unwrap());
+	assert_eq!(model.data, serde_json::json!(1029), "only distinct increments ran");
 }
 
 #[cfg(hosts)]

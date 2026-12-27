@@ -691,6 +691,8 @@ impl Router {
 
 	/// Admits an event once to the live worker. A link resends its unanswered
 	/// suffix in order, so a high-water mark covers even a late original.
+	/// `writer` is the owner's link handle, not a peer's nonce. The owner
+	/// retires it with [`Self::forget_ui_writer`] after its reconnect window.
 	/// Sequence zero is local or untracked and is never deduplicated.
 	pub fn deliver_ui_event(
 		&self,
@@ -712,15 +714,13 @@ impl Router {
 		{
 			return false;
 		}
-		if sequence != 0 {
-			if let Some(&last) = block.receipts.get(&writer) {
-				if sequence <= last {
-					return true;
-				}
-			} else if block.receipts.len() >= 1024 {
-				// Never evict a receipt: its window may still reconnect.
-				return false;
-			}
+		if sequence != 0
+			&& block
+				.receipts
+				.get(&writer)
+				.is_some_and(|&last| sequence <= last)
+		{
+			return true;
 		}
 		if !self.send(&block.plugin, In::UiInput { pane, input, origin }) {
 			return false;
@@ -729,6 +729,13 @@ impl Router {
 			block.receipts.insert(writer, sequence);
 		}
 		true
+	}
+
+	/// Release receipts for a detached link no longer kept for reconnect.
+	pub fn forget_ui_writer(&self, writer: u64) {
+		for block in self.0.blocks.lock().values_mut() {
+			block.receipts.remove(&writer);
+		}
 	}
 
 	/// Stop admitting input before the retire message enters the queue, even
