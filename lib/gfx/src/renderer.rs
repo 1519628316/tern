@@ -1618,8 +1618,9 @@ impl Pipelines {
 	/// With `eager`, new filter pipelines start building on the user pool
 	/// immediately and custom paints build synchronously (or adopt ready
 	/// Direct3D 11 phase-2 paints without blocking while phase 2 runs); with
-	/// `!eager` (Direct3D 11 phase 1), only slots are recorded so phase 2
-	/// compiles custom filters and paints after frame 1.
+	/// `!eager` (phase 1 on Direct3D 11 and on a device that defers), only
+	/// slots are recorded so phase 2 compiles custom filters and paints after
+	/// frame 1.
 	pub(crate) fn sync_custom_inner(&mut self, device: &gpu::Device, eager: bool) {
 		#[cfg(not(native))]
 		let _ = eager;
@@ -2189,7 +2190,8 @@ impl Pipelines {
 			#[cfg(windows)]
 			Paint(Arc<CustomPaint>),
 			Filter(Arc<CustomFilter>),
-			Later(Later),
+			/// And whether frames leave out what draws with it until then.
+			Later(Later, bool),
 			Graph,
 			Turbulence,
 			#[cfg(all(windows, feature = "custom-gpu"))]
@@ -2203,7 +2205,8 @@ impl Pipelines {
 		#[cfg(windows)]
 		tasks.extend(pipes.warm.paints.lock().iter().cloned().map(Task::Paint));
 		tasks.extend(filters.into_iter().map(Task::Filter));
-		tasks.extend(pipes.base.deferred().cloned().map(Task::Later));
+		let deferred = pipes.base.deferred();
+		tasks.extend(deferred.map(|(later, left_out)| Task::Later(later.clone(), left_out)));
 		tasks.push(Task::Graph);
 		tasks.push(Task::Turbulence);
 		#[cfg(windows)]
@@ -2226,9 +2229,11 @@ impl Pipelines {
 				filter.pipeline(device, &pipes.filter_layout);
 				pipes.warm.notify_ready();
 			},
-			Task::Later(later) => {
+			Task::Later(later, left_out) => {
 				later.get();
-				pipes.warm.notify_ready();
+				if left_out {
+					pipes.warm.notify_ready();
+				}
 			},
 			Task::Graph => {
 				pipes.graph_filter(device);
@@ -3077,15 +3082,19 @@ impl Raster {
 			.expect("only single-sample surfaces plan narrow composites")
 	}
 
-	/// Its pipelines still to be built, those likelier to be drawn first.
+	/// Its pipelines still to be built, those likelier to be drawn first, and
+	/// whether frames leave out what draws with one until then: a paint, but
+	/// no blend mode.
 	#[cfg(native)]
-	fn deferred(&self) -> impl Iterator<Item = &Later> {
+	fn deferred(&self) -> impl Iterator<Item = (&Later, bool)> {
 		let compact = self.compact.iter().flat_map(|compact| &compact.paints);
+		let paints = self.paints.iter().chain(compact).flatten();
 		self
 			.seldom
 			.iter()
-			.chain(self.paints.iter().chain(compact).flatten())
-			.filter(|later| later.ready().is_none())
+			.map(|later| (later, false))
+			.chain(paints.map(|later| (later, true)))
+			.filter(|(later, _)| later.ready().is_none())
 	}
 
 	/// First (usually only) pipeline of a draw with `p`.

@@ -1545,8 +1545,9 @@ impl Gpu {
 			return;
 		}
 		// Filters registered before the device opened start building here,
-		// in slots every renderer (`Self::pipelines`) shares.
-		pipes.sync_custom(&self.device);
+		// in slots every renderer (`Self::pipelines`) shares, unless phase 2
+		// builds them with the rest it is left.
+		pipes.sync_custom_inner(&self.device, !self.defer_pipelines);
 		#[cfg(native)]
 		if self.api().is_gl() {
 			pipes.warm_gl(&self.device);
