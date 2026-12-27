@@ -1422,23 +1422,34 @@ fn compile_module(
 		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
 }
 
-/// Whether Naga's runtime storage-buffer index clamp (`OpArrayLength`) must be
-/// left off on this device: MoltenVK (`APPLE`) and Qualcomm's proprietary
-/// Adreno Vulkan driver (`QUALCOMM_PROPRIETARY`, or Vulkan 1.1 drivers that
-/// report no driver ID) can return wrong buffer lengths after a pipeline whose
-/// fragment stage reads no storage buffer. Alternate drivers sharing
-/// Qualcomm's vendor ID (such as Mesa Turnip) keep `Restrict`.
-fn unclamped_buffers(vendor: u32, driver_id: Option<vk::DriverId>) -> bool {
-	vendor == APPLE
-		|| (vendor == QUALCOMM
-			&& matches!(driver_id, None | Some(vk::DriverId::QUALCOMM_PROPRIETARY)))
+/// Whether this device runs Qualcomm's proprietary Adreno Vulkan driver
+/// (`QUALCOMM_PROPRIETARY`, or a Vulkan 1.1 driver that reports no driver ID).
+/// Alternate drivers sharing Qualcomm's vendor ID (such as Mesa Turnip) return
+/// `false`.
+pub(super) fn is_qualcomm_proprietary(vendor: u32, driver_id: Option<vk::DriverId>) -> bool {
+	vendor == QUALCOMM && matches!(driver_id, None | Some(vk::DriverId::QUALCOMM_PROPRIETARY))
+}
+
+/// Whether Naga's runtime buffer bounds check (`OpArrayLength`) should be left
+/// off on this device: MoltenVK (`APPLE`) and Qualcomm's proprietary Adreno
+/// Vulkan driver can return wrong buffer lengths after a pipeline whose
+/// fragment stage reads no storage buffer. On Qualcomm this is only enabled
+/// when hardware `robustBufferAccess` is active so uniform and storage buffer
+/// accesses remain bounds-checked without emitting `OpArrayLength`; Mesa Turnip
+/// and devices without hardware robustness keep `Restrict`.
+fn unclamped_buffers(
+	vendor: u32,
+	driver_id: Option<vk::DriverId>,
+	robust_buffer_access: bool,
+) -> bool {
+	vendor == APPLE || (robust_buffer_access && is_qualcomm_proprietary(vendor, driver_id))
 }
 
 /// The options SPIR-V is written with for `core`'s device, wgpu's on
 /// Vulkan: out-of-range indices read the last element (`Restrict`), loops
-/// are bounded, the y flip is the viewport's. Indices into buffers are
-/// unchecked on MoltenVK and Qualcomm's proprietary Adreno driver
-/// ([`unclamped_buffers`]).
+/// are bounded, the y flip is the viewport's. Software buffer bounds checks
+/// are omitted on MoltenVK and on Qualcomm's proprietary Adreno driver when
+/// hardware `robustBufferAccess` is enabled ([`unclamped_buffers`]).
 fn spv_options(core: &Core) -> spv::Options<'static> {
 	let mut flags = spv::WriterFlags::FORCE_POINT_SIZE;
 	if core.vendor != QUALCOMM {
@@ -1457,7 +1468,8 @@ fn spv_options(core: &Core) -> spv::Options<'static> {
 		flags,
 		bounds_check_policies: BoundsCheckPolicies {
 			index:         BoundsCheckPolicy::Restrict,
-			buffer:        if unclamped_buffers(core.vendor, core.driver_id) {
+			buffer:        if unclamped_buffers(core.vendor, core.driver_id, core.robust_buffer_access)
+			{
 				BoundsCheckPolicy::Unchecked
 			} else {
 				BoundsCheckPolicy::Restrict
@@ -2124,13 +2136,15 @@ mod tests {
 	}
 
 	#[test]
-	fn unclamped_buffers_keeps_turnip_clamped_and_preserves_vk11_fallback() {
+	fn unclamped_buffers_keeps_turnip_clamped_and_requires_robust_buffer_access() {
 		use super::{APPLE, QUALCOMM, unclamped_buffers, vk};
-		assert!(unclamped_buffers(APPLE, None));
-		assert!(unclamped_buffers(APPLE, Some(vk::DriverId::MOLTENVK)));
-		assert!(unclamped_buffers(QUALCOMM, None));
-		assert!(unclamped_buffers(QUALCOMM, Some(vk::DriverId::QUALCOMM_PROPRIETARY)));
-		assert!(!unclamped_buffers(QUALCOMM, Some(vk::DriverId::MESA_TURNIP)));
-		assert!(!unclamped_buffers(0x10de, None));
+		assert!(unclamped_buffers(APPLE, None, false));
+		assert!(unclamped_buffers(APPLE, Some(vk::DriverId::MOLTENVK), false));
+		assert!(unclamped_buffers(QUALCOMM, None, true));
+		assert!(unclamped_buffers(QUALCOMM, Some(vk::DriverId::QUALCOMM_PROPRIETARY), true));
+		assert!(!unclamped_buffers(QUALCOMM, None, false));
+		assert!(!unclamped_buffers(QUALCOMM, Some(vk::DriverId::QUALCOMM_PROPRIETARY), false));
+		assert!(!unclamped_buffers(QUALCOMM, Some(vk::DriverId::MESA_TURNIP), true));
+		assert!(!unclamped_buffers(0x10de, None, true));
 	}
 }

@@ -3829,14 +3829,24 @@ fn solid_draw_before_nonzero_storage_record_keeps_its_record() {
 	scene.fill(Rect::new(32.0, 0.0, 32.0, 16.0), Radii::ZERO, &green_grad);
 	scene.pop_clip();
 	for antialias in [true, false] {
-		let img = renderer_with(&gpu, antialias, 1)
-			.render_to_image(&gpu, &scene, &mut Blocks, 64, 16, 1.0, Rgba::BLACK);
+		let img = renderer_with(&gpu, antialias, 1).render_to_image(
+			&gpu,
+			&scene,
+			&mut Blocks,
+			64,
+			16,
+			1.0,
+			Rgba::BLACK,
+		);
 		let rec0 = img.pixel(8, 8).0;
 		let solid = img.pixel(24, 8).0;
 		let rec_nz = img.pixel(40, 8).0;
 		let clipped = img.pixel(56, 8).0;
 		assert!(rec0[0] > 240 && rec0[1] < 15, "aa={antialias} record 0: {rec0:?}");
-		assert!(solid[0] > 240 && solid[1] > 240 && solid[2] > 240, "aa={antialias} solid: {solid:?}");
+		assert!(
+			solid[0] > 240 && solid[1] > 240 && solid[2] > 240,
+			"aa={antialias} solid: {solid:?}"
+		);
 		assert!(
 			rec_nz[1] > 240 && rec_nz[0] < 15,
 			"aa={antialias} nonzero storage record collapsed to record 0: {rec_nz:?}"

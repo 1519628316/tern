@@ -221,55 +221,57 @@ pub struct Limits {
 /// Device-wide state, shared across the foreground and private rendering lanes.
 pub struct Shared {
 	/// The instance.
-	pub instance:        Arc<Instance>,
+	pub instance: Arc<Instance>,
 	/// The physical device.
-	pub physical:        vk::PhysicalDevice,
+	pub physical: vk::PhysicalDevice,
 	/// The device.
-	pub raw:             ash::Device,
+	pub raw: ash::Device,
 	/// The graphics queue family; private draws never transfer ownership.
-	pub family:          u32,
+	pub family: u32,
 	/// The device's API version.
-	pub version:         u32,
+	pub version: u32,
 	/// `VK_KHR_swapchain`, where the device presents.
-	pub swapchain:       Option<khr::swapchain::Device>,
+	pub swapchain: Option<khr::swapchain::Device>,
 	/// Dynamic rendering, where the device has it.
-	pub rendering:       Option<Rendering>,
+	pub rendering: Option<Rendering>,
 	/// Object names and labels, with the validation layers and
 	/// `VK_EXT_debug_utils`.
-	pub debug:           Option<ext::debug_utils::Device>,
+	pub debug: Option<ext::debug_utils::Device>,
 	/// Device memory.
-	pub memory:          Allocator,
+	pub memory: Allocator,
 	/// Limits the backend works within.
-	pub limits:          Limits,
+	pub limits: Limits,
 	/// What the device can do.
-	pub caps:            Caps,
+	pub caps: Caps,
 	/// The format of depth attachments.
-	pub depth_format:    vk::Format,
+	pub depth_format: vk::Format,
 	/// The PCI vendor.
-	pub vendor:          u32,
+	pub vendor: u32,
 	/// Reported Vulkan driver ID, if available.
-	pub driver_id:       Option<vk::DriverId>,
+	pub driver_id: Option<vk::DriverId>,
+	/// Hardware `robustBufferAccess` enabled on the device.
+	pub robust_buffer_access: bool,
 	/// A layout has a texture the vertex stage reads: passes then make
 	/// earlier attachment writes visible to vertex shaders too.
 	pub vertex_textures: AtomicBool,
 	/// Pipelines built so far, for the driver's reuse; started from the
 	/// last launch's ([`Saver`]).
-	pub pipeline_cache:  vk::PipelineCache,
+	pub pipeline_cache: vk::PipelineCache,
 	/// Keeps the pipeline cache between launches.
-	pub cache:           Saver,
+	pub cache: Saver,
 	/// Set layouts by their entries.
-	pub set_layouts:     Mutex<HashMap<Box<[Entry]>, Arc<SetLayout>>>,
+	pub set_layouts: Mutex<HashMap<Box<[Entry]>, Arc<SetLayout>>>,
 	/// Render passes by what they do, with their render area granularity.
-	pub render_passes:   Mutex<HashMap<PassKey, RenderPass>>,
+	pub render_passes: Mutex<HashMap<PassKey, RenderPass>>,
 	/// Where faults are raised.
-	pub faults:          Arc<Faults>,
-	descriptors:         Mutex<DescriptorPools>,
-	fault:               Option<ext::device_fault::Device>,
-	background_queue:    Option<Arc<Mutex<vk::Queue>>>,
-	ids:                 AtomicU64,
-	lost:                AtomicBool,
-	failures:            AtomicU64,
-	reason:              Mutex<Option<String>>,
+	pub faults: Arc<Faults>,
+	descriptors: Mutex<DescriptorPools>,
+	fault: Option<ext::device_fault::Device>,
+	background_queue: Option<Arc<Mutex<vk::Queue>>>,
+	ids: AtomicU64,
+	lost: AtomicBool,
+	failures: AtomicU64,
+	reason: Mutex<Option<String>>,
 }
 
 /// One binary signal. Both flights using it hold it until their fences land.
@@ -1953,9 +1955,13 @@ impl Device {
 		}
 		let sample_shading = supported.sample_rate_shading == vk::TRUE;
 		let anisotropy = supported.sampler_anisotropy == vk::TRUE;
+		let robust_buffer_access =
+			resources::is_qualcomm_proprietary(properties.vendor_id, adapter.driver_id)
+				&& supported.robust_buffer_access == vk::TRUE;
 		let enabled = vk::PhysicalDeviceFeatures::default()
 			.sample_rate_shading(sample_shading)
-			.sampler_anisotropy(anisotropy);
+			.sampler_anisotropy(anisotropy)
+			.robust_buffer_access(robust_buffer_access);
 		// Without parallel recording the background lane takes turns with the
 		// foreground on one queue (`Core::submit_local`).
 		let second_queue =
@@ -2085,6 +2091,7 @@ impl Device {
 			depth_format,
 			vendor: properties.vendor_id,
 			driver_id: adapter.driver_id,
+			robust_buffer_access,
 			vertex_textures: AtomicBool::new(false),
 			pipeline_cache,
 			cache: saver,
@@ -2107,6 +2114,7 @@ impl Device {
 		tracing::info!(
 			dynamic_rendering = core.rendering.is_some(),
 			lazy_memory = core.memory.has_lazy(),
+			robust_buffer_access = core.robust_buffer_access,
 			depth = ?core.depth_format,
 			"vulkan device open"
 		);
