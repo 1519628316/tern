@@ -3,49 +3,7 @@
 
 use super::*;
 
-/// A frame of a pane whose foot slides ([`Grid::ride`]).
-#[derive(Clone, Copy)]
-pub struct Rode {
-	/// The pane's height (px).
-	h:      f32,
-	/// The terminal's rows, and the lines it ever pushed into its scrollback.
-	rows:   u16,
-	pushed: u64,
-	/// The last row it gave up pushed one out at the top: the rest fill it.
-	full:   bool,
-}
-
 impl Grid {
-	/// Keeps the last row of `term` on the pane's foot between whole rows
-	/// while that slides up frame by frame: once the rows fill the pane, they
-	/// move with it px by px, not a row at a time. On its way down the foot
-	/// leaves them where they are. `None` once it rests: they ease into place.
-	pub fn ride(&mut self, ui: &mut Document, term: Option<&Terminal>) {
-		let was = self.sizing.rode.take();
-		let (Some(term), Some(size), Some(m)) = (term, self.sizing.size, self.sizing.metrics) else {
-			if std::mem::take(&mut self.sizing.ride) != 0.0 {
-				wheel::spring_back(ui, self);
-			}
-			return;
-		};
-		let (rows, pushed) = (term.screen().rows(), term.screen().lines_pushed());
-		let full = was.is_some_and(|was| match rows.cmp(&was.rows) {
-			std::cmp::Ordering::Less => pushed > was.pushed,
-			std::cmp::Ordering::Equal => was.full,
-			std::cmp::Ordering::Greater => false,
-		});
-		self.sizing.rode = Some(Rode { h: size.h, rows, pushed, full });
-		if !full || was.is_none_or(|was| size.h >= was.h) {
-			return;
-		}
-		let used = 2.0f32.mul_add(self.options.padding.y, f32::from(rows) * m.h);
-		self.sizing.ride = (size.h - used).max(0.0);
-		ui.remove_class(self.body, "settle");
-		let y = self.scrolling.band.over + self.sizing.ride;
-		ui.style(self.body)
-			.set(P::Transform, Transform::translate_y(y));
-	}
-
 	/// Reserves `width` px of the pane's right edge for a sheet docked in
 	/// the layer (a program's settings page), or gives it back with `None`:
 	/// rows, blocks, the dock and the scroll bar end that much short (at
@@ -141,11 +99,23 @@ impl Grid {
 	/// A dock rides the bottom edge even between whole rows, so its blocks
 	/// and the scrollbar may need a draw without a terminal resize.
 	pub fn fit_viewport(&mut self, ui: &Document) -> Fit {
+		self.viewport(ui, false)
+	}
+
+	/// Fits only the viewport while the pane's foot slides over the rows for a
+	/// moment, as with a software keyboard: the rows in use stay above it, and
+	/// the terminal keeps its size until [`Self::fit`] gives it a lasting one.
+	pub fn fit_covered(&mut self, ui: &Document) -> Fit {
+		self.viewport(ui, true)
+	}
+
+	fn viewport(&mut self, ui: &Document, covered: bool) -> Fit {
 		let Some(size) = self.sizing.size else {
 			return Fit::default();
 		};
 		let grown = (size.h - self.sizing.box_h).abs() >= 0.01;
 		self.sizing.box_h = size.h;
+		let turned = std::mem::replace(&mut self.sizing.covered, covered) != covered;
 		let redocked = || {
 			self
 				.dock
@@ -153,7 +123,8 @@ impl Grid {
 				.is_some_and(|d| d.moved(self.docked_for(ui, ui.box_size(self.dock.el).h)))
 		};
 		let draw = (!self.surfaces.blocks.is_empty() && (grown || redocked()))
-			|| (grown && ui.has_class(self.track.bar, "has"));
+			|| (grown && (covered || ui.has_class(self.track.bar, "has")))
+			|| turned;
 		Fit { resize: None, draw }
 	}
 

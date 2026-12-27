@@ -297,6 +297,9 @@ pub(crate) struct State {
 	content:       Cell<[u32; 4]>,
 	/// A content callback has supplied geometry for this surface size.
 	content_valid: Cell<bool>,
+	/// What the content's foot keeps clear of while the software keyboard
+	/// slides, in device pixels, as [`Looper::take_slide`] last took it.
+	foot:          Cell<Option<i32>>,
 	/// Device pixels per point.
 	scale:         Cell<f64>,
 	/// The night theme is in effect.
@@ -379,6 +382,7 @@ impl State {
 			surface_size: Cell::new([0, 0]),
 			content: Cell::new([0, 0, 0, 0]),
 			content_valid: Cell::new(false),
+			foot: Cell::new(None),
 			scale: Cell::new(1.0),
 			dark: Cell::new(false),
 			light_bars: Cell::new(None),
@@ -492,7 +496,7 @@ impl State {
 		let mut rect = self.activity.content_rect();
 		// While the keyboard slides, the rectangle already is the one for its
 		// resting place.
-		if let Some(foot) = ime::keyboard_slide() {
+		if let Some(foot) = self.foot.get() {
 			rect.bottom = surface[1] as i32 - foot;
 		}
 		let valid = self.content_valid.get()
@@ -591,9 +595,7 @@ impl Looper {
 	fn turn(&mut self) {
 		let activity = self.state.activity.clone();
 		activity.poll_events(self.timeout(), |event| self.poll_event(event));
-		if ime::keyboard_slid() {
-			self.keyboard_slid();
-		}
+		self.take_slide();
 		// The looper may return for something else with a wake queued (the
 		// camera's callbacks run on this thread); while the flag stays set,
 		// no proxy wakes the looper again.
@@ -642,14 +644,17 @@ impl Looper {
 		}
 	}
 
-	/// The software keyboard set off, moved on or landed: the content's foot
-	/// follows it, drawn at once. The app hears of the first and the last
-	/// ([`Host::keyboard_slides`]) on a turn of their own, as neither need
-	/// move anything.
-	fn keyboard_slid(&mut self) {
-		let slide = ime::keyboard_slide().map(|_| now());
-		let turned = slide.is_some() != self.slide.is_some();
-		self.slide = slide;
+	/// Takes where the software keyboard is, if it set off, moved on or
+	/// landed: the content's foot follows it, drawn at once. The app hears of
+	/// the first and the last ([`Host::keyboard_slides`]) on a turn of their
+	/// own before that, as neither need move anything.
+	fn take_slide(&mut self) {
+		if !ime::keyboard_slid() {
+			return;
+		}
+		let foot = ime::keyboard_slide();
+		let turned = foot.is_some() != self.state.foot.replace(foot).is_some();
+		self.slide = foot.map(|_| now());
 		if turned && self.attached {
 			self.app.wake(&mut self.host);
 		}
@@ -657,7 +662,7 @@ impl Looper {
 	}
 
 	/// The keyboard slides, and its steps draw the frames
-	/// ([`Self::keyboard_slid`]): a display callback would draw each of them
+	/// ([`Self::take_slide`]): a display callback would draw each of them
 	/// twice. False once it rests or stands still under the user's finger.
 	fn sliding(&self) -> bool {
 		let frame = self.state.frames.period() as f64 / 1e9;
@@ -711,6 +716,9 @@ impl Looper {
 
 	/// Handles one lifecycle event.
 	fn main_event(&mut self, event: MainEvent<'_>) {
+		// As the keyboard sets off, the system lays the window out for where
+		// it comes to rest: the slide goes before that layout.
+		self.take_slide();
 		match event {
 			MainEvent::InitWindow { .. } => self.window_created(),
 			MainEvent::TerminateWindow { .. } => self.window_destroyed(),

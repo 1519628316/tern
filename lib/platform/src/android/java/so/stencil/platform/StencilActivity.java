@@ -49,6 +49,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
@@ -320,10 +321,12 @@ public final class StencilActivity extends NativeActivity {
         // The keyboard's inset a frame ago, and that frame's time in ms.
         private int before;
         private long time;
-        // The keyboard's inset when it last rested, and the window's height then.
+        // The keyboard's inset when it last rested, the window's height then, and which
+        // keyboard it was.
         private boolean resting = true;
         private int rest;
         private int room;
+        private String board;
         // What the slide up under way leaves out of that inset. Gboard on Android 17,
         // reopened, slides in with a fraction of its inset (145 of 1044 px on a Pixel 10
         // Pro) and has all of it only once it has landed. A floating keyboard has none,
@@ -347,6 +350,7 @@ public final class StencilActivity extends NativeActivity {
             if (resting && keyboard > 0) {
                 rest = keyboard;
                 room = decor.getHeight();
+                board = board();
             }
             resting = false;
             missing = 0;
@@ -362,7 +366,7 @@ public final class StencilActivity extends NativeActivity {
                 high = bounds.getUpperBound().bottom;
                 rising = insets.isVisible(WindowInsets.Type.ime());
                 if (Build.VERSION.SDK_INT >= 37 && rising && high > 0 && high < rest / 2
-                        && room == decor.getHeight()) {
+                        && room == decor.getHeight() && board().equals(board)) {
                     missing = rest - high;
                 }
                 time = 0;
@@ -377,7 +381,9 @@ public final class StencilActivity extends NativeActivity {
                 return insets;
             }
             int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            follow(insets, rising ? keyboard : ahead(keyboard), !rising);
+            // A back swipe, whose slide has no duration, may still bring it back.
+            boolean leaves = !rising && slide.getDurationMillis() > 0;
+            follow(insets, rising ? keyboard : ahead(keyboard), leaves);
             return insets;
         }
 
@@ -424,12 +430,23 @@ public final class StencilActivity extends NativeActivity {
             nativeKeyboardSlide(-1);
         }
 
-        // A keyboard on its way down behind the bars moves the window no further: it has
-        // landed there, some 100 ms before the slide ends.
-        private void follow(WindowInsets insets, int keyboard, boolean down) {
+        // A keyboard that leaves moves the window no further once it is behind the bars: it
+        // has landed there, some 100 ms before the slide ends.
+        private void follow(WindowInsets insets, int keyboard, boolean leaves) {
             int bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
             int foot = Math.max(keyboard + missing, bars);
-            nativeKeyboardSlide(down && foot == bars ? -1 : foot);
+            nativeKeyboardSlide(leaves && foot == bars ? -1 : foot);
+        }
+
+        // Which keyboard the user has, and whether a hardware one stands in for its keys.
+        private String board() {
+            if (Build.VERSION.SDK_INT < 37) {
+                return "";
+            }
+            InputMethodInfo info = decor.getContext()
+                    .getSystemService(InputMethodManager.class).getCurrentInputMethodInfo();
+            int hard = decor.getResources().getConfiguration().hardKeyboardHidden;
+            return (info == null ? "" : info.getId()) + hard;
         }
     }
 

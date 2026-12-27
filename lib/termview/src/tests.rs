@@ -119,47 +119,90 @@ impl stencil_term::Link for Silent {
 	fn clear(&mut self) {}
 }
 
-/// While a pane's foot slides up, as on a software keyboard, the last row of
-/// a full terminal stays on it between whole rows too. Rows that do not fill
-/// the pane stay put, as all do while the foot slides down.
+/// A pane's foot that slides up over a terminal, as on a software keyboard,
+/// takes the last row in use along from where it meets it, px by px, and lets
+/// it back down. Once it rests, the terminal has the rows that fit, and the
+/// last one springs from the foot into its place.
 #[test]
-fn the_last_row_of_a_full_terminal_rides_on_a_rising_foot() {
+fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
+	const ROW: f32 = 17.0;
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	for (lines, full) in [(30, true), (3, false)] {
+	// Each: what the program wrote, lines scrolled back, smooth scrolling, and
+	// whether the foot takes the rows along.
+	let lines = |n| "line\r\n".repeat(n);
+	for (name, drawn, mut back, smooth, rides) in [
+		("full", lines(30), 0, true, true),
+		("full, without scrollback", lines(23), 0, true, true),
+		("whole rows", lines(30), 0, false, true),
+		("a few lines", lines(3), 0, true, false),
+		("cleared", lines(30) + "\x1b[H\x1b[2Jline", 0, true, false),
+		("scrolled back", lines(60), 10, true, false),
+		("full screen", String::from("\x1b[?1049h") + &lines(30), 0, true, false),
+	] {
 		let mut doc = Document::new();
 		doc.add_compiled(&SHEET);
 		doc.set_viewport(800.0, 600.0, 1.0);
 		let body = doc.body();
-		let mut grid = Grid::mount(&mut doc, body);
-		grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let handle = GridHandle::mount(&mut doc, body, empty_source());
+		handle.with_grid(&mut doc, |grid, doc| {
+			grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: ROW, advance: 8.0 }));
+			grid.options.smooth_scroll = smooth;
+		});
 		let inbox = stencil_term::Inbox::new();
 		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
-		inbox.push("line\r\n".repeat(lines).as_bytes());
+		inbox.push(drawn.as_bytes());
 		term.pump();
 		let mut now = 0.0;
-		// How far down the cells sit in a pane `h` px high.
-		let mut frame = |h: f32, slides: bool| {
-			let rows = ((h - 16.0) / 17.0) as u16;
-			term.resize_interactive(80, rows, stencil_term::CellSize::new(8, 17), false);
-			grid.sizing.size = Some(gfx::Size::new(800.0, h));
-			grid.ride(&mut doc, slides.then_some(&term));
-			now += 1000.0;
+		// Where the last row in use ends in a pane `h` px high (0: its top).
+		let mut frame = |h: f32, rows: Option<u16>| {
+			doc.set_style(handle.root(), &format!("width:800px;height:{h}px"));
+			now += 8.0;
 			doc.update(now);
-			doc.rect(grid.body).raw().y - doc.rect(grid.root()).raw().y
+			doc.run_callbacks();
+			handle
+				.with_grid(&mut doc, |grid, doc| {
+					grid.sizing.size = Some(gfx::Size::new(800.0, h));
+					let fit = match rows {
+						None => grid.fit_covered(doc),
+						Some(rows) => {
+							let fit = grid.fit_viewport(doc);
+							term.resize_interactive(80, rows, stencil_term::CellSize::new(8, 17), true);
+							fit
+						},
+					};
+					if fit.draw || rows.is_some() {
+						grid.draw(doc, &mut term);
+						term.scroll(std::mem::take(&mut back));
+					}
+					let last = i64::from(term.screen().used_rows()) - 1;
+					let y = grid.view.layout.y(last) - grid.view.scroll + f64::from(ROW);
+					y as f32 + grid.options.padding.y + grid.scrolling.band.over
+				})
+				.expect("a mounted grid")
 		};
-		let at_rest = frame(430.0, true);
-		// The foot reaches the last of 24 rows, then pushes one out at a time.
-		let rising = [424.0, 423.0, 415.0, 407.0, 406.0].map(|h| frame(h, true) - at_rest);
-		let falling = [410.0, 424.0, 450.0].map(|h| frame(h, true) - at_rest);
-		if full {
-			assert_eq!(rising, [0.0, 16.0, 8.0, 0.0, 16.0]);
-			assert_eq!(falling, [16.0; 3]);
+		// 24 rows and 6 px, then up to where 22 rows and 13 px fit.
+		frame(430.0, Some(24));
+		let rest = frame(430.0, Some(24));
+		let up = [430.0, 424.0, 420.0, 411.0, 403.0].map(|h| frame(h, None));
+		let down = [410.0, 424.0, 430.0].map(|h| frame(h, None));
+		let foot = |h: f32| h - 8.0;
+		if rides {
+			assert_eq!(rest, foot(424.0), "{name}");
+			assert_eq!(up, [rest, rest, foot(420.0), foot(411.0), foot(403.0)], "{name}");
+			assert_eq!(down, [foot(410.0), rest, rest], "{name}");
 		} else {
-			assert_eq!((rising, falling), ([0.0; 5], [0.0; 3]));
+			assert_eq!((up, down), ([rest; 5], [rest; 3]), "{name}");
 		}
-		frame(450.0, false);
-		assert_eq!(frame(450.0, false), at_rest);
+		frame(403.0, None);
+		let landed = frame(403.0, Some(22));
+		if rides {
+			assert_eq!(landed, foot(403.0) - if smooth { 0.0 } else { 13.0 }, "{name}");
+			frame(403.0, Some(22));
+			assert_eq!(frame(403.0, Some(22)), foot(403.0) - 13.0, "{name}");
+		} else if name == "a few lines" || name == "cleared" {
+			assert_eq!(landed, rest, "{name}");
+		}
 	}
 }
 

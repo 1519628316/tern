@@ -193,7 +193,7 @@ impl Host {
 	/// Whether the software keyboard slides in or out: until it has landed,
 	/// the window's height follows it frame by frame.
 	pub fn keyboard_slides(&self) -> bool {
-		super::ime::keyboard_slide().is_some()
+		self.state.foot.get().is_some()
 	}
 
 	/// Always `false`: the window has no full-screen mode of its own.

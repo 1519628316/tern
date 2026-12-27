@@ -2415,7 +2415,8 @@ struct Slide {
 }
 
 impl Slide {
-	fn new(size: [f32; 2], full_screen: bool) -> Self {
+	/// `drawn`: what the program wrote so far.
+	fn new(size: [f32; 2], drawn: &[u8]) -> Self {
 		struct Program(flume::Sender<u16>);
 		impl stencil_term::Link for Program {
 			fn write(&mut self, _: &[u8]) {}
@@ -2439,9 +2440,7 @@ impl Slide {
 		app.ui.set_viewport(size[0], size[1], 1.0);
 		let id = app.session.focus_id().unwrap();
 		let mut screen = stencil_term::Screen::new(80, 24);
-		if full_screen {
-			screen.feed(b"\x1b[?1049h");
-		}
+		screen.feed(drawn);
 		let (tx, told) = flume::unbounded();
 		let inbox = stencil_term::Inbox::new();
 		let term = stencil_term::Terminal::remote(screen, Program(tx), &inbox);
@@ -2490,35 +2489,38 @@ impl Slide {
 	}
 }
 
-/// The rows of a terminal follow the foot of a window on a sliding keyboard.
-/// A full screen, which would lose the rows cut from it, waits for the last
-/// size, and that is the one size either program hears of.
+/// As the keyboard slides, every size lasts a frame. A terminal keeps its own
+/// until the last one, and that is the one its program hears of: at once, or
+/// for a shell at its prompt once it has held.
 #[test]
 fn a_program_hears_of_one_size_as_the_keyboard_slides() {
-	let (tall, short) = {
-		let mut slide = Slide::new([1280.0, 800.0], false);
-		let tall = slide.rest();
-		let (rows, told) = slide.through([800.0, 700.0, 600.0, 500.0]);
-		let short = rows[4];
-		assert!(rows[..4].is_sorted_by(|a, b| a > b) && rows[3] == short, "{rows:?}");
-		assert_eq!((rows[0], told), (tall, vec![short]));
-		let (rows, told) = slide.through([500.0, 600.0, 700.0, 800.0]);
-		assert!(rows[..4].is_sorted_by(|a, b| a < b) && rows[3] == tall, "{rows:?}");
-		assert_eq!(told, [tall]);
-		(tall, short)
-	};
-	let mut slide = Slide::new([1280.0, 800.0], true);
-	let (rows, told) = slide.through([800.0, 700.0, 600.0, 500.0]);
-	assert_eq!((rows, told), (vec![tall, tall, tall, tall, short], vec![short]));
-	let (rows, told) = slide.through([500.0, 600.0, 700.0, 800.0]);
-	assert_eq!((rows, told), (vec![short, short, short, short, tall], vec![tall]));
+	let prompt = b"\x1b]133;A\x07$ \x1b]133;B\x07".as_slice();
+	for (drawn, holds) in [(b"output".as_slice(), false), (b"\x1b[?1049h", false), (prompt, true)] {
+		let [tall, mid, short] = [800.0, 700.0, 500.0].map(|h| Slide::new([1280.0, h], drawn).rest());
+		let mut slide = Slide::new([1280.0, 800.0], drawn);
+		let mut told = |from: u16, heights: [f32; 4], to: u16| {
+			let (rows, mut told) = slide.through(heights);
+			assert_eq!(rows, [from, from, from, from, to]);
+			if holds {
+				assert_eq!(told, [0; 0], "told before the size held");
+				slide.frame(200.0);
+				told = slide.told.drain().collect();
+			}
+			told
+		};
+		assert_eq!(told(tall, [800.0, 700.0, 600.0, 700.0], mid), [mid]);
+		assert_eq!(told(mid, [700.0, 600.0, 550.0, 500.0], short), [short]);
+		// Turned around on the way.
+		assert_eq!(told(short, [500.0, 600.0, 550.0, 500.0], short), [0; 0]);
+		assert_eq!(told(short, [500.0, 600.0, 700.0, 800.0], tall), [tall]);
+	}
 }
 
 /// A terminal floating in a corner keeps its height as the window's changes,
 /// and so its rows.
 #[test]
 fn a_sliding_keyboard_leaves_a_floating_terminal_alone() {
-	let mut slide = Slide::new([1280.0, 800.0], false);
+	let mut slide = Slide::new([1280.0, 800.0], b"");
 	slide.app.session.split(crate::layout::Axis::Row);
 	let corner = Some(crate::layout::Corner::TopRight);
 	assert!(slide.app.session.float(slide.id, None, corner));
@@ -2535,7 +2537,7 @@ fn a_sliding_keyboard_leaves_a_floating_terminal_alone() {
 fn a_program_hears_of_one_size_as_the_phones_title_bar_slims() {
 	// One of three heights 6 px apart has a row's edge within those 8 px.
 	for full in [700.0, 706.0, 712.0] {
-		let mut slide = Slide::new([390.0, full], false);
+		let mut slide = Slide::new([390.0, full], b"");
 		crate::view::phone::Script::Phone(None)
 			.run(&mut slide.app)
 			.unwrap();

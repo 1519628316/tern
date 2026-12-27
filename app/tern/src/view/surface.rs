@@ -2574,6 +2574,9 @@ pub(super) enum Sizing {
 	Local,
 	/// Only the viewport moves during a shrink or after the program exits.
 	Fixed,
+	/// Only the viewport moves, its end on the pane's foot, while the software
+	/// keyboard slides.
+	Covered,
 }
 
 /// Reserves the views' edge and fits the grid. The host applies any
@@ -2592,6 +2595,7 @@ pub(super) fn plan(
 	let fit = match sizing {
 		Sizing::Live | Sizing::Local => grid.fit(ui, term),
 		Sizing::Fixed => grid.fit_viewport(ui),
+		Sizing::Covered => grid.fit_covered(ui),
 	};
 	Planned { size, fit }
 }

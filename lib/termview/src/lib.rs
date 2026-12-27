@@ -353,14 +353,6 @@ impl Resize {
 		self.settle
 	}
 
-	/// This resize without a word to the program, for a host whose layout
-	/// moves for a moment: the program hears of the size it ends at
-	/// ([`Terminal::size_untold`]).
-	#[must_use]
-	pub const fn without_telling(self) -> Self {
-		Self { tell: false, ..self }
-	}
-
 	/// This resize without that rewrap, for a host that puts it off while
 	/// its layout moves: it still tells the program its size when it would
 	/// have, and is `None` when the rewrap was all it did.
@@ -1203,15 +1195,13 @@ struct Sizing {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:        f32,
+	/// Its bottom edge slides over the rows ([`Grid::fit_covered`]).
+	covered:      bool,
 	/// Requested width before clamping to the latest pane size.
 	aside_want:   Option<f32>,
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
 	aside:        f32,
-	/// How far down the cells sit to keep the last row on a sliding foot (px,
-	/// [`Grid::ride`]), and the last frame of that slide.
-	ride:         f32,
-	rode:         Option<fit::Rode>,
 	/// Last `(cols, rows, cell)` applied locally while `local_navigation` is
 	/// active, so unchanged frames do not re-emit identical `Resize` plans
 	/// while `size_untold` remains set.
@@ -1260,9 +1250,12 @@ struct Viewport {
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
 	pin:       Option<i64>,
-	/// The cursor's range row as last laid out: the tail keeps it in view
-	/// before the pinned row.
+	/// The cursor's range row as last laid out, or the last one in use while
+	/// the pane's foot slides over the rows ([`Grid::fit_covered`]): the tail
+	/// keeps it in view before the pinned row.
 	cursor_at: i64,
+	/// That foot has reached the last row in use, which moves up with it.
+	on_foot:   bool,
 	/// The scroll position kept across draws.
 	pos:       Pos,
 	/// Content y of the viewport's top as last drawn (px).

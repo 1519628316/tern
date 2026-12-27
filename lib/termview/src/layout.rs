@@ -60,6 +60,9 @@ impl Grid {
 		let screen = term.screen();
 		let was_pixels = self.view.pixels;
 		self.view.pixels = self.options.smooth_scroll && !screen.alt_screen();
+		// A full screen is cut at the foot that slides over it.
+		let covered = self.sizing.covered && !screen.alt_screen();
+		let was_on_foot = std::mem::take(&mut self.view.on_foot);
 		if screen.alt_screen() {
 			self.scrolling.motion.clear();
 		}
@@ -158,6 +161,12 @@ impl Grid {
 			},
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
+		// The blank rows under those in use go under a sliding foot first:
+		// nothing moves until it reaches a row in use.
+		if covered && owner.is_none() && end == rows {
+			self.view.pin = Some(0);
+			self.view.cursor_at = used() - 1;
+		}
 		let spans = &mut self.view.spans;
 		if regapped
 			|| spans.blocks != spans.next
@@ -171,10 +180,17 @@ impl Grid {
 		// ending at the rows instead would leave a gap above the dock that
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
+		// A foot that slides over the rows ends them too.
+		let foot = |grid: &Self, ui: &Document| {
+			f64::from(ui.box_size(grid.root).h - grid.cut(ui) - 2.0 * grid.options.padding.y)
+		};
+		let rows_h = segments::rows(rows) * row_h;
 		let floor = if dock > 0.0 {
-			f64::from(ui.box_size(self.root).h - self.cut(ui) - 2.0 * self.options.padding.y)
+			foot(self, ui)
+		} else if covered {
+			foot(self, ui).min(rows_h)
 		} else {
-			segments::rows(rows) * row_h
+			rows_h
 		};
 		// Seated over a slot, the dock reserves no room at the bottom.
 		let seated = if has_box {
@@ -185,7 +201,7 @@ impl Grid {
 		let reserved = if seated { 0.0 } else { dock };
 		self.view.view_h = (floor - f64::from(reserved)).max(row_h);
 		let back = i64::try_from(offset).unwrap_or(0);
-		if !self.view.layout.segmented() && !self.view.pixels {
+		if !self.view.layout.segmented() && !self.view.pixels && !covered {
 			self.view.pos = Pos { lead: 0, px: 0.0, follow: offset == 0 };
 			self.view.scroll = self.view.layout.y(-back);
 			self.view.spot = None;
@@ -235,6 +251,20 @@ impl Grid {
 			s
 		};
 		self.settle(term, s);
+		if self.view.pos.follow && owner.is_none() {
+			let last = Some(self.view.cursor_at);
+			if covered {
+				self.view.on_foot = s > self.view.layout.tail(rows_h, self.view.pin, last);
+			} else if was_on_foot {
+				// The foot rests, and the terminal took the rows that fit: less
+				// than one is left between the last row in use and the foot.
+				let used = i64::from(term.screen().used_rows());
+				let left = foot(self, ui) - (self.view.layout.y(used - 1) + row_h - s);
+				if (0.0..row_h).contains(&left) {
+					wheel::spring_from(ui, self, left as f32);
+				}
+			}
+		}
 		if self.view.pos.follow {
 			self.view.spot = None;
 			self.let_go(ui, None);

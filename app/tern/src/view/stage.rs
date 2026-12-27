@@ -934,7 +934,7 @@ pub struct Stage {
 
 impl Stage {
 	/// The software keyboard set off (`sliding`), and the window follows it
-	/// frame by frame, or it landed ([`fit`]).
+	/// frame by frame, or it landed.
 	#[cfg(target_os = "android")]
 	pub(super) const fn follow_keyboard(&mut self, sliding: bool) {
 		self.sliding = sliding;
@@ -4770,16 +4770,8 @@ pub fn fit(app: &mut Tern) {
 		// A shell can keep its old rows clipped until motion ends. A
 		// full-screen program must hear each visible size so its redraw
 		// lands inside the box, not at the old screen's clipped edge.
-		// Under a sliding keyboard, which takes a moment, a program hears of
-		// the last size alone. A shell's rows follow it there, but rows cut
-		// from a full screen would be lost.
-		let full_screen = term.screen().alt_screen();
-		let held = if sliding {
-			full_screen || !view.surfaces.is_empty()
-		} else {
-			traveling(view.id) && !full_screen
-		};
-		if held && view.surfaces.is_empty() {
+		let held = traveling(view.id) && !term.screen().alt_screen();
+		if held && !sliding && view.surfaces.is_empty() {
 			view.pace.unsettled = true;
 			continue;
 		}
@@ -4789,7 +4781,11 @@ pub fn fit(app: &mut Tern) {
 		{
 			continue;
 		}
-		let sizing = if held || pane.term.is_none() {
+		// A size under a sliding keyboard lasts one frame. Terminals and their
+		// programs take the one it lands at.
+		let sizing = if sliding && pane.term.is_some() {
+			Sizing::Covered
+		} else if held || pane.term.is_none() {
 			Sizing::Fixed
 		} else if pane.hibernated {
 			Sizing::Local
@@ -4816,9 +4812,6 @@ pub fn fit(app: &mut Tern) {
 			{
 				planned.fit.resize = resize.without_settle();
 				postponed.push(view.id);
-			}
-			if sliding && let Some(resize) = planned.fit.resize {
-				planned.fit.resize = resize.without_telling().without_settle();
 			}
 			plans.push((view.id, planned, run_code));
 		}
@@ -4886,9 +4879,6 @@ pub fn fit(app: &mut Tern) {
 				}
 			}
 			super::tmux::fit(doc, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
-			// Surfaces keep to the pane's foot themselves.
-			let rides = sliding && view.surfaces.is_empty();
-			grid.ride(doc, pane.term.as_ref().filter(|_| rides));
 			laid_out = grid.laid_out(doc);
 		});
 		let wrote = ui.generation() != gen_before;
