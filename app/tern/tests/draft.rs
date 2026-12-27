@@ -148,6 +148,38 @@ fn typing_right_after_select_all_replaces_the_whole_draft() {
 }
 
 #[test]
+fn ime_commit_replaces_the_whole_selected_composer_draft() {
+	for (name, first, marked, committed) in [
+		("hangul", "ㅎ", "한", "한"),
+		("kana", "に", "にほん", "日本"),
+		("pinyin", "n", "ni", "你"),
+		("hanzi", "z", "zhong", "中"),
+		("accented-latin", "e", "é", "é"),
+	] {
+		let mut session = open_draft(name);
+		for line in [
+			"key Meta+a",
+			&format!("preedit {first:?}"),
+			&format!("preedit {marked:?}"),
+			&format!("commit {committed:?}"),
+		] {
+			run(&mut session, line);
+		}
+		let state = state(&mut session);
+		let edit = state["focused"]["surface_events"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.find(|e| e["ev"] == "edit")
+			.unwrap_or_else(|| panic!("{name}: the commit did not reach the composer as an edit"));
+		assert_eq!(edit["from"], 0, "{name}: {edit}");
+		assert_eq!(edit["to"], DRAFT.len(), "{name}: {edit}");
+		assert_eq!(edit["len"], DRAFT.len(), "{name}: {edit}");
+		assert_eq!(edit["text"], committed, "{name}: {edit}");
+	}
+}
+
+#[test]
 fn an_empty_chat_keeps_startup_notices_in_place_as_the_draft_grows() {
 	let dir = tempfile::tempdir().expect("scratch directory");
 	let recording =

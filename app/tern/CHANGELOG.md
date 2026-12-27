@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Input methods could append committed text instead of replacing selected text in the chat composer
+
 ## 1.0.5
 
 ### Changed
