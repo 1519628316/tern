@@ -1529,10 +1529,9 @@ impl Gpu {
 	/// the frame first drawing them spent on the UI thread. So does Vulkan on
 	/// Android, with the custom paints and rarely drawn blend modes
 	/// ([`GpuOptions::defer_pipelines`]): its drivers kept windows hidden for
-	/// seconds. Until
-	/// [`Self::warm_background`] finishes, frames skip those effects and
-	/// redraw as each lands, and frames blending in a mode not built yet wait
-	/// for it off the window's thread, so a caller of this calls it next.
+	/// seconds. Until [`Self::warm_background`] finishes, frames skip those
+	/// effects and redraw as each lands, and one blending in a mode not built
+	/// yet builds it first, so a caller of this calls it next.
 	pub fn warm(&self) {
 		let mut pipelines = self.pipelines.lock();
 		let pipes = pipelines

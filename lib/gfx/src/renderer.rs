@@ -19,6 +19,8 @@
 
 #[cfg(wasm)]
 use std::rc::Rc;
+#[cfg(native)]
+use std::sync::LazyLock;
 use std::{
 	borrow::Cow,
 	collections::VecDeque,
@@ -662,46 +664,23 @@ pub const fn seldom(mode: BlendMode) -> Option<usize> {
 #[derive(Clone, Debug)]
 enum Later {
 	Built(gpu::Pipeline),
-	/// Built by phase 2 of the warm-up ([`Pipelines::warm_rest`]), or ahead of
-	/// it for a window frame held back for it ([`Pipelines::cold`]). A capture
-	/// or a test that draws with it before builds it on the spot.
+	/// Built by phase 2 of the warm-up ([`Pipelines::warm_rest`]). What draws
+	/// with it before builds it on the spot, or waits for that build.
 	#[cfg(native)]
-	Deferred(Arc<Deferred>),
-}
-
-#[cfg(native)]
-struct Deferred {
-	pipeline: OnceLock<gpu::Pipeline>,
-	/// Taken by the build, which frees the shader it holds.
-	build:    Mutex<Option<Box<dyn FnOnce() -> gpu::Pipeline + Send>>>,
-	/// A window frame waits for it.
-	wanted:   std::sync::atomic::AtomicBool,
-}
-
-#[cfg(native)]
-impl std::fmt::Debug for Deferred {
-	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-		f.debug_struct("Deferred")
-			.field("built", &self.pipeline.get().is_some())
-			.finish_non_exhaustive()
-	}
+	Deferred(Arc<LazyLock<gpu::Pipeline, Box<dyn FnOnce() -> gpu::Pipeline + Send>>>),
 }
 
 impl Later {
 	#[cfg(native)]
 	fn new(build: impl FnOnce() -> gpu::Pipeline + Send + 'static) -> Self {
-		Self::Deferred(Arc::new(Deferred {
-			pipeline: OnceLock::new(),
-			build:    Mutex::new(Some(Box::new(build))),
-			wanted:   std::sync::atomic::AtomicBool::new(false),
-		}))
+		Self::Deferred(Arc::new(LazyLock::new(Box::new(build))))
 	}
 
 	fn ready(&self) -> Option<&gpu::Pipeline> {
 		match self {
 			Self::Built(pipeline) => Some(pipeline),
 			#[cfg(native)]
-			Self::Deferred(later) => later.pipeline.get(),
+			Self::Deferred(later) => LazyLock::get(later),
 		}
 	}
 
@@ -709,10 +688,7 @@ impl Later {
 		match self {
 			Self::Built(pipeline) => pipeline,
 			#[cfg(native)]
-			Self::Deferred(later) => later.pipeline.get_or_init(|| {
-				let build = later.build.lock().take();
-				build.expect("a pipeline is built once")()
-			}),
+			Self::Deferred(later) => LazyLock::force(later),
 		}
 	}
 }
@@ -1214,10 +1190,6 @@ pub struct Renderer {
 	/// [`Self::pipelines_landed`] to report once a background shader lands.
 	#[cfg(native)]
 	pending_pipeline_epoch:   Option<u64>,
-	/// The last window frame was held back for a pipeline
-	/// ([`Pipelines::cold`]).
-	#[cfg(native)]
-	compiling:                bool,
 	/// Only windows that can wake on completion defer changes to MSAA.
 	#[cfg(native)]
 	window_msaa:              OnceLock<WindowMsaa>,
@@ -1486,7 +1458,9 @@ impl<'a> Spec<'a> {
 		}
 	}
 
-	/// Leaves the pipeline for [`Later`].
+	/// Leaves the pipeline for [`Later`]. One the driver rejects then is no
+	/// fault of the window that happens to open meanwhile, only of one that
+	/// draws with it.
 	#[cfg(native)]
 	fn later(&self, device: &gpu::Device) -> Later {
 		let Self { label, vs, fs, format, blend, topology, samples, pathless, .. } = *self;
@@ -1495,7 +1469,7 @@ impl<'a> Spec<'a> {
 			let (layout, module) = (&layout, &module);
 			let spec =
 				Spec { label, layout, module, vs, fs, format, blend, topology, samples, pathless };
-			device.pipeline(&spec.desc())
+			device.effect_pipeline(&spec.desc())
 		})
 	}
 
@@ -1858,37 +1832,6 @@ impl Pipelines {
 		return !self.capturing && self.warm.warming();
 		#[cfg(not(native))]
 		false
-	}
-
-	/// Whether a window frame blending in the modes of `slots` (a bit per slot
-	/// of [`Raster::seldom`]) would wait for a pipeline still to be built. It
-	/// cannot leave one out, as other colors would show, so it is held back.
-	/// The pipeline is built ahead of the rest of phase 2, then wakes the
-	/// windows.
-	#[cfg(native)]
-	pub(crate) fn cold(&self, slots: u8) -> bool {
-		if slots == 0 || !self.warming() {
-			return false;
-		}
-		let mut cold = false;
-		for (slot, later) in self.passes().seldom.iter().enumerate() {
-			if slots & (1 << slot) == 0 || later.ready().is_some() {
-				continue;
-			}
-			cold = true;
-			if let Later::Deferred(deferred) = later
-				&& !deferred
-					.wanted
-					.swap(true, std::sync::atomic::Ordering::Relaxed)
-			{
-				let (later, warm) = (later.clone(), Arc::clone(&self.warm));
-				stencil_thread::pool(stencil_thread::Qos::Interactive).spawn(move || {
-					later.get();
-					warm.notify_ready();
-				});
-			}
-		}
-		cold
 	}
 
 	/// Phase 1 left effects to phase 2 ([`Self::warm_rest`]): until it
@@ -3727,8 +3670,6 @@ impl Renderer {
 			#[cfg(native)]
 			pending_pipeline_epoch: None,
 			#[cfg(native)]
-			compiling: false,
-			#[cfg(native)]
 			window_msaa: OnceLock::new(),
 		}
 	}
@@ -4387,14 +4328,10 @@ impl Renderer {
 		before_present: impl FnOnce(),
 	) -> Presented {
 		let placement = Placement::of(surface);
-		let compiling = cfg_select! {
-			native => self.compiling,
-			_ => false,
-		};
-		let skip = match placement {
-			None => Presented::Hidden,
-			Some(_) if compiling => Presented::Compiling,
-			Some(_) => Presented::Late,
+		let skip = if placement.is_some() {
+			Presented::Late
+		} else {
+			Presented::Hidden
 		};
 		// Passes the courier still submits with no present would hold this
 		// thread here: a frame drawn before them waits, to go out or be
@@ -4918,9 +4855,8 @@ impl Renderer {
 		}
 		#[cfg(native)]
 		{
-			self.compiling = rendered.compiling || self.sh.pipes.cold(self.root.bufs.seldom);
 			let skipped = self.root.bufs.skipped_pipelines || rendered.skipped_pipelines;
-			self.pending_pipeline_epoch = (skipped || self.compiling).then_some(ready_epoch);
+			self.pending_pipeline_epoch = skipped.then_some(ready_epoch);
 		}
 		let direct = self.root.frame.drawable.is_some();
 		let blit_params = (!direct).then(|| {
@@ -4999,11 +4935,7 @@ impl Renderer {
 		// recorder while it is open, else in one of its own, submitted right
 		// after theirs.
 		let mut commands = rendered.take_commands(&gpu.device);
-		let compiling = cfg_select! {
-			native => self.compiling,
-			_ => false,
-		};
-		if rendered.upload_failed || compiling || (!shown && !self.root.upload(&self.sh)) {
+		if rendered.upload_failed || (!shown && !self.root.upload(&self.sh)) {
 			self.present_damage_base = None;
 			crate::sense::discard(&mut rendered.senses);
 			self.root.abandon_plan(self.sh.frame);
@@ -6246,13 +6178,12 @@ mod tests {
 		Paint::Custom { kind, data: [1.0; 4].into(), tile: None, offset: Vec2::ZERO }
 	}
 
-	/// Phase 2 can take seconds. A frame before that leaves out a custom
-	/// paint, but other colors would show without a blend mode: the window
-	/// keeps its last frame then, and neither compiles the pipeline on its
-	/// thread nor waits there for it.
+	/// Phase 2 can take seconds. A window frame before that leaves out a
+	/// custom paint, but other colors would show without a blend mode: it
+	/// builds the one it draws with, alone.
 	#[cfg(native)]
 	#[test]
-	fn a_window_frame_is_held_back_for_a_blend_mode_still_to_be_built() {
+	fn a_window_frame_before_phase_2_builds_the_blend_mode_it_draws_with() {
 		// Red, with a green paint over its left half and blue multiplied into
 		// its right half.
 		let mut content = Scene::new(Rgba8::TRANSPARENT);
@@ -6283,17 +6214,13 @@ mod tests {
 			let Some(gpu) = deferring() else {
 				return;
 			};
-			held_back(&gpu, &scene);
+			drawn_early(&gpu, &scene);
 		}
 	}
 
 	#[cfg(native)]
-	fn held_back(gpu: &Gpu, scene: &Scene) {
+	fn drawn_early(gpu: &Gpu, scene: &Scene) {
 		let mut renderer = Renderer::new(gpu);
-		let (wake, woken) = flume::unbounded();
-		renderer.on_pipeline_ready(move || {
-			let _ = wake.send(());
-		});
 		let left = |renderer: &Renderer| renderer.sh.pipes.base.deferred().count();
 		let deferred = left(&renderer);
 
@@ -6309,45 +6236,22 @@ mod tests {
 				Compose::Present,
 				Encoding::Here,
 			);
-			let drawn = renderer.drawn.take()?;
+			let drawn = renderer.drawn.take().expect("a window frame");
 			renderer.submit_frame(gpu, &target, drawn, None, None);
 			renderer.end_window_frame();
-			Some([1, 6].map(|x| {
+			[1, 6].map(|x| {
 				let texel = gpu.device.read_texture(&target, [x, 4, 1, 1]);
 				<[u8; 4]>::try_from(&texel[..]).expect("one texel")
-			}))
+			})
 		};
 
-		// Nothing else can compile while every thread that would is stopped.
-		let pool = stencil_thread::pool(stencil_thread::Qos::Interactive);
-		let (open, gate) = flume::bounded::<()>(0);
-		for _ in 0..pool.current_num_threads() {
-			let gate = gate.clone();
-			pool.spawn(move || {
-				let _ = gate.recv();
-			});
-		}
-		for _ in 0..2 {
-			assert_eq!(draw(&mut renderer), None, "a frame without its blend mode");
-			assert!(renderer.compiling);
-			assert_eq!(left(&renderer), deferred, "the window's thread compiled");
-		}
-		drop(open);
-		// Filters other tests registered land and wake it too.
-		while left(&renderer) == deferred {
-			woken
-				.recv_timeout(std::time::Duration::from_secs(60))
-				.expect("the window is woken for the frame it held back");
-		}
-		assert!(renderer.pipelines_landed());
-		assert_eq!(left(&renderer), deferred - 1, "more than the blend mode it needs was built");
-		assert_eq!(draw(&mut renderer), Some([[255, 0, 0, 255], [0, 0, 0, 255]]));
-		assert!(!renderer.compiling);
+		assert_eq!(draw(&mut renderer), [[255, 0, 0, 255], [0, 0, 0, 255]]);
+		assert_eq!(left(&renderer), deferred - 1, "more than the blend mode it draws with was built");
 
 		gpu.warm_background();
 		assert_eq!(left(&renderer), 0);
 		assert!(renderer.pipelines_landed());
-		assert_eq!(draw(&mut renderer), Some([[0, 255, 0, 255], [0, 0, 0, 255]]));
+		assert_eq!(draw(&mut renderer), [[0, 255, 0, 255], [0, 0, 0, 255]]);
 
 		// Phase 2 completes the set windows open with alone.
 		let msaa = supported_samples(gpu, 4);

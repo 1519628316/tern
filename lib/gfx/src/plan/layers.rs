@@ -1249,7 +1249,6 @@ impl Canvas {
 		self.bufs.comps.push(comp);
 		globals.viewport = Vec2::new(x as f32, y as f32);
 		let globals = self.push_globals(globals);
-		self.bufs.blends(mode);
 		let op = Op::Blend {
 			target: parent.target,
 			extent: parent.extent,

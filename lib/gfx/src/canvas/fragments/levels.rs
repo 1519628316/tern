@@ -551,10 +551,6 @@ impl Fragments {
 		out.draws += recorded.draws;
 		out.replayed += u32::from(recorded.replayed);
 		out.upload_failed |= recorded.upload_failed;
-		#[cfg(native)]
-		{
-			out.compiling |= recorded.compiling;
-		}
 		out.planned.push(id);
 	}
 
@@ -891,10 +887,6 @@ impl Fragments {
 				out.draws += recorded.draws;
 				out.replayed += u32::from(recorded.replayed);
 				out.upload_failed |= recorded.upload_failed;
-				#[cfg(native)]
-				{
-					out.compiling |= recorded.compiling;
-				}
 				out.planned.push(id);
 			}
 			spare.push(tasks);

@@ -848,10 +848,6 @@ pub struct Rendered {
 	/// phase 2 this frame.
 	#[cfg(native)]
 	pub(crate) skipped_pipelines: bool,
-	/// A canvas was not drawn, for a pipeline still to be built
-	/// ([`Pipelines::cold`](crate::renderer::Pipelines::cold)).
-	#[cfg(native)]
-	pub(crate) compiling:         bool,
 	/// The sense rows these canvases and the frame's own wrote, read back
 	/// once [`Self::submit`] submitted them ([`crate::sense`]).
 	pub(crate) senses:            Vec<crate::sense::SenseBatch>,
@@ -947,8 +943,6 @@ pub struct Recorded {
 	pub(crate) draws:           u32,
 	pub(crate) replayed:        bool,
 	pub(crate) upload_failed:   bool,
-	#[cfg(native)]
-	pub(crate) compiling:       bool,
 }
 
 /// The smallest rect (`[x, y, w, h]`) holding all of `rects`; `None` for
@@ -1639,26 +1633,12 @@ impl FragCanvas {
 			canvas.plan(sh, device, frags, Some(id), &recording.scene, view);
 			self.planned = sh.frame;
 		}
-		let compiling = cfg_select! {
-			native => sh.pipes.cold(canvas.bufs.seldom),
-			_ => false,
-		};
-		let encode = if compiling {
-			None
-		} else {
-			canvas.upload_fragment(sh, replayed)
-		};
-		let Some(encode) = encode else {
+		let Some(encode) = canvas.upload_fragment(sh, replayed) else {
 			canvas.abandon_plan(sh.frame);
 			self.planned = sh.frame;
 			self.complete = false;
 			self.published = None;
-			return Recorded {
-				upload_failed: !compiling,
-				#[cfg(native)]
-				compiling,
-				..Recorded::default()
-			};
+			return Recorded { upload_failed: true, ..Recorded::default() };
 		};
 		self.complete = canvas.bufs.missing == 0;
 		// A moved window's new target is new pixels too, whatever it redraws.

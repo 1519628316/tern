@@ -121,7 +121,7 @@ use crate::{
 		BackdropAtlas, BackdropEntry, CacheEntry, Draw, Op, Pipe, Raster, SLOT, Shared, SharedRef,
 		TARGET_FORMAT, Target, Tex, create_sense_target, create_target, shared_mut,
 	},
-	scene::{BlendMode, Cmd, Fragment, FragmentId, ImageId, Scene},
+	scene::{Cmd, Fragment, FragmentId, ImageId, Scene},
 };
 
 mod encode;
@@ -738,28 +738,12 @@ pub struct PlanBuffers {
 	/// its shader was still compiling in phase-2 background warming.
 	#[cfg(native)]
 	pub(crate) skipped_pipelines: bool,
-	/// The rarely drawn blend modes of this plan: a bit per
-	/// [`seldom`](crate::renderer::seldom) slot.
-	#[cfg(native)]
-	pub(crate) seldom:            u8,
 	/// Backdrop sense requests of this plan, in the order of their texels in
 	/// its sense row (`Tex::Sense`).
 	pub(crate) senses:            Vec<crate::sense::Ticket>,
 }
 
 impl PlanBuffers {
-	/// Notes that this plan blends in `mode`, whose pipeline a window may have
-	/// opened without ([`Pipelines::cold`](crate::renderer::Pipelines::cold)).
-	#[cfg_attr(not(native), expect(clippy::unused_self))]
-	pub(crate) const fn blends(&mut self, mode: BlendMode) {
-		#[cfg(native)]
-		if let Some(slot) = crate::renderer::seldom(mode) {
-			self.seldom |= 1 << slot;
-		}
-		#[cfg(not(native))]
-		let _ = mode;
-	}
-
 	/// Keep the untouched suffix readable until this plan claims it.
 	#[inline]
 	pub(crate) fn push_instance(&mut self, prim: Prim) {
@@ -1164,8 +1148,6 @@ impl Canvas {
 				missing: 0,
 				#[cfg(native)]
 				skipped_pipelines: false,
-				#[cfg(native)]
-				seldom: 0,
 				senses: Vec::new(),
 			},
 			targets:  TargetPool {

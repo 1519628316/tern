@@ -699,9 +699,6 @@ impl Canvas {
 		// Every composite's first parameter is its opacity.
 		comp.params[0] *= surf.alpha;
 		let pipe = self.narrow_comp(surf, pipe, &mut comp);
-		if let Pipe::Comp(mode) = pipe {
-			self.bufs.blends(mode);
-		}
 		surf.opaque_pixels &= !pipe.lowers_alpha();
 		let bounds = project_bounds(&comp.m, &comp.quad).unwrap_or(surf.bounds);
 		surf.touch(bounds);

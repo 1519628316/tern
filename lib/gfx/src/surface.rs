@@ -37,11 +37,6 @@ pub enum Presented {
 	/// Skipped: no drawable came in time, or the surface stayed outdated.
 	/// Nothing else asks for the next frame, so the caller should.
 	Late,
-	/// Skipped: the frame draws with a pipeline still compiling in the
-	/// background. Whoever registered with
-	/// [`Renderer::on_pipeline_ready`](crate::Renderer::on_pipeline_ready) is
-	/// woken for the next frame once it is built.
-	Compiling,
 }
 
 /// Owner of drawable presentation on an Apple window.
