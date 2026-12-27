@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - omp chats in WSL panes came back empty or as a bare shell after an update or restart
+- Panes started inside WSL dropped Windows interop environment variables and Windows system folders from `PATH`, breaking Windows tools and WSL shell integration
 
 #### omp & agent chats
 

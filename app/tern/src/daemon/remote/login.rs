@@ -49,8 +49,10 @@ use crate::daemon::{
 	wire::{self, ClientKind, Handover},
 };
 
-/// Variables the service's own environment passes on (locale, time zone).
-const KEPT: [&str; 3] = ["LANG", "LC_ALL", "TZ"];
+/// Variables the service's own environment passes on (locale, time zone, WSL
+/// interop).
+const KEPT: [&str; 7] =
+	["LANG", "LC_ALL", "TZ", "WSL_DISTRO_NAME", "WSL_INTEROP", "WSLENV", "WSL2_GUI_APPS_ENABLED"];
 /// How long a freshly started daemon gets to answer.
 const STARTUP: Duration = Duration::from_secs(5);
 /// The window key the helper's own look at a running daemon uses: no
