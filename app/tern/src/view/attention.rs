@@ -822,10 +822,13 @@ pub(super) fn mute(app: &mut Tern, pane: u64) {
 	set_alerts(app, tab, false);
 }
 
+/// What a mute's Undo runs.
+type Undo = Rc<dyn Fn(&mut Tern)>;
+
 /// On the toast a mute raised: the tab it muted, and what its Undo runs.
 struct MuteUndo {
 	tab:  u64,
-	undo: Rc<dyn Fn(&mut Tern)>,
+	undo: Undo,
 }
 
 /// Lets tab `tab`'s alerts through (`on`), or mutes it: its entries go, with
@@ -846,7 +849,7 @@ pub(super) fn set_alerts(app: &mut Tern, tab: u64, on: bool) {
 	};
 	let taken = RefCell::new(app.session.mute_tab(tab, true));
 	app.render();
-	let undo: Rc<dyn Fn(&mut Tern)> = Rc::new(move |app| {
+	let undo: Undo = Rc::new(move |app| {
 		app.session.mute_tab(tab, false);
 		app.session.restore_entries(taken.take());
 		super::phone_actions::sync_alerts(app);
@@ -861,7 +864,7 @@ pub(super) fn set_alerts(app: &mut Tern, tab: u64, on: bool) {
 
 /// Takes down the toast that tab `tab`'s mute raised, if it still stands
 /// (shown, or held behind a sheet); returns what its Undo runs.
-fn take_mute_undo(app: &mut Tern, tab: u64) -> Option<Rc<dyn Fn(&mut Tern)>> {
+fn take_mute_undo(app: &mut Tern, tab: u64) -> Option<Undo> {
 	let toasts = app.ui.query_all(".toast").unwrap_or_default();
 	let (toast, undo) = toasts.into_iter().find_map(|toast| {
 		let mute = app.ui.state::<MuteUndo>(toast)?;
