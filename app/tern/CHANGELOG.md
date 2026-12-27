@@ -47,6 +47,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Formatting a selection with invalid offsets no longer stalls file operations, and read-only clients can no longer run formatter commands
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open

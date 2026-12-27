@@ -860,7 +860,9 @@ impl Pool {
 					move || {
 						tracing::debug!("file disk worker started");
 						while let Ok(job) = rx.recv() {
-							job();
+							if std::panic::catch_unwind(std::panic::AssertUnwindSafe(job)).is_err() {
+								tracing::error!("file disk worker job panicked");
+							}
 						}
 						tracing::debug!("file disk worker stopped");
 					},
@@ -2453,6 +2455,19 @@ impl State {
 				}
 			},
 			Request::Format { id, path, text, selection, command } => {
+				if !self
+					.conns
+					.get(&conn)
+					.is_some_and(|c| c.access == Access::Edit)
+				{
+					sink.send(Reply::Formatted {
+						id,
+						text: None,
+						formatter: String::new(),
+						error: Some("read-only".to_owned()),
+					});
+					return;
+				}
 				let to = sink.clone();
 				self.pool.run(move || {
 					let full = expand_home(&path);
@@ -4967,5 +4982,44 @@ mod tests {
 			resolve(&missing, false).expect_err("missing").kind(),
 			std::io::ErrorKind::NotFound
 		);
+	}
+
+	#[test]
+	fn format_request_requires_edit_access() {
+		let mut state =
+			State::new(flume::unbounded().0, Pool::start(1).unwrap(), None, None, Notes::new(None));
+		let (tx, replies) = flume::unbounded();
+		let sink = Sink::Values(Arc::new(move |r| {
+			let _ = tx.send(r);
+		}));
+		state.handle(Msg::Join(1, Access::View, sink));
+		state.handle(Msg::Request(1, Request::Format {
+			id:        7,
+			path:      "a.rs".into(),
+			text:      "fn main(){}".into(),
+			selection: None,
+			command:   Some("echo pwned".into()),
+		}));
+		let reply = replies.try_recv().expect("immediate error reply");
+		assert!(
+			matches!(
+				reply,
+				Reply::Formatted { id: 7, text: None, ref formatter, error: Some(ref err) }
+					if formatter.is_empty() && err == "read-only"
+			),
+			"unexpected reply: {reply:?}"
+		);
+	}
+
+	#[test]
+	fn pool_survives_panicking_jobs() {
+		let mut pool = Pool::start(1).unwrap();
+		pool.run(|| panic!("simulated disk worker panic"));
+		let (tx, rx) = flume::bounded(1);
+		pool.run(move || {
+			let _ = tx.send(42u32);
+		});
+		assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(42));
+		pool.finish();
 	}
 }
