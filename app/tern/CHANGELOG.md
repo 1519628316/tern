@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### Windows
+
+- Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+
 ## 1.0.7
 
 ### Changed
