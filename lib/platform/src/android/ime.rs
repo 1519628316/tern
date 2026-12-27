@@ -104,10 +104,6 @@ static BACK_INSETS: [AtomicI32; 2] = [AtomicI32::new(0), AtomicI32::new(0)];
 /// in device pixels, as the activity last pushed it; −1 while it rests.
 static KEYBOARD_SLIDE: AtomicI32 = AtomicI32::new(-1);
 
-/// What it will keep clear of once the keyboard has landed, where the system
-/// has not laid the window out for that; −1 where it has.
-static KEYBOARD_REST: AtomicI32 = AtomicI32::new(-1);
-
 /// [`KEYBOARD_SLIDE`] changed since the native loop last looked
 /// ([`keyboard_slid`]).
 static KEYBOARD_SLID: AtomicBool = AtomicBool::new(false);
@@ -122,12 +118,6 @@ pub(super) fn keyboard_visible() -> bool {
 /// in or out, in device pixels; `None` while it rests.
 pub(super) fn keyboard_slide() -> Option<i32> {
 	Some(KEYBOARD_SLIDE.load(Ordering::Acquire)).filter(|foot| *foot >= 0)
-}
-
-/// What it will keep clear of once the keyboard sliding in has landed, where
-/// the content rectangle does not tell yet.
-pub(super) fn keyboard_rest() -> Option<i32> {
-	Some(KEYBOARD_REST.load(Ordering::Acquire)).filter(|foot| *foot >= 0)
 }
 
 /// Whether the keyboard moved or landed since the last call.
@@ -224,7 +214,7 @@ impl Ime {
 					),
 					NativeMethod::from_raw_parts(
 						jni_str!("nativeKeyboardSlide"),
-						jni_str!("(II)V"),
+						jni_str!("(I)V"),
 						native_keyboard_slide as *mut c_void,
 					),
 					NativeMethod::from_raw_parts(
@@ -564,11 +554,8 @@ extern "system" fn native_keyboard_slide<'local>(
 	_env: EnvUnowned<'local>,
 	_class: JClass<'local>,
 	foot: jint,
-	rest: jint,
 ) {
-	let turned = KEYBOARD_REST.swap(rest, Ordering::AcqRel) != rest;
-	let moved = KEYBOARD_SLIDE.swap(foot, Ordering::AcqRel) != foot;
-	if (turned || moved)
+	if KEYBOARD_SLIDE.swap(foot, Ordering::AcqRel) != foot
 		&& let Some(bridge) = BRIDGE.get()
 	{
 		KEYBOARD_SLID.store(true, Ordering::Release);

@@ -353,6 +353,14 @@ impl Resize {
 		self.settle
 	}
 
+	/// This resize without a word to the program, for a host whose layout
+	/// moves for a moment: the program hears of the size it ends at
+	/// ([`Terminal::size_untold`]).
+	#[must_use]
+	pub const fn without_telling(self) -> Self {
+		Self { tell: false, ..self }
+	}
+
 	/// This resize without that rewrap, for a host that puts it off while
 	/// its layout moves: it still tells the program its size when it would
 	/// have, and is `None` when the rewrap was all it did.
@@ -1195,15 +1203,15 @@ struct Sizing {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:        f32,
-	/// Height the element is about to gain (px, [`Grid::set_growth`]).
-	growth:       f32,
-	/// How far the cells are slid up in it (px, [`Grid::ride`]).
-	ride:         f32,
 	/// Requested width before clamping to the latest pane size.
 	aside_want:   Option<f32>,
 	/// Width reserved at the right edge for a sheet in the layer (px,
 	/// [`Grid::set_aside`]).
 	aside:        f32,
+	/// How far down the cells sit to keep the last row on a sliding foot (px,
+	/// [`Grid::ride`]), and the last frame of that slide.
+	ride:         f32,
+	rode:         Option<fit::Rode>,
 	/// Last `(cols, rows, cell)` applied locally while `local_navigation` is
 	/// active, so unchanged frames do not re-emit identical `Resize` plans
 	/// while `size_untold` remains set.

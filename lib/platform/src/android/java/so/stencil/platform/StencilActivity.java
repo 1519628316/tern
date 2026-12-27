@@ -175,10 +175,9 @@ public final class StencilActivity extends NativeActivity {
 
     /**
      * What the window's foot keeps clear of while the keyboard slides, in pixels; -1 once
-     * it has landed. `rest` is what it will keep clear of then; -1 where the system has
-     * already laid the window out for that.
+     * it has landed.
      */
-    private static native void nativeKeyboardSlide(int foot, int rest);
+    private static native void nativeKeyboardSlide(int foot);
 
     private static native void nativeOpenUrl(String url);
 
@@ -422,13 +421,12 @@ public final class StencilActivity extends NativeActivity {
                 return;
             }
             resting = true;
-            nativeKeyboardSlide(-1, -1);
+            nativeKeyboardSlide(-1);
         }
 
         private void follow(WindowInsets insets, int keyboard) {
             int bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
-            nativeKeyboardSlide(Math.max(keyboard + missing, bars),
-                    missing > 0 ? Math.max(rest, bars) : -1);
+            nativeKeyboardSlide(Math.max(keyboard + missing, bars));
         }
     }
 

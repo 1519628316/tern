@@ -2405,51 +2405,149 @@ fn a_full_screen_terminal_fits_the_visible_width_while_files_slides() {
 	assert_eq!(fitted(&app), wide);
 }
 
-/// A terminal the software keyboard covers keeps its rows until the keyboard
-/// has landed; one it uncovers takes its final rows as the keyboard sets off.
-#[test]
-fn a_sliding_keyboard_resizes_a_terminal_once_each_way() {
-	for full_screen in [false, true] {
-		slide_keyboard(full_screen);
+/// A window `size` large with a terminal that the software keyboard slides
+/// over, and what its program is told.
+struct Slide {
+	app:  Tern,
+	id:   u64,
+	told: flume::Receiver<u16>,
+	now:  f64,
+}
+
+impl Slide {
+	fn new(size: [f32; 2], full_screen: bool) -> Self {
+		struct Program(flume::Sender<u16>);
+		impl stencil_term::Link for Program {
+			fn write(&mut self, _: &[u8]) {}
+
+			fn resize(&mut self, _: u16, rows: u16, _: u16, _: u16) {
+				let _ = self.0.send(rows);
+			}
+
+			fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+			fn exit_status(&mut self) -> Option<i32> {
+				None
+			}
+
+			fn clear(&mut self) {}
+		}
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(size[0], size[1], 1.0);
+		let id = app.session.focus_id().unwrap();
+		let mut screen = stencil_term::Screen::new(80, 24);
+		if full_screen {
+			screen.feed(b"\x1b[?1049h");
+		}
+		let (tx, told) = flume::unbounded();
+		let inbox = stencil_term::Inbox::new();
+		let term = stencil_term::Terminal::remote(screen, Program(tx), &inbox);
+		app.session.pane_mut(id).unwrap().term = Some(term);
+		let mut slide = Self { app, id, told, now: 0.0 };
+		slide.rest();
+		slide
+	}
+
+	fn frame(&mut self, ms: f64) -> u16 {
+		self.app.render();
+		self.now += ms;
+		frame_at(&mut self.app, self.now);
+		let pane = self.app.session.pane(self.id).unwrap();
+		pane.term.as_ref().unwrap().screen().rows()
+	}
+
+	/// Lets everything in motion land; the terminal's rows.
+	fn rest(&mut self) -> u16 {
+		for _ in 0..4 {
+			self.frame(1000.0);
+		}
+		self.frame(1000.0)
+	}
+
+	/// The terminal's height (px).
+	fn height(&self) -> f32 {
+		let handle = self.app.stage.grid_handle(self.id).unwrap();
+		self.app.ui.box_size(handle.root()).h
+	}
+
+	/// The terminal's rows in windows of `heights`, a frame each, and once
+	/// the keyboard has landed; then the rows its program was told.
+	fn through<const N: usize>(&mut self, heights: [f32; N]) -> (Vec<u16>, Vec<u16>) {
+		self.told.drain().for_each(drop);
+		let width = self.app.ui.viewport.w;
+		self.app.stage.sliding = true;
+		let mut rows = Vec::new();
+		for height in heights {
+			self.app.ui.set_viewport(width, height, 1.0);
+			rows.push(self.frame(8.0));
+		}
+		self.app.stage.sliding = false;
+		rows.push(self.frame(8.0));
+		(rows, self.told.drain().collect())
 	}
 }
 
-fn slide_keyboard(full_screen: bool) {
-	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
-	let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-	app.session.set_wake(stencil_thread::Wake::Noop);
-	app.ui.set_viewport(1280.0, 800.0, 1.0);
-	let id = app.session.focus_id().unwrap();
-	if full_screen {
-		install_full_screen_terminal(&mut app, id);
-	}
-	app.render();
-	frame_at(&mut app, 0.0);
-	frame_at(&mut app, 1000.0);
-	let mut now = 1000.0;
-	// The terminal's rows at each height of a slide, then at rest.
-	let mut slide = |heights: [f32; 4]| {
-		app.stage.landing = Some(heights[3]);
-		let mut rows = Vec::new();
-		for height in heights.map(Some).into_iter().chain([None]) {
-			match height {
-				Some(height) => app.ui.set_viewport(1280.0, height, 1.0),
-				None => app.stage.landing = None,
-			}
-			app.render();
-			now += 8.0;
-			frame_at(&mut app, now);
-			let term = app.session.pane(id).unwrap().term.as_ref().unwrap();
-			rows.push(term.screen().rows());
-		}
-		rows
+/// The rows of a terminal follow the foot of a window on a sliding keyboard.
+/// A full screen, which would lose the rows cut from it, waits for the last
+/// size, and that is the one size either program hears of.
+#[test]
+fn a_program_hears_of_one_size_as_the_keyboard_slides() {
+	let (tall, short) = {
+		let mut slide = Slide::new([1280.0, 800.0], false);
+		let tall = slide.rest();
+		let (rows, told) = slide.through([800.0, 700.0, 600.0, 500.0]);
+		let short = rows[4];
+		assert!(rows[..4].is_sorted_by(|a, b| a > b) && rows[3] == short, "{rows:?}");
+		assert_eq!((rows[0], told), (tall, vec![short]));
+		let (rows, told) = slide.through([500.0, 600.0, 700.0, 800.0]);
+		assert!(rows[..4].is_sorted_by(|a, b| a < b) && rows[3] == tall, "{rows:?}");
+		assert_eq!(told, [tall]);
+		(tall, short)
 	};
-	let covered = slide([800.0, 700.0, 600.0, 500.0]);
-	let uncovered = slide([500.0, 600.0, 700.0, 800.0]);
-	let (tall, short) = (covered[0], covered[4]);
-	assert!(short < tall);
-	assert_eq!(covered, [tall, tall, tall, tall, short], "full-screen: {full_screen}");
-	assert_eq!(uncovered, [tall; 5], "full-screen: {full_screen}");
+	let mut slide = Slide::new([1280.0, 800.0], true);
+	let (rows, told) = slide.through([800.0, 700.0, 600.0, 500.0]);
+	assert_eq!((rows, told), (vec![tall, tall, tall, tall, short], vec![short]));
+	let (rows, told) = slide.through([500.0, 600.0, 700.0, 800.0]);
+	assert_eq!((rows, told), (vec![short, short, short, short, tall], vec![tall]));
+}
+
+/// A terminal floating in a corner keeps its height as the window's changes,
+/// and so its rows.
+#[test]
+fn a_sliding_keyboard_leaves_a_floating_terminal_alone() {
+	let mut slide = Slide::new([1280.0, 800.0], false);
+	slide.app.session.split(crate::layout::Axis::Row);
+	let corner = Some(crate::layout::Corner::TopRight);
+	assert!(slide.app.session.float(slide.id, None, corner));
+	let (rows, height) = (slide.rest(), slide.height());
+	for heights in [[800.0, 750.0, 700.0, 650.0], [650.0, 700.0, 750.0, 800.0]] {
+		assert_eq!(slide.through(heights), (vec![rows; 5], vec![]));
+		assert_eq!(slide.height(), height, "it changed with the window");
+	}
+}
+
+/// Below 520 px, as the keyboard leaves a phone, the title bar slims by 8 px:
+/// the terminal does not lose or gain what the window does.
+#[test]
+fn a_program_hears_of_one_size_as_the_phones_title_bar_slims() {
+	// One of three heights 6 px apart has a row's edge within those 8 px.
+	for full in [700.0, 706.0, 712.0] {
+		let mut slide = Slide::new([390.0, full], false);
+		crate::view::phone::Script::Phone(None)
+			.run(&mut slide.app)
+			.unwrap();
+		let (tall, height) = (slide.rest(), slide.height());
+		let (rows, told) = slide.through([full, 600.0, 519.0, 440.0]);
+		assert_eq!(told, [rows[4]]);
+		assert_eq!(slide.rest(), rows[4]);
+		assert_eq!(height - slide.height(), full - 440.0 - 8.0);
+		let (rows, told) = slide.through([440.0, 519.0, 600.0, full]);
+		assert_eq!((rows[4], told), (tall, vec![tall]));
+		assert_eq!((slide.rest(), slide.height()), (tall, height));
+	}
 }
 
 /// Moving the keys from one chat to another opens the new one's composer at

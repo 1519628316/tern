@@ -8,11 +8,7 @@ use stencil_ui::{
 };
 
 use super::{
-	fit::{grid_size, ridden},
-	pointer::grab_hover,
-	typing::commits_as_paste,
-	wheel::in_dock_scroller,
-	*,
+	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
 };
 
 fn empty_source() -> TermSource {
@@ -121,6 +117,50 @@ impl stencil_term::Link for Silent {
 	}
 
 	fn clear(&mut self) {}
+}
+
+/// While a pane's foot slides up, as on a software keyboard, the last row of
+/// a full terminal stays on it between whole rows too. Rows that do not fill
+/// the pane stay put, as all do while the foot slides down.
+#[test]
+fn the_last_row_of_a_full_terminal_rides_on_a_rising_foot() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	for (lines, full) in [(30, true), (3, false)] {
+		let mut doc = Document::new();
+		doc.add_compiled(&SHEET);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let mut grid = Grid::mount(&mut doc, body);
+		grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+		inbox.push("line\r\n".repeat(lines).as_bytes());
+		term.pump();
+		let mut now = 0.0;
+		// How far down the cells sit in a pane `h` px high.
+		let mut frame = |h: f32, slides: bool| {
+			let rows = ((h - 16.0) / 17.0) as u16;
+			term.resize_interactive(80, rows, stencil_term::CellSize::new(8, 17), false);
+			grid.sizing.size = Some(gfx::Size::new(800.0, h));
+			grid.ride(&mut doc, slides.then_some(&term));
+			now += 1000.0;
+			doc.update(now);
+			doc.rect(grid.body).raw().y - doc.rect(grid.root()).raw().y
+		};
+		let at_rest = frame(430.0, true);
+		// The foot reaches the last of 24 rows, then pushes one out at a time.
+		let rising = [424.0, 423.0, 415.0, 407.0, 406.0].map(|h| frame(h, true) - at_rest);
+		let falling = [410.0, 424.0, 450.0].map(|h| frame(h, true) - at_rest);
+		if full {
+			assert_eq!(rising, [0.0, 16.0, 8.0, 0.0, 16.0]);
+			assert_eq!(falling, [16.0; 3]);
+		} else {
+			assert_eq!((rising, falling), ([0.0; 5], [0.0; 3]));
+		}
+		frame(450.0, false);
+		assert_eq!(frame(450.0, false), at_rest);
+	}
 }
 
 #[test]
@@ -811,23 +851,6 @@ fn grid_size_fits_whole_cells_inside_the_padding() {
 	assert_eq!(grid_size(10.0, 10.0, m, pad), Some((2, 1)));
 	// Less padding fits more.
 	assert_eq!(grid_size(w, h, m, Vec2::new(10.0, 4.0)), Some((81, 24)));
-}
-
-#[test]
-fn cells_ride_a_rising_foot_to_where_the_shorter_screen_has_them() {
-	let ride = |foot, rows, travel| ridden(foot, rows, 17.0, travel);
-	// A full screen's last row keeps to the foot from the first px to the
-	// last, where the 19 rows it has no room for are out at the top.
-	assert_eq!(ride(46, 27, -19.0 * 17.0), 0.0);
-	assert_eq!(ride(46, 27, -100.0), 223.0);
-	assert_eq!(ride(46, 27, 0.0), 19.0 * 17.0);
-	// Rows that end higher up wait until the foot reaches them.
-	assert_eq!(ride(30, 27, -100.0), 0.0);
-	assert_eq!(ride(30, 27, -1.0), 50.0);
-	// Rows that fit stay where they are.
-	assert_eq!(ride(20, 27, 0.0), 0.0);
-	// Turned round on the way, they follow the foot back down.
-	assert_eq!(ride(46, 46, 100.0), 100.0);
 }
 
 #[test]

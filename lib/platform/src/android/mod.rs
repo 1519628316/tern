@@ -550,9 +550,6 @@ struct Looper {
 	reported: Option<([u32; 2], [u32; 4], f64)>,
 	/// When the sliding software keyboard last moved; `None` while it rests.
 	slide:    Option<f64>,
-	/// Where it comes to rest, when the content rectangle does not tell yet
-	/// ([`ime::keyboard_rest`]).
-	rest:     Option<i32>,
 	/// The activity was not destroyed.
 	running:  bool,
 }
@@ -577,7 +574,6 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		phase: None,
 		reported: None,
 		slide: None,
-		rest: None,
 		running: true,
 	};
 	while looper.running {
@@ -648,14 +644,12 @@ impl Looper {
 
 	/// The software keyboard set off, moved on or landed: the content's foot
 	/// follows it, drawn at once. The app hears of the first and the last
-	/// ([`Host::landing_height`]) on a turn of their own, as neither need move
-	/// anything.
+	/// ([`Host::keyboard_slides`]) on a turn of their own, as neither need
+	/// move anything.
 	fn keyboard_slid(&mut self) {
 		let slide = ime::keyboard_slide().map(|_| now());
-		let rest = ime::keyboard_rest();
-		let turned = slide.is_some() != self.slide.is_some() || rest != self.rest;
+		let turned = slide.is_some() != self.slide.is_some();
 		self.slide = slide;
-		self.rest = rest;
 		if turned && self.attached {
 			self.app.wake(&mut self.host);
 		}

@@ -190,15 +190,10 @@ impl Host {
 		false
 	}
 
-	/// The height (points) the window will have once the software keyboard,
-	/// sliding in or out now, has landed: until then it follows the keyboard
-	/// frame by frame. `None` while the keyboard rests.
-	pub fn landing_height(&self) -> Option<f64> {
-		super::ime::keyboard_slide()?;
-		let rect = self.state.activity.content_rect();
-		let bottom = super::ime::keyboard_rest()
-			.map_or(rect.bottom, |foot| self.state.surface_size.get()[1] as i32 - foot);
-		Some(f64::from(bottom - rect.top) / self.state.scale.get())
+	/// Whether the software keyboard slides in or out: until it has landed,
+	/// the window's height follows it frame by frame.
+	pub fn keyboard_slides(&self) -> bool {
+		super::ime::keyboard_slide().is_some()
 	}
 
 	/// Always `false`: the window has no full-screen mode of its own.

@@ -716,9 +716,6 @@ struct PaneView {
 	body:      BodyView,
 	/// Views of its program's surfaces.
 	surfaces:  super::surface::Views,
-	/// How far (px) its height was from where the sliding software keyboard
-	/// leaves it as its grid was last told ([`fit`]).
-	travel:    Option<f32>,
 	/// A developer crash cover when no live screen surface fills the pane.
 	crash:     Option<Crash>,
 	/// Bells already flashed.
@@ -928,22 +925,19 @@ pub struct Stage {
 	pressed:            Option<u64>,
 	/// `.tn-stage` size last passed to [`resized`].
 	last_size:          gfx::Size,
-	/// The window's height once the sliding software keyboard has landed
-	/// ([`Stage::follow_keyboard`]); `None` while it rests.
-	landing:            Option<f32>,
+	/// The software keyboard slides, the window's foot on it
+	/// ([`Stage::follow_keyboard`]).
+	sliding:            bool,
 	/// How many panes each tab shown held at its last sync ([`balance`]).
 	counts:             HashMap<u64, usize>,
 }
 
 impl Stage {
-	/// The software keyboard slides, the window's foot on it, until the window
-	/// is `landing` tall (`None`: it rests). As in a rearrangement, programs
-	/// reflow just once: a pane it uncovers takes its final rows as it sets
-	/// off, one it covers keeps its own until it lands ([`fit`]), the cells
-	/// riding up on it.
+	/// The software keyboard set off (`sliding`), and the window follows it
+	/// frame by frame, or it landed ([`fit`]).
 	#[cfg(target_os = "android")]
-	pub(super) fn follow_keyboard(&mut self, landing: Option<f64>) {
-		self.landing = landing.map(|height| height as f32);
+	pub(super) const fn follow_keyboard(&mut self, sliding: bool) {
+		self.sliding = sliding;
 	}
 
 	/// Opens the same-tick handoff from stage draws to the pane clocks.
@@ -1727,7 +1721,6 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		bcast,
 		body,
 		surfaces: super::surface::Views::default(),
-		travel: None,
 		crash: None,
 		bells: 0,
 		turns: app.session.pane(id).map_or_default(|p| p.signals.turns),
@@ -4752,11 +4745,8 @@ pub fn fit(app: &mut Tern) {
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let motion = stage.motion.as_ref();
-	// How much taller (negative: shorter) the window gets yet as the software
-	// keyboard slides.
-	let travel = stage.landing.map(|height| height - ui.viewport.h);
-	let covered = travel.is_some_and(|px| px < 0.5);
-	let traveling = |id| covered || motion.is_some_and(|m| m.travels.contains_key(&id));
+	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
+	let sliding = stage.sliding;
 	let mut plans = Vec::new();
 	// Panes whose scrollback rewrap waits for the rearrangement to land.
 	let mut postponed = Vec::new();
@@ -4777,23 +4767,18 @@ pub fn fit(app: &mut Tern) {
 			view.surfaces.request_fit();
 			continue;
 		};
-		// Stacked panes share it as they do the stage's height.
-		let travel = travel.map(|px| px * ui.box_size(view.root).h / size.h);
-		if view.travel != travel {
-			view.travel = travel;
-			// Surfaces keep to the pane's foot themselves.
-			let cells = travel.filter(|_| view.surfaces.is_empty());
-			handle.with_grid(ui, |grid, doc| {
-				grid.set_growth(travel.map_or(0.0, |px| px.max(0.0)));
-				grid.ride(doc, Some(term), cells);
-			});
-		}
-		// Clip the old cells, but keep the reading anchor current as
-		// surface text wraps and the dock folds. A full-screen program must
-		// hear each visible size of a pane in motion, so its redraw lands
-		// inside the box, not at the old screen's clipped edge. A keyboard
-		// slides too fast for that: it hears the size where that lands.
-		let held = traveling(view.id) && (covered || !term.screen().alt_screen());
+		// A shell can keep its old rows clipped until motion ends. A
+		// full-screen program must hear each visible size so its redraw
+		// lands inside the box, not at the old screen's clipped edge.
+		// Under a sliding keyboard, which takes a moment, a program hears of
+		// the last size alone. A shell's rows follow it there, but rows cut
+		// from a full screen would be lost.
+		let full_screen = term.screen().alt_screen();
+		let held = if sliding {
+			full_screen || !view.surfaces.is_empty()
+		} else {
+			traveling(view.id) && !full_screen
+		};
 		if held && view.surfaces.is_empty() {
 			view.pace.unsettled = true;
 			continue;
@@ -4831,6 +4816,9 @@ pub fn fit(app: &mut Tern) {
 			{
 				planned.fit.resize = resize.without_settle();
 				postponed.push(view.id);
+			}
+			if sliding && let Some(resize) = planned.fit.resize {
+				planned.fit.resize = resize.without_telling().without_settle();
 			}
 			plans.push((view.id, planned, run_code));
 		}
@@ -4898,6 +4886,9 @@ pub fn fit(app: &mut Tern) {
 				}
 			}
 			super::tmux::fit(doc, &mut view.tmux, view.inner, grid, pane, focused, &shown, &mut asks);
+			// Surfaces keep to the pane's foot themselves.
+			let rides = sliding && view.surfaces.is_empty();
+			grid.ride(doc, pane.term.as_ref().filter(|_| rides));
 			laid_out = grid.laid_out(doc);
 		});
 		let wrote = ui.generation() != gen_before;
@@ -4906,6 +4897,7 @@ pub fn fit(app: &mut Tern) {
 			&& !view.surfaces.folding()
 			&& !(wrote && ui.needs_flush())
 			&& !traveling(view.id)
+			&& !sliding
 			&& !postponed.contains(&view.id);
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);

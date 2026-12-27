@@ -2174,7 +2174,7 @@ impl Tern {
 				#[cfg(target_os = "ios")]
 				set_overscan(self, host.overscan());
 				#[cfg(target_os = "android")]
-				self.stage.follow_keyboard(host.landing_height());
+				self.stage.follow_keyboard(host.keyboard_slides());
 			}
 			let lights =
 				tabbar::titlebar_height(super::shell::chrome(self), super::zoom::factor(self));
