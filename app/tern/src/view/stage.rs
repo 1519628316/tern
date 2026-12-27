@@ -928,6 +928,8 @@ pub struct Stage {
 	/// The software keyboard slides, the window's foot on it
 	/// ([`Stage::follow_keyboard`]).
 	sliding:            bool,
+	/// It landed since the last [`fit`].
+	landed:             bool,
 	/// How many panes each tab shown held at its last sync ([`balance`]).
 	counts:             HashMap<u64, usize>,
 }
@@ -935,8 +937,9 @@ pub struct Stage {
 impl Stage {
 	/// The software keyboard set off (`sliding`), and the window follows it
 	/// frame by frame, or it landed.
-	#[cfg(target_os = "android")]
+	#[cfg(any(test, target_os = "android"))]
 	pub(super) const fn follow_keyboard(&mut self, sliding: bool) {
+		self.landed |= self.sliding && !sliding;
 		self.sliding = sliding;
 	}
 
@@ -4751,9 +4754,15 @@ pub fn fit(app: &mut Tern) {
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
+	// The cards over the stage take the height it landed at after this fit:
+	// terminals take their sizes in the next.
+	let landed = std::mem::take(&mut stage.landed);
+	if landed {
+		ui.wake_at(ui.now);
+	}
+	let sliding = stage.sliding || landed;
 	let motion = stage.motion.as_ref();
 	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
-	let sliding = stage.sliding;
 	let mut plans = Vec::new();
 	// Panes whose scrollback rewrap waits for the rearrangement to land.
 	let mut postponed = Vec::new();

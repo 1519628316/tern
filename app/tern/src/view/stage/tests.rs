@@ -2524,13 +2524,14 @@ impl Slide {
 	fn through<const N: usize>(&mut self, heights: [f32; N]) -> (Vec<u16>, Vec<u16>) {
 		self.told.drain().for_each(drop);
 		let width = self.app.ui.viewport.w;
-		self.app.stage.sliding = true;
+		self.app.stage.follow_keyboard(true);
 		let mut rows = Vec::new();
 		for height in heights {
 			self.app.ui.set_viewport(width, height, 1.0);
 			rows.push(self.frame(8.0));
 		}
-		self.app.stage.sliding = false;
+		self.app.stage.follow_keyboard(false);
+		self.frame(8.0);
 		rows.push(self.frame(8.0));
 		(rows, self.told.drain().collect())
 	}
@@ -2576,6 +2577,31 @@ fn a_sliding_keyboard_leaves_a_floating_terminal_alone() {
 		assert_eq!(slide.through(heights), (vec![rows; 5], vec![]));
 		assert_eq!(slide.height(), height, "it changed with the window");
 	}
+}
+
+/// One as tall as its share of the window allows gets shorter with it, once
+/// the stage has fitted. Its program hears of the last height alone, also when
+/// that one comes as the keyboard lands.
+#[test]
+fn a_landing_keyboard_gives_a_tall_floating_terminal_one_size() {
+	let mut slide = Slide::new([1280.0, 800.0], b"");
+	slide.app.session.split(crate::layout::Axis::Row);
+	let corner = Some(crate::layout::Corner::TopRight);
+	assert!(slide.app.session.float(slide.id, None, corner));
+	let tab = slide.app.session.tab_of(slide.id).unwrap();
+	slide.app.session.tabs[tab].pips[0].size.h = 2000.0;
+	let tall = slide.rest();
+	slide.told.drain().for_each(drop);
+	slide.app.stage.follow_keyboard(true);
+	for height in [800.0, 700.0, 600.0] {
+		slide.app.ui.set_viewport(1280.0, height, 1.0);
+		assert_eq!(slide.frame(8.0), tall);
+	}
+	slide.app.stage.follow_keyboard(false);
+	slide.app.ui.set_viewport(1280.0, 500.0, 1.0);
+	let short = slide.rest();
+	assert!(short < tall, "the window's height did not reach it");
+	assert_eq!(slide.told.drain().collect::<Vec<_>>(), [short]);
 }
 
 /// Below 520 px, as the keyboard leaves a phone, the title bar slims by 8 px:

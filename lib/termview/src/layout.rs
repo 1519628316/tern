@@ -60,8 +60,6 @@ impl Grid {
 		let screen = term.screen();
 		let was_pixels = self.view.pixels;
 		self.view.pixels = self.options.smooth_scroll && !screen.alt_screen();
-		// A full screen is cut at the foot that slides over it.
-		let covered = self.sizing.covered && !screen.alt_screen();
 		let was_on_foot = std::mem::take(&mut self.view.on_foot);
 		if screen.alt_screen() {
 			self.scrolling.motion.clear();
@@ -79,6 +77,10 @@ impl Grid {
 			owner.map_or_else(|| screen.anchors(), |a| vec![a])
 		};
 		let row_h = f64::from(m.h);
+		let rows_h = segments::rows(rows) * row_h;
+		let foot = f64::from(ui.box_size(self.root).h - self.cut(ui) - 2.0 * self.options.padding.y);
+		// The foot slides over rows; a full screen is just cut there.
+		let covered = self.sizing.covered && !screen.alt_screen() && foot < rows_h;
 		let has_box = ui.node(self.root).layout().has_box;
 		self.view.stale = !self.surfaces.blocks.is_empty() && (ui.needs_flush() || !has_box);
 		let next = &mut self.view.spans.next;
@@ -183,17 +185,7 @@ impl Grid {
 		// grows with the pane's height and snaps shut a row at a time, the
 		// tail-locked content lurching against a dock gliding with the edge.
 		// A foot that slides over the rows ends them too.
-		let foot = |grid: &Self, ui: &Document| {
-			f64::from(ui.box_size(grid.root).h - grid.cut(ui) - 2.0 * grid.options.padding.y)
-		};
-		let rows_h = segments::rows(rows) * row_h;
-		let floor = if dock > 0.0 {
-			foot(self, ui)
-		} else if covered {
-			foot(self, ui).min(rows_h)
-		} else {
-			rows_h
-		};
+		let floor = if dock > 0.0 || covered { foot } else { rows_h };
 		// Seated over a slot, the dock reserves no room at the bottom.
 		let seated = if has_box {
 			self.slotted(ui).is_some()
@@ -257,12 +249,12 @@ impl Grid {
 			let last = Some(self.view.cursor_at);
 			if covered {
 				self.view.on_foot = s > self.view.layout.tail(rows_h, self.view.pin, last);
-			} else if was_on_foot {
+			} else if was_on_foot && !self.sizing.covered {
 				// The foot rests, and the terminal took the rows that fit: less
 				// than one is left between the last row in use and the foot. A
 				// finger may hold the band meanwhile.
 				let used = i64::from(term.screen().used_rows());
-				let left = foot(self, ui) - (self.view.layout.y(used - 1) + row_h - s);
+				let left = foot - (self.view.layout.y(used - 1) + row_h - s);
 				if (0.0..row_h).contains(&left) && self.scrolling.band.over == 0.0 {
 					wheel::spring_from(ui, self, left as f32);
 				}
