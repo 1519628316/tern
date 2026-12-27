@@ -161,11 +161,13 @@ impl Grid {
 			},
 			|(row, _)| i64::from(row) - i64::try_from(offset).unwrap_or(0),
 		);
-		// The blank rows under those in use go under a sliding foot first:
-		// nothing moves until it reaches a row in use.
-		if covered && owner.is_none() && end == rows {
-			self.view.pin = Some(0);
+		// Under a sliding foot the last row in use stays in sight. The blank
+		// rows below it go first: nothing moves until the foot reaches it.
+		if covered && owner.is_none() {
 			self.view.cursor_at = used() - 1;
+			if end == rows {
+				self.view.pin = Some(0);
+			}
 		}
 		let spans = &mut self.view.spans;
 		if regapped
@@ -257,10 +259,11 @@ impl Grid {
 				self.view.on_foot = s > self.view.layout.tail(rows_h, self.view.pin, last);
 			} else if was_on_foot {
 				// The foot rests, and the terminal took the rows that fit: less
-				// than one is left between the last row in use and the foot.
+				// than one is left between the last row in use and the foot. A
+				// finger may hold the band meanwhile.
 				let used = i64::from(term.screen().used_rows());
 				let left = foot(self, ui) - (self.view.layout.y(used - 1) + row_h - s);
-				if (0.0..row_h).contains(&left) {
+				if (0.0..row_h).contains(&left) && self.scrolling.band.over == 0.0 {
 					wheel::spring_from(ui, self, left as f32);
 				}
 			}

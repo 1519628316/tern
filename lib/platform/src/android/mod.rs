@@ -98,7 +98,7 @@ use std::{
 /// The `NativeActivity` glue: what `android_main` receives.
 pub use android_activity::AndroidApp;
 use android_activity::{
-	InputStatus, MainEvent, PollEvent,
+	InputStatus, MainEvent, PollEvent, Rect,
 	input::{InputEvent, Keycode, MetaState, MotionAction},
 	ndk::native_window::NativeWindow,
 };
@@ -478,7 +478,7 @@ impl State {
 	/// Publishes content and surface geometry before app callbacks. A raw
 	/// resize can arrive before the matching content rectangle: wait for
 	/// that callback rather than showing the old viewport at the new size.
-	fn measure(&self, content_changed: bool) -> Option<(DSize, f64)> {
+	fn measure(&self, mut rect: Rect, content_changed: bool) -> Option<(DSize, f64)> {
 		let window = self.window.borrow();
 		let Some(window) = window.as_ref() else {
 			if content_changed {
@@ -493,7 +493,6 @@ impl State {
 		} else if previous != [0, 0] && previous != surface {
 			self.content_valid.set(false);
 		}
-		let mut rect = self.activity.content_rect();
 		// While the keyboard slides, the rectangle already is the one for its
 		// resting place.
 		if let Some(foot) = self.foot.get() {
@@ -595,7 +594,9 @@ impl Looper {
 	fn turn(&mut self) {
 		let activity = self.state.activity.clone();
 		activity.poll_events(self.timeout(), |event| self.poll_event(event));
-		self.take_slide();
+		if self.take_slide() {
+			self.measure(false);
+		}
 		// The looper may return for something else with a wake queued (the
 		// camera's callbacks run on this thread); while the flag stays set,
 		// no proxy wakes the looper again.
@@ -645,12 +646,13 @@ impl Looper {
 	}
 
 	/// Takes where the software keyboard is, if it set off, moved on or
-	/// landed: the content's foot follows it, drawn at once. The app hears of
-	/// the first and the last ([`Host::keyboard_slides`]) on a turn of their
-	/// own before that, as neither need move anything.
-	fn take_slide(&mut self) {
+	/// landed since the last call: the next [`Self::measure`] puts the
+	/// content's foot there. The app hears of the first and the last
+	/// ([`Host::keyboard_slides`]) on a turn of their own before that, as
+	/// neither need move anything.
+	fn take_slide(&mut self) -> bool {
 		if !ime::keyboard_slid() {
-			return;
+			return false;
 		}
 		let foot = ime::keyboard_slide();
 		let turned = foot.is_some() != self.state.foot.replace(foot).is_some();
@@ -658,7 +660,19 @@ impl Looper {
 		if turned && self.attached {
 			self.app.wake(&mut self.host);
 		}
-		self.measure(false);
+		true
+	}
+
+	/// The content rectangle, with the slide it was laid out for taken: as
+	/// the keyboard sets off, the system lays the window out for where it
+	/// comes to rest, just after it tells of the slide.
+	fn content_rect(&mut self) -> Rect {
+		loop {
+			let rect = self.state.activity.content_rect();
+			if !self.take_slide() {
+				return rect;
+			}
+		}
 	}
 
 	/// The keyboard slides, and its steps draw the frames
@@ -716,9 +730,6 @@ impl Looper {
 
 	/// Handles one lifecycle event.
 	fn main_event(&mut self, event: MainEvent<'_>) {
-		// As the keyboard sets off, the system lays the window out for where
-		// it comes to rest: the slide goes before that layout.
-		self.take_slide();
 		match event {
 			MainEvent::InitWindow { .. } => self.window_created(),
 			MainEvent::TerminateWindow { .. } => self.window_destroyed(),
@@ -821,7 +832,8 @@ impl Looper {
 			.frames
 			.configure(&self.state.activity, &window, self.state.frame_gate.limit());
 		self.state.window.replace(Some(window));
-		let _ = self.state.measure(false);
+		let rect = self.content_rect();
+		let _ = self.state.measure(rect, false);
 		self.reported = None;
 		if self.attached {
 			self.app.surface_created(&mut self.host);
@@ -849,7 +861,8 @@ impl Looper {
 	/// Reports changed content, backing surface or density, then draws the
 	/// frame [`App::resized`] promises.
 	fn measure(&mut self, content_changed: bool) {
-		let Some((size, scale)) = self.state.measure(content_changed) else {
+		let rect = self.content_rect();
+		let Some((size, scale)) = self.state.measure(rect, content_changed) else {
 			return;
 		};
 		let geometry = (self.state.surface_size.get(), self.state.content.get(), scale);

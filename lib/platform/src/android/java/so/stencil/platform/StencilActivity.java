@@ -354,7 +354,7 @@ public final class StencilActivity extends NativeActivity {
             }
             resting = false;
             missing = 0;
-            follow(insets, keyboard, false);
+            follow(insets, keyboard);
         }
 
         @Override
@@ -365,7 +365,7 @@ public final class StencilActivity extends NativeActivity {
                 low = bounds.getLowerBound().bottom;
                 high = bounds.getUpperBound().bottom;
                 rising = insets.isVisible(WindowInsets.Type.ime());
-                if (Build.VERSION.SDK_INT >= 37 && rising && high > 0 && high < rest / 2
+                if (Build.VERSION.SDK_INT >= 37 && rising && high > 0 && high < rest / 4
                         && room == decor.getHeight() && board().equals(board)) {
                     missing = rest - high;
                 }
@@ -381,9 +381,14 @@ public final class StencilActivity extends NativeActivity {
                 return insets;
             }
             int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            // A back swipe, whose slide has no duration, may still bring it back.
-            boolean leaves = !rising && slide.getDurationMillis() > 0;
-            follow(insets, rising ? keyboard : ahead(keyboard), leaves);
+            // A keyboard that leaves moves the window no further once it is behind the bars:
+            // it has landed there, well before the slide ends. A back swipe, whose slide has
+            // no duration, may still bring it back.
+            if (!rising && slide.getDurationMillis() > 0 && keyboard <= bars(insets)) {
+                nativeKeyboardSlide(-1);
+            } else {
+                follow(insets, rising ? keyboard : ahead(keyboard));
+            }
             return insets;
         }
 
@@ -430,12 +435,13 @@ public final class StencilActivity extends NativeActivity {
             nativeKeyboardSlide(-1);
         }
 
-        // A keyboard that leaves moves the window no further once it is behind the bars: it
-        // has landed there, some 100 ms before the slide ends.
-        private void follow(WindowInsets insets, int keyboard, boolean leaves) {
-            int bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
-            int foot = Math.max(keyboard + missing, bars);
-            nativeKeyboardSlide(leaves && foot == bars ? -1 : foot);
+        // Puts the window's foot on the keyboard, or on the bars while that is behind them.
+        private void follow(WindowInsets insets, int keyboard) {
+            nativeKeyboardSlide(Math.max(keyboard + missing, bars(insets)));
+        }
+
+        private static int bars(WindowInsets insets) {
+            return insets.getInsets(WindowInsets.Type.systemBars()).bottom;
         }
 
         // Which keyboard the user has, and whether a hardware one stands in for its keys.

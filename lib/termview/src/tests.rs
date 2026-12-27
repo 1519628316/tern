@@ -131,10 +131,16 @@ fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
 	// Each: what the program wrote, lines scrolled back, smooth scrolling, and
 	// whether the foot takes the rows along.
 	let lines = |n| "line\r\n".repeat(n);
+	// A prompt with a bar and what completes it below, the cursor back on it.
+	let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+	let listed = format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07\x1b7")
+		+ &"\r\nitem".repeat(22)
+		+ "\x1b8";
 	for (name, drawn, mut back, smooth, rides) in [
 		("full", lines(30), 0, true, true),
 		("full, without scrollback", lines(23), 0, true, true),
 		("whole rows", lines(30), 0, false, true),
+		("a list under the prompt", listed, 0, true, true),
 		("a few lines", lines(3), 0, true, false),
 		("cleared", lines(30) + "\x1b[H\x1b[2Jline", 0, true, false),
 		("scrolled back", lines(60), 10, true, false),
@@ -156,7 +162,7 @@ fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
 		let mut now = 0.0;
 		// Where the last row in use ends in a pane `h` px high (0: its top).
 		let mut frame = |h: f32, rows: Option<u16>| {
-			doc.set_style(handle.root(), &format!("width:800px;height:{h}px"));
+			doc.set_style(handle.root(), format!("width:800px;height:{h}px"));
 			now += 8.0;
 			doc.update(now);
 			doc.run_callbacks();
@@ -188,11 +194,15 @@ fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
 		let down = [410.0, 424.0, 430.0].map(|h| frame(h, None));
 		let foot = |h: f32| h - 8.0;
 		if rides {
-			assert_eq!(rest, foot(424.0), "{name}");
-			assert_eq!(up, [rest, rest, foot(420.0), foot(411.0), foot(403.0)], "{name}");
-			assert_eq!(down, [foot(410.0), rest, rest], "{name}");
+			let on = |h: f32| rest.min(foot(h));
+			assert_eq!(up, [rest, on(424.0), on(420.0), on(411.0), foot(403.0)], "{name}");
+			assert_eq!(down, [on(410.0), on(424.0), rest], "{name}");
 		} else {
 			assert_eq!((up, down), ([rest; 5], [rest; 3]), "{name}");
+		}
+		if name == "a list under the prompt" {
+			// The shell draws the list again for the size it gets.
+			continue;
 		}
 		frame(403.0, None);
 		let landed = frame(403.0, Some(22));
