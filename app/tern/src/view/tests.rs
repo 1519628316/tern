@@ -250,6 +250,58 @@ fn plugin_scheme_links_are_never_handed_to_the_system() {
 	assert!(!super::plugin_scheme("file:///tmp/tern-x"));
 }
 
+/// The system opens Tern's own links with Tern, so one it hands over that
+/// nothing takes must not go back to it; a clicked one still gets to the Tern
+/// that takes it through the system.
+#[cfg(desktop)]
+#[test]
+fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
+	use stencil_ui::Modifiers;
+	use stencil_window::system::{HasSystem, SystemEvent};
+
+	fn opened(app: &super::Tern) -> Vec<String> {
+		app.system.json()["log"]
+			.as_array()
+			.expect("a log")
+			.iter()
+			.filter(|entry| entry["op"] == "open-url")
+			.map(|entry| entry["url"].as_str().expect("a url").to_owned())
+			.collect()
+	}
+	let (mut app, _dir) = probe_window(
+		r#"
+		local tern = require("tern")
+		tern.route.link(function(link)
+			if link.url == "tern://probe/go" then
+				tern.command({id = "took", title = "Took", run = function() end})
+				return { handled = true }
+			end
+			return nil
+		end)
+	"#,
+	);
+	let hand_over = |app: &mut super::Tern, url: &str| {
+		app.system_event(&SystemEvent::OpenUrl(url.to_owned()));
+	};
+
+	hand_over(&mut app, "tern://probe/go");
+	assert!(
+		app.plugins
+			.commands()
+			.iter()
+			.any(|c| c.action == "plugin.probe.took"),
+		"a plugin still takes the link"
+	);
+	for url in ["tern://something/else?x=1", "TERN://Something", "tern:", "tern://ompx?v=1"] {
+		hand_over(&mut app, url);
+	}
+	assert_eq!(opened(&app), Vec::<String>::new());
+
+	hand_over(&mut app, "mailto:me@example.com");
+	super::open_url(&mut app, 0, "tern://omp?v=1&pane=7", Modifiers::default());
+	assert_eq!(opened(&app), ["mailto:me@example.com", "tern://omp?v=1&pane=7"]);
+}
+
 /// Live edits parse without errors, whether the source parser reads
 /// declarations with their rules or separately.
 #[test]

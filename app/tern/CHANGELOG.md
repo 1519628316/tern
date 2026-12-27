@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- Opening a `tern://` link that neither Tern nor a plugin handles could open Tern over and over
 
 #### omp & agent chats
 

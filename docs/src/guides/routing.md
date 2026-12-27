@@ -95,7 +95,8 @@ menu items, `tern db`, and every `cx:open` a plugin handler makes.
   items ("Open link in Tern" opens the browser block directly);
 - URL links in file blocks and other surfaces;
 - opens a host half asks for with its effect `cx:open(target)`;
-- URLs the system hands Tern (a link of a scheme registered to Tern);
+- URLs the system hands Tern (a link of a scheme registered to Tern): a
+  `tern:` link that neither a handler nor Tern takes shows an error toast;
 - the `url` of a `tern.route.open` decision.
 
 ## Decisions

@@ -2024,5 +2024,15 @@ fn plugin_scheme(url: &str) -> bool {
 	})
 }
 
+/// The `tern:` scheme registered with the system, not a plugin's `tern-…:`.
+#[cfg(native)]
+fn own_scheme(url: &str) -> bool {
+	use crate::daemon::remote::pair::SCHEME;
+
+	url.trim_start()
+		.split_once(':')
+		.is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(SCHEME))
+}
+
 #[cfg(test)]
 mod tests;

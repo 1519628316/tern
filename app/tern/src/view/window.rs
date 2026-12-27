@@ -2044,8 +2044,7 @@ impl HasSystem for Tern {
 			},
 			// A registered link: a "Connect from mobile" code pairs, a link to
 			// an omp session comes back to it, one to a host's window
-			// (`tern remote attach`) shows it; any other opens as a link in
-			// the focused pane would.
+			// (`tern remote attach`) shows it. Plugins get the next chance.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(native)]
 				if super::received::open_url(url) || super::pair::open_url(self, url) {
@@ -2056,7 +2055,25 @@ impl HasSystem for Tern {
 					return;
 				}
 				let focus = self.session.focus_id().unwrap_or_default();
-				super::open_url(self, focus, url, stencil_ui::Modifiers::default());
+				let mods = stencil_ui::Modifiers::default();
+				// The system already chose Tern for this link. Sending it back
+				// would open Tern again. Clicks inside Tern still go through the
+				// system so they can reach the registered instance.
+				#[cfg(native)]
+				if super::own_scheme(url) {
+					let id = self.session.mirror_host(focus).unwrap_or(focus);
+					if !super::routed_link(self, id, url, mods) {
+						stencil_kit::toast_level(
+							&mut self.ui,
+							stencil_kit::ToastLevel::Error,
+							&stencil_i18n::tr!("stage.session_link.tern_can_t_open_this_link"),
+							"",
+						);
+						self.render();
+					}
+					return;
+				}
+				super::open_url(self, focus, url, mods);
 				return;
 			},
 			_ => {},
