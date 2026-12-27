@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### Browser blocks
+
+- On macOS, a page kept sliding after you put your fingers back on the trackpad to catch it, and jumped ahead when you lifted them
+
 ## 1.0.7
 
 ### Changed
