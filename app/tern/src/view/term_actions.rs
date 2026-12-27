@@ -88,6 +88,20 @@ pub fn open(app: &mut Tern, id: u64) {
 /// Fills the sheet's first page for pane `id`.
 fn build(app: &mut Tern, page: NodeId, id: u64) {
 	let facts = Facts::of(app, id);
+	#[cfg(native)]
+	if let Some(share) = super::received::manual(app, id) {
+		let group = phone_sheet::group(&mut app.ui, page, "");
+		Row::new(tr!("stage.received.paste_shared_item"))
+			.icon(Icon::Clipboard)
+			.key("paste-shared")
+			.on_click(move |doc| {
+				super::defer(doc, move |app| {
+					phone_sheet::close(app);
+					super::received::paste_shared(app, share);
+				})
+			})
+			.mount(&mut app.ui, group);
+	}
 	let ui = &mut app.ui;
 	let tiles = phone_sheet::tiles(ui, page);
 	Tile::new(tr!("phone.term_actions.paste"), Icon::Clipboard)

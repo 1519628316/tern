@@ -29,6 +29,9 @@ enum Inbox {
 		case text
 	}
 
+	/// A loaded attachment, still distinguished from a caption that happens to be a URL.
+	typealias Part = (kind: Words, value: String)
+
 	/// The most UTF-8 bytes of links and text one share takes.
 	static let textLimit = 1 << 20
 
@@ -77,19 +80,27 @@ enum Inbox {
 		return types.contains(where: { $0.conforms(to: .plainText) }) ? .text : nil
 	}
 
-	/// The links and text of one share as one text, a line each in the order
-	/// given. Apps often share a link beside text that holds it already: what
-	/// another part says is left out. Nil when nothing is left.
-	static func joined(_ parts: [String]) -> String? {
-		let parts = parts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-		let kept = parts.enumerated().filter { index, part in
-			!part.isEmpty
-				&& !parts.enumerated().contains { other, text in
-					other != index && text.contains(part) && (text != part || other < index)
+	/// Keep each selection verbatim and in order. A separate link is redundant
+	/// only when a caption already contains that URL, not just a longer one.
+	static func joined(_ parts: [Part]) -> String? {
+		var captionLinks = Set<Substring>()
+		if parts.contains(where: { $0.kind == .link }) {
+			for (kind, text) in parts where kind == .text {
+				links?.enumerateMatches(in: text, range: NSRange(text.startIndex..., in: text)) { match, _, _ in
+					if let match, let range = Range(match.range, in: text) {
+						captionLinks.insert(text[range])
+					}
 				}
+			}
 		}
-		return kept.isEmpty ? nil : kept.map(\.element).joined(separator: "\n")
+		let kept = parts.compactMap { kind, value -> String? in
+			if kind == .link && captionLinks.contains(value[...]) { return nil }
+			return value.allSatisfy(\.isWhitespace) ? nil : value
+		}
+		return kept.isEmpty ? nil : kept.joined(separator: "\n")
 	}
+
+	private static let links = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
 	/// The name an image of `type` is shown by: the provider's `suggested`
 	/// name without the extension of a known type (IMG_0001.HEIC sent as

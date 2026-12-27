@@ -1290,6 +1290,19 @@ impl Tern {
 	/// reads pastes itself) and brings the pane's view back to the live end,
 	/// as typing does ([`stencil_termview::Grid::show_input`]).
 	pub fn paste_into(&mut self, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+		self.pasting(pane, |session| session.paste_into(pane, text, flavors));
+	}
+
+	/// Pastes `text`, the caption of files just pasted into pane `pane`, as
+	/// [`Self::paste_into`] does but as no second paste event to a program
+	/// still reading the first ([`Session::paste_caption`]).
+	pub fn paste_caption(&mut self, pane: u64, text: &str) {
+		self.pasting(pane, |session| session.paste_caption(pane, text));
+	}
+
+	/// Runs `paste`, a paste into pane `pane`, after the input its view holds,
+	/// and brings the view back to the live end.
+	fn pasting(&mut self, pane: u64, paste: impl FnOnce(&mut Session)) {
 		self.stage.reclaim_terms(&mut self.session);
 		if let Some(handle) = self.stage.grid_handle(pane) {
 			self.stage.lend_terms(&mut self.session);
@@ -1299,7 +1312,7 @@ impl Tern {
 		composer::send_kept(self, pane);
 		// What a paste does to the composer is the program's to tell.
 		composer::sent(self, pane, tern_surface::EditSent::Other);
-		self.session.paste_into(pane, text, flavors);
+		paste(&mut self.session);
 		if let Some(handle) = self.stage.grid_handle(pane) {
 			let term = self.session.term_or_mirror_mut(pane);
 			handle.with_term(&mut self.ui, term, |grid, doc, term| {

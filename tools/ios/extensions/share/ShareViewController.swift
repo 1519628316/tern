@@ -25,7 +25,7 @@ final class ShareViewController: UIViewController {
 	/// Whether an item could not be read or written.
 	private var failed = false
 	/// The links and texts read so far, by their place in the share.
-	private var words: [Int: String] = [:]
+	private var words: [Int: Inbox.Part] = [:]
 
 	override func viewDidLoad() {
 		super.viewDidLoad()
@@ -75,9 +75,10 @@ final class ShareViewController: UIViewController {
 			.filter { Inbox.representation(of: $0.registeredTypeIdentifiers) != nil }
 			.prefix(Self.limit)
 		let notes = attachments
-			.filter {
-				Inbox.representation(of: $0.registeredTypeIdentifiers) == nil
-					&& Inbox.words(of: $0.registeredTypeIdentifiers) != nil
+			.compactMap { provider -> (NSItemProvider, Inbox.Words)? in
+				let types = provider.registeredTypeIdentifiers
+				guard Inbox.representation(of: types) == nil, let kind = Inbox.words(of: types) else { return nil }
+				return (provider, kind)
 			}
 			.prefix(Self.limit)
 		guard !images.isEmpty || !notes.isEmpty else {
@@ -92,11 +93,11 @@ final class ShareViewController: UIViewController {
 			return fail("Tern could not save this.")
 		}
 		let loads = DispatchGroup()
-		for (index, provider) in notes.enumerated() {
+		for (index, (provider, kind)) in notes.enumerated() {
 			loads.enter()
-			read(provider) { [self] text in
+			read(provider, as: kind) { [self] text in
 				lock.withLock {
-					words[index] = text
+					words[index] = text.map { (kind, $0) }
 					failed = failed || text == nil
 				}
 				loads.leave()
@@ -145,20 +146,18 @@ final class ShareViewController: UIViewController {
 
 	/// Reads `provider`'s link or text; `done` hears it, nil when it cannot
 	/// be read.
-	private func read(_ provider: NSItemProvider, done: @escaping (String?) -> Void) {
+	private func read(_ provider: NSItemProvider, as kind: Inbox.Words, done: @escaping (String?) -> Void) {
 		let finish = { (text: String?, error: Error?) in
 			if let error {
 				Self.log.error("cannot load a link or text: \(error.localizedDescription, privacy: .public)")
 			}
 			done(text)
 		}
-		switch Inbox.words(of: provider.registeredTypeIdentifiers) {
+		switch kind {
 		case .link:
 			_ = provider.loadObject(ofClass: URL.self) { url, error in finish(url?.absoluteString, error) }
 		case .text:
 			_ = provider.loadObject(ofClass: String.self) { text, error in finish(text, error) }
-		case nil:
-			done(nil)
 		}
 	}
 

@@ -519,7 +519,7 @@ fn wait_idle(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
 	use std::path::PathBuf;
 
 	use tern_plugins::{
@@ -581,7 +581,10 @@ mod tests {
 		fn clear(&mut self) {}
 	}
 
-	fn fixture(session: &mut Session, id: u64) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
+	pub(crate) fn fixture(
+		session: &mut Session,
+		id: u64,
+	) -> std::sync::Arc<parking_lot::Mutex<Vec<u8>>> {
 		fixture_features(session, id, &["edit", "undo", "send"], true)
 	}
 
@@ -620,7 +623,7 @@ mod tests {
 
 	/// Gives agent `id` a terminal showing `screen`; what Tern sends it lands
 	/// in the returned buffer.
-	fn attach(
+	pub(crate) fn attach(
 		session: &mut Session,
 		id: u64,
 		screen: stencil_term::Screen,
@@ -895,7 +898,7 @@ mod tests {
 		.into_bytes()
 	}
 
-	fn feed(session: &mut Session, id: u64, bytes: &[u8]) {
+	pub(crate) fn feed(session: &mut Session, id: u64, bytes: &[u8]) {
 		session
 			.pane_mut(id)
 			.expect("agent")

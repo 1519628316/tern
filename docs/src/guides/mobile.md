@@ -52,8 +52,12 @@ you name instead of scanning a code.
 Share a picture, a link or text from another app and choose **Tern** in the
 share sheet. Tern opens and asks where it goes: **New chat** starts an agent
 on the computer you are viewing, in the directory a new block would start in;
-below it are your open agent chats. What you shared waits in the prompt, so
-you can add to it before you send it.
+below it are open chats that can take what you shared. Tern waits for the
+chat's prompt, even if you need to sign in first. Nothing is sent for you.
+
+If a terminal agent doesn't tell Tern when its prompt is ready, tap **Paste**
+once you see the prompt. If the notice has gone, press and hold the terminal
+and choose **Paste shared item**. Ordinary **Paste** still uses the clipboard.
 
 ## Notifications and the Live Activity
 

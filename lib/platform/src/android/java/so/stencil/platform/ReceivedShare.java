@@ -36,10 +36,10 @@ final class ReceivedShare {
         return type != null && type.regionMatches(true, 0, "text/", 0, 5);
     }
 
-    /** The text a share carries, trimmed; null when it has none. */
+    /** The original selection, including indentation and line breaks; null if blank. */
     static String text(CharSequence extra) {
-        String text = extra == null ? "" : extra.toString().trim();
-        return text.isEmpty() ? null : text;
+        String text = extra == null ? "" : extra.toString();
+        return text.trim().isEmpty() ? null : text;
     }
 
     /**

@@ -5,7 +5,7 @@
 //! The system hands over the text and copies of the files
 //! ([`SystemEvent::Received`](stencil_window::system::SystemEvent::Received)) and
 //! Tern asks which chat they go to ([`received`]): a new one, then every pane
-//! whose program takes attachments ([`super::surface::attaches`]), by session,
+//! whose program accepts what was shared, by session,
 //! the chat on screen first and ticked. The phone shell asks in a
 //! [`phone_sheet`] of switcher rows; a wider window (an iPad) in a dialog over
 //! the same list, ↑ ↓ and ↵ choosing. Choosing shows that chat and puts the
@@ -14,8 +14,8 @@
 //! app shared is the user's to read first.
 //!
 //! A new chat is an agent block in a tab of its own, running the agent command
-//! where a new block would start. Its share is held until its prompt takes a
-//! draft ([`agents::takes_draft`]).
+//! where a new block would start. Both new and existing chats hold the share
+//! until a composer takes the draft or the user explicitly pastes it.
 //!
 //! Tern launched for the share lists nothing until its hosts connect: the
 //! list fills in as their sessions arrive, saying meanwhile
@@ -43,9 +43,13 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 };
 use crate::{
-	plugins::ops::agents,
+	plugins::ops::agents::{self, Draft, DraftTarget},
 	program::Program,
-	session::{Session, display_path, hosts::host_of},
+	session::{
+		Pane, Session,
+		hosts::{self, host_of},
+		place::Place,
+	},
 	settings::AgentPlacement,
 };
 
@@ -62,14 +66,19 @@ impl Reaction for Received {
 	const SCREENS: bool = true;
 
 	fn react(app: &mut Tern, _: NodeId, _: &(), _: Change) {
-		if app.received.held.iter().any(|held| held.due(&app.session)) {
+		if app
+			.received
+			.held
+			.iter_mut()
+			.any(|held| held.due(&app.session))
+		{
 			super::defer(&mut app.ui, hand_over);
 		}
 		let Some(chooser) = &app.received.chooser else {
 			return;
 		};
 		let new = NewChat::of(app);
-		let chats = chats(&app.session);
+		let chats = chats(&app.session, &app.received.share);
 		let waiting = (new.is_none() && chats.is_empty()).then(|| match app.session.arriving() {
 			Some(host) => tr!("stage.received.connecting_to", host = &host.name),
 			None => tr!("stage.received.no_chats").into_owned(),
@@ -101,22 +110,61 @@ pub struct Received {
 	/// Choosers opened so far: a chooser's close drops the share only
 	/// while it is the latest (another share reopens it).
 	opened:  u64,
-	/// Shares whose new chat is still starting.
+	/// Shares waiting for their chosen chat's composer.
 	held:    Vec<Held>,
 }
 
-/// A share for the new chat in `pane`, until its prompt takes it.
 struct Held {
-	pane:  u64,
-	share: ShareData,
+	id:       u64,
+	pane:     u64,
+	target:   DraftTarget,
+	share:    ShareData,
+	notified: bool,
 }
 
 impl Held {
-	/// Whether its wait is over: its chat takes it, or never will.
-	fn due(&self, s: &Session) -> bool {
-		s.pane(self.pane)
-			.is_none_or(|p| agents::exited(p) || agents::takes_draft(p))
+	fn state(&mut self, s: &Session) -> Draft {
+		let Some(pane) = s.pane(self.pane) else {
+			return Draft::Gone;
+		};
+		if !connected(s, host_of(self.pane)) {
+			return Draft::Gone;
+		}
+		let state = self.target.state(pane);
+		if state == Draft::Composer && !accepts(pane, &self.share) {
+			return Draft::Wait;
+		}
+		state
 	}
+
+	fn due(&mut self, s: &Session) -> bool {
+		match self.state(s) {
+			Draft::Wait => false,
+			Draft::Manual => !self.notified && s.focus_id() == Some(self.pane),
+			Draft::Composer | Draft::Gone => true,
+		}
+	}
+}
+
+fn connected(s: &Session, host: hosts::HostId) -> bool {
+	if host == hosts::LOCAL {
+		cfg!(hosts)
+	} else {
+		s.host(host).is_some_and(|h| h.link.client().is_some())
+	}
+}
+
+/// A bracketed terminal agent can take text alone. A shell with bracketed
+/// paste on isn't a chat, and a picture needs paste events.
+fn accepts(pane: &Pane, share: &ShareData) -> bool {
+	!agents::exited(pane)
+		&& (super::surface::attaches(pane)
+			|| (share.files.is_empty()
+				&& pane.is_agent()
+				&& pane
+					.term
+					.as_ref()
+					.is_some_and(|term| term.screen().bracketed_paste())))
 }
 
 /// Where a share goes.
@@ -132,7 +180,7 @@ enum To {
 struct NewChat {
 	/// The agent's icon.
 	card:  Card,
-	/// The agent command and where it would start.
+	/// The same compact directory label as an open chat.
 	place: String,
 }
 
@@ -140,10 +188,17 @@ impl NewChat {
 	/// `None` where no agent can start: without an agent command, or on a
 	/// phone no host is connected to.
 	fn of(app: &Tern) -> Option<Self> {
-		let command = app.session.settings.agent_command.trim();
-		if command.is_empty() || phone::greets(app) {
+		let session = &app.session;
+		let command = session.settings.agent_command.trim();
+		let host = session.current_host();
+		if command.is_empty() || phone::greets(app) || !connected(session, host) {
 			return None;
 		}
+		let dir = session.start_dir();
+		let place = match session.focused().filter(|p| p.dir.path == dir) {
+			Some(pane) => session.place(pane),
+			None => Place::of(&dir, &Session::shell_home(host), None),
+		};
 		Some(Self {
 			card:  Card {
 				pane:    0,
@@ -153,7 +208,7 @@ impl NewChat {
 				mark:    None,
 				still:   true,
 			},
-			place: format!("{command} · {}", display_path(&app.session.start_dir())),
+			place: place.label,
 		})
 	}
 }
@@ -286,10 +341,10 @@ fn subject(share: &ShareData) -> String {
 	}
 }
 
-/// Every chat that takes attachments, by session (the one on screen first,
+/// Every chat that takes the share, by session (the one on screen first,
 /// then the switcher's order), each session's in its tabs' order with the
 /// chat on screen leading.
-fn chats(s: &Session) -> Vec<Chat> {
+fn chats(s: &Session, share: &ShareData) -> Vec<Chat> {
 	let focus = s.focus_id();
 	let front = focus.and_then(|id| s.pane_tab(id)).map(|t| t.space);
 	let mut spaces: Vec<_> = s.spaces.iter().collect();
@@ -299,6 +354,9 @@ fn chats(s: &Session) -> Vec<Chat> {
 		.is_some_and(|first| spaces.iter().any(|sp| host_of(sp.id) != host_of(first.id)));
 	let mut chats = Vec::new();
 	for space in spaces {
+		if !connected(s, host_of(space.id)) {
+			continue;
+		}
 		let session = match s.host(host_of(space.id)).filter(|_| hosts) {
 			Some(host) => {
 				tr!("stage.received.session_on_host", session = &space.name, host = &host.name)
@@ -307,7 +365,7 @@ fn chats(s: &Session) -> Vec<Chat> {
 		};
 		for tab in s.tabs.iter().filter(|t| t.space == space.id) {
 			for id in tab.root.leaves() {
-				let Some(p) = s.pane(id).filter(|p| super::surface::attaches(p)) else {
+				let Some(p) = s.pane(id).filter(|p| accepts(p, share)) else {
 					continue;
 				};
 				chats.push(Chat {
@@ -471,67 +529,117 @@ fn choose(app: &mut Tern, opened: u64, to: To) {
 	if opened != app.received.opened || app.received.chooser.is_none() {
 		return;
 	}
-	let possible = match to {
-		To::New => NewChat::of(app).is_some(),
-		To::Chat(pane) => app.session.pane(pane).is_some_and(super::surface::attaches),
-	};
-	if !possible {
-		return;
-	}
-	let share = std::mem::take(&mut app.received.share);
-	dismiss(app);
-	match to {
+	let pane = match to {
 		To::New => {
+			if NewChat::of(app).is_none() {
+				return;
+			}
 			let command = app.session.settings.agent_command.clone();
 			let cwd = app.session.start_dir();
-			let pane = app
-				.session
-				.new_agent(cwd, command, Some(AgentPlacement::NewTab));
-			tracing::debug!(pane, "a share starts a chat");
-			app.received.held.push(Held { pane, share });
-			app.render();
+			app.session
+				.new_agent(cwd, command, Some(AgentPlacement::NewTab))
 		},
-		To::Chat(pane) => {
-			tracing::debug!(pane, "a share goes to a chat");
-			app.session.focus(pane);
-			app.render();
-			deliver(app, pane, &share);
+		To::Chat(id) => {
+			if !connected(&app.session, host_of(id))
+				|| !app
+					.session
+					.pane(id)
+					.is_some_and(|p| accepts(p, &app.received.share))
+			{
+				return;
+			}
+			app.session.focus(id);
+			id
 		},
+	};
+	let Some(recipient) = app.session.pane(pane) else {
+		return;
+	};
+	if agents::exited(recipient) {
+		let reason = recipient
+			.error
+			.clone()
+			.unwrap_or_else(|| tr!("cli.plugins_ops_agents.agent_has_exited").into_owned());
+		super::attach::failed(app, &subject(&app.received.share), &reason);
+		return;
 	}
+	let target = DraftTarget::capture(recipient);
+	let share = std::mem::take(&mut app.received.share);
+	dismiss(app);
+	app.received
+		.held
+		.push(Held { id: opened, pane, target, share, notified: false });
+	app.session.wake_pane(pane);
+	app.render();
 }
 
-/// Delivers the held shares whose chat takes them now. One whose chat was
-/// closed goes with it; one whose chat ended is told of.
+/// Check again on the deferred turn: a dialog may have opened or the pane
+/// may have changed since the screen reaction.
 fn hand_over(app: &mut Tern) {
-	let due: Vec<Held> = app
-		.received
-		.held
-		.extract_if(.., |held| held.due(&app.session))
-		.collect();
-	for Held { pane, share } in due {
-		match app.session.pane(pane).map(agents::exited) {
-			None => {},
-			Some(true) => super::attach::failed(
-				app,
-				&subject(&share),
-				&tr!("cli.plugins_ops_agents.agent_has_exited"),
-			),
-			Some(false) => deliver(app, pane, &share),
+	let mut index = 0;
+	while index < app.received.held.len() {
+		let held = &mut app.received.held[index];
+		match held.state(&app.session) {
+			Draft::Composer => deliver(app, index),
+			Draft::Gone => {
+				let held = app.received.held.remove(index);
+				received(app, &held.share);
+				super::attach::failed(
+					app,
+					&subject(&held.share),
+					&tr!("cli.plugins_ops_agents.agent_has_exited"),
+				);
+			},
+			Draft::Manual if !held.notified && app.session.focus_id() == Some(held.pane) => {
+				held.notified = true;
+				let id = held.id;
+				stencil_kit::toast_action(
+					&mut app.ui,
+					stencil_kit::ToastLevel::Info,
+					&tr!("stage.received.paste_when_ready"),
+					"",
+					&tr!("stage.ask.paste"),
+					"",
+					move |doc| super::defer(doc, move |app| paste_shared(app, id)),
+				);
+				index += 1;
+			},
+			_ => index += 1,
 		}
 	}
 }
 
-/// Puts `share` in pane `pane`'s prompt, unsent: its files, then its text.
-fn deliver(app: &mut Tern, pane: u64, share: &ShareData) {
+/// A terminal with no composer signal keeps its action after the toast
+/// expires. Bind the action to this share, not to whatever arrives next.
+pub(super) fn manual(app: &Tern, pane: u64) -> Option<u64> {
+	app.received
+		.held
+		.iter()
+		.find(|h| h.pane == pane && h.notified)
+		.map(|h| h.id)
+}
+
+pub(super) fn paste_shared(app: &mut Tern, id: u64) {
+	let Some(index) = app.received.held.iter().position(|h| h.id == id) else {
+		return;
+	};
+	let held = &mut app.received.held[index];
+	if app.session.focus_id() == Some(held.pane) && held.state(&app.session) == Draft::Manual {
+		deliver(app, index);
+	}
+}
+
+/// Puts one share into its chosen prompt, unsent.
+fn deliver(app: &mut Tern, index: usize) {
+	let Held { pane, share, .. } = app.received.held.remove(index);
 	if !share.files.is_empty() {
 		if app.session.pane(pane).is_some_and(super::surface::attaches) {
-			super::attach::shared(app, pane, &share.files);
-		} else {
-			super::window::paste_files(app, pane, share.files.clone());
+			return super::attach::shared(app, pane, &share.files, share.text.as_deref());
 		}
+		super::window::paste_files(app, pane, share.files);
 	}
 	if let Some(text) = &share.text {
-		super::ask::paste(app, pane, text, Vec::new());
+		super::ask::shared_text(app, pane, text);
 	}
 }
 
@@ -550,5 +658,116 @@ fn dropped(app: &mut Tern, opened: u64) {
 	if app.received.opened == opened {
 		app.received.share = ShareData::default();
 		app.received.chooser = None;
+	}
+}
+
+#[cfg(all(test, hosts))]
+mod tests {
+	use super::*;
+	use crate::{
+		plugins::cx::agents::tests::{attach, feed, fixture},
+		settings::Settings,
+	};
+
+	fn app() -> Tern {
+		let settings = Settings {
+			agent_command: "env PRIVATE=hidden agent --flag".into(),
+			..Settings::default()
+		};
+		Tern::new(Session::new(settings, std::env::temp_dir(), true))
+	}
+
+	fn link() -> ShareData {
+		ShareData { text: Some("https://example.org".into()), ..ShareData::default() }
+	}
+
+	fn select(app: &mut Tern, to: To) {
+		choose(app, app.received.opened, to);
+	}
+
+	#[test]
+	fn a_login_question_never_takes_the_share_automatically() {
+		let mut app = app();
+		received(&mut app, &link());
+		let destination = NewChat::of(&app).expect("new chat");
+		assert_eq!(destination.place, app.session.place(app.session.focused().unwrap()).label);
+		select(&mut app, To::New);
+		let id = app.session.focus_id().unwrap();
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(b"\x1b[?2004hSign in: ");
+		let input = attach(&mut app.session, id, screen);
+		hand_over(&mut app);
+		assert!(input.lock().is_empty());
+		let share = manual(&app, id).expect("the terminal offers Paste");
+		feed(&mut app.session, id, b"\r\n> ");
+		hand_over(&mut app);
+		assert!(input.lock().is_empty());
+		paste_shared(&mut app, share);
+		paste_shared(&mut app, share);
+		assert_eq!(&*input.lock(), b"https://example.org");
+		assert!(manual(&app, id).is_none());
+	}
+
+	#[test]
+	fn an_existing_chat_takes_the_draft_once_after_its_dialog_closes() {
+		let mut app = app();
+		let id = app
+			.session
+			.new_agent(std::env::temp_dir(), "omp".into(), None);
+		let input = fixture(&mut app.session, id);
+		feed(&mut app.session, id, b"\x1b[?5522h\x1b_tsp;f;{\"sf\":\"s:1\",\"s\":100,\"ops\":[[\"add\",\"login\",\"layer\",null,{\"id\":\"login\",\"k\":\"col\"}]]}\x1b\\");
+		received(&mut app, &link());
+		select(&mut app, To::Chat(id));
+		hand_over(&mut app);
+		assert!(input.lock().is_empty());
+		assert!(manual(&app, id).is_none());
+		feed(&mut app.session, id, b"\x1b_tsp;f;{\"sf\":\"s:1\",\"s\":101,\"ops\":[[\"del\",\"login\"],[\"focus\",\"k.line/input\"]]}\x1b\\");
+		hand_over(&mut app);
+		hand_over(&mut app);
+		assert_eq!(&*input.lock(), b"https://example.org");
+	}
+
+	#[test]
+	fn a_text_only_agent_is_offered_and_rechecked_for_text_only() {
+		let mut app = app();
+		let id = app
+			.session
+			.new_agent(std::env::temp_dir(), "agent".into(), None);
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(b"\x1b[?2004h");
+		attach(&mut app.session, id, screen);
+		let picture = ShareData { files: vec!["one.png".into()], ..link() };
+		assert!(chats(&app.session, &picture).is_empty());
+		assert_eq!(chats(&app.session, &link()).len(), 1);
+		received(&mut app, &picture);
+		select(&mut app, To::Chat(id));
+		assert_eq!(app.received.share, picture);
+		assert!(app.received.chooser.is_some());
+	}
+
+	#[test]
+	fn a_failed_launch_returns_the_selection_to_the_chooser() {
+		let mut app = app();
+		received(&mut app, &link());
+		select(&mut app, To::New);
+		let id = app.session.focus_id().unwrap();
+		app.session.pane_mut(id).unwrap().error = Some("launch failed".into());
+		hand_over(&mut app);
+		assert_eq!(app.received.share, link());
+		assert!(app.received.chooser.is_some());
+		assert!(app.received.held.is_empty());
+	}
+
+	#[test]
+	fn a_disconnected_destination_cannot_take_the_share() {
+		let mut app = app();
+		received(&mut app, &link());
+		let host = app.session.stage_host("me@example.com").expect("a host");
+		app.session.new_space_on(host, None);
+		assert_eq!(app.session.current_host(), host);
+		assert!(NewChat::of(&app).is_none());
+		select(&mut app, To::New);
+		assert_eq!(app.received.share, link());
+		assert!(app.received.chooser.is_some());
 	}
 }

@@ -39512,8 +39512,14 @@ zh-Hant = "正在連線到 {host}…"
 [stage.received.new_chat]
 en = "New chat"
 
+[stage.received.paste_shared_item]
+en = "Paste shared item"
+
+[stage.received.paste_when_ready]
+en = "Paste when the chat is ready"
+
 [stage.received.no_chats]
-en = "No open chat takes pictures. Start an agent chat, then share again."
+en = "No chat can take this yet. Connect to a computer or open an agent chat."
 ar = "لا توجد محادثة مفتوحة تقبل الصور. ابدأ محادثة مع وكيل، ثم شارك مرة أخرى."
 bg = "Нито един отворен чат не приема снимки. Стартирайте чат с агент и споделете отново."
 bn = "কোনো খোলা চ্যাট ছবি গ্রহণ করে না। একটি এজেন্ট চ্যাট শুরু করুন, তারপর আবার শেয়ার করুন।"

@@ -2822,6 +2822,45 @@ impl Session {
 		self.touch();
 	}
 
+	/// Pastes `text`, the caption of files just pasted into pane `id`. A
+	/// program such as omp reads one paste event (mode 5522) at a time and
+	/// loses both when a second arrives before it read the first, so one that
+	/// takes bracketed pastes too gets the caption as one, typed as input:
+	/// any daemon passes that on. Any other gets an ordinary paste
+	/// ([`Self::paste_into`]).
+	pub fn paste_caption(&mut self, id: u64, text: &str) {
+		let Some(pane) = self.pane(id) else {
+			return;
+		};
+		let asleep = pane.hibernated;
+		let term = pane.term.as_ref();
+		let input = term.and_then(|t| Pane::caption_input(t.screen(), text));
+		// Behind input held for the program, which says how it takes the
+		// caption once it runs.
+		if (asleep || term.is_some_and(Terminal::deferring_input))
+			&& let Some(queue) = pane.wake_input.as_ref().filter(|q| q.pending())
+		{
+			queue.push(WakeInput::Caption(text.to_owned()));
+			if asleep {
+				self.wake_pane(id);
+			}
+			self.touch();
+			return;
+		}
+		let Some(input) = input else {
+			self.paste_into(id, text, Vec::new());
+			return;
+		};
+		if asleep {
+			if let Some(client) = self.client_of(id) {
+				client.asleep_input(hosts::native(id), &input);
+			}
+		} else if let Some(term) = self.pane_mut(id).and_then(|p| p.term.as_mut()) {
+			term.write(&input);
+		}
+		self.touch();
+	}
+
 	/// Clears pane `id`'s screen and scrollback and has the shell redraw its
 	/// prompt (^L); a daemon's pane is cleared there, for every window.
 	pub fn clear(&mut self, id: u64) {

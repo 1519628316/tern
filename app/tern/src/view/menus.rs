@@ -784,6 +784,16 @@ fn open_pane_menu(
 		}
 	}
 	if shell {
+		#[cfg(native)]
+		if let Some(share) = super::received::manual(app, id) {
+			items.push(
+				MenuItem::new(stencil_i18n::tr!("stage.received.paste_shared_item"))
+					.lead(Icon::Clipboard)
+					.on_click(move |doc| {
+						super::defer(doc, move |app| super::received::paste_shared(app, share))
+					}),
+			);
+		}
 		items.push(item(Command::Paste));
 		if !chat {
 			items.push(item(Command::SelectAll));

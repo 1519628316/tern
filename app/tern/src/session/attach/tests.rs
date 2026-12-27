@@ -72,6 +72,61 @@ fn sleeping_paste_keeps_image_only_clipboard_data() {
 			&& flavors[0].1.as_ref() == [7, 8, 9]));
 }
 
+/// A sleeping program's caption goes to its daemon behind the picture, as
+/// input any daemon passes on, and as an ordinary paste to a program that
+/// takes no bracketed ones.
+#[cfg(desktop)]
+#[test]
+fn a_sleeping_programs_caption_follows_its_picture() {
+	use stencil_term::{Inbox, Terminal};
+
+	use crate::daemon::{
+		client,
+		identity::Identity,
+		wire::{Request, VERSION},
+	};
+	for (modes, bracketed) in [("\x1b[?2004h\x1b[?5522h", true), ("\x1b[?5522h", false)] {
+		let (client, sent) = client::recording(VERSION, None);
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		session.attach(client.clone(), Welcome {
+			ids:      1,
+			layout:   None,
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  VERSION,
+			plugins:  None,
+			window:   Some(String::new()),
+		});
+		session.set_wake(stencil_thread::Wake::Noop);
+		let id = session.focus_id().unwrap();
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(modes.as_bytes());
+		let link = Asleep { pane: native(id), client, input: Default::default() };
+		let pane = session.pane_mut(id).unwrap();
+		pane.term = Some(Terminal::remote(screen, link, &Inbox::new()));
+		pane.hibernated = true;
+		sent.lock().clear();
+		session.paste_into(id, "", vec![("image/png".into(), vec![7, 8, 9])]);
+		session.paste_caption(id, "look");
+		let sent = sent.lock();
+		let [Request::Paste { text, flavors, .. }, caption] = sent.as_slice() else {
+			panic!("the picture, then its caption: {sent:?}");
+		};
+		assert!(text.is_empty() && flavors.len() == 1);
+		match caption {
+			Request::Input { pane, bytes } if bracketed => {
+				assert_eq!((*pane, bytes.as_ref()), (native(id), &b"\x1b[200~look\x1b[201~"[..]));
+			},
+			Request::Paste { pane, text, .. } if !bracketed => {
+				assert_eq!((*pane, text.as_str()), (native(id), "look"));
+			},
+			other => panic!("bracketed {bracketed}: {other:?}"),
+		}
+	}
+}
+
 /// A remote host whose connection drops says so unless its notices are
 /// off (that host's, or every host's); its status says it either way.
 #[test]

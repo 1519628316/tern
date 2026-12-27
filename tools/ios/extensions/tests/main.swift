@@ -504,13 +504,26 @@ check(Inbox.words(of: ["public.utf8-plain-text"]) == .text, "plain text in an en
 check(Inbox.words(of: ["public.file-url"]) == nil, "a file's own URL is no link")
 check(Inbox.words(of: ["com.adobe.pdf"]) == nil, "a document is neither link nor text")
 check(
-	Inbox.joined(["A post", " https://x.com/a/1\n"]) == "A post\nhttps://x.com/a/1",
+	Inbox.joined([(.text, "A post"), (.link, "https://x.com/a/1")]) == "A post\nhttps://x.com/a/1",
 	"text and its link are a line each")
 check(
-	Inbox.joined(["https://x.com/a/1", "Look: https://x.com/a/1"]) == "Look: https://x.com/a/1",
+	Inbox.joined([(.link, "https://x.com/a/1"), (.text, "Look: https://x.com/a/1.")]) == "Look: https://x.com/a/1.",
 	"a link the text holds already is left out")
-check(Inbox.joined(["same", "same"]) == "same", "what is shared twice is kept once")
-check(Inbox.joined([" \n", ""]) == nil, "blank text is nothing")
+check(
+	Inbox.joined([(.text, "Look: https://x.com/a/10"), (.link, "https://x.com/a/1")])
+		== "Look: https://x.com/a/10\nhttps://x.com/a/1",
+	"a link that only starts another URL is kept")
+check(
+	Inbox.joined([(.text, "return"), (.text, "return value"), (.text, "return")]) == "return\nreturn value\nreturn",
+	"overlapping and repeated text selections keep their places")
+check(
+	Inbox.joined([(.text, "https://x.com/a/1"), (.text, "Look: https://x.com/a/1")])
+		== "https://x.com/a/1\nLook: https://x.com/a/1",
+	"a selection that looks like a link is still independent text")
+check(
+	Inbox.joined([(.text, " \n"), (.text, "\n\tif ready:\n\t    return value  \n")]) == "\n\tif ready:\n\t    return value  \n",
+	"blank items go but a code selection keeps its whitespace")
+check(Inbox.joined([(.text, " \n"), (.text, "")]) == nil, "blank text is nothing")
 
 check(Inbox.name(suggested: "IMG_0001.HEIC", type: .jpeg) == "IMG_0001.jpeg", "a transcoded image takes its type's extension")
 check(Inbox.name(suggested: "Screenshot", type: .png) == "Screenshot.png", "a name without an extension gets one")

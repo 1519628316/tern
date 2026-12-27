@@ -342,29 +342,92 @@ fn editable(node: &Node) -> bool {
 		&& node.props().get("disabled").and_then(Json::as_bool) != Some(true)
 }
 
-/// Whether a paste into `pane` lands in its program's prompt as a draft.
-///
-/// That is the focused editor of a surface's prompt composer with no dialog
-/// over it, or the prompt of a program without a surface that brackets pastes
-/// (another would take their line breaks as Enter).
-pub fn takes_draft(pane: &Pane) -> bool {
-	if pane.hibernated || pane.waking || pane.handing_over() {
-		return false;
+/// A draft never submits. Only a live, focused composer can take it
+/// automatically. A terminal's output, even a login prompt, says nothing
+/// about where a paste would go.
+#[cfg(native)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Draft {
+	Wait,
+	Composer,
+	Manual,
+	Gone,
+}
+
+/// Bind a share to the same recipient as a queued prompt, but without
+/// requiring the composer to advertise submission.
+#[cfg(native)]
+pub(crate) struct DraftTarget {
+	chat:   Option<ChatTarget>,
+	launch: Option<(u64, u64)>,
+}
+
+#[cfg(native)]
+impl DraftTarget {
+	pub(crate) fn capture(pane: &Pane) -> Self {
+		Self {
+			chat:   ChatTarget::capture(pane),
+			launch: pane
+				.agent
+				.command
+				.is_none()
+				.then(|| (pane.terminal_instance(), pane.commands.generation)),
+		}
 	}
-	let Some(term) = pane.term.as_ref().filter(|_| pane.alive()) else {
-		return false;
-	};
-	let screen = term.screen();
-	if let Some(surface) = screen.surfaces().live() {
+
+	pub(crate) fn state(&mut self, pane: &Pane) -> Draft {
+		if exited(pane) {
+			return Draft::Gone;
+		}
+		if pane.hibernated || pane.waking || pane.handing_over() {
+			return Draft::Wait;
+		}
+		let Some(term) = &pane.term else {
+			return Draft::Wait;
+		};
+		let screen = term.screen();
+		let surfaces = screen.surfaces();
+		let live = surfaces.live();
+		if self.chat.is_none() {
+			if let Some(launch) = self.launch
+				&& (launch != (pane.terminal_instance(), pane.commands.generation)
+					|| pane.commands.finished == Some(launch.1))
+			{
+				return Draft::Gone;
+			}
+			self.chat = ChatTarget::capture(pane);
+		}
+		if let Some(target) = &mut self.chat {
+			match target.check(pane, screen, live) {
+				Err(_) => return Draft::Gone,
+				Ok(false) => return Draft::Wait,
+				Ok(true) => {},
+			}
+		}
+		let Some(surface) = live else {
+			return if pane.plugin.is_none()
+				&& !surfaces.listening()
+				&& (screen.bracketed_paste() || screen.paste_events())
+			{
+				Draft::Manual
+			} else {
+				Draft::Wait
+			};
+		};
 		let doc = surface.doc();
-		return surface.state() == stencil_term::SurfaceState::Live
+		if surface.state() == stencil_term::SurfaceState::Live
+			&& surface.listens()
 			&& !Pane::prerequisite(surface)
 			&& doc
 				.focus()
 				.and_then(|id| doc.get(id))
-				.is_some_and(|node| editable(node) && part::in_prompt_composer(doc, node));
+				.is_some_and(|node| editable(node) && part::in_prompt_composer(doc, node))
+		{
+			Draft::Composer
+		} else {
+			Draft::Wait
+		}
 	}
-	pane.plugin.is_none() && screen.bracketed_paste() && pane.at_prompt()
 }
 
 enum DeliveryError {
