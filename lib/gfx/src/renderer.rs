@@ -610,9 +610,9 @@ pub struct Pipelines {
 	pub(crate) extract_1x:    gpu::Pipeline,
 	/// Multisampled pipelines for [`Op::Pass`]es while MSAA is on.
 	msaa:                     Option<Raster>,
-	/// A side render plans: its pixels are kept, and nothing draws them again
-	/// once an effect lands, so it builds what it draws with instead of
-	/// leaving it out ([`Self::warming`]).
+	/// Pixels to keep are drawn ([`Renderer::kept`]): nothing draws them again
+	/// once an effect lands, so what they need is built instead of left out
+	/// ([`Self::warming`]).
 	#[cfg(native)]
 	capturing:                bool,
 	/// Pipelines drawing a window frame's root canvas straight into a
@@ -1686,10 +1686,10 @@ impl Pipelines {
 					raster.sync_d3d11_paints_ready(&shared);
 				}
 				if let Some(msaa) = &mut self.msaa {
-					msaa.sync_paints(device, &self.main_layout);
+					msaa.sync_paints(device, &self.main_layout, false);
 				}
 				for raster in self.drawables.iter_mut().filter(|r| r.samples > 1) {
-					raster.sync_paints(device, &self.main_layout);
+					raster.sync_paints(device, &self.main_layout, false);
 				}
 				return;
 			}
@@ -1713,16 +1713,17 @@ impl Pipelines {
 				raster.sync_d3d11_paints_ready(&shared);
 			}
 			if let Some(msaa) = &mut self.msaa {
-				msaa.sync_paints(device, &self.main_layout);
+				msaa.sync_paints(device, &self.main_layout, false);
 			}
 			for raster in self.drawables.iter_mut().filter(|r| r.samples > 1) {
-				raster.sync_paints(device, &self.main_layout);
+				raster.sync_paints(device, &self.main_layout, false);
 			}
 			return;
 		}
-		self.base.sync_paints(device, &self.main_layout);
+		// Phase 2 has its list by now: a later paint is built here.
+		self.base.sync_paints(device, &self.main_layout, false);
 		for raster in self.msaa.iter_mut().chain(&mut self.drawables) {
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, false);
 		}
 	}
 
@@ -1848,9 +1849,9 @@ impl Pipelines {
 
 	/// Whether a frame drawing a non-essential effect should skip it rather
 	/// than stall the UI thread on a cold compile while phase-2 background
-	/// warming ([`Self::warm_rest`]) is still compiling it. Side renders and
-	/// devices nobody warms (offscreen, tests) never skip: they compile it on
-	/// first use.
+	/// warming ([`Self::warm_rest`]) is still compiling it. Kept pixels
+	/// ([`Renderer::kept`]) and devices nobody warms (offscreen, tests) never
+	/// skip: they compile it on first use.
 	#[cfg_attr(not(native), expect(clippy::unused_self, clippy::missing_const_for_fn))]
 	pub(crate) fn warming(&self) -> bool {
 		#[cfg(native)]
@@ -2347,7 +2348,7 @@ impl Pipelines {
 			let mut raster = slot(&self.warm.rasters, (TARGET_FORMAT, samples))
 				.get_or_init(build)
 				.clone();
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, false);
 			return raster;
 		}
 		build()
@@ -2410,7 +2411,7 @@ impl Pipelines {
 				self.drawables.push(raster);
 				return;
 			}
-			raster.sync_paints(device, &self.main_layout);
+			raster.sync_paints(device, &self.main_layout, false);
 			self.drawables.push(raster);
 		}
 	}
@@ -3012,7 +3013,7 @@ impl Raster {
 			defers,
 		};
 		if build_paints {
-			raster.sync_paints(device, main_layout);
+			raster.sync_paints(device, main_layout, defers);
 		}
 		raster
 	}
@@ -3036,8 +3037,11 @@ impl Raster {
 	}
 
 	/// Builds each newly registered `paint_main` for general primitives
-	/// and, on llvmpipe, for rounded fills without paths or shape clips.
-	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout) {
+	/// and, on llvmpipe, for rounded fills without paths or shape clips; with
+	/// `defer`, phase 2 of the warm-up does.
+	fn sync_paints(&mut self, device: &gpu::Device, main_layout: &gpu::Layout, defer: bool) {
+		#[cfg(not(native))]
+		let _ = defer;
 		let built_from = self
 			.paints
 			.iter()
@@ -3056,7 +3060,7 @@ impl Raster {
 			compact.paints[built_from..].iter_mut()
 		});
 		#[cfg(native)]
-		if self.defers {
+		if defer {
 			for (slot, (label, wgsl)) in self.paints[built_from..].iter_mut().zip(paints) {
 				let later = |fs, pathless| {
 					let (device, layout, wgsl) = (device.clone(), main_layout.clone(), wgsl.clone());
@@ -4747,7 +4751,24 @@ impl Renderer {
 			}
 		}
 		let out = Offscreen { target: copy.src, size: copy.size, then: Some(copy) };
-		self.draw_into(gpu, scene, &mut Inkless, out, 1.0, Rgba::TRANSPARENT);
+		self.kept(|r| r.draw_into(gpu, scene, &mut Inkless, out, 1.0, Rgba::TRANSPARENT));
+	}
+
+	/// Runs `draw`, whose pixels are kept (a side render's, a glyph's in the
+	/// atlas). Where windows open without some pipelines ([`Raster::defers`]),
+	/// it builds those it draws with.
+	fn kept<T>(&mut self, draw: impl FnOnce(&mut Self) -> T) -> T {
+		#[cfg(native)]
+		{
+			let pipes = &mut shared_mut(&mut self.sh).pipes;
+			pipes.capturing = pipes.base.defers;
+		}
+		let drawn = draw(self);
+		#[cfg(native)]
+		{
+			shared_mut(&mut self.sh).pipes.capturing = false;
+		}
+		drawn
 	}
 
 	/// Draws and submits a window frame of `scene` into `out.target`, the
@@ -5318,12 +5339,8 @@ impl Renderer {
 		// once submitted.
 		self.settle(gpu);
 		let i = self.scratch_for(&gpu.device, px);
-		#[cfg(native)]
-		{
-			shared_mut(&mut self.sh).pipes.capturing = true;
-		}
-		let (mut rendered, views) =
-			plan_into(&mut self.sh, &mut self.fragments, &mut self.scratch[i].canvas, gpu, Frame {
+		let (mut rendered, views) = self.kept(|r| {
+			plan_into(&mut r.sh, &mut r.fragments, &mut r.scratch[i].canvas, gpu, Frame {
 				scene,
 				glyphs,
 				px,
@@ -5332,11 +5349,8 @@ impl Renderer {
 				window: false,
 				compose: Compose::Canvas,
 				encoding: Encoding::Here,
-			});
-		#[cfg(native)]
-		{
-			shared_mut(&mut self.sh).pipes.capturing = false;
-		}
+			})
+		});
 		let mut commands = rendered.take_commands(&gpu.device);
 		let canvas = &mut self.scratch[i].canvas;
 		if rendered.upload_failed || !canvas.upload(&self.sh) {
@@ -6343,27 +6357,17 @@ mod tests {
 		}
 	}
 
-	/// Nothing draws a kept picture again once an effect lands (an SVG
-	/// background's tile, a transition's snapshot), so it never misses one.
+	/// 12 × 4 px, green, blue and black once every effect is drawn: a paint, a
+	/// filter graph that turns red into blue, and red multiplied by blue.
 	#[cfg(native)]
-	#[test]
-	fn a_capture_before_phase_2_misses_no_effect() {
+	fn effects(green: &Paint) -> Scene {
 		use stencil_math::Affine2;
 
 		use crate::{Filter, FilterColorSpace, FilterGraph, FilterInput, FilterNode, FilterOp};
-
-		let green = green_paint("captured paint");
-		let Some(gpu) = deferring() else {
-			return;
-		};
-		let mut renderer = Renderer::new(&gpu);
-		assert_eq!(renderer.sh.pipes.graph_state(&gpu.device), EffectState::Pending);
-
-		// A paint, a filter graph that turns red into blue, and a blend mode.
 		let part = |x| Rect::new(x, 0.0, 4.0, 4.0);
 		let mut scene = Scene::new(Rgba8::TRANSPARENT);
 		let red = Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0));
-		scene.fill(part(0.0), Radii::ZERO, &green);
+		scene.fill(part(0.0), Radii::ZERO, green);
 		let mut layer = crate::Layer::new(part(4.0));
 		layer.filters.push(Filter::Graph(Arc::new(FilterGraph::new(
 			part(4.0),
@@ -6384,12 +6388,63 @@ mod tests {
 		scene.push_layer(layer);
 		scene.fill(part(8.0), Radii::ZERO, &Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)));
 		scene.pop_layer();
+		scene
+	}
 
-		let image =
-			renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 12, 4, 1.0, Rgba::TRANSPARENT);
-		let at = |x: usize| image.pixels[2 * 12 + x].0;
-		assert_eq!([at(1), at(5), at(9)], [[0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255]]);
-		assert!(renderer.sh.pipes.warming(), "a window frame would build effects too now");
+	/// Nothing draws kept pixels again once an effect lands, so they never
+	/// miss one: a capture's (an SVG background's tile, a transition's
+	/// snapshot), and a glyph's that the atlas holds on to.
+	#[cfg(native)]
+	#[test]
+	fn kept_pixels_drawn_before_phase_2_miss_no_effect() {
+		use crate::{GlyphInstance, GlyphScene};
+
+		struct Svg(Scene);
+		impl GlyphSource for Svg {
+			fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+				None
+			}
+
+			fn scene(&mut self, _: GlyphKey) -> Option<GlyphScene> {
+				let scene = self.0.clone();
+				Some(GlyphScene { width: 12, height: 4, left: 0, top: 4, scene, color: true })
+			}
+		}
+
+		let content = effects(&green_paint("kept paint"));
+		let mut text = Scene::new(Rgba8::TRANSPARENT);
+		let glyph = GlyphInstance { key: GlyphKey(0), x: 0.0, y: 4.0 };
+		text.glyphs(&[glyph], &Paint::Solid(Rgba::WHITE));
+		for scene in [&content, &text] {
+			let Some(gpu) = deferring() else {
+				return;
+			};
+			let mut renderer = Renderer::new(&gpu);
+			assert_eq!(renderer.sh.pipes.graph_state(&gpu.device), EffectState::Pending);
+			let mut glyphs = Svg(content.clone());
+			let image =
+				renderer.render_to_image(&gpu, scene, &mut glyphs, 12, 4, 1.0, Rgba::TRANSPARENT);
+			let at = |x: usize| image.pixels[2 * 12 + x].0;
+			assert_eq!([at(1), at(5), at(9)], [[0, 255, 0, 255], [0, 0, 255, 255], [0, 0, 0, 255]]);
+			assert!(renderer.sh.pipes.warming(), "a window frame would build effects too now");
+		}
+	}
+
+	/// Phase 2 builds what was registered as it began. A paint registered
+	/// later is built by the next frame, which draws it.
+	#[cfg(native)]
+	#[test]
+	fn a_paint_registered_after_the_start_shows_in_the_next_frame() {
+		let Some(gpu) = deferring() else {
+			return;
+		};
+		let mut renderer = Renderer::new(&gpu);
+		let mut scene = Scene::new(Rgba8::TRANSPARENT);
+		let all = Rect::new(0.0, 0.0, 8.0, 8.0);
+		scene.fill(all, Radii::ZERO, &green_paint("late paint"));
+		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 8, 8, 1.0, Rgba::BLACK);
+		assert!(renderer.sh.pipes.warming());
+		assert_eq!(&renderer.offscreen_texels(&gpu)[..4], &[0, 255, 0, 255]);
 	}
 
 	/// Metal's warm-up leaves liquid glass, the filter graph and noise to
@@ -6441,6 +6496,8 @@ mod tests {
 		draw(&mut renderer);
 		assert!(renderer.sh.pipes.warm.glass.get().is_none(), "the frame compiled glass");
 		assert!(renderer.pending_pipeline_epoch.is_some(), "the frame did not skip glass");
+		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 16, 16, 1.0, Rgba::TRANSPARENT);
+		assert!(renderer.sh.pipes.warm.glass.get().is_none(), "a capture compiled glass");
 
 		gpu.warm_background();
 		assert!(!renderer.sh.pipes.warming());
