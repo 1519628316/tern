@@ -595,8 +595,12 @@
 	:scope .sf-tool [data-role='omp.run'] > * + * {
 		box-shadow: none;
 	}
-	/* the input clear of the box's top edge and of the output under it */
-	:scope .sf-tool [data-role='omp.run'] > :is(.sf-code, .sf-shell):first-child {
+	/* the input, first in the box or after its title, clear of what is over it and of the output
+	   under it */
+	:scope
+		.sf-tool
+		[data-role='omp.run']
+		> :is(.sf-code, .sf-shell):is(:first-child, [data-role='omp.run.caption'] + *) {
 		padding-block: 4px;
 	}
 	:scope .sf-tool [data-role='omp.run'] > .sf-code > .sf-code-body {
@@ -934,8 +938,9 @@
 	:scope .sf-md .md .code.running .code-run {
 		opacity: 1;
 	}
+	/* a run's output, as clear of the code over it as a command's */
 	:scope .sf-md .md .code-out {
-		padding: 0;
+		padding: 4px 0 0;
 		box-shadow: none;
 	}
 	:scope .sf-md .md .code-out-foot {
