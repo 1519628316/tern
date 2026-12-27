@@ -18,4 +18,20 @@ wait 3000
 shot phone-tour-new
 click .tr-next
 wait 1500
+shot phone-tour-agent
+click .tr-next
+wait 900
+expect-node ".tn-pane.on [data-composer-part=composer]"
+wait 700
+shot phone-tour-ask
+click .tr-next
+wait 2500
+expect-node ".tn-pane.on [data-role='omp.overlay.permission']"
+wait 600
+shot phone-tour-approval
+click .tr-next
+wait 400
+shot phone-tour-bell
+click .tr-next
+wait 1600
 shot phone-tour-git

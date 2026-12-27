@@ -190,6 +190,10 @@ fn advance(app: &mut Tern) {
 		return;
 	};
 	let (index, phase, now) = (tour.step, tour.phase, app.ui.now);
+	if index > 0 && !app.session.on_demo() {
+		stop(app);
+		return;
+	}
 	let Some(step) = STEPS.get(index) else {
 		stop(app);
 		return;
@@ -260,9 +264,18 @@ fn next(app: &mut Tern) {
 	let Some(step) = STEPS.get(tour.step) else {
 		return;
 	};
+	if !app.session.on_demo() {
+		return;
+	}
 	tour.phase = Phase::Acting(now);
-	let (root, card) = (tour.root, tour.card);
-	app.ui.set_attr(card, "hidden", true);
+	let root = tour.root;
+	app.ui.set_attr(tour.card, "hidden", true);
+	// A moving composer or sheet can leave the light behind. Show the
+	// whole action, then dim again once its result has a target.
+	app.ui.set_attr(tour.dim, "hidden", true);
+	app.ui.set_attr(tour.ring, "hidden", true);
+	tour.hole = None;
+	app.ui.set_style(tour.dim, "");
 	touch::haptic(app, Haptic::Selection);
 	let at = target(&app.ui, step).flatten();
 	perform(app, root, step.act, at);
@@ -353,6 +366,7 @@ fn show(app: &mut Tern, at: Option<Rect>) {
 			</div>
 		</section>
 	);
+	ui.set_attr(tour.dim, "hidden", false);
 	ui.set_attr(card, "hidden", false);
 	light(app, at);
 }

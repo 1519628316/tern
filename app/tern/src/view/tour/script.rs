@@ -24,8 +24,8 @@ macro_rules! step {
 const PANE: &[&str] = &[".tn-pane.on"];
 /// An agent chat's composer.
 const COMPOSER: &str = ".tn-pane.on [data-composer-part=composer]";
-/// A waiting question's answers.
-const APPROVE: &str = ".tn-pane.on [data-role='omp.approval'] button";
+/// The command, its question and all three permission choices.
+const APPROVE: &str = ".tn-pane.on [data-role='omp.overlay.permission']";
 
 /// The script.
 pub(super) const STEPS: &[Step] = &[
@@ -35,7 +35,7 @@ pub(super) const STEPS: &[Step] = &[
 		"tour.terminal.text",
 		Act::Tell,
 		PANE,
-		Act::Type("cd ~/hello-tern && ls -la"),
+		Act::Type("cd ~/hello-tern && ls"),
 		None
 	),
 	step!(
@@ -75,7 +75,7 @@ pub(super) const STEPS: &[Step] = &[
 		"tour.bell.title",
 		"tour.bell.text",
 		Act::Tell,
-		&["#tn-ph-tools .bell", "#tn-ph-top [data-key=bell]", "#tn-ph-tools"],
+		&["#tn-ph-tools .tn-ib-badge"],
 		Act::Tell,
 		None
 	),
@@ -87,7 +87,14 @@ pub(super) const STEPS: &[Step] = &[
 		Act::Tell,
 		None
 	),
-	step!("tour.files.title", "tour.files.text", Act::Run(Command::Files), &[], Act::Tell, None),
+	step!(
+		"tour.files.title",
+		"tour.files.text",
+		Act::Run(Command::Files),
+		&["#tn-files"],
+		Act::Tell,
+		None
+	),
 	step!(
 		"tour.notes.title",
 		"tour.notes.text",
@@ -150,7 +157,7 @@ pub(super) const STEPS: &[Step] = &[
 		Act::Tell,
 		&["#tn-ph-menu"],
 		Act::Tap,
-		Some("html.ph-drawer #tn-dw-nav")
+		Some("#tn-drawer.tn-dw")
 	),
 	step!("tour.end.title", "tour.end.text", Act::Tell, &[], Act::Tell, None),
 ];

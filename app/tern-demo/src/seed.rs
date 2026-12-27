@@ -17,33 +17,50 @@ const README: &str = "# hello-tern\n\nA small sample project on the demo compute
                       `src/greet.py` says hello.\n- Change anything: this computer lives inside \
                       the app.\n";
 
-const GREET: &str = "def greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\n\nif __name__ \
-                     == \"__main__\":\n    print(greet(\"Tern\"))\n";
+const GREET: &str = "def greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\n\nif \
+                     __name__ == \"__main__\":\n    print(greet(\"Tern\"))\n";
 
 const GREET_ALL: &str = "def greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\n\ndef \
                          greet_all(names: list[str]) -> list[str]:\n    return [greet(name) for \
                          name in names]\n\n\nif __name__ == \"__main__\":\n    \
                          print(greet(\"Tern\"))\n";
 
-const GREET_ARGS: &str =
-	"import sys\n\n\ndef greet(name: str) -> str:\n    return f\"Hello, {name}!\"\n\n\ndef \
-	 greet_all(names: list[str]) -> list[str]:\n    return [greet(name) for name in names]\n\n\nif \
-	 __name__ == \"__main__\":\n    names = sys.argv[1:] or [\"Tern\"]\n    for line in \
-	 greet_all(names):\n        print(line)\n";
+const GREET_ARGS: &str = "import sys\n\n\ndef greet(name: str) -> str:\n    return f\"Hello, \
+                          {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    \
+                          return [greet(name) for name in names]\n\n\nif __name__ == \
+                          \"__main__\":\n    names = sys.argv[1:] or [\"Tern\"]\n    for line in \
+                          greet_all(names):\n        print(line)\n";
 
 const GREET_LANGUAGES: &str =
-	"import sys\n\nfrom languages import HELLO\n\n\ndef greet(name: str, language: str = \"en\") -> \
-	 str:\n    return f\"{HELLO[language]}, {name}!\"\n\n\ndef greet_all(names: list[str]) -> \
-	 list[str]:\n    return [greet(name) for name in names]\n\n\nif __name__ == \"__main__\":\n    \
-	 names = sys.argv[1:] or [\"Tern\"]\n    for line in greet_all(names):\n        print(line)\n";
+	"import sys\n\nfrom languages import HELLO\n\n\ndef greet(name: str, language: str = \"en\") \
+	 -> str:\n    if language != \"en\":\n        return HELLO[language] + \", \" + name + \"!\"\n    \
+	 return f\"Hello, {name}!\"\n\n\ndef greet_all(names: list[str]) -> list[str]:\n    return \
+	 [greet(name) for name in names]\n\n\nif __name__ == \"__main__\":\n    names = sys.argv[1:] \
+	 or [\"Tern\"]\n    for line in greet_all(names):\n        print(line)\n";
 
-const LANGUAGES: &str = "HELLO = {\n    \"en\": \"Hello\",\n    \"de\": \"Hallo\",\n    \"es\": \
-                         \"Hola\",\n    \"tr\": \"Merhaba\",\n}\n";
+const LANGUAGES: &str =
+	"HELLO = {\n    \"de\": \"Hallo\",\n    \"es\": \"Hola\",\n    \"tr\": \"Merhaba\",\n}\n";
 
-const TEST_GREET: &str = "from greet import greet, greet_all\n\n\ndef test_greet():\n    assert \
-                          greet(\"Ada\") == \"Hello, Ada!\"\n\n\ndef test_greet_all():\n    \
-                          assert greet_all([\"Ada\", \"Tern\"]) == [\"Hello, Ada!\", \"Hello, \
-                          Tern!\"]\n";
+const TEST_GREET: &str = r#"import sys
+
+sys.path.insert(0, "src")
+
+from greet import greet, greet_all
+
+
+def test_greet():
+    assert greet("Ada") == "Hello, Ada!"
+
+
+def test_greet_all():
+    assert greet_all(["Ada", "Tern"]) == [greet("Ada"), greet("Tern")]
+
+
+if __name__ == "__main__":
+    test_greet()
+    test_greet_all()
+    print("2 passed")
+"#;
 
 const FAREWELL: &str = "def farewell(name: str) -> str:\n    return f\"Goodbye, {name}!\"\n";
 
@@ -53,9 +70,9 @@ const TEST_FAREWELL: &str = "from farewell import farewell\n\n\ndef test_farewel
 const COLORS: &str = "GREEN = \"\\033[32m\"\nRESET = \"\\033[0m\"\n\n\ndef green(text: str) -> \
                       str:\n    return f\"{GREEN}{text}{RESET}\"\n";
 
-const COLORS_ENV: &str =
-	"import os\n\nGREEN = \"\\033[32m\"\nRESET = \"\\033[0m\"\n\n\ndef green(text: str) -> str:\n    \
-	 if \"NO_COLOR\" in os.environ:\n        return text\n    return f\"{GREEN}{text}{RESET}\"\n";
+const COLORS_ENV: &str = "import os\n\nGREEN = \"\\033[32m\"\nRESET = \"\\033[0m\"\n\n\ndef \
+                          green(text: str) -> str:\n    if \"NO_COLOR\" in os.environ:\n        \
+                          return text\n    return f\"{GREEN}{text}{RESET}\"\n";
 
 /// The project being made.
 struct Project<'a> {
@@ -128,7 +145,8 @@ pub(crate) fn fill(home: &Path) -> io::Result<()> {
 	project.git_in("", DEMO, 25, &["init", "-q", "hello-tern"])?;
 	// Relative: the app's files move when it is updated.
 	project.git(&["remote", "add", "origin", "../hello-tern.git"])?;
-	project.commit(DEMO, 24, "Start hello-tern", &[("README.md", README), ("src/greet.py", GREET)])?;
+	project
+		.commit(DEMO, 24, "Start hello-tern", &[("README.md", README), ("src/greet.py", GREET)])?;
 	let readme = format!("{README}\nRun it with `python3 src/greet.py`.\n");
 	project.commit(ADA, 23, "Say how to run it", &[("README.md", &readme)])?;
 	project.commit(DEMO, 21, "Greet more than one person", &[("src/greet.py", GREET_ALL)])?;
@@ -140,10 +158,8 @@ pub(crate) fn fill(home: &Path) -> io::Result<()> {
 	project.commit(ADA, 16, "Add a farewell", &[("src/farewell.py", FAREWELL)])?;
 	project.commit(ADA, 15, "Test the farewell", &[("tests/test_farewell.py", TEST_FAREWELL)])?;
 	project.git(&["switch", "-q", "main"])?;
-	project.commit(DEMO, 14, "Read the names from the command line", &[(
-		"src/greet.py",
-		GREET_ARGS,
-	)])?;
+	project
+		.commit(DEMO, 14, "Read the names from the command line", &[("src/greet.py", GREET_ARGS)])?;
 	project.git_in("hello-tern", DEMO, 13, &["merge", "-q", "--no-edit", "farewell"])?;
 	project.commit(ADA, 10, "List the languages", &[("src/languages.py", LANGUAGES)])?;
 	project.commit(DEMO, 8, "Greet in other languages", &[("src/greet.py", GREET_LANGUAGES)])?;

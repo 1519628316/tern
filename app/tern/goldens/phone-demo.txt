@@ -6,6 +6,8 @@ home-indicator 34
 ready
 shot phone-demo-hello
 phone demo
+click .tr-skip
+wait 400
 shot phone-demo
 type "cd hello-tern"
 key Enter

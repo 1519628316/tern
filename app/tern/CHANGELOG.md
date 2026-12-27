@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - **Find uses from a definition**: ⌘/Ctrl-click or F12 on a symbol's definition lists its uses without the declaration
 - **Turn off bold and italics**: switches beside the Bold, Italic and Bold italic fonts draw that terminal text in the regular font (Settings › Appearance › Text)
 - Settings › Appearance › Text › Synthetic italics: turn off to keep italic terminal text upright when its font has no italic
+- Files › Changes lists ovnfs checkouts with uncommitted work and opens their changes for review.
 
 #### iOS & Android
 
@@ -41,6 +42,8 @@ versions (`src/changelog.rs`).
 - A third block in a tab now stacks below the right one and leaves the left one at full height, instead of taking a row across the bottom
 - In many themes, running dots, timers and progress are blue or cyan instead of orange, so they no longer look like warnings
 - Terminals use less memory for their scrollback, most of all when it holds many links
+- **Unified scrollbars**: lists and panes across Tern share the chat scrollbar, easier to see, grab and drag, and Git diffs no longer bury it under red and green bars
+- Tern takes about 22 MB less disk space
 
 #### iOS & Android
 
