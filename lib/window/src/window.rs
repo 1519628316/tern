@@ -3061,7 +3061,11 @@ mod loss_tests {
 		/// Unlike the document queue, this counts only requests for which
 		/// `Host::message_box` already returned a native dialog ID.
 		fn native_dialogs(&self) -> usize {
-			self.system.dialogs().filter(|&id| self.system.dialog_pending(id)).count()
+			self
+				.system
+				.dialogs()
+				.filter(|&id| self.system.dialog_pending(id))
+				.count()
 		}
 	}
 
