@@ -1,7 +1,7 @@
 //! The file views' host policy and action dispatch (`EditorPolicy` /
 //! `EditorAction` / `FileHandle` for file blocks).
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use stencil_editor::{
 	EditorAction, EditorData, EditorPolicy, FileView, VideoFocus, VideoHandle, VideoView,
@@ -127,8 +127,9 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 			true
 		})),
 		pick_image: Some(Rc::new(move |doc, _| {
-			// A browser tab names no paths to link to.
-			if cfg!(wasm) {
+			// Only a desktop's dialog names files to link to: a browser tab and
+			// Android give their bytes, iOS copies that go again.
+			if !cfg!(desktop) {
 				return false;
 			}
 			crate::view::defer(doc, move |app| pick_images(app, id));
@@ -300,8 +301,13 @@ pub(in crate::view) fn save(app: &mut Tern, id: u64, req: SaveRequest) {
 		d.saving = Some(now);
 		d.savers.push_back(None);
 		d.save_failed = None;
-		if req.as_path.is_some() && d.file.is_note() {
-			d.save_as_sent();
+		if d.file.is_note() {
+			match &req.as_path {
+				Some(to) => d.save_as_sent(to.clone()),
+				// The user saves the note instead of trying that one again.
+				None if !d.save_as.pending() => d.save_as = SaveAs::Idle,
+				None => {},
+			}
 		}
 		d.over.take()
 	});
@@ -420,11 +426,22 @@ fn insert_image(app: &mut Tern, id: u64, name: &str) -> bool {
 	insert_with(app, id, |ui, md, doc| md.insert_image(ui, doc, name))
 }
 
-/// Inserts an image linking to `name` at the caret of file block `id`'s
-/// Markdown view, keeping selected text: the user may have selected it since
+/// Where an image pasted now into file block `id`'s Markdown view goes, and
+/// the text selected there. `None` without such a view.
+#[cfg(native)]
+pub(super) fn paste_place(app: &mut Tern, id: u64) -> Option<(Spot, String)> {
+	with_markdown(app, id, |ui, md, doc| {
+		let range = md.paste_range(ui, doc);
+		let over = doc.text.text(range.clone()).into_owned();
+		(doc.hold(range), over)
+	})
+}
+
+/// Inserts an image linking to `name` over bytes `at` of the text of file
+/// block `id`'s Markdown view, leaving the caret where the user took it since
 /// the paste. Whether it went in.
-pub(super) fn insert_note_image(app: &mut Tern, id: u64, name: &str) -> bool {
-	insert_with(app, id, |ui, md, doc| md.insert_image_at_caret(ui, doc, name))
+pub(super) fn insert_note_image(app: &mut Tern, id: u64, name: &str, at: Range<usize>) -> bool {
+	insert_with(app, id, |ui, md, doc| md.insert_image_at(ui, doc, name, at))
 }
 
 /// Says a file on another host can link to no image on this machine.
@@ -453,9 +470,8 @@ fn pick_images(app: &mut Tern, id: u64) {
 	app.system.open_dialog_then(
 		crate::view::canvas::image_dialog(),
 		move |app: &mut Tern, result| {
-			// Both are empty when canceled; Android names no paths.
-			if let DialogResult::Open { files, blobs } = result
-				&& !(files.is_empty() && blobs.is_empty())
+			if let DialogResult::Open { files, .. } = result
+				&& !files.is_empty()
 			{
 				link_picked(app, id, doc, &files);
 			}
@@ -471,9 +487,8 @@ fn link_picked(app: &mut Tern, id: u64, doc: u64, files: &[PathBuf]) {
 		return;
 	}
 	let shown = app.files.doc_of_block(id).is_some_and(|d| d.id == doc) && rendered(app, id);
-	let linked = shown
-		&& !files.is_empty()
-		&& insert_with(app, id, |ui, md, doc| md.insert_files_at_caret(ui, doc, files));
+	let linked =
+		shown && insert_with(app, id, |ui, md, doc| md.insert_files_at_caret(ui, doc, files));
 	if !linked {
 		stencil_kit::toast_level(
 			&mut app.ui,
@@ -484,6 +499,22 @@ fn link_picked(app: &mut Tern, id: u64, doc: u64, files: &[PathBuf]) {
 	}
 }
 
+/// Runs `f` on file block `id`'s Markdown view and document; `None` without
+/// them.
+fn with_markdown<R>(
+	app: &mut Tern,
+	id: u64,
+	f: impl FnOnce(&mut UiDocument, &mut MarkdownEditor, &mut Document) -> R,
+) -> Option<R> {
+	file_handle(app, id)?
+		.with(&mut app.ui, |ui, view, doc| {
+			let doc = doc?;
+			let md = view.markdown()?;
+			md.with_view(ui, |ui, md| f(ui, md, doc))
+		})
+		.flatten()
+}
+
 /// Runs `insert` on file block `id`'s Markdown view and forwards the changes
 /// it made; whether it made any.
 fn insert_with(
@@ -491,16 +522,7 @@ fn insert_with(
 	id: u64,
 	insert: impl FnOnce(&mut UiDocument, &mut MarkdownEditor, &mut Document) -> Vec<Transaction>,
 ) -> bool {
-	let txs = file_handle(app, id)
-		.and_then(|handle| {
-			handle.with(&mut app.ui, |ui, view, doc| {
-				let doc = doc?;
-				let md = view.markdown()?;
-				md.with_view(ui, |ui, md| insert(ui, md, doc))
-			})
-		})
-		.flatten()
-		.unwrap_or_default();
+	let txs = with_markdown(app, id, insert).unwrap_or_default();
 	for tx in &txs {
 		super::code_host::edited(app, id, tx);
 	}

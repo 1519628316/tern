@@ -1054,15 +1054,41 @@ impl MarkdownEditor {
 		self.run_edit(ui, doc, blocks::set_image(untitled(path)))
 	}
 
-	/// [`Self::insert_image`] at the caret (a selection's head), keeping what
-	/// is selected: for an image that comes after the user went on editing.
-	pub fn insert_image_at_caret(
+	/// The bytes of `doc` an image pasted now goes over: the selected text, or
+	/// the caret. Any other selection (a whole block, table cells) is not
+	/// replaced: its head.
+	pub fn paste_range(&mut self, ui: &mut stencil_ui::Document, doc: &Document) -> Range<usize> {
+		self.show(ui, doc);
+		let (anchor, head) = self.editor.selection_offsets();
+		if self.selects_text() {
+			anchor.min(head)..anchor.max(head)
+		} else {
+			head..head
+		}
+	}
+
+	/// Whether the selection is text or a caret in it.
+	const fn selects_text(&self) -> bool {
+		let selection = self.editor.state().selection;
+		selection.is_text() || selection.is_all()
+	}
+
+	/// [`Self::insert_image`] over bytes `at` of `doc`: for an image that comes
+	/// after the user went on editing ([`Self::paste_range`]). The caret goes
+	/// after the image only if it is still there; else it, and what is
+	/// selected, stay.
+	pub fn insert_image_at(
 		&mut self,
 		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 		path: &str,
+		at: Range<usize>,
 	) -> Vec<Transaction> {
-		self.run_edit(ui, doc, blocks::insert_image_at_head(untitled(path)))
+		if self.paste_range(ui, doc) == at && self.selects_text() {
+			return self.insert_image(ui, doc, path);
+		}
+		let (from, to) = (self.editor.pos_of(at.start), self.editor.pos_of(at.end));
+		self.run_edit(ui, doc, blocks::insert_image_at(untitled(path), from, to))
 	}
 
 	/// Links `files` at the caret (a selection's head), keeping what is

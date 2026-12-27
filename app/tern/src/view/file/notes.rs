@@ -93,7 +93,7 @@ pub(super) fn open_drafts(app: &mut Tern) -> bool {
 pub(super) fn close_note(app: &mut Tern, id: u64) {
 	let doc = app.files.doc_of_block(id).map(|d| d.id);
 	if let Some(d) = doc.and_then(|doc| app.files.doc_mut(doc))
-		&& d.save_as == SaveAs::Pending
+		&& d.save_as.pending()
 	{
 		if !d.leaving.contains(&(id, Leave::Close)) {
 			d.leaving.push((id, Leave::Close));

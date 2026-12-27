@@ -269,7 +269,7 @@ pub(super) fn settle(app: &mut Tern, doc: u64, now: f64) {
 	};
 	for _ in 0..app.files.client.settled(doc, failure.is_none()) {
 		if let Some(failure) = failure.clone() {
-			events::apply(app, FileEvent::SaveFailed { doc, failure }, now);
+			events::apply(app, FileEvent::SaveFailed { doc, to: None, failure }, now);
 		}
 	}
 }

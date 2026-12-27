@@ -37,7 +37,7 @@
 //!   the acknowledgement of `seq`.
 //! - [`Request::Save`] → [`Reply::Saved`] to every window, or
 //!   [`Reply::SaveFailed`] to the one saving (with the disk as it is now when
-//!   it changed since the buffer last matched it).
+//!   it changed since the buffer last matched it, and a Save As by its path).
 //! - The watcher reports outside changes as [`Reply::Changed`]: a clean buffer
 //!   follows the disk as an [`Reply::Edited`] with origin [`DISK`] and then
 //!   `Changed { kind: Reloaded }`; a dirty one gets `Modified` (the conflict
@@ -706,6 +706,10 @@ pub enum Reply {
 	SaveFailed {
 		/// The file.
 		handle:  u64,
+		/// The Save As that failed, by the path it asked for
+		/// ([`Request::Save`]'s `to`). `None` for the file's own save, and from a
+		/// hub below [`crate::daemon::wire::NOTE_IMAGE_LEVEL`] for either.
+		to:      Option<String>,
 		/// Why.
 		failure: SaveFailure,
 	},
@@ -1133,8 +1137,9 @@ impl From<&Reply> for pb::Reply {
 				version: *version,
 				disk:    Some(pb::Disk::from(*disk)),
 			}),
-			Reply::SaveFailed { handle, failure } => Kind::SaveFailed(w::SaveFailed {
+			Reply::SaveFailed { handle, to, failure } => Kind::SaveFailed(w::SaveFailed {
 				handle:  *handle,
+				to:      to.clone(),
 				failure: Some(match failure {
 					SaveFailure::Changed(disk) => w::save_failed::Failure::Changed((*disk).into()),
 					SaveFailure::Error(error) => w::save_failed::Failure::Error(error.into()),
@@ -1283,6 +1288,7 @@ impl TryFrom<pb::Reply> for Reply {
 			},
 			Kind::SaveFailed(m) => Self::SaveFailed {
 				handle:  m.handle,
+				to:      m.to,
 				failure: match m.failure.ok_or(DecodeError::Malformed)? {
 					w::save_failed::Failure::Changed(disk) => SaveFailure::Changed(disk.into()),
 					w::save_failed::Failure::Error(error) => SaveFailure::Error(Error::try_from(error)?),
@@ -2015,8 +2021,12 @@ mod tests {
 				changes: change(3, 0..3, ""),
 			},
 			Reply::Saved { handle: 14, version: 15, disk },
-			Reply::SaveFailed { handle: 16, failure: SaveFailure::Changed(disk) },
-			Reply::SaveFailed { handle: 16, failure: SaveFailure::Error(Error::MissingParent) },
+			Reply::SaveFailed { handle: 16, to: None, failure: SaveFailure::Changed(disk) },
+			Reply::SaveFailed {
+				handle:  16,
+				to:      Some(String::from("~/missing/kept.md")),
+				failure: SaveFailure::Error(Error::MissingParent),
+			},
 			Reply::Changed { handle: 17, version: 18, disk: None, kind: DiskChange::Deleted },
 			Reply::Changed { handle: 17, version: 18, disk: None, kind: DiskChange::Binary },
 			Reply::Changed {

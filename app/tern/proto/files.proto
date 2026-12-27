@@ -509,6 +509,8 @@ message Reply {
       // Writing failed.
       Error error = 3;
     }
+    // The Save As that failed: its request's `to`. Level 103.
+    optional string to = 4;
   }
   // How a file on disk changed.
   enum DiskChange {

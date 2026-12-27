@@ -348,7 +348,7 @@ pub(super) fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 					d.saving = Some(app.ui.now);
 					d.savers.push_back(None);
 					if d.file.is_note() {
-						d.save_as_sent();
+						d.save_as_sent(to.clone());
 					}
 				}
 				let host = app

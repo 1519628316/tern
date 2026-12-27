@@ -533,13 +533,30 @@ pub fn set_image(image: Image) -> impl Fn(&mut Cx<'_>) -> bool {
 	core::insert_content(image_content(image), InsertOptions::default())
 }
 
-/// Inserts an image at the selection's head, keeping what is selected; the
-/// caret goes after the image.
-pub fn insert_image_at_head(image: Image) -> impl Fn(&mut Cx<'_>) -> bool {
-	let content = image_content(image);
+/// Inserts an image over `from..to`, wherever the selection is: the selection
+/// stays on what it was on, without the image when that goes in at its edge.
+pub fn insert_image_at(image: Image, from: usize, to: usize) -> impl Fn(&mut Cx<'_>) -> bool {
+	let options = InsertOptions { update_selection: false, ..InsertOptions::default() };
+	let insert = core::insert_content_at(InsertAt::Range(from, to), image_content(image), options);
 	move |cx| {
-		let at = InsertAt::Pos(cx.selection().head());
-		core::insert_content_at(at, content.clone(), InsertOptions::default())(cx)
+		let selected = cx.selection();
+		let first = cx.tr.steps().len();
+		if !insert(cx) {
+			return false;
+		}
+		if !cx.dry && selected.is_text() && !selected.empty() {
+			let mapping = cx.tr.mapping().slice_from(first);
+			let start = mapping.map(selected.from(), 1);
+			let end = mapping.map(selected.to(), -1).max(start);
+			let (anchor, head) = if selected.anchor() < selected.head() {
+				(start, end)
+			} else {
+				(end, start)
+			};
+			let kept = Selection::between(cx.tr.doc(), anchor, head, None);
+			cx.tr.set_selection(kept);
+		}
+		true
 	}
 }
 

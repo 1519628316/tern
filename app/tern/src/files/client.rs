@@ -238,6 +238,9 @@ pub enum FileEvent {
 	SaveFailed {
 		/// The document.
 		doc:     u64,
+		/// The Save As that failed, `None` for the file's own save; an older hub
+		/// tells neither apart ([`Files::names_failed_saves`]).
+		to:      Option<String>,
 		/// Why.
 		failure: SaveFailure,
 	},
@@ -1530,6 +1533,16 @@ impl Files {
 		self.hold(doc, Held::Save { to: to.map(|p| path_string(&p)), over, create_dirs: false });
 	}
 
+	/// Whether `doc`'s hub says which save failed ([`FileEvent::SaveFailed`]).
+	pub fn names_failed_saves(&self, doc: u64) -> bool {
+		let link = self.docs.get(&doc).and_then(|d| self.links.get(&d.host));
+		link.is_some_and(|link| match link {
+			Link::Daemon { client, .. } => client.level() >= crate::daemon::wire::NOTE_IMAGE_LEVEL,
+			#[cfg(native)]
+			Link::Hub { .. } => true,
+		})
+	}
+
 	/// [`Files::save`] that also creates missing parent directories (after
 	/// [`Error::MissingParent`], the user chose "Create folders").
 	pub fn save_creating(&mut self, doc: u64, to: Option<PathBuf>, over: Option<u64>) {
@@ -2035,9 +2048,9 @@ impl Files {
 				let clean = !d.dirty();
 				self.events.push(FileEvent::Saved { doc, disk, clean });
 			},
-			Reply::SaveFailed { handle, failure } => {
+			Reply::SaveFailed { handle, to, failure } => {
 				if let Some(doc) = self.doc_of(host, handle) {
-					self.events.push(FileEvent::SaveFailed { doc, failure });
+					self.events.push(FileEvent::SaveFailed { doc, to, failure });
 				}
 			},
 			Reply::Changed { handle, version, disk, kind } => {

@@ -225,7 +225,9 @@ use super::*;
 /// (`crate::files::wire::Request::Recover`, [`RECOVER_LEVEL`]).
 /// 102: windows tell the file hub what they renamed, and its buffers follow
 /// (`crate::files::wire::Request::Moved`, [`MOVED_LEVEL`]).
-/// 103: the file hub keeps images with notes ([`NOTE_IMAGE_LEVEL`]).
+/// 103: the file hub keeps images with notes, and a failed Save As says which
+/// it was (`crate::files::wire::Reply::SaveFailed`'s `to`;
+/// [`NOTE_IMAGE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve

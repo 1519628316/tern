@@ -39,7 +39,7 @@ use std::{
 	},
 };
 
-use stencil_code::{Document, FileMeta, Kind, MenuContext, Mode, OpenTarget};
+use stencil_code::{Document, FileMeta, Kind, MenuContext, Mode, OpenTarget, document::Spot};
 use stencil_editor::{
 	Bar, Crumb, Failure, FailureKind, FileAction, FileHandle, FileView, Load, SaveFailed,
 	SaveRequest, Status,
@@ -868,17 +868,24 @@ enum Leave {
 }
 
 /// Where a note's Save As stands.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum SaveAs {
 	/// None under way.
 	#[default]
 	Idle,
-	/// Its hub has not answered: the note is not closed (which would delete
-	/// it) and takes no image (the new file would not get it).
-	Pending,
-	/// The last one failed: the block says so until the user saves again,
-	/// whatever the note's own saves do.
-	Failed,
+	/// Its hub has not answered the one to this path: the note is not closed
+	/// (which would delete it) and takes no image (its hub refuses them).
+	Pending(PathBuf),
+	/// The last one, to this path, failed: the block says so until the user
+	/// saves again, whatever the note's own saves do.
+	Failed(PathBuf),
+}
+
+impl SaveAs {
+	/// Whether its hub has not answered.
+	const fn pending(&self) -> bool {
+		matches!(self, Self::Pending(_))
+	}
 }
 
 /// One open file.
@@ -984,16 +991,16 @@ struct Mine {
 }
 
 impl Doc {
-	/// A Save As of this note was sent to its hub.
-	fn save_as_sent(&mut self) {
-		self.save_as = SaveAs::Pending;
+	/// A Save As of this note to `to` was sent to its hub.
+	fn save_as_sent(&mut self, to: PathBuf) {
+		self.save_as = SaveAs::Pending(to);
 		self.save_failed = None;
 	}
 
 	/// No answer to a Save As under way comes any more: the blocks waiting
 	/// for it stay.
 	fn save_as_lost(&mut self) {
-		if self.save_as == SaveAs::Pending {
+		if self.save_as.pending() {
 			self.save_as = SaveAs::Idle;
 			self.leaving.clear();
 		}

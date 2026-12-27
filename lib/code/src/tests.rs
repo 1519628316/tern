@@ -472,6 +472,29 @@ fn a_view_handed_a_document_changed_since_its_last_tick_follows_it_first() {
 }
 
 #[test]
+fn a_held_place_follows_every_edit_of_its_document() {
+	let (app, _) = app("one two three", Layout::Block, 320.0, 200.0);
+	let doc = &mut *app.doc.borrow_mut();
+	let (caret, word) = (doc.hold(4..4), doc.hold(4..7));
+	let at = |doc: &Document, spot: &crate::document::Spot| {
+		doc.text.text(spot.range().expect("held")).into_owned()
+	};
+	// More edits than the log keeps, before the place and right at it.
+	for _ in 0..100 {
+		doc.apply_remote(&ChangeSet::insert(doc.text.len(), 0, "0"));
+	}
+	assert_eq!((caret.range(), at(doc, &word)), (Some(104..104), String::from("two")));
+	doc.apply_remote(&ChangeSet::insert(doc.text.len(), 107, "!"));
+	assert_eq!(at(doc, &word), "two");
+	doc.apply_remote(&ChangeSet::insert(doc.text.len(), 104, "x"));
+	assert_eq!(caret.range(), Some(104..104), "what is typed at a caret comes after it");
+	doc.apply_remote(&ChangeSet::delete(doc.text.len(), 50..doc.text.len()));
+	assert_eq!((caret.range(), word.range()), (Some(50..50), Some(50..50)));
+	doc.reset(Rope::from("new"));
+	assert_eq!((caret.range(), word.range()), (None, None));
+}
+
+#[test]
 fn a_focused_selection_becomes_the_primary_selection_once_it_settles() {
 	let (mut app, _) = app("alpha beta\ngamma\n", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);

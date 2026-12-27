@@ -1919,6 +1919,26 @@ fn save_as_that_cannot_copy_an_image_leaves_the_note_as_it_was() {
 }
 
 #[test]
+fn an_image_another_window_just_pasted_survives_save_as() {
+	let dir = tempfile::tempdir().unwrap();
+	let notes = super::hub::notes_dir(&dir.path().join("buffers"));
+	let out = dir.path().join("out");
+	std::fs::create_dir(&out).unwrap();
+	let hub = hub_in(dir.path());
+	let mut w = Window::open(&hub, Path::new("note:one"));
+	let mut other = Window::open(&hub, Path::new("note:one"));
+	keep_images(&mut other, "one", 1);
+	w.files.save(w.doc, Some(out.join("kept.md")), None);
+	w.until(|w| w.heard(|e| matches!(e, FileEvent::Saved { .. })));
+	// Its link comes only now.
+	other.type_at(0, "![](one-1.png)");
+	w.until(|w| w.rope.to_string().contains("one-1.png"));
+	assert_eq!(names_in(&out), ["kept.md", "one-1.png"]);
+	assert_eq!(std::fs::read(out.join("one-1.png")).unwrap(), png(1).to_vec());
+	until_names(&notes, &[]);
+}
+
+#[test]
 fn text_typed_before_a_failed_save_as_is_saved_with_the_note() {
 	let dir = tempfile::tempdir().unwrap();
 	let hub = hub_in(dir.path());

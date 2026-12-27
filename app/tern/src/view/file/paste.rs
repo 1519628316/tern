@@ -152,6 +152,12 @@ fn note_png(image: &stencil_window::Image) -> std::io::Result<Vec<u8>> {
 	Ok(png)
 }
 
+/// Most bytes of pasted images held for one host at once (pixels being
+/// encoded, PNGs waiting): several screens' worth, so that holding Paste while
+/// a host is slow stops at an error message, not when memory is full.
+#[cfg(native)]
+pub(super) const NOTE_IMAGE_BUDGET: usize = if cfg!(test) { 32 << 20 } else { 256 << 20 };
+
 /// A pasted image on its way into a note ([`save_with_note`]).
 #[cfg_attr(not(native), allow(dead_code, reason = "only native clients paste images"))]
 pub(super) struct NoteImage {
@@ -161,6 +167,12 @@ pub(super) struct NoteImage {
 	block:            u64,
 	/// The note that block showed.
 	note:             FileRef,
+	/// Where in the note's text it goes.
+	spot:             Spot,
+	/// The text selected there, which it replaces.
+	over:             String,
+	/// Bytes held for it.
+	held:             usize,
 	/// How far it is.
 	pub(super) stage: NoteImageStage,
 }
@@ -181,7 +193,8 @@ pub(super) enum NoteImageStage {
 /// it is there to link to.
 ///
 /// A host is sent one image at a time, in the order pasted: several large
-/// ones waiting would pass the budget at which its link closes.
+/// ones waiting would pass the budget at which its link closes. Nor does a
+/// host's queue hold more than [`NOTE_IMAGE_BUDGET`], past its first image.
 #[cfg(native)]
 pub(super) fn save_with_note(app: &mut Tern, id: u64, note: FileRef, image: stencil_window::Image) {
 	/// Tells pasted images apart.
@@ -191,10 +204,28 @@ pub(super) fn save_with_note(app: &mut Tern, id: u64, note: FileRef, image: sten
 		note_image_failed(app);
 		return;
 	}
+	let held = std::mem::size_of_val(&image.pixels[..]);
+	let waiting: usize = app
+		.files
+		.note_images
+		.iter()
+		.filter(|i| i.note.host == note.host)
+		.map(|i| i.held)
+		.sum();
+	if waiting > 0 && waiting + held > NOTE_IMAGE_BUDGET {
+		tracing::warn!(id, waiting, held, "too many pasted images wait for their host");
+		note_image_failed(app);
+		return;
+	}
+	let Some((spot, over)) = super::editor_host::paste_place(app, id) else {
+		note_image_failed(app);
+		return;
+	};
 	let key = NEXT.fetch_add(1, Ordering::Relaxed);
+	let stage = NoteImageStage::Encoding;
 	app.files
 		.note_images
-		.push(NoteImage { key, block: id, note, stage: NoteImageStage::Encoding });
+		.push(NoteImage { key, block: id, note, spot, over, held, stage });
 	worker_io(
 		app,
 		ReadOwner::Viewer(id),
@@ -212,7 +243,11 @@ fn note_image_encoded(app: &mut Tern, key: u64, png: std::io::Result<Vec<u8>>) {
 	};
 	let host = app.files.note_images[at].note.host;
 	match png {
-		Ok(png) => app.files.note_images[at].stage = NoteImageStage::Ready(png.into()),
+		Ok(png) => {
+			let image = &mut app.files.note_images[at];
+			image.held = png.len();
+			image.stage = NoteImageStage::Ready(png.into());
+		},
 		Err(error) => {
 			let NoteImage { block, .. } = app.files.note_images.remove(at);
 			tracing::warn!(id = block, %error, "pasted image not encoded for its note");
@@ -246,15 +281,14 @@ fn send_note_image(app: &mut Tern, host: HostId) {
 	}
 }
 
-/// Whether block `id` still shows `note` and may link to an image kept with
-/// it: a Save As under way has read the text, so the new file would miss the
-/// image.
+/// Whether the hub would keep an image with `note` for block `id`: the block
+/// still shows it, and no Save As that turns it into a file is under way.
 fn takes_images_of(app: &Tern, id: u64, note: &FileRef) -> bool {
 	shown_note(app, id).as_ref() == Some(note)
 		&& app
 			.files
 			.doc_of_block(id)
-			.is_none_or(|d| d.save_as != SaveAs::Pending)
+			.is_none_or(|d| !d.save_as.pending())
 }
 
 /// Says the image pasted into block `id` did not go in, unless the block
@@ -266,7 +300,7 @@ fn note_image_failed_in(app: &mut Tern, id: u64) {
 }
 
 /// The hub answered [`save_with_note`]'s `ticket`: links the image it kept
-/// as `name` at the note's caret, or says it could not, and sends the host's
+/// as `name` where it was pasted, or says it could not, and sends the host's
 /// next one. Returns whether `ticket` was such an image.
 pub(super) fn note_image_saved(app: &mut Tern, ticket: u64, name: Option<&str>) -> bool {
 	let Some(at) = app
@@ -277,17 +311,65 @@ pub(super) fn note_image_saved(app: &mut Tern, ticket: u64, name: Option<&str>) 
 	else {
 		return false;
 	};
-	let NoteImage { block, note, .. } = app.files.note_images.remove(at);
-	// The block may show another file, or the note's source, by now.
+	let image = app.files.note_images.remove(at);
+	// The block may show another file, or the note's source, by now. A Save As
+	// under way is no matter: the hub puts an image it kept beside the new file.
 	let linked = name.is_some_and(|name| {
-		takes_images_of(app, block, &note)
-			&& rendered(app, block)
-			&& super::editor_host::insert_note_image(app, block, name)
+		shown_note(app, image.block).as_ref() == Some(&image.note)
+			&& rendered(app, image.block)
+			&& link_note_image(app, &image, name)
 	});
 	if !linked {
-		note_image_failed_in(app, block);
+		note_image_failed_in(app, image.block);
 	}
-	send_note_image(app, note.host);
+	send_note_image(app, image.note.host);
+	true
+}
+
+/// Links `image`, kept as `name`, where it was pasted: over the text selected
+/// then if that is still as it was, else before what came in its place. Those
+/// pasted there after it and still waiting go behind it. Whether it went in.
+fn link_note_image(app: &mut Tern, image: &NoteImage, name: &str) -> bool {
+	let doc = app
+		.files
+		.doc_of_block(image.block)
+		.and_then(|d| d.text.clone());
+	let (Some(doc), Some(mut at)) = (doc, image.spot.range()) else {
+		return false;
+	};
+	if doc.borrow().text.text(at.clone()) != image.over {
+		at.end = at.start;
+	}
+	let behind: Vec<u64> = app
+		.files
+		.note_images
+		.iter()
+		.filter(|i| i.note == image.note)
+		.filter(|i| {
+			i.spot
+				.range()
+				.is_some_and(|r| (at.start..=at.end).contains(&r.start))
+		})
+		.map(|i| i.key)
+		.collect();
+	if !super::editor_host::insert_note_image(app, image.block, name, at.clone()) {
+		return false;
+	}
+	let mut doc = doc.borrow_mut();
+	let link = format!("({name})");
+	let after = doc
+		.text
+		.text(at.start..doc.text.len())
+		.find(&link)
+		.map(|i| at.start + i + link.len());
+	if let Some(after) = after {
+		for next in &mut app.files.note_images {
+			if behind.contains(&next.key) {
+				next.spot = doc.hold(after..after);
+				next.over.clear();
+			}
+		}
+	}
 	true
 }
 

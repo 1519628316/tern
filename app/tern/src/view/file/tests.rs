@@ -2200,16 +2200,16 @@ fn a_note_closed_while_save_as_runs_goes_once_the_file_is_written() {
 	assert!(app.files.closing.is_empty());
 }
 
-/// An image the hub keeps while Save As runs would be missing beside the new
-/// file: an error message says so and nothing links to it.
+/// An image on its way when Save As starts is linked, and goes beside the new
+/// file.
 #[test]
-fn a_note_being_saved_as_a_file_takes_no_image() {
+fn an_image_pasted_right_before_save_as_goes_with_the_file() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let out = dir.path().join("out");
 	std::fs::create_dir(&out).expect("a folder");
 	let (hub, notes) = notes_hub(dir.path());
 	let (mut app, _) = window_on(&hub, dir.path());
-	let (block, _) = note_with_caret(&mut app);
+	let (block, id) = note_with_caret(&mut app);
 	assert!(paste_image(&mut app, clipboard_image(8, false)));
 	// No whole frames: one could take the hub's answer as well.
 	let deadline = Instant::now() + Duration::from_secs(10);
@@ -2220,12 +2220,63 @@ fn a_note_being_saved_as_a_file_takes_no_image() {
 	}
 	let to = DialogResult::Save(Some(out.join("kept.md")));
 	answer(&mut app, Ask::SaveAs(block), &to);
-	frames_until(&mut app, "the new file and the error message", |app| {
-		shown_note(app, block).is_none() && errors_shown(app) == 1
+	let image = format!("{id}-1.png");
+	let linked = format!("Look![]({image})");
+	frames_until(&mut app, "the new file and the link", |app| {
+		shown_note(app, block).is_none()
+			&& text(app, block).as_deref().map(str::trim_end) == Some(linked.as_str())
 	});
-	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("Look"));
+	assert_eq!(pngs_in(&out), [image]);
+	assert_eq!(errors_shown(&app), 0);
 	frames_until(&mut app, "the note's image going", |_| pngs_in(&notes).is_empty());
-	assert!(pngs_in(&out).is_empty());
+}
+
+/// Another save of the note that fails is not the answer to its Save As: the
+/// close waiting for that still waits.
+#[test]
+fn a_save_as_under_way_outlives_another_failed_save() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (hub, _) = notes_hub(dir.path());
+	let (mut app, _) = window_on(&hub, dir.path());
+	let (block, _) = note_with_caret(&mut app);
+	let to = dir.path().join("kept.md");
+	answer(&mut app, Ask::SaveAs(block), &DialogResult::Save(Some(to.clone())));
+	close_pane(&mut app, block);
+	let doc = app.files.doc_of_block(block).expect("its document").id;
+	let failure = wire::SaveFailure::Error(wire::Error::Denied);
+	events::apply(&mut app, FileEvent::SaveFailed { doc, to: None, failure }, 0.0);
+	let d = app.files.doc(doc).expect("its document");
+	assert_eq!(d.save_as, SaveAs::Pending(to.clone()));
+	assert_eq!(d.leaving.len(), 1);
+	frames_until(&mut app, "the block closing", |app| app.session.pane(block).is_none());
+	assert_eq!(std::fs::read_to_string(&to).expect("the file").trim_end(), "Look");
+}
+
+/// The buttons of a Save As that failed try that one again: Try again once the
+/// folder is there, Create folders by making it.
+#[test]
+fn the_buttons_of_a_failed_save_as_save_to_its_path() {
+	for button in [FileAction::Retry, FileAction::CreateFolders] {
+		let dir = tempfile::tempdir().expect("tmp");
+		let root = dunce::canonicalize(dir.path()).expect("canonical");
+		let (hub, _) = notes_hub(&root);
+		let (mut app, _) = window_on(&hub, &root);
+		let (block, _) = note_with_caret(&mut app);
+		let to = root.join("missing").join("kept.md");
+		answer(&mut app, Ask::SaveAs(block), &DialogResult::Save(Some(to.clone())));
+		let failed = |app: &Tern| {
+			let doc = app.files.doc_of_block(block);
+			doc.and_then(|d| d.save_failed.as_ref().map(|f| f.missing_parent))
+		};
+		frames_until(&mut app, "the failed save", |app| failed(app) == Some(true));
+		if button == FileAction::Retry {
+			std::fs::create_dir(root.join("missing")).expect("a folder");
+		}
+		editor_host::action(&mut app, block, button);
+		frames_until(&mut app, "the block showing the file", |app| shown_note(app, block).is_none());
+		assert_eq!(std::fs::read_to_string(&to).expect("the file").trim_end(), "Look");
+		assert_eq!(failed(&app), None);
+	}
 }
 
 /// The image goes to the hub of the note's own host, not this machine's.
@@ -2439,7 +2490,8 @@ fn an_image_that_fails_lets_the_next_one_go() {
 	});
 }
 
-/// An image still waiting when Save As starts is not sent, and says so.
+/// An image still waiting when Save As starts is not sent, and says so; the one
+/// its hub kept is linked.
 #[cfg(desktop)]
 #[test]
 fn an_image_waiting_when_save_as_starts_is_not_sent() {
@@ -2457,31 +2509,121 @@ fn an_image_waiting_when_save_as_starts_is_not_sent() {
 	frames_until(&mut app, "the error message", |app| errors_shown(app) == 1);
 	settle(&mut app);
 	assert_eq!(hub.images().len(), 1);
-	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("Look"));
+	let linked = "Look![](a-1.png)";
+	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some(linked));
 }
 
-/// The image goes in where the caret is when the answer comes, and text
-/// selected by then stays.
+/// Runs edit command `command` where the keyboard is.
+#[cfg(desktop)]
+fn command(app: &mut Tern, command: stencil_ui::EditCommand) {
+	app.ui
+		.handle_input(stencil_ui::InputEvent::Command(command));
+	deliver(app);
+}
+
+/// Types `typed` where the keyboard is.
+#[cfg(desktop)]
+fn type_in(app: &mut Tern, typed: &str) {
+	app.ui
+		.handle_input(stencil_ui::InputEvent::Text(typed.into()));
+	deliver(app);
+}
+
+/// The hub's answer to image number `n` names it `a-<n>.png`; runs frames until
+/// block `block`'s text is `want`.
+#[cfg(desktop)]
+fn answered(app: &mut Tern, hub: &PlayedHub, n: usize, block: u64, want: &str) {
+	let asked = hub.image(app, n);
+	hub.answer(asked, Some(&format!("a-{n}.png")));
+	frames_until(app, "the link", |app| {
+		text(app, block).as_deref().map(str::trim_end) == Some(want)
+	});
+}
+
+/// Images go in where they were pasted, in that order, though the user typed
+/// there and went on in another paragraph since; the caret stays with the user.
 #[cfg(desktop)]
 #[test]
-fn an_image_goes_in_at_the_caret_of_the_moment_and_replaces_nothing() {
+fn an_image_goes_in_where_it_was_pasted() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let (hub, _) = notes_hub(dir.path());
 	let (mut app, _) = window_on(&hub, dir.path());
 	let (block, _) = note_with_caret(&mut app);
 	let hub = PlayedHub::replacing(&mut app);
 	assert!(paste_image(&mut app, clipboard_image(8, false)));
-	let asked = hub.image(&mut app, 1);
-	for _ in 0..2 {
-		let left = stencil_ui::EditCommand::MoveLeft { extend: true };
-		app.ui.handle_input(stencil_ui::InputEvent::Command(left));
-		deliver(&mut app);
+	assert!(paste_image(&mut app, clipboard_image(9, false)));
+	type_in(&mut app, " here");
+	press_enter(&mut app);
+	type_in(&mut app, "Next");
+	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("Look here\n\nNext"));
+
+	answered(&mut app, &hub, 1, block, "Look![](a-1.png) here\n\nNext");
+	answered(&mut app, &hub, 2, block, "Look![](a-1.png)![](a-2.png) here\n\nNext");
+	type_in(&mut app, " line");
+	let want = "Look![](a-1.png)![](a-2.png) here\n\nNext line";
+	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some(want));
+}
+
+/// An image pasted over selected text replaces it wherever the caret is by
+/// then, and only while it is as it was.
+#[cfg(desktop)]
+#[test]
+fn an_image_pasted_over_a_selection_replaces_what_was_selected() {
+	use stencil_ui::EditCommand;
+	for typed_over in [false, true] {
+		let dir = tempfile::tempdir().expect("tmp");
+		let (hub, _) = notes_hub(dir.path());
+		let (mut app, _) = window_on(&hub, dir.path());
+		let (block, _) = note_with_caret(&mut app);
+		let hub = PlayedHub::replacing(&mut app);
+		for _ in 0..2 {
+			command(&mut app, EditCommand::MoveLeft { extend: true });
+		}
+		assert!(paste_image(&mut app, clipboard_image(8, false)));
+		if typed_over {
+			type_in(&mut app, "st");
+			answered(&mut app, &hub, 1, block, "Lo![](a-1.png)st");
+			type_in(&mut app, "!");
+			assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("Lo![](a-1.png)st!"));
+		} else {
+			// To the selection's start, then before the `o`.
+			for _ in 0..2 {
+				command(&mut app, EditCommand::MoveLeft { extend: false });
+			}
+			answered(&mut app, &hub, 1, block, "Lo![](a-1.png)");
+			type_in(&mut app, "!");
+			assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("L!o![](a-1.png)"));
+		}
 	}
-	hub.answer(asked, Some("a-1.png"));
-	frames_until(&mut app, "the link", |app| {
-		text(app, block).is_some_and(|text| text.contains("a-1.png"))
-	});
-	assert_eq!(text(&app, block).as_deref().map(str::trim_end), Some("Lo![](a-1.png)ok"));
+}
+
+/// Paste held while the host is slow stops at an error message once the images
+/// waiting fill their budget; the next one goes once there is room.
+#[cfg(desktop)]
+#[test]
+fn images_pasted_faster_than_their_host_takes_them_are_refused() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (hub, _) = notes_hub(dir.path());
+	let (mut app, _) = window_on(&hub, dir.path());
+	let (block, _) = note_with_caret(&mut app);
+	let hub = PlayedHub::replacing(&mut app);
+	// Four of these fit, as pixels and as PNGs.
+	let image = clipboard_image(1400, true);
+	for _ in 0..4 {
+		assert!(paste_image(&mut app, image.clone()));
+	}
+	assert_eq!(errors_shown(&app), 0);
+	for _ in 0..3 {
+		clear_toasts(&mut app);
+		assert!(paste_image(&mut app, image.clone()));
+		assert_eq!(errors_shown(&app), 1);
+	}
+	assert_eq!(app.files.note_images.len(), 4);
+	clear_toasts(&mut app);
+	answered(&mut app, &hub, 1, block, "Look![](a-1.png)");
+	assert!(paste_image(&mut app, image));
+	assert_eq!(errors_shown(&app), 0);
+	assert_eq!(app.files.note_images.len(), 4);
 }
 
 /// A note closed before the answer gets no link and no other block does; its

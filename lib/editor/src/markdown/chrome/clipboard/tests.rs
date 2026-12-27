@@ -3,6 +3,7 @@
 //! goes, what the clipboard holds.
 
 use std::{
+	ops::Range,
 	path::{Path, PathBuf},
 	rc::Rc,
 };
@@ -293,6 +294,39 @@ fn a_paste_without_text_asks_the_host_for_an_image_it_then_inserts() {
 	assert!(!txs.is_empty(), "the host forwards the change");
 	assert_eq!(app.text(), "Look: ![](doc-1.png)\n");
 	assert_eq!(app.head(), "Look: ![](doc-1.png)".len(), "the caret after the image");
+}
+
+#[test]
+fn an_image_that_comes_late_goes_where_it_was_pasted() {
+	let place = |app: &mut App, name: &str, at: Range<usize>| {
+		let txs = app.with(|md, ui, doc| md.insert_image_at(ui, doc, name, at));
+		assert!(!txs.is_empty(), "the host forwards the change");
+	};
+	let text = "One\n\nTwo words\n";
+	let two = text.find("Two").expect("two");
+	// The caret went to the next paragraph, and stays there.
+	let mut app = app(text);
+	goto(&mut app, 3);
+	let at = app.with(|md, ui, doc| md.paste_range(ui, doc));
+	assert_eq!(at, 3..3);
+	goto(&mut app, two);
+	place(&mut app, "a.png", at);
+	assert_eq!(app.text(), "One![](a.png)\n\nTwo words\n");
+	assert_eq!(app.head(), app.text().find("Two").expect("two"));
+	// Still there: the caret goes after the image.
+	goto(&mut app, 0);
+	place(&mut app, "b.png", 0..0);
+	assert_eq!(app.text(), "![](b.png)One![](a.png)\n\nTwo words\n");
+	assert_eq!(app.head(), "![](b.png)".len());
+	// Over the text selected at the paste.
+	let two = app.text().find("Two").expect("two");
+	select(&mut app, two + 3, two);
+	let at = app.with(|md, ui, doc| md.paste_range(ui, doc));
+	assert_eq!(at, two..two + 3);
+	goto(&mut app, 0);
+	place(&mut app, "c.png", at);
+	assert_eq!(app.text(), "![](b.png)One![](a.png)\n\n![](c.png) words\n");
+	assert_eq!(app.head(), 0);
 }
 
 #[test]

@@ -2,6 +2,8 @@
 
 use std::borrow::Cow;
 
+use stencil_files::proto::path_string;
+
 use super::*;
 
 /// Drains the file service's events into the documents and hands landed
@@ -409,11 +411,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			// A note's own save, not the Save As the user asked for: that one's
 			// answer is still to come, or its failure still to be seen.
-			let pending = d.save_as == SaveAs::Pending;
+			let pending = d.save_as.pending();
 			if !pending {
 				d.saving = None;
 			}
-			if d.save_as != SaveAs::Failed {
+			if !matches!(d.save_as, SaveAs::Failed(_)) {
 				d.save_failed = None;
 			}
 			if clean {
@@ -457,7 +459,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			app.files.blame.invalidate(doc);
 			true
 		},
-		FileEvent::SaveFailed { doc, failure } => {
+		FileEvent::SaveFailed { doc, to, failure } => {
+			let named = app.files.client.names_failed_saves(doc);
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
@@ -478,13 +481,18 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 				return true;
 			}
-			d.saving = None;
-			d.leaving.clear();
-			d.save_as = if d.save_as == SaveAs::Pending {
-				SaveAs::Failed
-			} else {
-				SaveAs::Idle
+			// The Save As under way, or another save of the note: that one's
+			// answer is still to come then. An older hub does not say which.
+			let failed = match &d.save_as {
+				SaveAs::Pending(path) if !named || to == Some(path_string(path)) => Some(path.clone()),
+				_ => None,
 			};
+			let pending = failed.is_none() && d.save_as.pending();
+			if !pending {
+				d.saving = None;
+				d.leaving.clear();
+				d.save_as = failed.map_or(SaveAs::Idle, SaveAs::Failed);
+			}
 			let auto = std::mem::take(&mut d.auto);
 			let name = d.file.name().to_owned();
 			match failure {
@@ -537,7 +545,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					});
 				},
 			}
-			cancel_close(app, doc);
+			if !pending {
+				cancel_close(app, doc);
+			}
 			true
 		},
 		FileEvent::Changed { doc, kind: wire::DiskChange::Binary, clean, .. } => {
