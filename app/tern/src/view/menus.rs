@@ -1233,7 +1233,7 @@ pub(super) fn link_items(
 			&url,
 			hyperlink,
 			move |app, url| {
-				if !super::routed_link(app, id, &url, Modifiers::default()) {
+				if !super::routed_link(app, id, &url, Modifiers::default(), super::LinkOrigin::InApp) {
 					app.system.open_url(url);
 				}
 			},

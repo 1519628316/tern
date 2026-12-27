@@ -197,7 +197,7 @@ pub(in crate::view) fn open(app: &mut Tern, id: u64, target: &OpenTarget, mods: 
 			}
 		},
 		OpenTarget::Url(url) => {
-			if crate::view::routed_link(app, id, url, mods)
+			if crate::view::routed_link(app, id, url, mods, crate::view::LinkOrigin::InApp)
 				|| (!mods.alt && crate::view::github::route(app, id, url))
 			{
 				return;

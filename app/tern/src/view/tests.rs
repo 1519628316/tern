@@ -250,9 +250,8 @@ fn plugin_scheme_links_are_never_handed_to_the_system() {
 	assert!(!super::plugin_scheme("file:///tmp/tern-x"));
 }
 
-/// The system opens Tern's own links with Tern, so one it hands over that
-/// nothing takes must not go back to it; a clicked one still gets to the Tern
-/// that takes it through the system.
+/// Neither an unclaimed link nor a plugin redirect may send a system-delivered
+/// `tern:` link back to Tern. A click can still reach the registered instance.
 #[cfg(desktop)]
 #[test]
 fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
@@ -275,6 +274,12 @@ fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
 			if link.url == "tern://probe/go" then
 				tern.command({id = "took", title = "Took", run = function() end})
 				return { handled = true }
+			elseif link.url == "tern://probe/echo" then
+				return { url = link.url }
+			elseif link.url == "tern://probe/other" then
+				return { url = "TeRn://other" }
+			elseif link.url == "tern://probe/contact" then
+				return { url = "mailto:help@example.com" }
 			end
 			return nil
 		end)
@@ -292,14 +297,34 @@ fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
 			.any(|c| c.action == "plugin.probe.took"),
 		"a plugin still takes the link"
 	);
-	for url in ["tern://something/else?x=1", "TERN://Something", "tern:", "tern://ompx?v=1"] {
+	let shows_error = |app: &super::Tern| {
+		let message = stencil_i18n::tr!("stage.session_link.tern_can_t_open_this_link");
+		app.ui
+			.query_all(".toast[role=alert]")
+			.unwrap()
+			.into_iter()
+			.any(|el| app.ui.text_content(el).contains(message.as_ref()))
+	};
+	assert!(!shows_error(&app), "no error for a handled link");
+	hand_over(&mut app, "tern://something/else?x=1");
+	assert!(shows_error(&app), "an unclaimed link shows the error alert");
+	for url in
+		["TERN://Something", "tern:", "tern://ompx?v=1", "tern://probe/echo", "tern://probe/other"]
+	{
 		hand_over(&mut app, url);
 	}
 	assert_eq!(opened(&app), Vec::<String>::new());
 
 	hand_over(&mut app, "mailto:me@example.com");
+	hand_over(&mut app, "tern://probe/contact");
 	super::open_url(&mut app, 0, "tern://omp?v=1&pane=7", Modifiers::default());
-	assert_eq!(opened(&app), ["mailto:me@example.com", "tern://omp?v=1&pane=7"]);
+	super::open_url(&mut app, 0, "tern://probe/echo", Modifiers::default());
+	assert_eq!(opened(&app), [
+		"mailto:me@example.com",
+		"mailto:help@example.com",
+		"tern://omp?v=1&pane=7",
+		"tern://probe/echo"
+	]);
 }
 
 /// Live edits parse without errors, whether the source parser reads
