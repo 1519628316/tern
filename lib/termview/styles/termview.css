@@ -559,11 +559,6 @@
 			max-width 0s,
 			padding 0s;
 	}
-	/* the phone's label (below) */
-	.latest,
-	.turn {
-		display: none;
-	}
 	/* .scrolled is read off the control itself, here and below
 	   (Grid::set_scrolled): a rule reading it off .tv has every element of
 	   the view checked against it when it flips */
@@ -571,78 +566,53 @@
 		display: inline-flex;
 	}
 }
-/* on a phone: a 44pt glass pill centred above the dock (a chat's working
-   row and composer), "↓ Latest" and, while the program works, the live
-   turn ("● turn 11", Grid::set_live). It shows while scrolled back,
-   rising 8px as it fades in, and fades out over .15s; a tap glides to the
-   end (Grid::glide_to_end) */
-html.tn-phone .tv-back {
-	left: 50%;
-	right: auto;
-	gap: 6px;
-	height: var(--tp-ctl);
-	padding: 0 18px 0 16px;
-	flex-direction: row;
+/* A 34pt disc inside a 44pt target, clear of the rail and dock. At the
+   newest message it fades out where it stood. */
+html.tn-phone .tv .tv-back {
+	right: calc(46px + var(--tv-aside, 0px));
+	box-sizing: border-box;
+	width: 44px;
+	height: 44px;
+	padding: 0;
+	background: none;
+	backdrop-filter: none;
+	justify-content: center;
 	clip-path: none;
-	font: 500 var(--tp-text) / 1 var(--sans);
-	color: var(--t1);
-	opacity: 0;
-	pointer-events: none;
-	transform: translateX(-50%) translateY(8px);
-	-stencil-vibrancy: primary;
-	background-image: linear-gradient(transparent, transparent);
+	box-shadow: none;
+	color: var(--t2);
 	animation: none;
 	transition:
-		opacity 0.15s var(--ease),
-		transform 0.15s var(--ease),
-		background-image 0.3s var(--out);
-	&:hover {
-		color: var(--t1);
+		opacity 0.1s var(--ease),
+		transform 0.3s var(--out);
+	&:active {
+		transition: transform 0.1s var(--out);
+	}
+	&:not(.scrolled) {
+		opacity: 0;
+		visibility: hidden;
+		pointer-events: none;
+		transition:
+			opacity 0.15s var(--ease),
+			visibility 0s 0.15s;
 	}
 	.ico {
-		width: 16px;
-		height: 16px;
-		color: var(--t2);
+		width: 18px;
+		height: 18px;
 	}
 	.lbl {
 		display: none;
 	}
-	.latest {
-		display: inline;
+	/* text scrolls under it: opaque, so none of it shows through the arrow */
+	&::before {
+		content: '';
+		position: absolute;
+		inset: 5px;
+		z-index: -1;
+		border-radius: 999px;
+		background: linear-gradient(var(--fill-2), var(--fill-2)), var(--tv-bg);
 	}
-}
-html.tn-phone .tv .tv-back.scrolled {
-	opacity: 1;
-	pointer-events: auto;
-	transform: translateX(-50%);
-	transition:
-		opacity 0.3s var(--out),
-		transform 0.3s var(--out),
-		background-image 0.3s var(--out);
-	&:active {
-		transform: translateX(-50%) scale(0.97);
-		background-image: linear-gradient(var(--tp-tint), var(--tp-tint));
-		transition:
-			transform 0.1s var(--out),
-			background-image 0s;
-	}
-}
-html.tn-phone .tv.live .tv-back {
-	.turn {
-		display: inline-flex;
-		align-items: center;
-		gap: 6px;
-		margin-left: 4px;
-		font: 400 var(--tp-meta) / 1 var(--sans);
-		color: var(--live-ink);
-		-stencil-vibrancy: none;
-		&::before {
-			content: '';
-			width: 6px;
-			height: 6px;
-			border-radius: 999px;
-			background: var(--live);
-		}
+	&:focus-visible::before {
+		box-shadow: 0 0 0 2px var(--accent);
 	}
 }
 @keyframes tvBack {
@@ -659,8 +629,7 @@ html.tn-phone .tv.live .tv-back {
 .tv.touch .tv-back {
 	display: none;
 }
-/* a chat (an agent's transcript) keeps its Latest pill on the phone, naming
-   the live turn, in place of the terminal's prompt stepper */
+/* In a phone chat the arrow replaces the terminal's prompt stepper. */
 html.tn-phone .tn-pane.agent .tv.touch .tv-back {
 	display: flex;
 }

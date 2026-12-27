@@ -141,10 +141,10 @@ fn a_phone_chat_can_return_from_less_than_a_screen_back_and_follow_output() {
 	assert!(at_end(&mut session), "the view followed the reply");
 }
 
-/// The pill leaves where it stood, sinking no more than its 8px travel,
-/// instead of dropping onto the composer while still visible.
+/// The button leaves where it stood instead of dropping onto the composer
+/// while still visible, and once gone takes no taps.
 #[test]
-fn a_phone_chats_latest_pill_fades_out_above_the_composer() {
+fn a_phone_chats_latest_button_fades_out_above_the_composer() {
 	let dir = tempfile::tempdir().expect("shots");
 	let mut session = phone(&dir);
 	run(&mut session, "surface-play \"goldens/fixtures/omp-scrollback.jsonl\" until s:1#134");
@@ -154,10 +154,18 @@ fn a_phone_chats_latest_pill_fades_out_above_the_composer() {
 		let ui = &s.app().ui;
 		ui.rect_now(ui.query_all(selector).unwrap()[0]).raw()
 	};
-	let pill = rect(&mut session, ".tv-back");
+	let opacity = |s: &mut Session<Tern>| {
+		let ui = &s.app().ui;
+		let button = ui.query_all(".tv-back").unwrap()[0];
+		let style = &ui.node(button).style().computed;
+		style
+			.number(stencil_ui::css::Property::Opacity)
+			.unwrap_or(1.0)
+	};
+	let button = rect(&mut session, ".tv-back");
 	let dock = rect(&mut session, ".tv-dock");
-	assert!(dock.h > 40.0 && pill.bottom() <= dock.y, "shown above the composer");
-	let at = pill.center();
+	assert!(dock.h > 40.0 && button.bottom() <= dock.y, "shown above the composer");
+	let at = button.center();
 	run(&mut session, &format!("touch tap 1 {} {}", at.x, at.y));
 	let left = (0..200).any(|_| {
 		run(&mut session, "wait 8");
@@ -169,8 +177,77 @@ fn a_phone_chats_latest_pill_fades_out_above_the_composer() {
 			.is_empty()
 	});
 	assert!(left, "the tap reached the live end");
-	let sunk = rect(&mut session, ".tv-back").bottom() - pill.bottom();
-	assert!(sunk <= 8.5, "the pill dropped {sunk}px as it began to fade");
+	assert!(opacity(&mut session) > 0.5, "it fades instead of vanishing");
+	for _ in 0..12 {
+		assert_eq!(rect(&mut session, ".tv-back"), button, "it fades where it stood");
+		run(&mut session, "wait 16");
+	}
+	assert!(opacity(&mut session) < 0.01, "it is gone");
+	let ui = &session.app().ui;
+	let hit = ui.hit_test(at.x, at.y).expect("the transcript");
+	assert!(ui.closest(hit, ".tv-back").is_none(), "nothing unseen takes the tap");
+}
+
+/// "Latest" on a phone is the arrow alone, named for a screen reader. Beside it
+/// the words of a "Worked for" row and of a step stay in sight, and the row
+/// opens from everywhere outside the button's own target.
+#[test]
+fn a_phone_chats_latest_arrow_leaves_the_rows_beside_it_open() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = phone(&dir);
+	run(&mut session, "size 320 568 3");
+	run(&mut session, "surface-play \"goldens/fixtures/omp-scrollback.jsonl\" until s:1#134");
+	let mut beside = 0;
+	for _ in 0..12 {
+		run(&mut session, "scroll 1");
+		run(&mut session, "wait 500");
+		let ui = &session.app().ui;
+		let button = ui.query_all(".tv-back").unwrap()[0];
+		let name = ui.attr(button, "aria-label").and_then(|v| v.text());
+		assert_eq!(name.as_deref(), Some("Latest"));
+		let target = ui.rect_now(button).raw();
+		assert_eq!((target.w, target.h), (44.0, 44.0));
+		let dashes = ui.rect_now(ui.query_all(".tv-bar").unwrap()[0]).raw();
+		let dock = ui.rect_now(ui.query_all(".tv-dock").unwrap()[0]).raw();
+		assert!(target.right() <= dashes.x && target.bottom() <= dock.y);
+		for words in ui.query_all(".sf-work-label, .sf-work-text").unwrap() {
+			let row = ui
+				.closest(words, ".sf-work-head, .sf-work-line")
+				.expect("a row");
+			let at = ui.rect_now(row).raw();
+			let y = at.center().y;
+			if y <= target.y || y >= target.bottom() {
+				continue;
+			}
+			beside += 1;
+			assert!(ui.rect_now(words).raw().right() <= target.x, "its words stay in sight");
+			for x in [at.x + 4.0, target.x - 2.0, target.right() + 2.0] {
+				let hit = ui.hit_test(x, y).expect("a row");
+				assert_eq!(ui.closest(hit, ".sf-work-head, .sf-work-line"), Some(row));
+			}
+		}
+	}
+	assert!(beside > 0, "rows passed beside the button");
+}
+
+#[test]
+fn a_desktop_chat_keeps_its_own_button_back_to_the_live_screen() {
+	let dir = tempfile::tempdir().expect("shots");
+	let args = vec![String::from("--dir"), dir.path().to_string_lossy().into_owned()];
+	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
+	let viewport = Viewport { width: 1100.0, height: 700.0, scale: 2.0 };
+	session
+		.open("desktop-latest", dir.path().to_path_buf(), viewport, false, "")
+		.expect("tern boots");
+	run(&mut session, "ready");
+	run(&mut session, "surface-play \"goldens/fixtures/omp-scrollback.jsonl\" until s:1#134");
+	run(&mut session, "scroll 10");
+	run(&mut session, "wait 500");
+	let ui = &session.app().ui;
+	let button = ui.query_all(".tv-back.scrolled").unwrap()[0];
+	let name = ui.attr(button, "aria-label").and_then(|v| v.text());
+	assert_eq!(name.as_deref(), Some("Back to the live screen"));
+	assert_eq!(ui.rect_now(button).raw().h, 28.0);
 }
 
 fn value(session: &mut Session<Tern>, selector: &str) -> String {

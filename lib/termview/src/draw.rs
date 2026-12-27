@@ -565,7 +565,6 @@ impl Grid {
 			}
 			self.pill.up = up;
 		}
-		self.sync_turn(ui);
 		self.sync_edge(ui);
 		self.sync_bar(ui, term.screen(), docked);
 		let rows = i64::from(term.screen().rows());
@@ -607,33 +606,6 @@ impl Grid {
 				top + row_h <= px(self.view.view_h) + 0.5
 			}
 			&& top + row_h > 0.0
-	}
-
-	/// Whether the program works on its last mark's turn (omp mid-turn):
-	/// on a phone the back pill names that turn ("● turn 11", counted from
-	/// the marks, [`Grid::set_marks`]).
-	pub fn set_live(&mut self, ui: &mut Document, live: bool) {
-		if live != self.pill.live {
-			self.pill.live = live;
-			self.sync_turn(ui);
-		}
-	}
-
-	/// Shows the live turn in the back pill: the count of marks while the
-	/// program works, nothing otherwise (`.tv.live`).
-	fn sync_turn(&mut self, ui: &mut Document) {
-		let turns = if self.pill.live {
-			self.surfaces.blocks.iter().map(|b| b.marks.len()).sum()
-		} else {
-			0
-		};
-		if turns != self.pill.turns {
-			ui.toggle_class(self.root, "live", turns > 0);
-			if turns > 0 {
-				ui.set_text(self.pill.turn, &stencil_i18n::tr!("grid.turn", count = turns));
-			}
-			self.pill.turns = turns;
-		}
 	}
 
 	/// Emphasizes the search hit at (range row, column, columns) — the

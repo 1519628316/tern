@@ -1276,13 +1276,6 @@ impl Views {
 			grid.set_slot(live.and_then(|(view, _)| view.slot(ui)));
 			grid.suppress_scrollbar(live_inline.is_some_and(View::empty_chat));
 		});
-		let work = inline.and_then(|s| {
-			let doc = s.doc();
-			Some(doc.subtree_epoch(doc.get("dock")?))
-		});
-		ui.memo::<part::Chat, _>(grid.dock(), work, |ui, _| {
-			grid.set_live(ui, inline.is_some_and(|s| !s.is_hibernated() && working(s)));
-		});
 		// The IME composition in the grid's field draws in the edited view's
 		// focused editor, at the caret the field sits at ([`Self::place_caret`]).
 		let preedit = grid.composition(ui).cloned();
@@ -2099,7 +2092,6 @@ impl Views {
 		grid.set_floor(None);
 		grid.set_slot(None);
 		grid.suppress_scrollbar(false);
-		grid.set_live(ui, false);
 		grid.set_aside(ui, None);
 		grid.set_caret(ui, None);
 		grid.set_composer_stays(false);
@@ -3727,21 +3719,6 @@ fn editing_id(surfaces: &stencil_term::Surfaces) -> Option<SurfaceId> {
 	} else {
 		surfaces.live_id()
 	}
-}
-
-/// Whether the chat works on a turn: its dock holds the working row
-/// ([`part::Chat::Working`]), which the phone's back pill names the turn of
-/// ([`Grid::set_live`]).
-fn working(surface: &stencil_term::Surface) -> bool {
-	let doc = surface.doc();
-	let mut stack: Vec<_> = doc.get("dock").into_iter().collect();
-	while let Some(node) = stack.pop() {
-		if part::chat(node) == Some(part::Chat::Working) {
-			return true;
-		}
-		stack.extend(doc.children(node));
-	}
-	false
 }
 
 /// Every occurrence of `query` in the nodes of `term`'s inline surfaces

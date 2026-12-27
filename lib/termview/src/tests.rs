@@ -23,27 +23,6 @@ fn stylesheet_parses() {
 }
 
 #[test]
-fn the_back_pill_names_the_live_turn_only_while_the_program_works() {
-	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let mut doc = Document::new();
-	doc.add_compiled(&SHEET);
-	let body = doc.body();
-	let handle = GridHandle::mount(&mut doc, body, empty_source());
-	let key = SurfaceId::new(1).unwrap();
-	handle.with_grid(&mut doc, |grid, doc| {
-		grid.block(doc, key);
-		let mark = |top| Mark { top, reply: None, label: Rc::from("prompt") };
-		grid.set_marks(key, vec![mark(0.0), mark(40.0)]);
-		grid.set_live(doc, true);
-		assert!(doc.has_class(grid.root(), "live"));
-		assert_eq!(doc.text_content(grid.pill.turn), "turn 2");
-		grid.set_live(doc, false);
-		assert!(!doc.has_class(grid.root(), "live"));
-	});
-}
-
-#[test]
 fn minimap_and_thumb_reset_when_overflow_ends_or_alt_screen_starts() {
 	for alternate in [false, true] {
 		<stencil_effects::Effects as stencil_ui::Plugin>::register();
