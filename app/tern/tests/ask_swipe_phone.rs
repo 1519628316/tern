@@ -75,24 +75,57 @@ fn a_slanted_swipe_between_questions_leaves_the_chat_where_it_was() {
 	}
 }
 
+/// Whether the one shown `selector` is what a finger at `x`, halfway down
+/// it, touches.
+fn shows(session: &mut Session<Tern>, selector: &str, x: f32) -> bool {
+	let ui = &session.app().ui;
+	let node = ui.query_all(selector).expect("selector")[0];
+	let y = ui.rect_now(node).raw().center().y;
+	ui.hit_test(x, y)
+		.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|n| n == node))
+}
+
+/// The box of the one shown `selector` (px).
+fn face(session: &mut Session<Tern>, selector: &str) -> stencil_math::Rect {
+	let ui = &session.app().ui;
+	let node = ui.query_all(selector).expect("selector")[0];
+	ui.rect_now(node).raw()
+}
+
 /// The question slides under the inline card's edge, as the docked ask's
-/// does under its sheet's: nothing of it shows in the gutter beside it.
+/// does under its sheet's: nothing of it shows in the gutter beside it, as
+/// the finger goes nor as it springs back.
 #[test]
 fn a_swiped_question_never_leaves_the_inline_card() {
+	const OPEN: &str = "[data-role='omp.ask.open']";
 	let dir = tempfile::tempdir().expect("shots");
 	let mut session = boot(&dir, "omp-ask.jsonl", "s:1#184");
 	run(&mut session, "touch down 1 330 420");
 	run(&mut session, "touch move 1 220 420 steps 8");
-	let ui = &session.app().ui;
-	let one = |selector: &str| ui.query_all(selector).expect("selector")[0];
-	let (card, open) = (one("[data-role='omp.ask.card']"), one("[data-role='omp.ask.open']"));
-	let (edge, face) = (ui.rect_now(card).raw(), ui.rect_now(open).raw());
-	assert!(face.x < edge.x - 10.0, "the question at {face:?} passes the card's edge at {edge:?}");
-	let y = face.center().y;
-	let shows = |x: f32| {
-		ui.hit_test(x, y)
-			.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|node| node == open))
-	};
-	assert!(shows(edge.x + 4.0), "it shows inside the card");
-	assert!(!shows(edge.x - 4.0), "it shows in the gutter");
+	let edge = face(&mut session, "[data-role='omp.ask.card']").x;
+	for (when, line) in [("mid-swipe", "wait 16"), ("springing back", "touch up 1 220 420")] {
+		run(&mut session, line);
+		run(&mut session, "wait 16");
+		let x = face(&mut session, OPEN).x;
+		assert!(x < edge - 10.0, "{when}: the question at {x} passes the card's edge at {edge}");
+		assert!(shows(&mut session, OPEN, edge + 4.0), "{when}: it shows inside the card");
+		assert!(!shows(&mut session, OPEN, edge - 4.0), "{when}: it shows in the gutter");
+	}
+}
+
+/// The card deck's top card passes over the ask card's edge into the gutter
+/// as a finger drags it.
+#[test]
+fn a_dragged_deck_card_passes_over_the_ask_cards_edge() {
+	const TOP: &str = "[data-role='omp.swipe.card']";
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = boot(&dir, "omp-ask-swipe.jsonl", "s:1#48");
+	let ask = face(&mut session, "[data-role='omp.ask.card']");
+	let from = face(&mut session, TOP).center();
+	run(&mut session, &format!("touch down 1 {} {}", from.x, from.y));
+	run(&mut session, &format!("touch move 1 {} {} steps 8", from.x + 130.0, from.y));
+	let (edge, card) = (ask.x + ask.w, face(&mut session, TOP));
+	assert!(card.x + card.w > edge + 10.0, "the card at {card:?} passes the edge at {edge}");
+	assert!(shows(&mut session, TOP, edge - 4.0), "it shows inside the ask card");
+	assert!(shows(&mut session, TOP, edge + 4.0), "it is cut at the ask card's edge");
 }

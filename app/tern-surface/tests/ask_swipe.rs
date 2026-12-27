@@ -270,6 +270,37 @@ fn a_held_press_selects_text_instead_of_moving_on() {
 }
 
 #[test]
+fn a_swipe_that_starts_on_selected_text_keeps_the_question() {
+	// In the dock: a hold on the chat's own text opens its menu instead.
+	let mut pane = phone(json!({"id": "chat", "k": "col"}));
+	let docked = json!({"id": "dock", "k": "col", "c": [
+		{"id": "dock-ask", "k": "col", "p": {"role": "omp.editor.ask"}, "c": [
+			{"id": "tabs", "k": "tabs", "p": {"role": "omp.ask.questions", "active": "t0", "items": [
+				{"id": "t0", "label": "Policy"}, {"id": "t1", "label": "Tests"},
+			]}},
+			{"id": "ask", "k": "md", "p": {"role": "omp.ask.question", "text": "Which one should it be?"}},
+		]},
+	]});
+	pane.frame(json!([["add", "dock", "s1", null, docked]]));
+	pane.sync();
+	let el = pane.el("ask").expect("drawn");
+	let word = pane.app.ui.rect(el).raw().origin() + Vec2::new(60.0, 8.0);
+	pane.hold_at(word);
+	pane.lift(word);
+	pane.sync();
+	pane.events();
+	let rects = stencil_ui::input::selection_rects(&pane.app.ui);
+	let selected = rects.first().expect("the hold selects a word").center();
+	swipe_from(&mut pane, selected, LEFT);
+	assert_eq!(pane.events(), Vec::<Value>::new(), "from the selected word");
+	// That press dropped the selection: the same swipe moves on now.
+	assert!(stencil_ui::input::selection_rects(&pane.app.ui).is_empty());
+	swipe_from(&mut pane, selected, LEFT);
+	let select = json!({"ev": "select", "sf": "s1", "id": "tabs", "item": "t1"});
+	assert_eq!(pane.events(), [select], "from the same text, no longer selected");
+}
+
+#[test]
 fn the_docked_asks_swipe_picks_a_question_tab_but_never_the_review() {
 	let docked = |active: &str| {
 		json!({"id": "dock-ask", "k": "col", "p": {"role": "omp.editor.ask"}, "c": [
@@ -304,4 +335,38 @@ fn the_card_deck_still_answers_by_swipe() {
 	swipe(&mut pane, "copy", LEFT);
 	pane.pass(FLOWN_MS);
 	assert_eq!(pane.events(), [json!({"ev": "action", "sf": "s1", "id": "top", "act": "no"})]);
+}
+
+/// A deck in one of several questions: its card still passes over the ask
+/// card's edge, before a swipe between the questions and after it.
+#[test]
+fn a_deck_among_questions_is_not_cut_at_the_ask_cards_edge() {
+	let deck = json!({"id": "top", "k": "col", "p": {"role": "omp.swipe.card",
+		"actions": {"swipe": {"left": "no", "right": "yes"}}}, "c": [
+		{"id": "copy", "k": "text", "p": {"text": "Dark mode by default?"}},
+	]});
+	let mut pane = phone(card(1, &[deck]));
+	for when in ["at first", "after a swipe that sprang back"] {
+		let ask = pane.el("card").expect("drawn");
+		let ask = pane.app.ui.rect(ask).raw();
+		let top = pane.el("top").expect("drawn");
+		let from = pane.app.ui.rect(top).raw().center();
+		pane.touch_down(from);
+		for x in [40.0, 90.0, 130.0] {
+			pane.drag_to(from + Vec2::new(x, 0.0));
+		}
+		pane.sync();
+		let hit = pane.app.ui.hit_test(ask.x + ask.w + 4.0, from.y);
+		let shows = hit.is_some_and(|hit| pane.app.ui.inclusive_ancestors(hit).any(|n| n == top));
+		// Back where it was, it springs home.
+		pane.drag_to(from);
+		pane.pass(200.0);
+		pane.lift(from);
+		pane.pass(500.0);
+		assert!(shows, "{when}: the card is cut at the ask card's edge");
+		// Too short to open the next question.
+		swipe(&mut pane, "ask", Vec2::new(-30.0, 0.0));
+		pane.pass(500.0);
+		pane.app.ui.run_callbacks();
+	}
 }

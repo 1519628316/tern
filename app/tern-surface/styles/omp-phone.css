@@ -503,8 +503,9 @@
 			translate: var(--ph-ask-dx, 0px) 0;
 			transition: translate 0.35s var(--ph-spring);
 		}
-		/* the question slides under the card's edge, as under the sheet's, and springs back from there */
-		.sf-col[data-role='omp.ask.card'] {
+		/* the question slides under the card's edge, as under the sheet's, and springs back from there;
+		   only then: a deck's card passes over that edge as it is dragged and thrown */
+		.sf-col[data-role='omp.ask.card'].ph-ask-slide {
 			overflow-x: clip;
 		}
 		.sf-region.sf-dock .sf-col[data-role='omp.editor.ask'].ph-ask-drag > [data-role^='omp.ask.'],

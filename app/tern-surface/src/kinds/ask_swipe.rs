@@ -15,10 +15,11 @@
 //! The engine's gesture arena (`data-gesture-drag`) decides between the swipe
 //! and what else a finger does there: a vertical drag scrolls, a hold selects
 //! text. A press on something that itself goes sideways ([`OWN`], or
-//! scrolling sideways) and one at the screen's edge ([`EDGE`]) never arm it.
+//! scrolling sideways), one on selected text and one at the screen's edge
+//! ([`EDGE`]) never arm it.
 //!
-//! While it follows, `.ph-ask-drag` is on the ask with `--ph-ask-dx`
-//! (`omp-phone.css`).
+//! While it follows, `.ph-ask-drag` is on the ask with `--ph-ask-dx`, and
+//! `.ph-ask-slide` until the question is home again (`omp-phone.css`).
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -50,6 +51,9 @@ const EDGE: f32 = 24.0;
 const FOLLOW: f32 = 0.4;
 /// ...and toward a side with no question.
 const RESIST: f32 = 0.1;
+/// How long the question springs home (ms; its transition in
+/// `omp-phone.css`).
+const SPRING_MS: f64 = 350.0;
 
 /// A question a swipe opens: the tap it stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,6 +244,7 @@ fn listen(cx: &mut Cx<'_>, el: NodeId, asked: &Rc<RefCell<Asked>>) {
 			|| a.place == Place::default()
 			|| at_edge(ui, ev.x)
 			|| goes_sideways(ui, ev.target, el)
+			|| on_selection(ui, Vec2::new(ev.x, ev.y))
 		{
 			return;
 		}
@@ -274,6 +279,7 @@ fn listen(cx: &mut Cx<'_>, el: NodeId, asked: &Rc<RefCell<Asked>>) {
 		};
 		let dx = ui.zoom_of(el).local(dx * share);
 		ui.add_class(el, "ph-ask-drag");
+		ui.add_class(el, "ph-ask-slide");
 		ui.style(el).var("--ph-ask-dx", Length::Px(dx));
 		st.dirty = true;
 	});
@@ -338,6 +344,14 @@ fn drop_drag(ui: &mut UiDoc, el: NodeId, asked: &mut Asked) -> Option<Held> {
 	ui.remove_attr(el, "data-gesture-drag");
 	ui.remove_class(el, "ph-ask-drag");
 	ui.style(el).clear_var("--ph-ask-dx");
+	if held.won {
+		ui.debounce(el, SPRING_MS, move |ui| {
+			// Unless a finger drags it again.
+			if !ui.has_class(el, "ph-ask-drag") {
+				ui.remove_class(el, "ph-ask-slide");
+			}
+		});
+	}
 	Some(held)
 }
 
@@ -345,6 +359,13 @@ fn drop_drag(ui: &mut UiDoc, el: NodeId, asked: &mut Asked) -> Option<Held> {
 fn at_edge(ui: &UiDoc, x: f32) -> bool {
 	let w = ui.rect_now(ui.root()).raw().w;
 	x < EDGE || x > w - EDGE
+}
+
+/// Whether window point `at` is on the document's selected text.
+fn on_selection(ui: &UiDoc, at: Vec2) -> bool {
+	stencil_ui::input::selection_rects(ui)
+		.iter()
+		.any(|r| r.contains(at))
 }
 
 /// Whether something from `target` up to ask `el` takes a sideways drag.
