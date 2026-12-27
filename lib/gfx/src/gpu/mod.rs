@@ -325,9 +325,10 @@ impl Device<Native> {
 		}
 	}
 
-	/// Whether Direct3D already reported removal, without calling the driver.
+	/// Whether Direct3D stopped accepting work, without calling the driver.
+	/// Its removal report is complete only once [`Self::lost_reason`] is set.
 	#[must_use]
-	pub fn d3d11_lost(&self) -> bool {
+	pub fn d3d11_stopped(&self) -> bool {
 		self.0.raw.a().is_some_and(d3d11::Device::gone)
 	}
 }

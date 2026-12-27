@@ -793,6 +793,16 @@ unsafe extern "system" fn window_proc(
 	handled.unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
 }
 
+#[cfg(feature = "testing")]
+impl Host {
+	/// A host before window creation: native requests receive their normal
+	/// IDs, but no modal loop can run without an attached window.
+	#[must_use]
+	pub fn for_test() -> Self {
+		Self::new(Rc::new(Shared::new(&WindowOptions::default())))
+	}
+}
+
 impl Shared {
 	/// Host state before the window exists.
 	fn new(options: &WindowOptions) -> Self {

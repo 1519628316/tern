@@ -9360,6 +9360,7 @@ dependencies = [
  "stencil-color",
  "stencil-devtools",
  "stencil-effects",
+ "stencil-gfx",
  "stencil-harness",
  "stencil-i18n",
  "stencil-image",

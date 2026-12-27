@@ -1033,6 +1033,48 @@ impl backend::Device<Direct3D11> for Device {
 	}
 }
 
+#[cfg(feature = "testing")]
+impl crate::Gpu {
+	/// A fresh D3D11 device even when `STENCIL_GPU_API` selects another backend.
+	#[must_use]
+	pub fn d3d11_for_test() -> Self {
+		use crate::gpu::{Adapter, Either, InstanceDesc};
+
+		pollster::block_on(async {
+			for adapter in Adapter::<Direct3D11>::list(InstanceDesc::default()).await {
+				let native = Adapter::<crate::gpu::Native>(Either::A(adapter.0));
+				if let Ok(device) = native.open().await {
+					return Self {
+						info: Arc::new(crate::GpuInfo::of(device.info())),
+						device,
+						split_frame_data: None,
+						pipelines: Arc::default(),
+					};
+				}
+			}
+			panic!("no Direct3D 11 device");
+		})
+	}
+}
+
+#[cfg(feature = "testing")]
+impl crate::gpu::Device {
+	/// Feed a failed final Present to the device without resetting the driver.
+	pub fn fail_d3d11_present(&self) {
+		let device = self.0.raw.a().expect("a Direct3D 11 device");
+		let removed = windows::core::Error::from_hresult(DXGI_ERROR_DEVICE_REMOVED);
+		device.0.error("present", &removed);
+	}
+
+	/// Run `during` while the courier would be asking for the removal reason.
+	pub fn lose_d3d11_during(&self, during: impl FnOnce(), reason: &str) {
+		let device = self.0.raw.a().expect("a Direct3D 11 device");
+		assert!(!device.0.lost.swap(true, Ordering::AcqRel));
+		during();
+		device.0.report_loss(reason.to_owned());
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::{sync::Arc, time::Duration};
