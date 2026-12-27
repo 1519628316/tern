@@ -1928,21 +1928,30 @@ mod tests {
 		fs::create_dir_all(&config).expect("create config");
 		fs::write(
 			config.join("config.fish"),
-			"set -g TERN_LENSES 1\nfunction systemctl\n\techo \"PAGER=[$SYSTEMD_PAGER]\"\nend\n",
+			concat!(
+				"set -g TERN_LENSES 1\n",
+				"function systemctl\n\techo \"SYSTEMD_PAGER=[$SYSTEMD_PAGER]\"\nend\n",
+				"function git\n\techo \"GIT_PAGER=[$GIT_PAGER]\"\nend\n",
+			),
 		)
 		.expect("write config");
 		let lines = [
 			"systemctl status warp-svc.service",
+			"\x1b[200~git log \\\n  --oneline\x1b[201~",
+			"\x1b[200~systemctl \\\n  status warp-svc.service\x1b[201~",
 			"\x1b[200~command -v warp-cli\nsystemctl status warp-svc.service\x1b[201~",
 			"\x1b[200~systemctl status\nsystemctl status\x1b[201~",
+			"\x1b[200~systemctl status \\\\\nsystemctl status\x1b[201~",
+			"\x1b[200~systemctl status # \\\nsystemctl status\x1b[201~",
 			"exit",
 		];
 		let output = run_prompted(&fish, &[], &home, &home, &integration, &lines);
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
 		assert!(!output.contains("switch:"), "{output:?}");
-		assert_eq!(output.matches("PAGER=[cat]\r\n").count(), 1, "{output:?}");
-		assert_eq!(output.matches("PAGER=[]\r\n").count(), 3, "{output:?}");
+		assert_eq!(output.matches("GIT_PAGER=[cat]\r\n").count(), 1, "{output:?}");
+		assert_eq!(output.matches("SYSTEMD_PAGER=[cat]\r\n").count(), 2, "{output:?}");
+		assert_eq!(output.matches("SYSTEMD_PAGER=[]\r\n").count(), 7, "{output:?}");
 	}
 
 	/// A stand-in for `tern` in `home` (`home/tern`, for `TERN_ACP` and

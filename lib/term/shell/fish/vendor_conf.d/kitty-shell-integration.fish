@@ -141,11 +141,18 @@ end
 
 # With `TERN_LENSES=1`, the variables that keep command line `$argv[1]` from
 # paging or redrawing its progress, as name/value pairs, so Tern can show its
-# output natively. Multiline input and lines with pipes, lists or redirections get none.
+# output natively. Lines with pipes, lists or redirections get none.
 function __ksi_hints --description "Pager hints for a command line"
 	test "$TERN_LENSES" = 1; or return
-	string match -qr '[\n|;&<>]' -- "$argv[1]"; and return
-	set --local w (string split --no-empty ' ' -- $argv[1])
+	set --local line "$argv[1]"
+	if string match -qr '\n' -- "$line"
+		# A backslash in a comment does not continue the command.
+		string match -qr '(^|[ \t\n])#' -- "$line"; and return
+		# Remove backslash-newline continuations, but keep escaped backslash pairs.
+		set line (string replace -ra '(?<!\x5c)((?:\x5c\x5c)*)\x5c\n' '$1' -- "$line" | string collect)
+	end
+	string match -qr '[\n|;&<>]' -- "$line"; and return
+	set --local w (string split --no-empty ' ' -- "$line")
 	while set -q w[1]
 		switch $w[1]
 			case sudo env time command nice nohup
