@@ -16,11 +16,16 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- A login shell that printed a lot of text could delay startup or leave programs without the expected `PATH`
 
 #### omp & agent chats
 
 - Long agent chats could freeze or drop frames while receiving large updates or running with Clawdi open
 - Text just typed in omp's composer disappeared for a moment after an arrow key, a paste or a word delete while omp was busy
+
+#### Windows
+
+- Programs could miss environment variables whose names started with a non-ASCII character
 
 ## 1.0.5
 
