@@ -1682,136 +1682,167 @@ fn a_record_whose_explicit_folder_is_missing_waits_for_it() {
 	}
 }
 
-/// During a multi-pane restore whose remaining panes take longer than omp's
-/// 1000 ms TSP handshake timeout, pane #1 must still receive its `tsp;r;`
-/// hello reply well under 1000 ms (before the later panes finish restoring),
-/// and restored panes must reuse the single preloaded `Settings` instead of
-/// reloading `settings.json` per pane.
+/// Saved login shell pane `pane` in `cwd`, with nothing on its screen.
+#[cfg(unix)]
+fn saved_shell(pane: u64, cwd: &str) -> PaneState {
+	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config::default());
+	PaneState {
+		pane,
+		program: String::from("/bin/sh"),
+		args: Vec::new(),
+		omp_session_file: None,
+		acp_session: None,
+		command: None,
+		cut_off: false,
+		resume: Vec::new(),
+		saved_at_ms: None,
+		cwd: cwd.to_owned(),
+		width: 0,
+		height: 0,
+		identity: Identity::local(),
+		cols: screen.cols(),
+		rows: screen.rows(),
+		exited: None,
+		keep_open: false,
+		prompt: None,
+		screen: Bytes::from(screen.save()),
+		history: Bytes::new(),
+		plugin: None,
+		limits: None,
+		hibernated: false,
+		keep_awake: false,
+		hibernate_snapshot: None,
+		hibernate_draft: None,
+	}
+}
+
+/// Blocks until `done`, `what` in words; the deadline only ends a stuck
+/// test.
+#[cfg(unix)]
+fn block_until(what: &str, mut done: impl FnMut() -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(60);
+	while !done() {
+		assert!(Instant::now() < deadline, "stuck waiting: {what}");
+		std::thread::sleep(Duration::from_millis(1));
+	}
+}
+
+/// Pane 1's program asks its terminal `hello` as it starts, as omp does. The
+/// launch of pane 3 is held until the program has its answer, which only the
+/// restore itself can give by then. A window that joins meanwhile waits for
+/// the loop.
 #[cfg(unix)]
 #[test]
-fn early_restored_pane_answers_tsp_hello_before_remaining_panes_finish() {
-	use std::os::unix::fs::PermissionsExt as _;
-
+fn a_restored_program_is_answered_while_a_later_launch_is_held() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let start_dir = dir.path().join("start");
 	std::fs::create_dir(&start_dir).expect("start dir");
 	let session = dir.path().join("chat.jsonl");
 	std::fs::write(&session, "").expect("session file");
-	let reply_tmp = dir.path().join("reply.tmp");
-	let reply_path = dir.path().join("reply");
+	let reply = dir.path().join("reply");
 	let probe = dir.path().join("probe.sh");
-	let script = format!(
-		"#!/bin/sh\nstty raw -echo\nprintf \
-		 '\\033_tsp;q;{{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}}\\033\\\\'\nreply=$(dd bs=1 \
-		 count=8 2>/dev/null)\nstty sane\nprintf '%s' \"$reply\" > '{}'\nmv '{}' '{}'\n",
-		reply_tmp.display(),
-		reply_tmp.display(),
-		reply_path.display(),
-	);
-	std::fs::write(&probe, script).expect("probe script");
-	std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-
-	let pane_state =
-		|pane: u64, args: Vec<String>, omp_session_file: Option<String>, cwd: String| PaneState {
-			pane,
-			program: String::from("/bin/sh"),
-			args,
-			omp_session_file,
-			acp_session: None,
-			command: None,
-			cut_off: false,
-			resume: Vec::new(),
-			saved_at_ms: None,
-			cwd,
-			width: 0,
-			height: 0,
-			identity: Identity::local(),
-			cols: 80,
-			rows: 24,
-			exited: None,
-			keep_open: false,
-			prompt: None,
-			screen: Bytes::new(),
-			history: Bytes::new(),
-			plugin: None,
-			limits: None,
-			hibernated: false,
-			keep_awake: false,
-			hibernate_snapshot: None,
-			hibernate_draft: None,
-		};
-
-	let pane_count: u64 = 18;
-	let mut panes = Vec::with_capacity(usize::try_from(pane_count).expect("pane count"));
-	panes.push(pane_state(
-		1,
-		vec![String::from("-c"), probe.to_string_lossy().into_owned()],
-		Some(session.to_string_lossy().into_owned()),
-		dir.path().to_string_lossy().into_owned(),
-	));
-	for id in 2..=pane_count {
-		panes.push(pane_state(id, Vec::new(), None, String::from("~")));
-	}
-	let layout_panes: Vec<String> = (1..=pane_count)
-		.map(|id| format!(r#"{{"id":{id}}}"#))
-		.collect();
+	std::fs::write(
+		&probe,
+		format!(
+			"stty raw -echo\nprintf \
+			 '\\033_tsp;q;{{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}}\\033\\\\'\ndd bs=1 count=8 \
+			 2>/dev/null > '{0}.part'\nmv '{0}.part' '{0}'\n",
+			reply.display(),
+		),
+	)
+	.expect("probe script");
+	let asks = PaneState {
+		args: vec![String::from("-c"), format!("/bin/sh '{}'", probe.display())],
+		omp_session_file: Some(session.to_string_lossy().into_owned()),
+		..saved_shell(1, &dir.path().to_string_lossy())
+	};
 	let saved = State {
 		next_block: ID_BLOCK,
-		layouts: BTreeMap::from([(
+		layouts:    BTreeMap::from([(
 			String::new(),
-			format!(r#"{{"panes":[{}]}}"#, layout_panes.join(",")),
+			String::from(r#"{"panes":[{"id":1},{"id":2},{"id":3}]}"#),
 		)]),
-		theme: stencil_term::Theme::default(),
-		surfaces: None,
-		panes,
+		theme:      stencil_term::Theme::default(),
+		surfaces:   None,
+		panes:      vec![asks, saved_shell(2, "~"), saved_shell(3, "~")],
 	};
-
-	let (_wakeup, notes) = channel().expect("channel");
+	let (mut wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
-	daemon.defaults.hibernate.lazy_restore = false;
 	let settings =
 		Settings { start_folder: start_dir.to_string_lossy().into_owned(), ..Settings::default() };
 
-	let mut pane1_done: Option<Instant> = None;
-	let mut answered: Option<(u64, Duration)> = None;
-	daemon.restore_panes(saved, &settings, |id| {
-		if id == 2 {
-			pane1_done = Some(Instant::now());
+	let notes = Arc::clone(&daemon.notes);
+	let (frames, _window) = Budget::default().channel();
+	let mut joining = Some(frames);
+	let mut launched = Vec::new();
+	daemon.restore_panes(saved, &settings, &mut wakeup, |id| {
+		match id {
+			2 => {
+				// Pane 1 alone runs, and all it writes is its question.
+				block_until("pane 1's question to be read", || !notes.tx.is_empty());
+				notes.send(Note::Joined(9, joining.take().expect("one window"), None));
+			},
+			3 => block_until("pane 1's answer, pane 3 held", || reply.exists()),
+			_ => {},
 		}
-		if id > 1 {
-			if answered.is_none() && reply_path.exists() {
-				answered = Some((id, pane1_done.expect("pane 2 reached").elapsed()));
-			}
-			std::thread::sleep(Duration::from_millis(80));
-		}
+		launched.push(id);
 	});
 
-	let total_after_pane1 = pane1_done.expect("pane 2 reached").elapsed();
-	assert!(
-		total_after_pane1 >= Duration::from_millis(1200),
-		"remaining panes must exceed 1000 ms to exercise the timeout window (took \
-		 {total_after_pane1:?})"
-	);
-	let (before_pane, latency) =
-		answered.expect("pane #1 never received tsp;r; before multi-pane restore finished");
-	let reply = std::fs::read_to_string(&reply_path).expect("reply file");
-	assert!(reply.contains("tsp;r;"), "expected TSP hello reply, got {reply:?}");
-	assert!(
-		before_pane < pane_count,
-		"pane #1 must receive tsp;r; while remaining panes still restore (seen before pane \
-		 {before_pane}/{pane_count})"
-	);
-	assert!(
-		latency < Duration::from_millis(1000),
-		"pane #1 TSP hello reply took {latency:?}, exceeding omp's 1000 ms timeout"
-	);
-	assert_eq!(daemon.panes.len(), usize::try_from(pane_count).expect("pane count"));
-	for id in 2..=pane_count {
-		assert_eq!(
-			daemon.panes[&id].cwd, start_dir,
-			"pane #{id} should reuse the preloaded Settings instead of reloading settings.json"
-		);
+	assert_eq!(launched, [1, 2, 3]);
+	assert_eq!(std::fs::read(&reply).expect("the answer"), b"\x1b_tsp;r;");
+	assert!(daemon.clients.is_empty(), "a window joins only once every pane is back");
+	notes.send(Note::JsonHello(9));
+	assert!(daemon.wait(&mut wakeup, 0));
+	assert!(daemon.clients[&9].conn.json, "it joined before what came after it");
+	for id in [2, 3] {
+		assert_eq!(daemon.panes[&id].cwd, start_dir, "pane {id} starts by the settings given");
 	}
+}
+
+/// The slow part of a restore (here the last pane's: read back, then put to
+/// sleep on disk) is over before the first program starts, so no running
+/// program waits for it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn every_pane_is_read_back_before_the_first_program_starts() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let session = dir.path().join("chat.jsonl");
+	std::fs::write(&session, "").expect("session file");
+	let cwd = dir.path().to_string_lossy();
+	let hidden = PaneState {
+		args: vec![String::from("-c"), String::from("omp")],
+		omp_session_file: Some(session.to_string_lossy().into_owned()),
+		..saved_shell(2, &cwd)
+	};
+	let tab = |tab: u64, pane: u64| {
+		format!(
+			r#"{{"id":{tab},"space":1,"name":null,"root":{{"Leaf":{pane}}},"focus":{pane},"zoomed":false}}"#
+		)
+	};
+	let saved = State {
+		next_block: ID_BLOCK,
+		layouts:    BTreeMap::from([(
+			String::new(),
+			format!(
+				r#"{{"spaces":[{{"id":1,"name":"s"}}],"space":1,"tabs":[{},{}],"active":11,"panes":[{{"id":1,"cwd":"/","command":null}},{{"id":2,"cwd":"/","command":null}}]}}"#,
+				tab(11, 1),
+				tab(12, 2),
+			),
+		)]),
+		theme:      stencil_term::Theme::default(),
+		surfaces:   None,
+		panes:      vec![saved_shell(1, &cwd), hidden],
+	};
+	let store = Store::new(Some(dir.path().join("daemon.state")));
+	let asleep = store.hibernate_dir().expect("a snapshot directory");
+	let (mut wakeup, notes) = channel().expect("channel");
+	let mut daemon = hibernating(&dir.path().join("daemon.sock"), store, notes);
+	let mut at_launch = Vec::new();
+	daemon.restore_panes(saved, &Settings::default(), &mut wakeup, |id| {
+		at_launch.push((id, std::fs::read_dir(&asleep).map_or(0, Iterator::count)));
+	});
+	assert_eq!(at_launch, [(1, 1)], "pane 2's snapshot is there when pane 1 launches");
+	assert!(daemon.panes[&2].is_hibernated());
 }
 
 #[test]

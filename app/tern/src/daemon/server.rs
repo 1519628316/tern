@@ -424,9 +424,19 @@ impl Notes {
 struct Wakeup {
 	/// The note channel.
 	rx:   Receiver<Note>,
+	/// Notes a restore took from the channel but left for the loop
+	/// ([`Daemon::answer_restored`]): older than any in it.
+	held: VecDeque<Note>,
 	/// The wake socket's read end (non-blocking).
 	#[cfg(unix)]
 	poke: UnixStream,
+}
+
+impl Wakeup {
+	/// The oldest note waiting.
+	fn take(&mut self) -> Option<Note> {
+		self.held.pop_front().or_else(|| self.rx.try_recv().ok())
+	}
 }
 
 /// The loop's side of the note channel and the other threads'.
@@ -439,11 +449,11 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 		poke.set_nonblocking(true)?;
 		// A full wake socket already has a pending wake for the queued notes.
 		wake.set_nonblocking(true)?;
-		Ok((Wakeup { rx, poke }, Notes { tx, poke: wake }))
+		Ok((Wakeup { rx, held: VecDeque::new(), poke }, Notes { tx, poke: wake }))
 	}
 	#[cfg(windows)]
 	{
-		Ok((Wakeup { rx }, Notes { tx }))
+		Ok((Wakeup { rx, held: VecDeque::new() }, Notes { tx }))
 	}
 }
 
@@ -781,7 +791,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	}
 	#[cfg(unix)]
 	let held = process.then(|| transport::descriptors(&claim, &listener));
-	let (wakeup, notes) = channel()?;
+	let (mut wakeup, notes) = channel()?;
 	if process {
 		#[cfg(unix)]
 		stencil_os::signal::catch(&STOP_SIGNALS)?;
@@ -854,7 +864,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 				let _ = std::fs::remove_file(path);
 			}
 			match daemon.saves.store.load() {
-				Ok(Some(saved)) => daemon.restore_with(saved, &settings),
+				Ok(Some(saved)) => daemon.restore_with(saved, &settings, &mut wakeup),
 				Ok(None) => {},
 				Err(_) => gc_ok = false,
 			}
@@ -1479,7 +1489,7 @@ impl Daemon {
 	/// The loop: waits for the notes, applies requests, parses and tees
 	/// output, notices exits, saves the state, until it idles out, polling
 	/// fails, a stop signal arrives or `claim` is lost.
-	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
+	fn run(&mut self, mut wakeup: Wakeup, claim: &Claim) -> End {
 		stencil_thread::set(stencil_thread::Qos::User);
 		let mut checked = Instant::now();
 		let mut followed = Instant::now();
@@ -1526,7 +1536,7 @@ impl Daemon {
 			} else {
 				timeout
 			};
-			if !self.wait(&wakeup, timeout) {
+			if !self.wait(&mut wakeup, timeout) {
 				return End::Failed;
 			}
 			#[cfg(unix)]
@@ -1656,7 +1666,7 @@ impl Daemon {
 	/// milliseconds), then applies every note waiting; false when polling
 	/// fails.
 	#[cfg(unix)]
-	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
 		// The stop signals' socket too ([`STOP_SIGNALS`]; -1, skipped, in a
 		// daemon that does not catch them): the loop takes them after.
 		let signals = stencil_os::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
@@ -1672,7 +1682,7 @@ impl Daemon {
 		}
 		if fds[0].revents != 0 {
 			drain(&wakeup.poke);
-			while let Ok(note) = wakeup.rx.try_recv() {
+			while let Some(note) = wakeup.take() {
 				self.note(note);
 			}
 		}
@@ -1683,14 +1693,17 @@ impl Daemon {
 	/// applies it and every other waiting. False when no thread can send
 	/// any more.
 	#[cfg(windows)]
-	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
 		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
-		match wakeup.rx.recv_timeout(timeout) {
+		let first = wakeup
+			.take()
+			.map_or_else(|| wakeup.rx.recv_timeout(timeout), Ok);
+		match first {
 			Ok(note) => self.note(note),
 			Err(RecvTimeoutError::Timeout) => return true,
 			Err(_) => return false,
 		}
-		while let Ok(note) = wakeup.rx.try_recv() {
+		while let Some(note) = wakeup.take() {
 			self.note(note);
 		}
 		true
