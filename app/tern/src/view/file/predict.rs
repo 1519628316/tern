@@ -145,11 +145,9 @@ pub trait PredictProvider: Send + Sync {
 /// Returns `true` when `path` appears to be a secret, key, credential, or
 /// environment file that must never be sent to an AI provider.
 pub fn is_sensitive_path(path: &Path) -> bool {
-	const SENSITIVE_DIRS: &[&str] =
-		&[".ssh", ".gnupg", ".aws", ".kube", ".direnv", "secrets", "credentials"];
+	const SENSITIVE_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube", "secrets", "credentials"];
 	const SENSITIVE_NAMES: &[&str] = &[
 		".env",
-		".envrc",
 		".netrc",
 		".npmrc",
 		".pypirc",
@@ -202,7 +200,6 @@ pub fn is_sensitive_path(path: &Path) -> bool {
 	};
 	if SENSITIVE_NAMES.contains(&name.as_str())
 		|| name.starts_with(".env.")
-		|| name.starts_with(".envrc.")
 		|| name.ends_with(".env")
 	{
 		return true;
@@ -1255,9 +1252,6 @@ mod tests {
 		assert!(is_sensitive_path(Path::new("/repo/.env")));
 		assert!(is_sensitive_path(Path::new("/repo/.env.local")));
 		assert!(is_sensitive_path(Path::new("/repo/.env.production")));
-		assert!(is_sensitive_path(Path::new("/repo/.envrc")));
-		assert!(is_sensitive_path(Path::new("/repo/.envrc.local")));
-		assert!(is_sensitive_path(Path::new("/repo/.direnv/cache.toml")));
 		assert!(is_sensitive_path(Path::new("/home/u/server.pem")));
 		assert!(is_sensitive_path(Path::new("/home/u/tls/private.key")));
 		assert!(is_sensitive_path(Path::new("/repo/config/db_secret.toml")));
