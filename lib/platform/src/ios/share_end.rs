@@ -6,8 +6,9 @@ use crate::Event;
 
 /// The event for a call with the picked `activity`'s type and whether it
 /// `completed`. `None` for an activity the user canceled or that failed: the
-/// sheet is still up, may share the same items again, and calls once more
-/// when an activity completes or, without one, when it is dismissed.
+/// sheet can stay up and share the same items again, then calls once more
+/// when an activity completes or, without one, when it is dismissed. If the
+/// sheet closed with the activity, no call and so no event follows.
 pub fn event(activity: Option<String>, completed: bool) -> Option<Event> {
 	(completed || activity.is_none()).then_some(Event::ShareFinished(activity))
 }
@@ -34,7 +35,7 @@ mod tests {
 
 	#[test]
 	fn a_canceled_activity_leaves_the_share_to_the_next_one() {
-		assert_eq!(heard(&[(Some(SAVE), false)]), [], "the sheet is still up");
+		assert_eq!(heard(&[(Some(SAVE), false)]), [], "the sheet can still be up");
 		assert_eq!(heard(&[(Some(SAVE), false), (Some(AIR_DROP), true)]), [Some(
 			AIR_DROP.to_owned()
 		)]);

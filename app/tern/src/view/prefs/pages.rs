@@ -1210,18 +1210,12 @@ pub fn advanced(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 			stencil_i18n::tr!("prefs.pages.each_tern_process_s_log_a_snapshot"),
 		)
 	};
-	let logs_title = if super::MOBILE {
-		logs.clone().into_owned()
-	} else {
-		Command::OpenLogs.title()
-	};
 	let ctl = actions(doc, prefs, sec, &stencil_i18n::tr!("prefs.pages.logs_and_app_state"), &about);
 	let btns = doc.create(Tag::Div);
 	doc.append(ctl, btns);
 	ui!(patch doc, btns =>
 		<div class="pf-btns">
-			<button class="btn sm" title={logs_title}
-				on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| Command::OpenLogs.run(app))}><i:bug/>{logs}</button>
+			<button class="btn sm" on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| Command::OpenLogs.run(app))}><i:bug/>{logs}</button>
 			<button class="btn sm" title={Command::OpenAppData.title()}
 				on:click={|doc: &mut Document, _| crate::view::defer(doc, |app| Command::OpenAppData.run(app))}><i:database/>{stencil_i18n::tr!("prefs.pages.open_app_data")}</button>
 		</div>

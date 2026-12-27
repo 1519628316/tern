@@ -13,7 +13,8 @@ use crate::{DRect, HostError, ShareData};
 
 /// Shows the share sheet for `data` from `controller`, pointing at `anchor`
 /// in `view` (iPad popovers); [`Event::ShareFinished`](crate::Event::ShareFinished)
-/// follows once the sheet closes ([`share_end`]).
+/// follows once an activity completes or the sheet is dismissed, but not when
+/// a canceled or failed activity closes it ([`share_end`]).
 pub fn share(
 	view: &StencilView,
 	controller: &StencilViewController,

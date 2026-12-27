@@ -543,8 +543,9 @@ impl Host {
 	/// Shows the share sheet (`UIActivityViewController`) for `data`,
 	/// pointing at `anchor` (a popover on iPad).
 	/// [`Event::ShareFinished`](crate::Event::ShareFinished) follows with the
-	/// activity type, or `None` when dismissed; an activity canceled in the
-	/// sheet leaves it up and sends nothing.
+	/// activity type, or `None` when dismissed. An activity canceled or failed
+	/// in the sheet sends nothing, and if the sheet closes with it, no event
+	/// ever follows.
 	///
 	/// # Errors
 	/// [`HostError::Failed`] for empty `data`.
