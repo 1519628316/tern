@@ -19,8 +19,7 @@ fn run(session: &mut Session<Tern>, line: &str) {
 
 /// A phone playing recording `fixture` up to its composer.
 fn play(dir: &tempfile::TempDir, fixture: &str) -> Session<Tern> {
-	let here = env!("CARGO_MANIFEST_DIR");
-	let args = vec![String::from("--dir"), String::from(here)];
+	let args = vec![String::from("--dir"), crate::checkout::crate_dir().display().to_string()];
 	let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 	let viewport = Viewport { width: 390.0, height: 844.0, scale: 3.0 };
 	session
