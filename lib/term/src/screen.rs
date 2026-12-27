@@ -672,6 +672,9 @@ struct ShellState {
 	/// The command output being diverted into a lens block (see
 	/// `screen/lens.rs`).
 	lens:             Option<Box<lens::Capture>>,
+	/// The just-finished block a shell hook can still annotate before the
+	/// next prompt. An absolute redraw takes its row back as usual.
+	finished_lens:    Option<SurfaceId>,
 }
 
 /// Requests and state exchanged with the host: notifications, status,
@@ -887,6 +890,7 @@ impl Screen {
 				bars:             bar::Bars::default(),
 				ahead:            None,
 				lens:             None,
+				finished_lens:    None,
 			},
 			host: HostState {
 				visibility: Visibility::Unknown,

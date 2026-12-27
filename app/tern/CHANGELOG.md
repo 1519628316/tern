@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Native command output could disappear when a shell plugin such as Oh My Zsh’s `timer` printed the elapsed time above the prompt
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
 
 ### Fixed

@@ -1924,6 +1924,7 @@ impl Screen {
 	/// nothing is reported.
 	pub(super) fn surfaces_reset(&mut self) {
 		self.shell.lens = None;
+		self.shell.finished_lens = None;
 		self.tsp.generation = self.tsp.generation.wrapping_add(1);
 		self.tsp.deferred_frame = None;
 		for key in self.tsp.surfaces.reset() {
@@ -2404,7 +2405,7 @@ impl Screen {
 }
 
 /// Whether `line` holds nothing: no text, anchor or prompt bar.
-fn holds_nothing(line: &Line) -> bool {
+pub(super) fn holds_nothing(line: &Line) -> bool {
 	line.surface.is_none() && has_no_text_or_bar(line)
 }
 

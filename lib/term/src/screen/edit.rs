@@ -48,6 +48,7 @@ impl Screen {
 
 	/// CUP/HVP/VPA: 1-based and relative to the scroll region in origin mode.
 	pub(super) fn cursor_position(&mut self, line: usize, column: usize) {
+		self.shell.finished_lens = None;
 		let in_margins = self.in_margins();
 		let mut line = line.max(1) - 1;
 		let column = column.max(1) - 1;
