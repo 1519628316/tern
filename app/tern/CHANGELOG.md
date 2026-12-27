@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Text before the first titled Markdown tab, column or card could be missing from a copy, and the caret could jump to the title
+
 ## 1.0.5
 
 ### Changed
