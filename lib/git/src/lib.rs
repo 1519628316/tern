@@ -65,7 +65,7 @@ pub mod undo;
 mod wire;
 pub mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[cfg(desktop)]
 pub use run::{base_command, discover, run};
@@ -277,5 +277,40 @@ impl Repo {
 	/// An absolute path for repository-relative `path`.
 	pub fn abs(&self, path: &str) -> PathBuf {
 		self.root.join(path)
+	}
+
+	/// [`Repo::abs`] for a path that is read or removed on a caller's say: an
+	/// error unless `path` is relative, free of `..`, and its directory (the
+	/// nearest one that exists) resolves, through any symlinks, inside the
+	/// worktree. The last component is not followed, so a symlink there is
+	/// the link itself.
+	///
+	/// # Errors
+	/// [`GitError::Invalid`] when `path` would leave the worktree.
+	pub fn checked_abs(&self, path: &str) -> Result<PathBuf, GitError> {
+		use std::path::Component;
+
+		let outside = || GitError::Invalid(format!("path {path} is outside the repository"));
+		let relative = Path::new(path);
+		if relative
+			.components()
+			.any(|c| !matches!(c, Component::Normal(_) | Component::CurDir))
+		{
+			return Err(outside());
+		}
+		let abs = self.root.join(relative);
+		if relative.components().all(|c| c == Component::CurDir) {
+			return Ok(abs);
+		}
+		let root = std::fs::canonicalize(&self.root)?;
+		let mut dir = abs.parent();
+		while let Some(candidate) = dir {
+			match std::fs::canonicalize(candidate) {
+				Ok(real) if real.starts_with(&root) => return Ok(abs),
+				Ok(_) => break,
+				Err(_) => dir = candidate.parent(),
+			}
+		}
+		Err(outside())
 	}
 }

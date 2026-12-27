@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Git blocks no longer read or delete files outside the repository through `..`, absolute or symlinked paths
+
 ## 1.0.5
 
 ### Changed

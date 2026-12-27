@@ -419,7 +419,7 @@ pub fn bases(repo: &Repo, req: &DiffRequest) -> Result<FileBases, GitError> {
 /// The worktree content of `path` (a symlink's target path; a submodule's
 /// checkout, a directory, its [`subproject`] line).
 pub fn worktree_bytes(repo: &Repo, path: &str) -> Result<Vec<u8>, GitError> {
-	let abs = repo.abs(path);
+	let abs = repo.checked_abs(path)?;
 	let meta = fs::symlink_metadata(&abs)?;
 	if meta.file_type().is_symlink() {
 		return Ok(fs::read_link(&abs)?.into_os_string().into_encoded_bytes());

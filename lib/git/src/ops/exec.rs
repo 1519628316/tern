@@ -424,7 +424,7 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		git(repo, &with_paths(&["checkout", "-q"], &tracked))?;
 	}
 	for path in &untracked {
-		remove_path(&repo.abs(path))?;
+		remove_path(&repo.checked_abs(path)?)?;
 	}
 	Ok(toast(tr!("outcome.discarded-files", count = paths.len())))
 }
@@ -445,7 +445,7 @@ fn remove_path(path: &Path) -> Result<(), GitError> {
 /// Deletes a worktree file.
 fn delete_file(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
 	let path = required(path, "error.empty-path")?;
-	std::fs::remove_file(repo.abs(path))?;
+	std::fs::remove_file(repo.checked_abs(path)?)?;
 	Ok(toast(tr!("outcome.deleted-item", name = path)))
 }
 
