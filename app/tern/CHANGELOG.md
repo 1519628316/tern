@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- On the main session the agents tray highlighted the first subagent's card instead of its Main tab
+
 ## 1.0.5
 
 ### Changed
