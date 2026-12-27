@@ -1299,7 +1299,8 @@ impl FilesSort {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileTreeSettings {
-	/// The pane shows.
+	/// A new window shows the pane: as a window last showed or hid its own
+	/// ([`Session::files_open`](crate::session::Session::files_open)).
 	pub open:           bool,
 	/// Its width (px, [`MIN_TREE_WIDTH`]–[`MAX_TREE_WIDTH`]).
 	pub width:          u16 = DEFAULT_TREE_WIDTH,

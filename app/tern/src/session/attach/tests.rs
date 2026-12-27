@@ -814,6 +814,47 @@ fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 	assert!(!saved(&s).1.window_zoomed);
 }
 
+/// Other windows' choices reach the settings, never a window that kept its
+/// own; one an older build saved has none and starts as the settings say.
+#[cfg(desktop)]
+#[test]
+fn a_window_reopens_with_its_own_files_pane() {
+	use crate::daemon::{
+		client::{self, Welcome},
+		identity::Identity,
+		wire::VERSION,
+	};
+
+	let window = |setting: bool| {
+		let mut settings = crate::settings::Settings::default();
+		settings.file_tree.open = setting;
+		Session::new(settings, PathBuf::from("/tmp"), true)
+	};
+	let relaunched = |saved: &Structure, setting: bool| {
+		let mut s = window(setting);
+		s.attach(client::recording(VERSION, None).0, Welcome {
+			ids:      1 << 20,
+			layout:   Some(serde_json::to_string(saved).expect("structure serializes")),
+			identity: Identity::local(),
+			conn:     1,
+			build:    None,
+			version:  VERSION,
+			plugins:  None,
+			window:   Some(String::new()),
+		});
+		(s.files_open(), s.take_files_landing())
+	};
+	for open in [true, false] {
+		let mut s = window(!open);
+		s.set_files_open(open);
+		let mut saved = s.structure(LOCAL);
+		assert_eq!(relaunched(&saved, !open), (open, true), "without a slide");
+		assert_eq!(relaunched(&saved, open), (open, false), "nothing to change");
+		saved.files_open = None;
+		assert_eq!(relaunched(&saved, !open), (!open, false), "an older build's");
+	}
+}
+
 #[test]
 fn session_and_block_notes_round_trip_and_are_named() {
 	let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);

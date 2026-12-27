@@ -159,6 +159,11 @@ pub struct Session {
 	/// Last measured tab area in logical pixels, for automatic placement;
 	/// square until the view first lays out.
 	pub(crate) stage_size: stencil_math::Size,
+	/// Whether the window shows the Files pane ([`Self::files_open`]).
+	files_open:            bool,
+	/// That came with the window's opening, for the view to show at once
+	/// ([`Self::take_files_landing`]).
+	files_landing:         bool,
 	/// Preferences.
 	pub settings:          Settings,
 	/// omp's themes and its choice among them ([`Self::theme`]).
@@ -707,6 +712,8 @@ impl Session {
 			},
 			panes: Vec::new(),
 			stage_size: stencil_math::Size::new(1.0, 1.0),
+			files_open: settings.file_tree.open,
+			files_landing: false,
 			settings,
 			themes,
 			out: Outbox {
@@ -4392,6 +4399,40 @@ impl Session {
 	pub fn set_widget_look(&mut self, look: crate::widgets::Look) {
 		self.settings.widget_look = look;
 		self.save_settings();
+	}
+
+	/// Whether the window shows the Files pane: its own choice, which its
+	/// saved structure keeps. A window without one starts as
+	/// [`FileTreeSettings::open`](crate::settings::FileTreeSettings::open)
+	/// says.
+	pub const fn files_open(&self) -> bool {
+		self.files_open
+	}
+
+	/// Shows or hides this window's Files pane, leaving the other windows'
+	/// alone.
+	pub fn set_files_open(&mut self, open: bool) {
+		if self.files_open != open {
+			self.files_open = open;
+			self.files_landing = false;
+			self.touch();
+		}
+	}
+
+	/// [`Self::set_files_open`] as part of the window's opening (its saved
+	/// structure came, maybe after the first frame): nobody toggled the pane,
+	/// so it doesn't slide.
+	pub fn land_files_open(&mut self, open: bool) {
+		if self.files_open != open {
+			self.set_files_open(open);
+			self.files_landing = true;
+		}
+	}
+
+	/// Whether [`Self::land_files_open`] changed the pane since the view last
+	/// asked.
+	pub const fn take_files_landing(&mut self) -> bool {
+		std::mem::replace(&mut self.files_landing, false)
 	}
 
 	/// Puts the widget bar away, or shows it again, and saves it.
