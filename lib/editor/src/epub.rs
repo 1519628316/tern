@@ -15,7 +15,7 @@ use std::{borrow::Cow, fmt::Write as _, sync::Arc};
 use quick_xml::{Reader, XmlVersion, events::Event};
 use stencil_archive::{Limits, normalize_path, zip::Archive};
 use stencil_encoding::percent;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 use stencil_markdown::{InlineMark, InlineMarks, anchor};
 
 use crate::doc_import::{DocImporter, ImportedDoc, TocEntry};
@@ -34,6 +34,10 @@ const MAX_TOC_ENTRIES: usize = 8_192;
 const MAX_MEDIA_ITEMS: usize = 4_096;
 /// Total uncompressed bytes of embedded media loaded into memory.
 const MAX_TOTAL_MEDIA_BYTES: usize = 128 << 20;
+/// Total uncompressed bytes of spine chapters read into memory.
+const MAX_TOTAL_CHAPTER_BYTES: usize = 128 << 20;
+/// Maximum cumulative Markdown bytes produced for one EPUB.
+const MAX_MARKDOWN_BYTES: usize = 64 << 20;
 
 /// The EPUB (`.epub`) importer for [`crate::doc_import::IMPORTERS`].
 pub const IMPORTER: DocImporter = DocImporter {
@@ -99,11 +103,25 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 	}
 
 	let mut chapters_read = 0usize;
+	let mut total_chapter_bytes = 0usize;
 	for chapter_path in &package.spine {
+		if markdown.len() >= MAX_MARKDOWN_BYTES || total_chapter_bytes >= MAX_TOTAL_CHAPTER_BYTES {
+			tracing::debug!(
+				markdown_bytes = markdown.len(),
+				chapter_bytes = total_chapter_bytes,
+				"EPUB content budget reached; stopping spine import"
+			);
+			break;
+		}
 		let Some(entry) = archive.find(chapter_path) else {
 			tracing::debug!(path = %chapter_path, "EPUB spine chapter missing from package");
 			continue;
 		};
+		let est_size = usize::try_from(entry.size()).unwrap_or(usize::MAX);
+		if total_chapter_bytes.saturating_add(est_size) > MAX_TOTAL_CHAPTER_BYTES {
+			tracing::debug!(path = %chapter_path, "EPUB chapter byte budget reached; stopping");
+			break;
+		}
 		let chapter_bytes = match archive.read_with_limits(entry, Limits::DEFAULT) {
 			Ok(bytes) => bytes,
 			Err(error) => {
@@ -111,6 +129,10 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 				continue;
 			},
 		};
+		total_chapter_bytes = total_chapter_bytes.saturating_add(chapter_bytes.len());
+		if total_chapter_bytes > MAX_TOTAL_CHAPTER_BYTES {
+			break;
+		}
 		let tree = match Tree::read_html(&chapter_bytes) {
 			Ok(tree) => tree,
 			Err(error) => {
@@ -133,6 +155,16 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 
 		let chapter_md = writer.finish();
 		if !chapter_md.is_empty() {
+			let sep = if last_block { 2 } else { 0 };
+			if markdown
+				.len()
+				.saturating_add(sep)
+				.saturating_add(chapter_md.len())
+				> MAX_MARKDOWN_BYTES
+			{
+				tracing::debug!(path = %chapter_path, "EPUB markdown budget reached; stopping");
+				break;
+			}
 			if last_block {
 				markdown.push_str("\n\n");
 			}
@@ -301,6 +333,7 @@ fn parse_opf(tree: &Tree, opf_dir: &str) -> OpfPackage {
 
 	if let Some(spine) = tree.child_ci(root, "spine") {
 		pkg.spine_toc_id = tree.attr_ci(spine, "toc").map(str::to_owned);
+		let mut seen_spine = HashSet::default();
 		for el in tree.children(spine) {
 			if pkg.spine.len() >= MAX_SPINE_ITEMS {
 				break;
@@ -311,7 +344,9 @@ fn parse_opf(tree: &Tree, opf_dir: &str) -> OpfPackage {
 			let Some(idref) = tree.attr_ci(el, "idref") else {
 				continue;
 			};
-			if let Some(path) = pkg.manifest.get(idref) {
+			if let Some(path) = pkg.manifest.get(idref)
+				&& seen_spine.insert(path.clone())
+			{
 				pkg.spine.push(path.clone());
 			}
 		}
@@ -2791,5 +2826,45 @@ mod tests {
 			],
 			"markdown was: {md:?}"
 		);
+	}
+
+	#[test]
+	fn duplicate_spine_itemrefs_are_deduplicated() {
+		let mut itemrefs = String::new();
+		for _ in 0..100 {
+			itemrefs.push_str(r#"<itemref idref="ch1"/>"#);
+		}
+		itemrefs.push_str(r#"<itemref idref="ch1_alias"/>"#);
+		itemrefs.push_str(r#"<itemref idref="ch2"/>"#);
+
+		let opf = format!(
+			r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
+  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+    <dc:title>Dup Spine</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1_alias" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>{itemrefs}</spine>
+</package>"#
+		);
+
+		let ch1 = "<html><body><p>ChapterOneMarker</p></body></html>";
+		let ch2 = "<html><body><p>ChapterTwoMarker</p></body></html>";
+		let container = container_xml("OEBPS/content.opf");
+
+		let bytes = Builder::new()
+			.stored("mimetype", b"application/epub+zip")
+			.stored("META-INF/container.xml", container.as_bytes())
+			.stored("OEBPS/content.opf", opf.as_bytes())
+			.stored("OEBPS/ch1.xhtml", ch1.as_bytes())
+			.stored("OEBPS/ch2.xhtml", ch2.as_bytes())
+			.finish(b"");
+		let doc = parse(&bytes).expect("parse epub");
+		assert_eq!(doc.markdown.matches("ChapterOneMarker").count(), 1);
+		assert_eq!(doc.markdown.matches("ChapterTwoMarker").count(), 1);
 	}
 }
