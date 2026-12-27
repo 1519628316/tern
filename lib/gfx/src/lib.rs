@@ -1522,9 +1522,9 @@ impl Gpu {
 	/// phase 1 here (the core single-sample raster + swapchain copies needed
 	/// for frame 1) and leaves custom paints, custom filters, liquid glass,
 	/// filter graphs, turbulence, render-node models, and MSAA rasters to
-	/// [`Self::warm_background`] once the window shows, so cold FXC compiles
-	/// after an update do not keep the window hidden. Metal leaves liquid
-	/// glass, filter graphs, turbulence and the filters' builds to it too:
+	/// [`Self::warm_background`], so cold FXC compiles after an update do not
+	/// keep the window hidden. Metal leaves liquid glass, filter graphs,
+	/// turbulence and the filters' builds to it too:
 	/// compiled cold (after an update) they take seconds on Intel Macs, which
 	/// the frame first drawing them spent on the UI thread. So does Vulkan on
 	/// Android, with the custom paints and rarely drawn blend modes

@@ -740,7 +740,7 @@ struct Warm {
 	#[cfg(windows)]
 	paints:      Mutex<Vec<Arc<CustomPaint>>>,
 	/// True while the phase-2 background warm-up ([`Pipelines::warm_rest`])
-	/// is compiling non-essential pipelines after the first frame: glass,
+	/// is compiling non-essential pipelines beside the first frames: glass,
 	/// filter graph, turbulence and custom filters; on Direct3D 11 also
 	/// custom paints, models and MSAA rasters; with
 	/// [`GpuOptions::defer_pipelines`](crate::GpuOptions::defer_pipelines) also
@@ -1639,8 +1639,7 @@ impl Pipelines {
 	/// immediately and custom paints build synchronously (or adopt ready
 	/// Direct3D 11 phase-2 paints without blocking while phase 2 runs); with
 	/// `!eager` (phase 1 on Direct3D 11 and on a device that defers), only
-	/// slots are recorded so phase 2 compiles custom filters and paints after
-	/// frame 1.
+	/// slots are recorded, and phase 2 compiles custom filters and paints.
 	pub(crate) fn sync_custom_inner(&mut self, device: &gpu::Device, eager: bool) {
 		#[cfg(not(native))]
 		let _ = eager;
@@ -2163,8 +2162,8 @@ impl Pipelines {
 		self.begin_warming();
 	}
 
-	/// Phase 2 of the warm-up (runs in the background after the device is
-	/// published and the window shows its first frame, once phase 1 left it
+	/// Phase 2 of the warm-up (runs in the background once the device is
+	/// published, beside the window's first frames, where phase 1 left it
 	/// effects: [`Self::begin_warming`]): compiles glass, registered custom
 	/// filters, SVG filter graph and turbulence, on Vulkan also custom paints
 	/// and the blend modes frames seldom draw ([`Later`]), and on Direct3D 11
