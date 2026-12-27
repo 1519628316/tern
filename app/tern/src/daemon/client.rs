@@ -1621,6 +1621,8 @@ impl Client {
 			state.cold_inbox = None;
 			state.told = Some((spawn.cols, spawn.rows));
 			state.strayed = false;
+			// The daemon may not send this window the new pane's snapshot.
+			state.kept = spawn.keep_open;
 			panes.pull.spawned(pane);
 			inbox
 		};

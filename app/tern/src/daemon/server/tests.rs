@@ -7977,6 +7977,94 @@ mod hibernation {
 		));
 	}
 
+	/// The daemon hears `tern keep-open` right before the restart. A window
+	/// that restarts in one request has not heard of it yet; an older
+	/// daemon's window has, and never gets the new program's snapshot.
+	#[cfg(desktop)]
+	#[test]
+	fn a_restarted_pane_closes_or_stays_after_its_next_exit_as_last_told() {
+		use crate::{
+			daemon::client,
+			session::{Session, hosts::native},
+		};
+
+		for (level, kept) in [
+			(wire::VERSION, true),
+			(wire::VERSION, false),
+			(wire::HIBERNATE_LEVEL - 1, true),
+			(wire::HIBERNATE_LEVEL - 1, false),
+		] {
+			let dir = tempfile::tempdir().unwrap();
+			let (wakeup, notes) = channel().unwrap();
+			let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), Store::new(None), notes);
+			let window = hello_at(&mut daemon, 1, level);
+			let (client, sent) = client::recording(level, None);
+			let mut session = Session::new(Settings::default(), dir.path().to_owned(), true);
+			session.attach(client.clone(), client::Welcome {
+				ids:      1,
+				layout:   None,
+				identity: Identity::local(),
+				conn:     1,
+				build:    None,
+				version:  level,
+				plugins:  None,
+				window:   Some(String::new()),
+			});
+			// The daemon runs `command` for each program the window starts.
+			let pass_on = |daemon: &mut Daemon, command: &str| {
+				let run = |spawn| Spawn {
+					program: "/bin/sh".into(),
+					args: vec!["-c".into(), command.into()],
+					prompt: None,
+					..spawn
+				};
+				let requests = std::mem::take(&mut *sent.lock());
+				for request in requests {
+					daemon.request(1, match request {
+						Request::Spawn(spawn) => Request::Spawn(run(spawn)),
+						Request::RestartPane { id, spawn } => {
+							Request::RestartPane { id, spawn: run(spawn) }
+						},
+						request => request,
+					});
+				}
+			};
+			session.set_wake(stencil_thread::Wake::Noop);
+			let id = session.focus_id().unwrap();
+			let pane = native(id);
+			// The daemon runs none of its panes yet, so the window starts it.
+			received(&window).for_each(|reply| client.hear(reply));
+			session.poll();
+			pass_on(&mut daemon, "exec /bin/cat");
+			assert!(daemon.panes.contains_key(&pane), "level {level}: the first program runs");
+			daemon.request(1, Request::SetKeepOpen { pane, on: !kept });
+			received(&window).for_each(|reply| client.hear(reply));
+			session.poll();
+			assert_eq!(client.keeps_open(pane), !kept);
+
+			daemon.request(1, Request::SetKeepOpen { pane, on: kept });
+			if level < wire::HIBERNATE_LEVEL {
+				received(&window).for_each(|reply| client.hear(reply));
+			}
+			session.restart(id);
+			pass_on(&mut daemon, "exit 0");
+
+			let deadline = Instant::now() + Duration::from_secs(20);
+			while session.pane(id).is_some_and(|p| p.exited.is_none()) {
+				assert!(Instant::now() < deadline, "level {level}: no exit heard");
+				if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(20)) {
+					daemon.note(note);
+				}
+				daemon.reap();
+				received(&window).for_each(|reply| client.hear(reply));
+				session.poll();
+				pass_on(&mut daemon, "exit 0");
+			}
+			let exited = session.pane(id).map(|p| p.exited);
+			assert_eq!(exited, kept.then_some(Some(0)), "level {level}, kept {kept}");
+		}
+	}
+
 	#[test]
 	fn a_sleeping_pane_restarted_to_go_on_resumes_its_chat() {
 		let dir = tempfile::tempdir().unwrap();
