@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Restoring many panes after a daemon restart could leave early omp chats falling back to plain terminal output
+
 ## 1.0.5
 
 ### Changed

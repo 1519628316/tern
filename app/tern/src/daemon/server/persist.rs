@@ -374,7 +374,28 @@ impl Daemon {
 	/// again from the state it saved last, on a blank screen. The structure
 	/// marks the login shells restored so windows drop the agent commands
 	/// they named ([`mark_restored`]).
+	pub(super) fn restore_with(&mut self, saved: State, settings: &Settings) {
+		self.restore_panes(saved, settings, |_| {});
+	}
+
+	/// Like [`Self::restore_with`], loading `settings.json` once for the
+	/// restore.
+	#[cfg(test)]
 	pub(super) fn restore(&mut self, saved: State) {
+		let settings = Settings::load();
+		self.restore_with(saved, &settings);
+	}
+
+	/// Restores every pane in `saved` using `settings`, running `before_pane`
+	/// before each pane and pumping already-restored awake panes as restoration
+	/// progresses so early programs (such as `omp`'s TSP `hello` handshake) get
+	/// terminal replies without waiting for the rest of the panes.
+	pub(super) fn restore_panes(
+		&mut self,
+		saved: State,
+		settings: &Settings,
+		mut before_pane: impl FnMut(u64),
+	) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
 		if let Some(dir) = self.saves.store.resume_dir() {
@@ -404,6 +425,7 @@ impl Daemon {
 		};
 		for pane in saved.panes {
 			let id = pane.pane;
+			before_pane(id);
 			let kept = pane.clone();
 			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
 			// A safe start (#113): a pane whose restore panics is left out,
@@ -413,7 +435,7 @@ impl Daemon {
 				if !pane.hibernated && lazy.contains(&id) && self.restore_lazily(&pane, &window) {
 					return false;
 				}
-				self.restore_pane(pane, window)
+				self.restore_pane_with(pane, window, Some(settings))
 			});
 			match crate::unwind::isolate("daemon restore", id, restore) {
 				Some(true) => {
@@ -433,6 +455,7 @@ impl Daemon {
 					lost.push(id);
 				},
 			}
+			self.pump_restored();
 		}
 		self.saves.store.seed(seeded);
 		// A pane left out leaves the structure too: no window keeps a leaf
@@ -448,10 +471,37 @@ impl Daemon {
 		self.tell_notes();
 	}
 
+	/// Pumps already-restored awake panes with queued output or a closed
+	/// pseudoterminal so early programs receive replies to terminal queries
+	/// (including TSP `hello`) while remaining panes are still restoring.
+	fn pump_restored(&mut self) {
+		let ready: Vec<u64> = self
+			.panes
+			.iter()
+			.filter(|(_, p)| {
+				p.sleep.is_awake() && p.open && (p.term.output_pending() || p.term.output_closed())
+			})
+			.map(|(&id, _)| id)
+			.collect();
+		for id in ready {
+			self.pane_wrote(id);
+		}
+	}
+
 	/// Starts saved pane `pane` again in window key `window`
-	/// ([`Self::restore`]); true when it runs a login shell in place of its
-	/// program (the structure marks it restored).
+	/// ([`Self::restore_with`]); true when it runs a login shell in place of
+	/// its program (the structure marks it restored).
 	pub(super) fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
+		self.restore_pane_with(pane, window, None)
+	}
+
+	/// Like [`Self::restore_pane`], reusing `settings` when supplied.
+	fn restore_pane_with(
+		&mut self,
+		pane: PaneState,
+		window: String,
+		settings: Option<&Settings>,
+	) -> bool {
 		if pane.plugin.is_some() {
 			self.restore_block(pane, window);
 			return false;
@@ -471,6 +521,7 @@ impl Daemon {
 				self.mirror_lenses(),
 			),
 		);
+		self.pump_restored();
 		let running = pane.cut_off || seed.as_ref().is_some_and(|s| s.running);
 		let mut restart = self.restart_plan(&pane, running);
 		// Its program runs again in its own folder or nowhere: while that is
@@ -511,7 +562,8 @@ impl Daemon {
 			limits:    pane.limits,
 			reopens:   None,
 		};
-		if let Err(error) = self.start_restart(spawn, restart, pane.identity, window, None) {
+		if let Err(error) = self.start_restart(spawn, restart, pane.identity, window, None, settings)
+		{
 			tracing::warn!(id = pane.pane, error = %error, "cannot restore daemon pane");
 			return false;
 		}
@@ -629,12 +681,16 @@ impl Daemon {
 		identity: Identity,
 		window: String,
 		session_env: Option<&[(String, String)]>,
+		settings: Option<&Settings>,
 	) -> Result<(), String> {
 		let Restart { program, args, cwd, typed, resume_file, .. } = restart;
 		let spawn = Spawn { program, args, cwd, ..spawn };
-		if let Err(error) =
-			self.start_with(&spawn, identity, window, resume_file.as_deref(), session_env)
-		{
+		if let Err(error) = self.start_with(&spawn, identity, window, SpawnContext {
+			resume_file: resume_file.as_deref(),
+			extra_env: &[],
+			session_env,
+			settings,
+		}) {
 			if let Some(path) = resume_file {
 				let _ = std::fs::remove_file(path);
 			}

@@ -2290,14 +2290,12 @@ impl Daemon {
 				} else {
 					None
 				};
-				match self.spawn_term(
-					&spawn,
-					&identity,
-					&window,
-					resume_file.as_deref(),
-					&env,
-					launch_env.as_deref(),
-				) {
+				match self.spawn_term(&spawn, &identity, &window, SpawnContext {
+					resume_file: resume_file.as_deref(),
+					extra_env:   &env,
+					session_env: launch_env.as_deref(),
+					settings:    None,
+				}) {
 					Ok(spawned) => {
 						(spawned.term, None, None, scoped.or(launch.typed), resume_file, Some(launch_env))
 					},

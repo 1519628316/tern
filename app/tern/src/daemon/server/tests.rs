@@ -1682,6 +1682,138 @@ fn a_record_whose_explicit_folder_is_missing_waits_for_it() {
 	}
 }
 
+/// During a multi-pane restore whose remaining panes take longer than omp's
+/// 1000 ms TSP handshake timeout, pane #1 must still receive its `tsp;r;`
+/// hello reply well under 1000 ms (before the later panes finish restoring),
+/// and restored panes must reuse the single preloaded `Settings` instead of
+/// reloading `settings.json` per pane.
+#[cfg(unix)]
+#[test]
+fn early_restored_pane_answers_tsp_hello_before_remaining_panes_finish() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let start_dir = dir.path().join("start");
+	std::fs::create_dir(&start_dir).expect("start dir");
+	let session = dir.path().join("chat.jsonl");
+	std::fs::write(&session, "").expect("session file");
+	let reply_tmp = dir.path().join("reply.tmp");
+	let reply_path = dir.path().join("reply");
+	let probe = dir.path().join("probe.sh");
+	let script = format!(
+		"#!/bin/sh\nstty raw -echo\nprintf \
+		 '\\033_tsp;q;{{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}}\\033\\\\'\nreply=$(dd bs=1 \
+		 count=8 2>/dev/null)\nstty sane\nprintf '%s' \"$reply\" > '{}'\nmv '{}' '{}'\n",
+		reply_tmp.display(),
+		reply_tmp.display(),
+		reply_path.display(),
+	);
+	std::fs::write(&probe, script).expect("probe script");
+	std::fs::set_permissions(&probe, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+	let pane_state =
+		|pane: u64, args: Vec<String>, omp_session_file: Option<String>, cwd: String| PaneState {
+			pane,
+			program: String::from("/bin/sh"),
+			args,
+			omp_session_file,
+			acp_session: None,
+			command: None,
+			cut_off: false,
+			resume: Vec::new(),
+			saved_at_ms: None,
+			cwd,
+			width: 0,
+			height: 0,
+			identity: Identity::local(),
+			cols: 80,
+			rows: 24,
+			exited: None,
+			keep_open: false,
+			prompt: None,
+			screen: Bytes::new(),
+			history: Bytes::new(),
+			plugin: None,
+			limits: None,
+			hibernated: false,
+			keep_awake: false,
+			hibernate_snapshot: None,
+			hibernate_draft: None,
+		};
+
+	let pane_count: u64 = 18;
+	let mut panes = Vec::with_capacity(usize::try_from(pane_count).expect("pane count"));
+	panes.push(pane_state(
+		1,
+		vec![String::from("-c"), probe.to_string_lossy().into_owned()],
+		Some(session.to_string_lossy().into_owned()),
+		dir.path().to_string_lossy().into_owned(),
+	));
+	for id in 2..=pane_count {
+		panes.push(pane_state(id, Vec::new(), None, String::from("~")));
+	}
+	let layout_panes: Vec<String> = (1..=pane_count)
+		.map(|id| format!(r#"{{"id":{id}}}"#))
+		.collect();
+	let saved = State {
+		next_block: ID_BLOCK,
+		layouts: BTreeMap::from([(
+			String::new(),
+			format!(r#"{{"panes":[{}]}}"#, layout_panes.join(",")),
+		)]),
+		theme: stencil_term::Theme::default(),
+		surfaces: None,
+		panes,
+	};
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon.defaults.hibernate.lazy_restore = false;
+	let settings =
+		Settings { start_folder: start_dir.to_string_lossy().into_owned(), ..Settings::default() };
+
+	let mut pane1_done: Option<Instant> = None;
+	let mut answered: Option<(u64, Duration)> = None;
+	daemon.restore_panes(saved, &settings, |id| {
+		if id == 2 {
+			pane1_done = Some(Instant::now());
+		}
+		if id > 1 {
+			if answered.is_none() && reply_path.exists() {
+				answered = Some((id, pane1_done.expect("pane 2 reached").elapsed()));
+			}
+			std::thread::sleep(Duration::from_millis(80));
+		}
+	});
+
+	let total_after_pane1 = pane1_done.expect("pane 2 reached").elapsed();
+	assert!(
+		total_after_pane1 >= Duration::from_millis(1200),
+		"remaining panes must exceed 1000 ms to exercise the timeout window (took \
+		 {total_after_pane1:?})"
+	);
+	let (before_pane, latency) =
+		answered.expect("pane #1 never received tsp;r; before multi-pane restore finished");
+	let reply = std::fs::read_to_string(&reply_path).expect("reply file");
+	assert!(reply.contains("tsp;r;"), "expected TSP hello reply, got {reply:?}");
+	assert!(
+		before_pane < pane_count,
+		"pane #1 must receive tsp;r; while remaining panes still restore (seen before pane \
+		 {before_pane}/{pane_count})"
+	);
+	assert!(
+		latency < Duration::from_millis(1000),
+		"pane #1 TSP hello reply took {latency:?}, exceeding omp's 1000 ms timeout"
+	);
+	assert_eq!(daemon.panes.len(), usize::try_from(pane_count).expect("pane count"));
+	for id in 2..=pane_count {
+		assert_eq!(
+			daemon.panes[&id].cwd, start_dir,
+			"pane #{id} should reuse the preloaded Settings instead of reloading settings.json"
+		);
+	}
+}
+
 #[test]
 fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
 	let (_wakeup, notes) = channel().expect("channel");
