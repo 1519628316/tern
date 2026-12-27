@@ -248,10 +248,14 @@ pub fn toggle_below(app: &mut Tern, anchor: NodeId, items: Vec<MenuItem>) -> Opt
 ///
 /// Under it where the window has more room there, and scrolling where neither
 /// side has room for all of it (a phone on its side over its keyboard), so
-/// `menu` has no submenus, which hang outside its box. The keys stay where
-/// they are ([`Menu::keep_focus`]): in the field the control stands by, so
-/// its keyboard, and the control on top of it, stay put under the menu.
-pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu) -> Option<MenuHandle> {
+/// `menu` has no submenus, which hang outside its box. With `foot`, a menu
+/// scrolling over the control opens at its last rows, else at its first. The
+/// keys stay where they are ([`Menu::keep_focus`]): in the field the control
+/// stands by, so its keyboard, and the control on top of it, stay put under
+/// the menu.
+pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu, foot: bool) -> Option<MenuHandle> {
+	/// On a menu that opens at its foot.
+	struct FromFoot;
 	/// Between the control and its menu, and the menu and the window's
 	/// edges (px).
 	const GAP: f32 = 6.0;
@@ -261,8 +265,19 @@ pub fn toggle_above(app: &mut Tern, anchor: NodeId, menu: Menu) -> Option<MenuHa
 	}
 	let r = app.ui.rect_now(anchor).raw();
 	let menu = show(app, r.x, r.y, Some(anchor), menu.keep_focus());
+	if foot {
+		app.ui.set_state(menu.root, FromFoot);
+	}
 	app.ui.observe_layer_anchor(menu.root, |doc, node, at| {
-		doc.toggle_class(node, "up", at.side == Side::Above);
+		let up = at.side == Side::Above;
+		let from_foot = doc.state::<FromFoot>(node).is_some();
+		if from_foot && up && at.constrained && !doc.has_class(node, "scroll") {
+			doc.after_layout(node, move |doc| {
+				let foot = doc.max_scroll(node).y;
+				doc.set_scroll(node, 0.0, foot);
+			});
+		}
+		doc.toggle_class(node, "up", up);
 		doc.toggle_class(node, "scroll", at.constrained);
 	});
 	app.ui.set_layer_anchor_sizing(
@@ -2252,7 +2267,7 @@ mod tests {
 			.item(MenuItem::new("Photo Library"))
 			.item(MenuItem::new("Take Photo"));
 
-		let menu = super::toggle_above(&mut app, plus, rows).expect("it opens");
+		let menu = super::toggle_above(&mut app, plus, rows, false).expect("it opens");
 		// Past its entrance: bounding rects include the growth.
 		app.ui.update(3000.0);
 		assert_eq!(app.ui.focused(), Some(input), "the field keeps the keys");

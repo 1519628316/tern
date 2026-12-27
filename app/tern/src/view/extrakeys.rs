@@ -1624,12 +1624,35 @@ mod tests {
 		assert!(app.phone_ui.softkeys.extra.shown, "at once");
 	}
 
-	/// On a phone on its side the keyboard leaves less height than the +
-	/// menu's rows take: it keeps to the window and a finger scrolls to
-	/// Escape, the keyboard staying up.
+	/// While the key row shows, the + menu has only the pictures and files: too
+	/// tall for a phone on its side, it opens at its first row.
 	#[test]
 	#[cfg(native)]
-	fn the_plus_menu_scrolls_to_escape_in_a_short_window() {
+	fn the_plus_menu_without_keys_opens_at_its_top_in_a_short_window() {
+		use crate::settings::ShowKeyRow;
+
+		let (mut app, id, _) = typing(ShowKeyRow::Always);
+		dock_composer(&mut app, id);
+		app.ui.set_viewport(844.0, 200.0, 1.0);
+		app.render();
+		assert!(row_shows(&mut app));
+		let plus = app.ui.query_all(".sf-attach").expect("selector")[0];
+		super::super::attach::menu(&mut app, id, plus);
+		let now = app.ui.now;
+		app.ui.update(now + 1000.0);
+		app.ui.finish_layout(|_| {});
+		let menu = app.ui.query_all(".tn-attach-menu").expect("selector")[0];
+		assert_eq!(app.ui.query_all_in(menu, ".mi").expect("rows").len(), 3);
+		assert!(app.ui.max_scroll(menu).y > 0.0, "the window is too short for all rows");
+		assert_eq!(app.ui.node(menu).scroll[1], 0.0, "it opens at Photo Library");
+	}
+
+	/// On a phone on its side the keyboard leaves less height than the +
+	/// menu's rows take: it keeps to the window and opens with New line and
+	/// Escape in sight, and a finger scrolls it, the keyboard staying up.
+	#[test]
+	#[cfg(native)]
+	fn the_plus_menu_opens_at_its_keys_in_a_short_window() {
 		use std::{cell::Cell, rc::Rc};
 
 		use stencil_ui::{Pointer, PointerButton, PointerType};
@@ -1645,12 +1668,21 @@ mod tests {
 		super::super::attach::menu(&mut app, id, plus);
 		let now = app.ui.now;
 		app.ui.update(now + 1000.0);
+		app.ui.finish_layout(|_| {});
 		let menu = app.ui.query_all(".tn-attach-menu").expect("selector")[0];
 		let card = app.ui.rect(menu).raw();
 		assert!(card.y >= 0.0 && card.bottom() <= 190.0, "in the window: {card:?}");
 		let rows = app.ui.query_all_in(menu, ".mi").expect("rows");
 		let &escape = rows.last().expect("Escape");
 		assert!(app.ui.text_content(escape).contains("Escape"));
+		let whole = |app: &Tern, row: NodeId| {
+			let row = app.ui.rect_now(row).raw();
+			row.y >= card.y && row.bottom() <= card.bottom()
+		};
+		for &key in &rows[rows.len() - 2..] {
+			assert!(whole(&app, key), "{} shows without a scroll", app.ui.text_content(key));
+		}
+		assert!(!whole(&app, rows[0]), "the window is too short for all rows");
 
 		let pressed = Rc::new(Cell::new(false));
 		let seen = Rc::clone(&pressed);
@@ -1668,21 +1700,25 @@ mod tests {
 			app.ui.update(now + 16.0);
 		};
 		let x = card.center().x;
-		let from = card.bottom() - 20.0;
-		send(&mut app, InputEvent::PointerDown { x, y: from, button, clicks: 1, pointer, mods });
-		for step in 1..=14_u8 {
-			let y = 10.0_f32.mul_add(-f32::from(step), from);
-			send(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+		// Down to the pictures, then back up to the keys.
+		for (from, by, shown) in
+			[(card.y + 20.0, 10.0, rows[0]), (card.bottom() - 20.0, -10.0, escape)]
+		{
+			send(&mut app, InputEvent::PointerDown { x, y: from, button, clicks: 1, pointer, mods });
+			for step in 1..=14_u8 {
+				let y = f32::from(step).mul_add(by, from);
+				send(&mut app, InputEvent::PointerMove { x, y, pointer, mods });
+			}
+			let y = 14.0_f32.mul_add(by, from);
+			send(&mut app, InputEvent::PointerUp { x, y, button, pointer, mods });
+			let now = app.ui.now;
+			app.ui.update(now + 2000.0);
+			assert!(super::super::menus::is_open(&app), "scrolling keeps it open");
+			assert_eq!(app.ui.focused(), Some(input), "scrolling leaves the keyboard up");
+			assert!(whole(&app, shown), "{} in {card:?}", app.ui.text_content(shown));
 		}
-		send(&mut app, InputEvent::PointerUp { x, y: from - 140.0, button, pointer, mods });
-		let now = app.ui.now;
-		app.ui.update(now + 2000.0);
-		assert!(super::super::menus::is_open(&app), "scrolling keeps it open");
-		assert_eq!(app.ui.focused(), Some(input), "scrolling leaves the keyboard up");
-		let row = app.ui.rect(escape).raw();
-		assert!(row.y >= card.y && row.bottom() <= card.bottom(), "Escape in {card:?}: {row:?}");
 
-		let at = row.center();
+		let at = app.ui.rect(escape).raw().center();
 		let (x, y) = (at.x, at.y);
 		send(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
 		// A slow press chooses too.

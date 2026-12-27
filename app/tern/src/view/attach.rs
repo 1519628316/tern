@@ -59,7 +59,8 @@ pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 		item(&tr!("stage.attach.take_photo"), Icon::Camera, PickSource::Camera),
 		item(&tr!("stage.attach.choose_files"), Icon::Folder, PickSource::Files),
 	]);
-	if app.session.focus_id() == Some(pane) && !super::extrakeys::shown(app) {
+	let keys = app.session.focus_id() == Some(pane) && !super::extrakeys::shown(app);
+	if keys {
 		let key = |label: &str, icon: Icon, key: ChatKey| {
 			MenuItem::new(label)
 				.lead(icon)
@@ -71,7 +72,8 @@ pub fn menu(app: &mut Tern, pane: u64, anchor: NodeId) {
 			key(&tr!("phone.extrakeys.key_escape"), Icon::X, ChatKey::Escape),
 		]);
 	}
-	if menus::toggle_above(app, anchor, menu).is_some() {
+	// In a short window it opens at the keys: a new line is the commonest pick.
+	if menus::toggle_above(app, anchor, menu, keys).is_some() {
 		super::touch::haptic(app, Haptic::Light);
 	}
 }
