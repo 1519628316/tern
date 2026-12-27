@@ -1596,7 +1596,7 @@ fn escape(ui: &mut stencil_ui::Document, root: NodeId) -> bool {
 fn accept_ghost(ui: &mut stencil_ui::Document, root: NodeId, word: bool) -> bool {
 	let mut handled = false;
 	host::run(ui, root, |ui, view, doc, out| {
-		if !view.has_ghost() || view.has_preedit() || doc.read_only() {
+		if !view.has_ghost() || view.has_preedit() || view.snippet_active() || doc.read_only() {
 			return;
 		}
 		handled = true;
@@ -1616,9 +1616,12 @@ fn accept_ghost(ui: &mut stencil_ui::Document, root: NodeId, word: bool) -> bool
 /// - `⌥]` / `⌥[`: cycle alternative candidates
 /// - `Esc`: dismiss ghost text
 fn handle_ghost_key(ui: &mut stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
-	let active = ui
-		.state::<host::CodeNode>(root)
-		.is_some_and(|n| n.view.has_ghost() && !n.view.has_inline_ai() && !n.view.has_preedit());
+	let active = ui.state::<host::CodeNode>(root).is_some_and(|n| {
+		n.view.has_ghost()
+			&& !n.view.has_inline_ai()
+			&& !n.view.has_preedit()
+			&& !n.view.snippet_active()
+	});
 	if !active {
 		return false;
 	}

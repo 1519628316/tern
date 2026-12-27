@@ -2633,6 +2633,17 @@ fn snippet_sessions_do_not_schedule_predictions() {
 		.head;
 	assert_ne!(before, after, "Tab advanced the snippet tabstop");
 
+	// Ghost-only keys also stay off while the snippet is active.
+	app.ui.handle_input(InputEvent::KeyDown {
+		key:      Key::Right,
+		mods:     Modifiers { alt: true, ..Modifiers::default() },
+		repeat:   false,
+		physical: Default::default(),
+	});
+	deliver(&mut app);
+	assert!(!text(&app, id).is_some_and(|text| text.contains("GHOST")));
+	assert!(code.view(&app.ui).is_some_and(CodeView::snippet_active));
+
 	let typed_at = app.ui.now;
 	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
 	crate::view::stage::tick(&mut app);
@@ -3283,6 +3294,8 @@ fn rendered_markdown_does_not_trigger_prediction() {
 	);
 	super::predict::trigger_now(&mut app);
 	assert!(!app.files.predict.has_pending());
+	assert!(!app.files.predict.has_active());
+	assert!(!app.files.predict.has_queued());
 	assert!(
 		code
 			.view(&app.ui)
@@ -3290,5 +3303,100 @@ fn rendered_markdown_does_not_trigger_prediction() {
 		"triggering must not focus the hidden source view"
 	);
 	super::predict::on_edited(&mut app, id);
+	assert!(!app.files.predict.has_pending());
 	assert!(app.files.predict.recent_edits().is_empty());
+}
+
+/// An in-flight prediction is discarded when the block switches from Source
+/// to Rendered before the worker finishes.
+#[test]
+fn in_flight_prediction_is_dropped_after_switching_to_rendered() {
+	use std::sync::{
+		Arc, Mutex,
+		atomic::{AtomicBool, Ordering},
+		mpsc::{self, Receiver, Sender},
+	};
+
+	use super::predict::{DEBOUNCE_MS, PredictError, PredictProvider, PredictRequest};
+
+	struct Blocking {
+		started: Mutex<Sender<()>>,
+		release: Mutex<Receiver<()>>,
+	}
+
+	impl PredictProvider for Blocking {
+		fn name(&self) -> &str {
+			"blocking"
+		}
+
+		fn predict(
+			&self,
+			_req: &PredictRequest,
+			cancel: &AtomicBool,
+		) -> Result<Vec<String>, PredictError> {
+			let _ = self.started.lock().unwrap().send(());
+			if self
+				.release
+				.lock()
+				.unwrap()
+				.recv_timeout(Duration::from_secs(5))
+				.is_err()
+			{
+				return Err(PredictError::Http(String::from("release timed out")));
+			}
+			if cancel.load(Ordering::Relaxed) {
+				return Err(PredictError::Cancelled);
+			}
+			Ok(vec![String::from(" + 1")])
+		}
+	}
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.files.edit_predictions = true;
+	let file = file_in(dir.path(), "note.md", "# Title\n\nbody\n");
+	let id = open(&mut app, Open::new(file, Where::Beside)).expect("the block");
+	until(&mut app, "loaded text", |app| text(app, id).as_deref() == Some("# Title\n\nbody\n"));
+	app.session.set_file_mode(id, Mode::Source);
+	app.render();
+	until(&mut app, "code view", |app| {
+		super::views::code_handle(app, id)
+			.and_then(|code| code.view(&app.ui))
+			.is_some()
+	});
+	let (started_tx, started_rx) = mpsc::channel();
+	let (release_tx, release_rx) = mpsc::channel();
+	app.files.predict.set_provider(Some(Arc::new(Blocking {
+		started: Mutex::new(started_tx),
+		release: Mutex::new(release_rx),
+	})));
+	let code = super::views::code_handle(&app, id).expect("code view");
+	code
+		.with(&mut app.ui, |ui, view, doc| {
+			view.focus(ui);
+			view.set_caret(ui, doc, doc.text.len());
+		})
+		.expect("mounted code view");
+	code.type_text(&mut app.ui, "x");
+	deliver(&mut app);
+	let typed_at = app.ui.now;
+	app.ui.update(typed_at + DEBOUNCE_MS + 1.0);
+	crate::view::stage::tick(&mut app);
+	started_rx
+		.recv_timeout(Duration::from_secs(5))
+		.expect("worker started");
+	assert!(app.files.predict.has_active());
+
+	app.session.set_file_mode(id, Mode::Rendered);
+	app.render();
+	release_tx.send(()).expect("release worker");
+	let deadline = Instant::now() + Duration::from_secs(5);
+	while !app.files.predict.has_queued() {
+		assert!(Instant::now() < deadline, "worker outcome did not arrive");
+		thread::sleep(Duration::from_millis(2));
+	}
+	crate::view::stage::tick(&mut app);
+	assert!(!app.files.predict.has_queued());
+	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 }

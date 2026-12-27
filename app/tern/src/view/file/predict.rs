@@ -585,6 +585,13 @@ fn active_for_prediction(app: &Tern, id: u64) -> bool {
 /// Schedules a debounced edit prediction after a local edit on file block `id`.
 pub fn on_edited(app: &mut Tern, id: u64) {
 	let snapshot = snapshot_for_block(app, id);
+	if snapshot
+		.as_ref()
+		.is_some_and(|(path, ..)| is_sensitive_path(path))
+	{
+		app.files.predict.cancel_block(id);
+		return;
+	}
 	// Record cross-file context only while predictions are enabled.
 	if app.session.settings.files.edit_predictions
 		&& let Some((path, lang, rope, caret)) = &snapshot
@@ -784,6 +791,11 @@ pub fn tick(app: &mut Tern) -> bool {
 				let doc = doc_rc.borrow();
 				let focused = app.session.window_focused
 					&& app.session.settings.files.edit_predictions
+					&& app
+						.session
+						.pane(outcome.block_id)
+						.and_then(Pane::file)
+						.is_some_and(|block| block.mode.is_code())
 					&& super::focused(app) == Some(outcome.block_id);
 				let applied = code
 					.with_view(&mut app.ui, |ui, code| {
