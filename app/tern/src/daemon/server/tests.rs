@@ -46,11 +46,15 @@ fn a_legacy_layout_writer_keeps_only_the_surviving_command_terminal() {
 	fed_pane(&mut daemon, 7, "");
 	fed_pane(&mut daemon, 8, "");
 	fed_pane(&mut daemon, 9, "");
+	fed_pane(&mut daemon, 10, "");
 	let mut layout = serde_json::json!({"panes": [
 		{"id": 7, "cwd": "/tmp", "command": "vim", "no_agent": true},
 		{"id": 8, "cwd": "/tmp", "command": "vim", "no_agent": true},
-		{"id": 9, "cwd": "/tmp", "command": "vim", "no_agent": true}
+		{"id": 9, "cwd": "/tmp", "command": "vim", "no_agent": true},
+		{"id": 10, "cwd": "/tmp", "command": "vim", "no_agent": true}
 	]});
+	daemon.relay_layout(1, String::new(), layout.to_string());
+	layout["panes"][3]["command"] = "htop".into();
 	daemon.relay_layout(1, String::new(), layout.to_string());
 	daemon.drop_pane(8);
 	fed_pane(&mut daemon, 8, "");
@@ -63,6 +67,7 @@ fn a_legacy_layout_writer_keeps_only_the_surviving_command_terminal() {
 	assert_eq!(saved["panes"][0]["no_agent"], true);
 	assert!(saved["panes"][1].get("no_agent").is_none());
 	assert!(saved["panes"][2].get("no_agent").is_none());
+	assert_eq!(saved["panes"][3]["no_agent"], true);
 }
 
 #[test]

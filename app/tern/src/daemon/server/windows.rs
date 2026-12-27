@@ -305,9 +305,11 @@ fn keep_terminal_role(
 	pane: &mut serde_json::Value,
 ) -> bool {
 	if pane["no_agent"] == true {
-		terminals
-			.entry(id)
-			.or_insert_with(|| pane["command"].as_str().map(str::to_owned));
+		let command = pane["command"].as_str();
+		let saved = terminals.entry(id).or_default();
+		if saved.as_deref() != command {
+			*saved = command.map(str::to_owned);
+		}
 	} else if let Some(saved) = terminals.get(&id) {
 		if saved.as_deref() == pane["command"].as_str() && pane["restored"] != true {
 			pane["no_agent"] = true.into();
