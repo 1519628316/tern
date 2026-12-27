@@ -2958,6 +2958,7 @@ impl Session {
 					Update::Plugins { .. } => "plugins",
 					Update::HostSettings { .. } => "host_settings",
 					Update::SharedHosts(_) => "shared_hosts",
+					Update::InputLost => "input_lost",
 					Update::UiFrame { .. } => "plugin_ui",
 					Update::BundledFrame { .. } => "bundled_view",
 					Update::CapAnswer { .. } => "cap_answer",
@@ -3174,6 +3175,12 @@ impl Session {
 				Update::PluginAnswer { ticket, result } => {
 					super::keep_answer(&mut self.plugin.message_answers, host, ticket, result);
 				},
+				Update::InputLost => self.out.toasts.push(Toast {
+					level: ToastLevel::Error,
+					text:  stencil_i18n::tr!("cli.session_attach.input_lost").into_owned(),
+					sub:   String::new(),
+					pane:  None,
+				}),
 				Update::UiFrame { pane, packet } => {
 					match tern_plugins::replica::Frame::decode(&packet) {
 						Ok(frame) => {

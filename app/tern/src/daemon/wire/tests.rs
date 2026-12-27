@@ -335,6 +335,16 @@ fn every_message_round_trips_through_a_frame() {
 		Request::PluginReload { id: 5, plugin: String::new() },
 		Request::PluginReload { id: 6, plugin: String::from("hello") },
 		Request::PluginLocale(stencil_i18n::Locale::AR_XB),
+		Request::PluginUiInput {
+			pane:     7,
+			input:    tern_plugins::replica::UiInput::new(
+				3,
+				false,
+				tern_plugins::replica::UiEvent::named("field", "input", "abc"),
+			),
+			writer:   u64::MAX,
+			sequence: 2,
+		},
 		Request::BlockEvent { pane: 7, block: u32::MAX, event: String::from("{\"click\":\"ü\"}") },
 		Request::Open { id: 6, request: String::from("{\"target\":\"https://x\"}") },
 		Request::OpenAnswer { call: 2, reply: String::from("{\"opened\":true}") },
@@ -468,6 +478,7 @@ fn every_message_round_trips_through_a_frame() {
 		assert_eq!(Request::decode(Bytes::from(payload)), Ok(message));
 	}
 	let replies = vec![
+		Reply::PluginUiAck { sequence: 2, accepted: true },
 		Reply::Welcome {
 			ids:      1 << 32,
 			layout:   Some(String::from("{}")),

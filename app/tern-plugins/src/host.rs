@@ -650,6 +650,8 @@ struct BlockRecord {
 	direct:     bool,
 	/// Complete UI image for subscribers attaching after the last update.
 	checkpoint: Option<crate::replica::Frame>,
+	/// Highest input admitted from each remote link, across its reconnects.
+	receipts:   std::collections::HashMap<u64, u64>,
 	/// Its exit status, shared with its [`LuaLink`].
 	exit:       ExitCell,
 }
@@ -685,20 +687,48 @@ impl Router {
 	/// Route to the live epoch, never to a block reopened under the same pane
 	/// id.
 	pub fn ui_event(&self, pane: u64, input: crate::replica::UiInput, origin: Option<Origin>) {
-		let plugin = self
-			.0
-			.blocks
-			.lock()
-			.get(&pane)
-			.filter(|b| {
-				b.checkpoint
-					.as_ref()
-					.is_some_and(|s| s.epoch == input.epoch)
-			})
-			.map(|b| b.plugin.clone());
-		if let Some(plugin) = plugin {
-			self.send(&plugin, In::UiInput { pane, input, origin });
+		self.deliver_ui_event(pane, input, origin, 0, 0);
+	}
+
+	/// Admits an event once to the live worker. A link resends its unanswered
+	/// suffix in order, so a high-water mark covers even a late original.
+	/// Sequence zero is local or untracked and is never deduplicated.
+	pub fn deliver_ui_event(
+		&self,
+		pane: u64,
+		input: crate::replica::UiInput,
+		origin: Option<Origin>,
+		writer: u64,
+		sequence: u64,
+	) -> bool {
+		let mut blocks = self.0.blocks.lock();
+		let Some(block) = blocks.get_mut(&pane) else {
+			return false;
+		};
+		if block
+			.checkpoint
+			.as_ref()
+			.is_none_or(|s| s.epoch != input.epoch)
+		{
+			return false;
 		}
+		if sequence != 0 {
+			if let Some(&last) = block.receipts.get(&writer) {
+				if sequence <= last {
+					return true;
+				}
+			} else if block.receipts.len() >= 1024 {
+				// Never evict a receipt: its window may still reconnect.
+				return false;
+			}
+		}
+		if !self.send(&block.plugin, In::UiInput { pane, input, origin }) {
+			return false;
+		}
+		if sequence != 0 {
+			block.receipts.insert(writer, sequence);
+		}
+		true
 	}
 
 	/// `plugin`'s current worker.
@@ -1260,6 +1290,7 @@ impl Runtime {
 				if direct != record.direct {
 					record.direct = direct;
 					record.checkpoint = None;
+					record.receipts.clear();
 					if direct {
 						let mut bytes = Vec::new();
 						crate::block::close(&mut bytes, None, false);
@@ -1350,6 +1381,7 @@ impl Runtime {
 			launch: launch.clone(),
 			direct: entry.block_ui(ty).is_some(),
 			checkpoint: None,
+			receipts: Default::default(),
 			cols,
 			rows,
 			exit: Arc::clone(&exit),

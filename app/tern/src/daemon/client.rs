@@ -634,6 +634,8 @@ pub enum Update {
 		/// Encoded `tern_plugins::replica::ViewFrame`.
 		packet: bytes::Bytes,
 	},
+	/// A remote connection could not confirm all the input it was given.
+	InputLost,
 	/// Restricted pane UI update for both the native and browser replica.
 	UiFrame {
 		/// Pane receiving the new model or operations.
@@ -2601,7 +2603,9 @@ impl Client {
 
 	/// Send a keyed event to the pane's host service.
 	pub fn plugin_ui_input(&self, pane: u64, input: tern_plugins::replica::UiInput) {
-		self.shared.send(&Request::PluginUiInput { pane, input });
+		self
+			.shared
+			.send(&Request::PluginUiInput { pane, input, writer: 0, sequence: 0 });
 	}
 
 	/// Tells the daemon this window's own settings a plugin UI may read

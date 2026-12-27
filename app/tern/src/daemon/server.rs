@@ -2807,7 +2807,9 @@ impl Daemon {
 			},
 			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
 			Request::PluginLocale(locale) => self.set_plugin_locale(from, locale),
-			Request::PluginUiInput { pane, input } => self.ui_input(from, pane, input),
+			Request::PluginUiInput { pane, input, writer, sequence } => {
+				self.ui_input(from, pane, input, writer, sequence);
+			},
 			Request::PluginUiSync { pane, headless } => self.ui_sync(from, pane, headless),
 			Request::BundledView { view, packet } => self.bundled_view(from, view, &packet),
 			Request::CapCall { ticket, plugin, entry, pane, query } => {

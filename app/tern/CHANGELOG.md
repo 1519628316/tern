@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - Switching to an empty session could jump back to the previous session or send your typing to a hidden file there
 - Password and secret fields could leak text into accessibility labels, and screen readers could misstate a host's sharing or notice status in Settings › Hosts
 - Remote browser blocks could send Tern's private access cookie to a localhost site, or send malformed requests that websites misread
+- Text typed in a remote plugin block as the connection dropped could disappear after reconnecting
 - Remote sessions could take several extra seconds to recover from a stall, and logs did not show why a connection dropped or when the host's relay came back
 - Text typed in a remote chat while offline could disappear if the connection dropped again just after reconnecting
 - A damaged file signature received while syncing with another computer could make Tern send an invalid range of changes or stop unexpectedly

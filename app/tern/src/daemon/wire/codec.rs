@@ -201,14 +201,9 @@ impl From<&Request> for pb::Request {
 			Request::PluginLocale(locale) => {
 				Kind::PluginLocale(request::PluginLocale { tag: locale.tag().to_owned() })
 			},
-			Request::PluginUiInput { pane, input } => Kind::PluginUiInput(request::PluginUiInput {
-				pane:     *pane,
-				epoch:    input.epoch,
-				headless: input.headless,
-				// A bound or sent event is valid by construction; an empty
-				// packet is dropped as malformed by the daemon.
-				event:    input.event.encode().unwrap_or_default().into(),
-			}),
+			Request::PluginUiInput { pane, input, writer, sequence } => {
+				PluginInput::new(*pane, input).kind(*writer, *sequence)
+			},
 			Request::PluginUiSync { pane, headless } => {
 				Kind::PluginUiSync(request::PluginUiSync { pane: *pane, headless: *headless })
 			},
@@ -522,8 +517,10 @@ impl TryFrom<pb::Request> for Request {
 				stencil_i18n::Locale::parse(&m.tag).map_err(|_| DecodeError::Malformed)?,
 			),
 			Kind::PluginUiInput(m) => Self::PluginUiInput {
-				pane:  m.pane,
-				input: tern_plugins::replica::UiInput {
+				pane:     m.pane,
+				writer:   m.writer,
+				sequence: m.sequence,
+				input:    tern_plugins::replica::UiInput {
 					epoch:    m.epoch,
 					headless: m.headless,
 					event:    tern_plugins::replica::UiEvent::decode(&m.event)
@@ -833,6 +830,9 @@ impl From<&Reply> for pb::Reply {
 				catalog: catalog.clone(),
 				plugin:  plugin.clone(),
 			}),
+			&Reply::PluginUiAck { sequence, accepted } => {
+				Kind::PluginUiAck(reply::PluginUiAck { sequence, accepted })
+			},
 			Reply::UiFrame { pane, packet } => {
 				Kind::UiFrame(reply::UiFrame { pane: *pane, packet: packet.clone() })
 			},
@@ -1142,6 +1142,7 @@ impl TryFrom<pb::Reply> for Reply {
 				event: stencil_screen::proto::Event::decode(&m.event).map_err(screen_error)?,
 			},
 			Kind::Plugins(m) => Self::Plugins { id: m.id, catalog: m.catalog, plugin: m.plugin },
+			Kind::PluginUiAck(m) => Self::PluginUiAck { sequence: m.sequence, accepted: m.accepted },
 			Kind::UiFrame(m) => Self::UiFrame { pane: m.pane, packet: m.packet },
 			Kind::BundledFrame(m) => Self::BundledFrame { view: m.view, packet: m.packet },
 			Kind::CapAnswer(m) => Self::CapAnswer { ticket: m.ticket, ok: m.ok, value: m.value },

@@ -78,6 +78,28 @@ fn received(rx: &Frames) -> impl Iterator<Item = Reply> {
 	})
 }
 
+#[test]
+fn plugin_input_reconnect_refuses_a_missing_block_without_acknowledging_legacy_input() {
+	let (_, notes) = channel().unwrap();
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let frames = join(&mut daemon, 1);
+	daemon.request(1, remote_hello(wire::VERSION, "1"));
+	let _ = heard(&frames);
+	for sequence in [0, 7] {
+		daemon.request(1, Request::PluginUiInput {
+			pane: 123,
+			input: tern_plugins::replica::UiInput::new(
+				1,
+				false,
+				tern_plugins::replica::UiEvent::named("field", "input", "abc"),
+			),
+			writer: 9,
+			sequence,
+		});
+	}
+	assert_eq!(heard(&frames), [Reply::PluginUiAck { sequence: 7, accepted: false }]);
+}
+
 #[cfg(hosts)]
 #[test]
 fn only_windows_that_own_host_looks_change_the_plugin_locale() {

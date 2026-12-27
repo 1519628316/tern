@@ -220,13 +220,18 @@ use super::*;
 /// 100: direct native local clients mark their hello (`Hello.native`) and on
 /// Linux report their allowlisted graphical-session environment for panes they
 /// start ([`Request::SessionEnv`], [`SESSION_ENV_LEVEL`]).
+/// 101: a remote window can retry keyed plugin input until the daemon
+/// confirms delivery ([`Reply::PluginUiAck`], [`PLUGIN_UI_ACK_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 100;
+pub const VERSION: u32 = 101;
+
+/// The first level that deduplicates and acknowledges keyed plugin input.
+pub const PLUGIN_UI_ACK_LEVEL: u32 = 101;
 
 /// The first level whose daemons take a local Linux client's allowlisted
 /// graphical-session environment for panes it starts

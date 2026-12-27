@@ -533,6 +533,27 @@ fn replicas_have_private_events_replay_checkpoints_and_retire_on_reload() {
 	);
 	rt.ui_disconnect(10);
 	assert_eq!(snapshot(&rt, 10).data, serde_json::json!(1));
+	// A link lost the receipt for its increment. Its new connection must
+	// hear success without applying the increment a second time.
+	let increment = |conn, writer, sequence| {
+		rt.ui_router().deliver_ui_event(
+			1,
+			crate::replica::UiInput::new(
+				epoch,
+				false,
+				crate::replica::UiEvent::named("n", "increment", ""),
+			),
+			Some(Origin { conn, window: "same".into() }),
+			writer,
+			sequence,
+		)
+	};
+	assert!(increment(10, 7, 1));
+	assert!(increment(12, 7, 1));
+	assert!(increment(12, 7, 2));
+	assert!(increment(10, 7, 1));
+	assert!(increment(11, 8, 1));
+	assert_eq!(snapshot(&rt, 12).data, serde_json::json!(4));
 	rt.reload(Switches::default());
 	collect(&rt, Duration::from_secs(2), |out| {
 		out.iter()
@@ -543,9 +564,20 @@ fn replicas_have_private_events_replay_checkpoints_and_retire_on_reload() {
 		serde_json::from_slice(&fs::read(tmp.path().join("data/model/kv.json")).unwrap()).unwrap();
 	assert_eq!(persisted["retired"], true);
 	click(&rt, 10, epoch, "global");
+	assert!(!rt.ui_router().deliver_ui_event(
+		1,
+		crate::replica::UiInput::new(
+			epoch,
+			false,
+			crate::replica::UiEvent::named("n", "increment", ""),
+		),
+		None,
+		7,
+		3,
+	));
 	assert_eq!(
 		rt.ui_checkpoint(1).unwrap().data,
-		serde_json::json!(1),
+		serde_json::json!(4),
 		"queued old-instance input was rejected"
 	);
 	drop(link);

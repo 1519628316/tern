@@ -9,6 +9,7 @@
 //! link's own first ([`Link::race`]).
 
 use std::{
+	collections::VecDeque,
 	fmt, io,
 	net::SocketAddr,
 	path::PathBuf,
@@ -862,6 +863,8 @@ fn legacy_accepted(until: u64) -> bool {
 enum Outgoing {
 	/// An encoded daemon request.
 	Frame(Vec<u8>),
+	/// Native, instance-pinned input; numbered in the order it goes out.
+	Plugin(wire::PluginInput),
 	/// An encoded git request ([`Request::Git`]) and the git epoch it was
 	/// made in ([`Shared::git_current`]): once the link dropped since, it
 	/// is dropped instead of reaching the next connection.
@@ -886,32 +889,158 @@ enum Outgoing {
 }
 
 impl Outgoing {
-	/// Encoded byte length accounted against [`BoundedQueue`].
-	const fn len(&self) -> usize {
+	/// Bytes reserved against [`BoundedQueue`].
+	fn len(&self) -> usize {
 		match self {
 			Self::Frame(frame) | Self::Git { frame, .. } | Self::Pull { frame, .. } => frame.len(),
+			Self::Plugin(input) => input.reservation(),
 			Self::Close => 0,
 		}
 	}
+}
 
-	/// The frame to write on the link's current connection: `None` for
-	/// [`Outgoing::Close`], and for a git request from before the link last
-	/// dropped (its engine or find ended with that connection; the reopen
-	/// asks again what still matters, and a mutation's failure was
-	/// reported) or a sync request from before then.
-	fn current(self, shared: &Weak<Shared>) -> Option<Vec<u8>> {
-		match self {
-			Self::Frame(frame) => Some(frame),
-			Self::Git { frame, epoch } => shared
-				.upgrade()
-				.is_some_and(|state| state.git_current(epoch))
-				.then_some(frame),
-			Self::Pull { frame, generation } => shared
-				.upgrade()
-				.is_some_and(|state| state.pull_current(generation))
-				.then_some(frame),
-			Self::Close => None,
+/// An issued input stays charged to the send budget until its receipt,
+/// not just until QUIC accepts its bytes locally.
+struct PendingInput {
+	sequence: u64,
+	reserved: usize,
+	frame:    Bytes,
+}
+
+/// The link's request stream outlives individual connections. The daemon
+/// sees each connection in order, and returns receipts on control in that
+/// same order. On a fresh connection the unanswered suffix goes first.
+struct Requests<'a> {
+	rx:        mpsc::UnboundedReceiver<Outgoing>,
+	queued:    &'a BoundedQueue,
+	writer:    u64,
+	sequence:  u64,
+	pending:   VecDeque<PendingInput>,
+	/// How many at the front have gone to this connection's writer.
+	sent:      usize,
+	tracked:   bool,
+	/// An older daemon cannot confirm input. Never retry it blindly.
+	uncertain: bool,
+	/// Report a run of refused inputs (e.g. after a plugin reload) once.
+	refused:   bool,
+}
+
+impl<'a> Requests<'a> {
+	fn new(rx: mpsc::UnboundedReceiver<Outgoing>, queued: &'a BoundedQueue) -> Self {
+		use std::hash::{BuildHasher as _, Hasher as _};
+		let writer = std::collections::hash_map::RandomState::new()
+			.build_hasher()
+			.finish();
+		Self {
+			rx,
+			queued,
+			writer,
+			sequence: 0,
+			pending: VecDeque::new(),
+			sent: 0,
+			tracked: false,
+			uncertain: false,
+			refused: false,
 		}
+	}
+
+	/// A new welcome, not a stalled connection answering again. A downgrade
+	/// cannot safely replay what the previous daemon may have applied.
+	fn connected(&mut self, state: &Shared) {
+		self.sent = 0;
+		self.refused = false;
+		self.tracked = state.level() >= wire::PLUGIN_UI_ACK_LEVEL;
+		if !self.tracked && !self.pending.is_empty() {
+			for input in self.pending.drain(..) {
+				self.queued.took(input.reserved);
+			}
+			state.push(Update::InputLost);
+			state.wake();
+		}
+	}
+
+	/// Legacy input has neither a receipt nor a safe way to resend. The
+	/// host might already have acted on it, so warn rather than guessing.
+	fn disconnected(&mut self, state: &Shared) {
+		if std::mem::take(&mut self.uncertain) {
+			state.push(Update::InputLost);
+		}
+	}
+
+	/// Cancel-safe for the pump's select: once a live frame is taken there
+	/// is no await before it is handed to the writer.
+	async fn next(&mut self, shared: &Weak<Shared>) -> Option<Bytes> {
+		if let Some(input) = self.pending.get(self.sent) {
+			self.sent += 1;
+			return Some(input.frame.clone());
+		}
+		loop {
+			let outgoing = self.rx.recv().await?;
+			let reserved = outgoing.len();
+			let frame = match outgoing {
+				Outgoing::Plugin(input) if self.tracked => {
+					self.sequence += 1;
+					let sequence = self.sequence;
+					let frame = input.encode(self.writer, sequence);
+					self
+						.pending
+						.push_back(PendingInput { sequence, reserved, frame: frame.clone() });
+					self.sent += 1;
+					return Some(frame);
+				},
+				Outgoing::Plugin(input) => {
+					self.uncertain = true;
+					Some(input.encode(0, 0))
+				},
+				Outgoing::Frame(frame) => Some(frame.into()),
+				Outgoing::Git { frame, epoch } => {
+					shared.upgrade()?.git_current(epoch).then(|| frame.into())
+				},
+				Outgoing::Pull { frame, generation } => shared
+					.upgrade()?
+					.pull_current(generation)
+					.then(|| frame.into()),
+				Outgoing::Close => return None,
+			};
+			self.queued.took(reserved);
+			if frame.is_some() {
+				return frame;
+			}
+		}
+	}
+
+	fn ack(&mut self, sequence: u64, accepted: bool, state: &Shared) {
+		if self.sent != 0
+			&& let Some(input) = self.pending.pop_front_if(|i| i.sequence == sequence)
+		{
+			self.queued.took(input.reserved);
+			self.sent -= 1;
+			if !accepted && !self.refused {
+				state.push(Update::InputLost);
+			}
+			self.refused = !accepted;
+		}
+	}
+
+	/// Reopen an overflowed queue. Its budget includes unanswered input;
+	/// the frame that triggered overflow was itself refused by the sender.
+	fn drain_overflow(&mut self, shared: &Weak<Shared>) -> bool {
+		if !self.queued.is_closed() {
+			return true;
+		}
+		while let Ok(item) = self.rx.try_recv() {
+			if matches!(item, Outgoing::Close) {
+				return false;
+			}
+		}
+		self.pending.clear();
+		self.sent = 0;
+		self.queued.reopen();
+		if let Some(state) = shared.upgrade() {
+			state.push(Update::InputLost);
+			state.wake();
+		}
+		true
 	}
 }
 
@@ -942,10 +1071,11 @@ struct Remote {
 }
 
 impl Remote {
-	/// Enqueues `item` of `len` bytes under the shared non-blocking byte
+	/// Enqueues `item` under the shared non-blocking byte
 	/// budget; on overflow, closes the queue, logs a warning, and sends
 	/// [`Ask::Retry`] so the link resets and reconnects without blocking.
-	fn enqueue(&self, len: usize, item: Outgoing) {
+	fn enqueue(&self, item: Outgoing) {
+		let len = item.len();
 		if let PushOutcome::Overflow { waiting } =
 			self.queued.push(len, || self.tx.send(item).is_ok())
 		{
@@ -962,18 +1092,20 @@ impl Remote {
 
 impl Transport for Remote {
 	fn send(&self, request: &Request) {
-		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Frame(frame));
+		match request {
+			Request::PluginUiInput { pane, input, .. } if !input.headless => {
+				self.enqueue(Outgoing::Plugin(wire::PluginInput::new(*pane, input)));
+			},
+			_ => self.enqueue(Outgoing::Frame(request.encode())),
+		}
 	}
 
 	fn send_git(&self, request: &Request, epoch: u64) {
-		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Git { frame, epoch });
+		self.enqueue(Outgoing::Git { frame: request.encode(), epoch });
 	}
 
 	fn send_pull(&self, request: &Request, generation: u64) {
-		let frame = request.encode();
-		self.enqueue(frame.len(), Outgoing::Pull { frame, generation });
+		self.enqueue(Outgoing::Pull { frame: request.encode(), generation });
 	}
 
 	fn close(&self) {
@@ -1022,7 +1154,7 @@ struct Session {
 	/// The QUIC connection.
 	conn:      Conn,
 	/// Frames for the control stream's writer ([`write_control`]).
-	frames:    mpsc::UnboundedSender<Vec<u8>>,
+	frames:    mpsc::UnboundedSender<Bytes>,
 	/// How each frame handed to the writer went, in order.
 	written:   mpsc::UnboundedReceiver<io::Result<()>>,
 	/// Replies from the control and pane streams, in stream order.
@@ -1054,8 +1186,8 @@ impl Session {
 /// the connection.
 fn write_control(
 	mut control: SendStream,
-) -> (mpsc::UnboundedSender<Vec<u8>>, mpsc::UnboundedReceiver<io::Result<()>>) {
-	let (frames, mut queue) = mpsc::unbounded_channel::<Vec<u8>>();
+) -> (mpsc::UnboundedSender<Bytes>, mpsc::UnboundedReceiver<io::Result<()>>) {
+	let (frames, mut queue) = mpsc::unbounded_channel::<Bytes>();
 	let (done, written) = mpsc::unbounded_channel();
 	tokio::spawn(tracing::Instrument::instrument(
 		async move {
@@ -1481,7 +1613,7 @@ impl Link {
 	async fn run(
 		self,
 		shared: Weak<Shared>,
-		mut requests: mpsc::UnboundedReceiver<Outgoing>,
+		requests: mpsc::UnboundedReceiver<Outgoing>,
 		mut retry: mpsc::UnboundedReceiver<Ask>,
 		first: Sender<Result<Welcome, ConnectError>>,
 	) {
@@ -1507,7 +1639,13 @@ impl Link {
 				return;
 			},
 		};
+		let mut requests = Requests::new(requests, &self.queued);
 		loop {
+			let Some(state) = shared.upgrade() else {
+				return;
+			};
+			requests.connected(&state);
+			drop(state);
 			let lost = match self
 				.pump(&dialer, &mut session, &shared, &mut requests, &mut retry)
 				.await
@@ -1529,9 +1667,10 @@ impl Link {
 			let Some(state) = shared.upgrade() else {
 				return;
 			};
+			requests.disconnected(&state);
 			state.end_pending("the connection dropped");
 			drop(state);
-			if !self.drain_overflow(&mut requests) {
+			if !requests.drain_overflow(&shared) {
 				return;
 			}
 			match self
@@ -1698,32 +1837,12 @@ impl Link {
 	/// away; then, silent for [`WAKE_STALL`], it is stalled, and silent
 	/// for [`live::stall_after`] its round trip, it reconnects without
 	/// waiting out the idle timeout ([`Options::timeout`]).
-	/// If the send queue overflowed, drains stale queued frames and reopens
-	/// the budget for the next connection; returns `false` if
-	/// [`Outgoing::Close`] was queued so the link exits cleanly.
-	fn drain_overflow(&self, requests: &mut mpsc::UnboundedReceiver<Outgoing>) -> bool {
-		if !self.queued.is_closed() {
-			return true;
-		}
-		let mut closed = false;
-		while let Ok(item) = requests.try_recv() {
-			if matches!(item, Outgoing::Close) {
-				closed = true;
-			}
-		}
-		if closed {
-			return false;
-		}
-		self.queued.reopen();
-		true
-	}
-
 	async fn pump(
 		&self,
 		dialer: &Dialer,
 		session: &mut Session,
 		shared: &Weak<Shared>,
-		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
+		requests: &mut Requests<'_>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 	) -> Pumped {
 		// The first look is immediate; each look schedules the next
@@ -1747,23 +1866,22 @@ impl Link {
 					let Some(state) = shared.upgrade() else {
 						return Pumped::Done;
 					};
-					session.histories.pass(reply, |r| state.apply(r));
+					let mut pass = |reply| match reply {
+						Reply::PluginUiAck { sequence, accepted } => requests.ack(sequence, accepted, &state),
+						other => session.histories.pass(other, |r| state.apply(r)),
+					};
+					pass(reply);
 					while let Ok(more) = session.replies.try_recv() {
-						session.histories.pass(more, |r| state.apply(r));
+						pass(more);
 					}
 					state.wake();
 				},
-				outgoing = requests.recv(), if !writing => match outgoing {
-					Some(Outgoing::Close) | None => return Pumped::Done,
-					Some(outgoing) => {
-						self.queued.took(outgoing.len());
-						if let Some(frame) = outgoing.current(shared) {
-							if session.frames.send(frame).is_err() {
-								return Pumped::Lost(gone());
-							}
-							writing = true;
-						}
-					},
+				frame = requests.next(shared), if !writing => {
+					let Some(frame) = frame else { return Pumped::Done };
+					if session.frames.send(frame).is_err() {
+						return Pumped::Lost(gone());
+					}
+					writing = true;
 				},
 				written = session.written.recv(), if writing => match written {
 					Some(Ok(())) => writing = false,
@@ -1855,7 +1973,7 @@ impl Link {
 		&self,
 		dialer: &mut Dialer,
 		shared: &Weak<Shared>,
-		requests: &mut mpsc::UnboundedReceiver<Outgoing>,
+		requests: &mut Requests<'_>,
 		retry: &mut mpsc::UnboundedReceiver<Ask>,
 		mut error: String,
 	) -> Option<Session> {
@@ -1881,10 +1999,10 @@ impl Link {
 				retries.restart();
 				continue;
 			}
-			if requests.is_closed() || shared.strong_count() == 0 {
+			if requests.rx.is_closed() || shared.strong_count() == 0 {
 				return None;
 			}
-			if !self.drain_overflow(requests) {
+			if !requests.drain_overflow(shared) {
 				return None;
 			}
 			dialer.endpoints.rebind();
@@ -1901,7 +2019,7 @@ impl Link {
 			};
 			match outcome {
 				Ok((session, welcome, timing)) => {
-					if !self.drain_overflow(requests) {
+					if !requests.drain_overflow(shared) {
 						session.conn.close(0, b"bye");
 						return None;
 					}
@@ -1922,6 +2040,13 @@ impl Link {
 				Err(failure) if failure.fatal() => {
 					let state = shared.upgrade()?;
 					tracing::warn!(kind = ?std::mem::discriminant(&failure), "remote reconnect refused");
+					requests.rx.close();
+					if !requests.pending.is_empty()
+						|| std::iter::from_fn(|| requests.rx.try_recv().ok())
+							.any(|item| matches!(item, Outgoing::Plugin(_)))
+					{
+						state.push(Update::InputLost);
+					}
 					state.push(Update::Link(LinkState::Failed(failure.to_string())));
 					state.end_feed();
 					state.push(Update::Lost);
@@ -2825,39 +2950,136 @@ mod tests {
 	use super::*;
 	use crate::daemon::git::GitRequest;
 
-	/// The git requests the link writes from what its queue holds, in
-	/// order, as its pump would on the current connection.
-	fn written(rx: &mut mpsc::UnboundedReceiver<Outgoing>, shared: &Arc<Shared>) -> Vec<GitRequest> {
-		let weak = Arc::downgrade(shared);
+	fn input(value: &str) -> tern_plugins::replica::UiInput {
+		tern_plugins::replica::UiInput::new(
+			42,
+			false,
+			tern_plugins::replica::UiEvent::named("field", "input", value),
+		)
+	}
+
+	fn input_link(queued: &Arc<BoundedQueue>) -> (Arc<Shared>, Client, Requests<'_>) {
+		let (tx, rx) = mpsc::unbounded_channel();
+		let (retry, _) = mpsc::unbounded_channel();
+		let state = Arc::new(Shared::new(Remote {
+			tx,
+			queued: Arc::clone(queued),
+			rtt: Arc::new(AtomicU64::new(0)),
+			retry,
+			tunnels: Arc::default(),
+		}));
+		state.welcomed(1, wire::PLUGIN_UI_ACK_LEVEL, None);
+		let mut requests = Requests::new(rx, queued);
+		requests.connected(&state);
+		let client = Client::from_shared(Arc::clone(&state));
+		(state, client, requests)
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_retries_only_unanswered_events_before_new_input() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
 		let mut sent = Vec::new();
-		while let Ok(outgoing) = rx.try_recv() {
-			let Some(frame) = outgoing.current(&weak) else {
-				continue;
-			};
-			if let Ok(Request::Git { json, .. }) = Request::decode(Bytes::from(frame)) {
-				sent.push(serde_json::from_str(&json).expect("git request JSON"));
-			}
+		for value in ["a", "ab", "abc"] {
+			client.plugin_ui_input(1, input(value));
+			sent.push(requests.next(&weak).await.unwrap());
 		}
-		sent
+		let sequence = |frame: &Bytes, value: &str| {
+			let Request::PluginUiInput { input: event, writer, sequence, .. } =
+				Request::decode(frame.clone()).unwrap()
+			else {
+				panic!("expected plugin input");
+			};
+			assert_eq!(event, input(value));
+			(writer, sequence)
+		};
+		let (writer, first) = sequence(&sent[0], "a");
+		assert_ne!(first, 0);
+		requests.ack(first, true, &state);
+		// No fresh welcome on a short stall: no reissue on this stream.
+		client.plugin_ui_input(1, input("abcd"));
+		let d = requests.next(&weak).await.unwrap();
+		assert_eq!(sequence(&d, "abcd"), (writer, first + 3));
+		state.end_pending("the connection dropped");
+		client.plugin_ui_input(1, input("abcde"));
+		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL, None);
+		requests.connected(&state);
+		assert_eq!(requests.next(&weak).await.unwrap(), sent[1]);
+		requests.ack(first + 1, true, &state);
+		// The second connection fails before finishing the replay.
+		requests.connected(&state);
+		assert_eq!(requests.next(&weak).await.unwrap(), sent[2]);
+		assert_eq!(requests.next(&weak).await.unwrap(), d);
+		let e = requests.next(&weak).await.unwrap();
+		assert_eq!(sequence(&e, "abcde"), (writer, first + 4));
+		for seq in first + 2..=first + 4 {
+			requests.ack(seq, true, &state);
+		}
+		requests.connected(&state);
+		requests.rx.close();
+		assert!(requests.next(&weak).await.is_none());
+		assert!(!client.updates().contains(&Update::InputLost));
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_reports_rejection_and_never_replays_to_an_older_host() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		client.plugin_ui_input(1, input("old instance"));
+		let frame = requests.next(&weak).await.unwrap();
+		let Request::PluginUiInput { sequence, .. } = Request::decode(frame).unwrap() else {
+			panic!("expected plugin input");
+		};
+		requests.ack(sequence, false, &state);
+		assert!(client.updates().contains(&Update::InputLost));
+		client.plugin_ui_input(1, input("no receipt"));
+		requests.next(&weak).await.unwrap();
+		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL - 1, None);
+		requests.connected(&state);
+		assert!(client.updates().contains(&Update::InputLost));
+		client.plugin_ui_input(1, input("legacy"));
+		let frame = requests.next(&weak).await.unwrap();
+		assert_eq!(Request::decode(frame).unwrap(), Request::PluginUiInput {
+			pane:     1,
+			input:    input("legacy"),
+			writer:   0,
+			sequence: 0,
+		});
+		requests.disconnected(&state);
+		assert!(client.updates().contains(&Update::InputLost));
+		requests.connected(&state);
+		requests.rx.close();
+		assert!(requests.next(&weak).await.is_none());
+	}
+
+	#[tokio::test(flavor = "current_thread")]
+	async fn plugin_input_reconnect_bounds_unconfirmed_bytes_and_reports_overflow() {
+		let budget = Arc::new(BoundedQueue::new(1024));
+		let (state, client, mut requests) = input_link(&budget);
+		let weak = Arc::downgrade(&state);
+		client.plugin_ui_input(1, input(&"a".repeat(600)));
+		requests.next(&weak).await.unwrap();
+		client.plugin_ui_input(1, input(&"b".repeat(600)));
+		assert!(requests.drain_overflow(&weak));
+		assert!(client.updates().contains(&Update::InputLost));
+		requests.connected(&state);
+		client.plugin_ui_input(1, input("new"));
+		let frame = requests.next(&weak).await.unwrap();
+		assert!(
+			matches!(Request::decode(frame), Ok(Request::PluginUiInput { input: event, .. }) if event == input("new"))
+		);
 	}
 
 	/// Git requests still queued on the link when it drops never reach the
 	/// next connection: the mutation reported failed does not run there,
 	/// and the reopen's open comes before any job of its engine.
-	#[test]
-	fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
-		let (tx, mut rx) = mpsc::unbounded_channel();
-		let rtt = Arc::new(AtomicU64::new(0));
-		let (retry, _) = mpsc::unbounded_channel();
-		let shared = Arc::new(Shared::new(Remote {
-			tx,
-			queued: Arc::new(BoundedQueue::new(SEND_BUDGET)),
-			rtt,
-			retry,
-			tunnels: Arc::default(),
-		}));
+	#[tokio::test(flavor = "current_thread")]
+	async fn git_requests_queued_before_a_drop_never_reach_the_next_connection() {
+		let budget = Arc::new(BoundedQueue::new(SEND_BUDGET));
+		let (shared, client, mut requests) = input_link(&budget);
 		shared.welcomed(0, wire::GIT_LEVEL, None);
-		let client = Client::from_shared(Arc::clone(&shared));
 		let engine = client
 			.git_link("box")
 			.open(Path::new("/srv/x"), GitConfig::default());
@@ -2873,7 +3095,14 @@ mod tests {
 			"{drained:?}"
 		);
 		shared.reconnected();
-		let sent = written(&mut rx, &shared);
+		let weak = Arc::downgrade(&shared);
+		let mut sent = Vec::new();
+		requests.rx.close();
+		while let Some(frame) = requests.next(&weak).await {
+			if let Ok(Request::Git { json, .. }) = Request::decode(frame) {
+				sent.push(serde_json::from_str::<GitRequest>(&json).expect("git request JSON"));
+			}
+		}
 		assert_eq!(sent.len(), 2, "{sent:?}");
 		assert!(matches!(sent[0], GitRequest::Open { ticket, .. } if ticket == open), "{sent:?}");
 		assert!(

@@ -756,15 +756,29 @@ impl Daemon {
 			})
 	}
 
-	pub(super) fn ui_input(&self, from: u64, pane: u64, input: tern_plugins::replica::UiInput) {
+	pub(super) fn ui_input(
+		&self,
+		from: u64,
+		pane: u64,
+		input: tern_plugins::replica::UiInput,
+		writer: u64,
+		sequence: u64,
+	) {
 		#[cfg(hosts)]
-		if self.may_use_ui(from, pane)
-			&& let Some(rt) = &self.hubs.plugins
-		{
-			rt.ui_event(pane, input, self.origin(from));
-		}
+		let accepted = self.may_use_ui(from, pane)
+			&& (sequence == 0 || !input.headless)
+			&& self.hubs.plugins.as_ref().is_some_and(|rt| {
+				rt.ui_router()
+					.deliver_ui_event(pane, input, self.origin(from), writer, sequence)
+			});
 		#[cfg(not(hosts))]
-		let _ = (from, pane, input);
+		let accepted = {
+			let _ = (pane, input, writer);
+			false
+		};
+		if sequence != 0 {
+			self.send(from, &Reply::PluginUiAck { sequence, accepted });
+		}
 	}
 
 	pub(super) fn ui_sync(&mut self, from: u64, pane: u64, headless: bool) {
