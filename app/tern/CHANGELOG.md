@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Staging or unstaging part of a file could clear Git's record of unresolved conflicts in other files
+
 ## 1.0.5
 
 ### Changed
