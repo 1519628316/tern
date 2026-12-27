@@ -350,7 +350,7 @@ public final class StencilActivity extends NativeActivity {
             }
             resting = false;
             missing = 0;
-            follow(insets, keyboard);
+            follow(insets, keyboard, false);
         }
 
         @Override
@@ -377,7 +377,7 @@ public final class StencilActivity extends NativeActivity {
                 return insets;
             }
             int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
-            follow(insets, rising ? keyboard : ahead(keyboard));
+            follow(insets, rising ? keyboard : ahead(keyboard), !rising);
             return insets;
         }
 
@@ -424,9 +424,12 @@ public final class StencilActivity extends NativeActivity {
             nativeKeyboardSlide(-1);
         }
 
-        private void follow(WindowInsets insets, int keyboard) {
+        // A keyboard on its way down behind the bars moves the window no further: it has
+        // landed there, some 100 ms before the slide ends.
+        private void follow(WindowInsets insets, int keyboard, boolean down) {
             int bars = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
-            nativeKeyboardSlide(Math.max(keyboard + missing, bars));
+            int foot = Math.max(keyboard + missing, bars);
+            nativeKeyboardSlide(down && foot == bars ? -1 : foot);
         }
     }
 

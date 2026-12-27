@@ -5,7 +5,7 @@ use super::*;
 
 /// A frame of a pane whose foot slides ([`Grid::ride`]).
 #[derive(Clone, Copy)]
-pub(crate) struct Rode {
+pub struct Rode {
 	/// The pane's height (px).
 	h:      f32,
 	/// The terminal's rows, and the lines it ever pushed into its scrollback.

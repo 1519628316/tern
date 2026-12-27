@@ -43,7 +43,7 @@ fn overscroll(ui: &mut Document, grid: &mut Grid, ev: &Event, delta: f32, past: 
 
 /// Eases the cells back to rest (the band was just released, or
 /// [`Grid::ride`] ended).
-pub(crate) fn spring_back(ui: &mut Document, grid: &Grid) {
+pub fn spring_back(ui: &mut Document, grid: &Grid) {
 	ui.add_class(grid.body, "settle");
 	ui.style(grid.body)
 		.set(P::Transform, Transform::translate_y(0.0));
