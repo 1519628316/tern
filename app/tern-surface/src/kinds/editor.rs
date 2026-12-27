@@ -581,6 +581,9 @@ struct Ed {
 	/// Where the caret is drawn: its offset from the text flow's padding
 	/// box (layout px, [`place_caret`]).
 	at:         Vec2,
+	/// The translation written on the caret for it: [`Self::at`] in the
+	/// flow's CSS px, which change with its zoom too.
+	shift:      Vec2,
 	/// Where the caret was last scrolled into view ([`scroll_to`]).
 	revealed:   Option<Revealed>,
 	/// The IME composition drawn at the caret ([`compose`]).
@@ -614,8 +617,10 @@ struct Unsent {
 	/// Its text and caret (UTF-16).
 	draft: Echo,
 	/// The program's text the last `edit` sending it was measured against,
-	/// and when that went (document ms): it goes again only once the
-	/// program's text moved on ([`resend`]).
+	/// and when that went (document ms): over the same connection it goes
+	/// again only once the program's text moved on ([`resend`]). `None` until
+	/// it goes over the current one: losing the link clears it
+	/// ([`go_offline`]).
 	over:  Option<(String, f64)>,
 }
 
@@ -1807,16 +1812,24 @@ pub fn edit(
 /// The program's link is lost: what editor `m` expects it to show at `now`
 /// (input that may never reach it) becomes its unsent draft, which native
 /// editing edits here from now on ([`drafted`]) and which goes to the
-/// program once the link is back ([`resend`]). False when nothing changed:
-/// it expected nothing new, already kept a draft, or is a secret.
+/// program once the link is back ([`resend`]).
+///
+/// True when this captured a new draft, so the editor must draw again.
+/// False when it expected nothing new, is a secret, or already kept a draft:
+/// that one draws as before, but the `edit` that last sent it may be lost
+/// with the link, so it goes again over the next connection.
 pub fn go_offline(m: &mut Mounted, now: f64) -> bool {
-	let Some(ed) = m.get::<Ed>() else {
-		return false;
-	};
-	if ed.unsent.is_some() || ed.masked() || ed.predict.expired(now) {
+	if m.get::<Ed>().is_none() {
 		return false;
 	}
 	let ed = m.state::<Ed>();
+	if let Some(unsent) = &mut ed.unsent {
+		unsent.over = None;
+		return false;
+	}
+	if ed.masked() || ed.predict.expired(now) {
+		return false;
+	}
 	let Some(draft) = ed.predict.newest().cloned() else {
 		return false;
 	};
@@ -1847,9 +1860,11 @@ pub fn unsent(m: &Mounted) -> bool {
 /// The `edit` event bringing editor `m`'s program (node `id`, its text
 /// `program`) to the draft edited while its link was lost, the link being
 /// back at `now`: all of the program's text replaced, measured against it.
-/// It goes again only once the program's text moved on from what the last
-/// one was measured against: an edit that went before the link was lost,
-/// landing late, makes the program drop this one (the event's `len`).
+/// Each new connection sends it anew ([`go_offline`]), unless the program
+/// already shows it. Over the same one it goes again only once the program's
+/// text moved on from what the last one was measured against: an edit that
+/// went before the link was lost, landing late, makes the program drop this
+/// one (the event's `len`).
 /// The draft settles once the program shows its text, or [`EXPECT_MS`]
 /// after the program kept showing what the last one was measured against
 /// (it took the draft its own way, or would not take it): `None` then, as
@@ -3754,7 +3769,7 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 			.map(|child| cx.ui.box_size(child).w)
 			.fold(0.0_f32, f32::max);
 		if width > 0.0 {
-			let pad = cx.st.css(width);
+			let pad = width / zoom(cx.ui, flow);
 			if ed.gutter_pad != Some(pad) {
 				ed.gutter_pad = Some(pad);
 				cx.ui.style(flow).set(P::PaddingLeft, pad);
@@ -3963,12 +3978,12 @@ fn place_caret(ui: &mut Document, ed: &mut Ed) {
 		Some(mid) => mid - Vec2::new(0.0, ui.box_size(caret).h * 0.5),
 		None => border + padding + Vec2::new(0.0, beam_inset(ui, flow, caret)),
 	};
-	let at = p - border;
-	if at != ed.at {
-		ed.at = at;
-		let zoom = zoom(ui, flow);
+	ed.at = p - border;
+	let shift = ed.at / zoom(ui, flow);
+	if shift != ed.shift {
+		ed.shift = shift;
 		ui.style(caret)
-			.set(P::Transform, Transform::translate(at.x / zoom, at.y / zoom));
+			.set(P::Transform, Transform::translate(shift.x, shift.y));
 	}
 }
 

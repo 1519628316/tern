@@ -23,6 +23,7 @@ use std::{fs, path::Path};
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
 use stencil_math::DRect;
+use stencil_ui::TextPos;
 use stencil_window::Json;
 use tern::view::Tern;
 
@@ -611,4 +612,100 @@ fn a_prompt_docked_over_the_composer_keeps_its_reason_at_every_height() {
 	type_in_prompt(&mut session, &path, SMALL_PHONE);
 	refuse(&mut session, &path);
 	assert_whole_in_every_room(&mut session, "[data-role='omp.dock.dialog']", true);
+}
+
+/// Heights a keyboard leaves of [`PHONE`] that [`console_prompt`]'s prompt is
+/// drawn smaller at.
+const SHORT: [u32; 3] = [330, 312, 300];
+
+/// Plays `fixture`'s prompt typed in on a phone without its keyboard, in
+/// Console with a large interface font.
+fn console_prompt(name: &str, fixture: &str) -> Session<Tern> {
+	let [width, height, _] = PHONE;
+	let mut session = boot(name);
+	type_in_prompt(&mut session, fixture, [width, height, height]);
+	for line in [
+		"palette \"Chat style: Console\"",
+		"key Enter",
+		"ui-font-size 20",
+		&format!("size {width} {height} 2"),
+		"wait 500",
+		&resume(fixture, 1, 2),
+		"wait 500",
+	] {
+		run(&mut session, line);
+	}
+	session
+}
+
+/// Leaves the prompt [`console_prompt`] plays a window `height` px high.
+fn leave_height(session: &mut Session<Tern>, height: u32) {
+	run(session, &format!("size {} {height} 2", PHONE[0]));
+	run(session, "wait 300");
+}
+
+/// The zoom the prompt's field is drawn at, and the x (px) its text `text`
+/// starts and ends at.
+fn drawn_text(session: &mut Session<Tern>, text: &str) -> (f32, [f32; 2]) {
+	let ui = &session.app().ui;
+	let flow = ui
+		.query_all(&format!("{PROMPT} .sf-ed-text"))
+		.expect("a selector")[0];
+	let &node = ui
+		.children(flow)
+		.iter()
+		.find(|&&child| ui.text_content(child) == text)
+		.expect("the field's text");
+	let ends = [0, text.len()].map(|at| {
+		ui.caret_rect(TextPos::new(ui, node, at))
+			.expect("the text is laid out")
+			.x
+	});
+	(ui.node(flow).style().computed.zoom(), ends)
+}
+
+/// Console's text keeps its size while the prompt around it shrinks, so the
+/// caret stays as far into the text in window px, not in the field's own.
+#[test]
+fn the_caret_stays_at_the_texts_end_as_the_prompt_shrinks() {
+	let mut session = console_prompt("dock-ask-caret", PROMPT_FIXTURE);
+	let assert_at_end = |session: &mut Session<Tern>, case: &str| {
+		let (zoom, [_, end]) = drawn_text(session, "credit stall");
+		let caret = rects(session, &format!("{PROMPT} .sf-caret"))[0].x;
+		assert!(
+			(caret - f64::from(end)).abs() < 1.0,
+			"{case}: the caret is at {caret}, the text ends at {end}"
+		);
+		zoom
+	};
+	let whole = assert_at_end(&mut session, "without the keyboard");
+	for height in SHORT {
+		leave_height(&mut session, height);
+		let shrunk = assert_at_end(&mut session, &format!("{height} px high"));
+		assert!(shrunk < whole * 0.9, "the prompt is drawn at {shrunk} of {whole}");
+	}
+}
+
+#[test]
+fn line_numbers_keep_clear_of_the_text_as_the_prompt_shrinks() {
+	const FIELD: &str = r#""prompt":"> ""#;
+	let dir = tempfile::tempdir().expect("a directory");
+	let fixture = edited_prompt(dir.path(), FIELD, r#""gutter":["100 "]"#);
+	let mut session = console_prompt("dock-ask-gutter", &fixture);
+	let assert_clear = |session: &mut Session<Tern>, case: &str| {
+		let (zoom, [start, _]) = drawn_text(session, "credit stall");
+		let number = rects(session, &format!("{PROMPT} .sf-ed-gutter"))[0];
+		let foot = number.x + number.w;
+		assert!(
+			(foot - f64::from(start)).abs() < 1.0,
+			"{case}: the line number ends at {foot}, the text starts at {start}"
+		);
+		zoom
+	};
+	let whole = assert_clear(&mut session, "without the keyboard");
+	for height in SHORT {
+		leave_height(&mut session, height);
+		let shrunk = assert_clear(&mut session, &format!("{height} px high"));
+		assert!(shrunk < whole * 0.9, "the prompt is drawn at {shrunk} of {whole}");
+	}
 }
