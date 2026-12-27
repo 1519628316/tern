@@ -125,6 +125,7 @@ versions (`src/changelog.rs`).
 - The tray icon could disappear until the next launch after Restart Session Daemon or an update in a window opened from the tray
 - Screen blocks could fail to start sharing with HDR or automatic color management on, and one very large scroll could break scrolling for the session
 - Settings › Hosts › Share sessions incorrectly said phones and other computers couldn't connect to a Windows PC running Tern
+- After a graphics driver reset, Tern could freeze without showing the option to restart and reconnect to running sessions
 
 #### Linux
 

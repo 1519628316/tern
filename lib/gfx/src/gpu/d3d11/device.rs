@@ -3,7 +3,7 @@
 
 use std::{
 	sync::{
-		Arc,
+		Arc, Weak,
 		atomic::{AtomicBool, Ordering},
 	},
 	time::Duration,
@@ -70,6 +70,14 @@ pub(super) struct Features {
 	pub warp:                    bool,
 }
 
+/// A courier can lose the device presenting the last frame before idle.
+/// Keep only weak references to the windows waiting for that news.
+#[derive(Debug, Default)]
+struct Loss {
+	reason: Option<String>,
+	wakes:  Vec<Weak<dyn Fn() + Send + Sync>>,
+}
+
 /// What a device and every resource of it share.
 #[derive(Debug)]
 pub(super) struct Shared {
@@ -99,7 +107,7 @@ pub(super) struct Shared {
 	/// The debug layer's messages, under validation.
 	pub messages: Option<ID3D11InfoQueue>,
 	lost: AtomicBool,
-	reason: Mutex<Option<String>>,
+	loss: Mutex<Loss>,
 }
 
 impl Shared {
@@ -132,7 +140,7 @@ impl Shared {
 			commands: Arc::default(),
 			messages,
 			lost: AtomicBool::new(false),
-			reason: Mutex::new(None),
+			loss: Mutex::default(),
 		}
 	}
 
@@ -259,7 +267,25 @@ impl Shared {
 			"error.the_direct3d_11_device_is_lost_2",
 			reason = reason.clone()
 		)));
-		*self.reason.lock() = Some(reason);
+		let wakes = {
+			let mut loss = self.loss.lock();
+			loss.reason = Some(reason);
+			std::mem::take(&mut loss.wakes)
+		};
+		for wake in wakes.into_iter().filter_map(|wake| wake.upgrade()) {
+			wake();
+		}
+	}
+
+	fn on_loss(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+		let mut loss = self.loss.lock();
+		if loss.reason.is_some() {
+			drop(loss);
+			wake();
+		} else {
+			loss.wakes.retain(|weak| weak.strong_count() != 0);
+			loss.wakes.push(Arc::downgrade(wake));
+		}
 	}
 
 	/// Logs what the debug layer said since the last call.
@@ -561,6 +587,14 @@ impl Write {
 pub struct Device(pub(super) Arc<Shared>);
 
 impl Device {
+	pub(in crate::gpu) fn on_loss(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+		self.0.on_loss(wake);
+	}
+
+	pub(in crate::gpu) fn gone(&self) -> bool {
+		self.0.gone()
+	}
+
 	/// Normally just copy, without touching the context. At the soft limit,
 	/// schedule a drain even if nobody submits. If staging is exhausted,
 	/// apply the write directly in queue order, without another allocation.
@@ -974,7 +1008,7 @@ impl backend::Device<Direct3D11> for Device {
 	}
 
 	fn lost_reason(&self) -> Option<String> {
-		self.0.reason.lock().clone()
+		self.0.loss.lock().reason.clone()
 	}
 
 	fn allocated(&self) -> Option<u64> {
@@ -1020,6 +1054,33 @@ mod tests {
 			}
 			panic!("no Direct3D 11 device");
 		})
+	}
+
+	#[test]
+	fn a_removed_device_wakes_each_live_window_once_without_another_frame() {
+		let device = device();
+		let shared = &device.0.raw.0;
+		let (sent, wakes) = flume::unbounded();
+		let window = |id| {
+			let sent = sent.clone();
+			let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || sent.send(id).unwrap());
+			shared.on_loss(&wake);
+			wake
+		};
+		let _first = window(1);
+		let closed = window(2);
+		let _other = window(3);
+		drop(closed);
+		// Feed the error a failed Present returns to this device only. No
+		// driver reset, and no further GPU call to discover the removal.
+		let removed = windows::core::Error::from_hresult(super::DXGI_ERROR_DEVICE_REMOVED);
+		shared.error("present", &removed);
+		shared.error("present", &removed);
+		assert_eq!(wakes.drain().collect::<Vec<_>>(), [1, 3]);
+		assert!(device.lost() && device.lost_reason().is_some());
+		// Attaching can race the courier finishing its last present.
+		let _late = window(4);
+		assert_eq!(wakes.try_recv(), Ok(4));
 	}
 
 	#[test]

@@ -1704,9 +1704,15 @@ impl<D: Doc> DocWindow<D> {
 	/// and the next frame's request in step with what became of it. `now`:
 	/// its document time (ms).
 	fn present(&mut self, host: &mut Host, web: bool, now: f64, source: FrameSource) {
-		// A device lost since the frame drew (a submit or queue write lost it)
-		// takes no more work.
-		if self.device_lost() {
+		// A device lost since the frame drew takes no more work. During
+		// Windows setup the error scope can still close this window: let a
+		// surviving window offer the restart, not one about to be refused.
+		let lost = if cfg!(windows) && matches!(self.setup, Setup::Pending) {
+			self.gpu.lost()
+		} else {
+			self.device_lost()
+		};
+		if lost {
 			return;
 		}
 		let Some(surface) = self.surface.as_mut() else {
@@ -2420,6 +2426,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let ready = proxy.clone();
 			self.renderer.on_pipeline_ready(move || ready.wake());
 			let wake = Wake::new(move || proxy.wake());
+			#[cfg(windows)]
+			if let Wake::Fn(post) = &wake {
+				self.gpu.device.on_d3d11_loss(post);
+			}
 			crate::Pane::waker(&mut *self.doc, wake);
 			self.channel_attach(host);
 		}
@@ -2693,7 +2703,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		host.set_background(clear);
 		let was_lost = self.lost;
 		let lost = self.device_lost();
-		let mut sync = work.sync || extension_updated || served || (lost && !was_lost);
 		let scope = self.setup_scope();
 		// Check *after* input and document update: a presented handler
 		// racing this tick often already ran. When still full, last shown
@@ -2745,10 +2754,17 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		sample.update += ms(start);
 		sample.flushed(self.doc.ui().take_flush_times());
 		let more = more || work.more;
-		sync |= work.sync;
 		if !self.setup_ok(host, scope) {
 			return;
 		}
+		// A queue write can lose the device during draw, or Present itself
+		// can fail. Push the policy's native dialog even on a motion-only
+		// frame: another app update need not follow.
+		#[cfg(windows)]
+		if self.gpu.device.d3d11_lost() {
+			self.device_lost();
+		}
+		let mut sync = work.sync || extension_updated || served || (self.lost && !was_lost);
 		// Command buffers that hung since the last frame (the GPU was
 		// reset): the app may move off the device.
 		if drawn {
@@ -2953,6 +2969,12 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		self.channel_woke();
 		#[cfg(native)]
 		self.pump(host);
+		// The courier may have lost the device after the last frame. A
+		// minimized window still gets wakes, but no display ticks.
+		#[cfg(windows)]
+		if self.gpu.device.d3d11_lost() {
+			self.device_lost();
+		}
 		self.sync(host);
 		#[cfg(native)]
 		if self.renderer.pipelines_landed() {
