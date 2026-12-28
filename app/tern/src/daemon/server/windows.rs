@@ -193,6 +193,25 @@ pub(super) fn pick_window(
 		})
 }
 
+fn browses(c: &Client) -> bool {
+	c.conn.ready
+		&& c.offers.browsers
+		&& matches!(c.conn.kind, ClientKind::Window | ClientKind::Remote)
+}
+
+/// A script targeting a particular login must never fall back to another
+/// window, cross session boundaries or move a block opened on another client.
+pub(super) fn browser_on_client(
+	clients: &HashMap<u64, Client>,
+	session: &str,
+	pinned: Option<u64>,
+	conn: u64,
+) -> Option<u64> {
+	let c = clients.get(&conn)?;
+	(browses(c) && !c.key.closed && c.key.sees(session) && pinned.is_none_or(|id| id == conn))
+		.then_some(conn)
+}
+
 /// The window a browser op of window key `window`'s script goes to among
 /// `clients`: `pinned` (the window its block lives in) while it is
 /// connected, else `focused`, else the one that said hello last among the
@@ -217,11 +236,6 @@ pub(super) fn browser_window(
 	pinned: Option<u64>,
 	owner: Option<(u64, &str)>,
 ) -> Option<u64> {
-	let browses = |c: &Client| {
-		c.conn.ready
-			&& c.offers.browsers
-			&& matches!(c.conn.kind, ClientKind::Window | ClientKind::Remote)
-	};
 	let local = |c: &Client| browses(c) && c.conn.kind == ClientKind::Window;
 	let session = owner.map_or(window, |(_, key)| key);
 	let remote = |c: &Client| {

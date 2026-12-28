@@ -139,25 +139,47 @@ impl Relay {
 	/// Script `script`'s op `id` (`json`): the frame to send, a
 	/// [`Reply::BrowserCall`] to the window `choose` picks, given the window
 	/// the op's `block` is pinned to (it checks that one is still connected,
-	/// else falls back to another) and the pane the op's `owner` names, or
+	/// else falls back to another), the pane the op's `owner` names and an
+	/// optional explicit client connection, or
 	/// at once a [`Reply::Browser`] error to the script when the op is no
 	/// JSON object or no window is there to run it.
 	pub(super) fn ask(
 		&mut self,
 		script: u64,
 		id: u64,
-		json: String,
-		choose: impl FnOnce(Option<u64>, Option<u64>) -> Option<u64>,
+		mut json: String,
+		choose: impl FnOnce(Option<u64>, (Option<u64>, Option<u64>)) -> Option<u64>,
 	) -> Frame {
 		let _span = tracing::trace_span!("browser_relay", id, bytes = json.len()).entered();
-		let Ok(Json::Object(op)) = serde_json::from_str::<Json>(&json) else {
+		let Ok(Json::Object(mut op)) = serde_json::from_str::<Json>(&json) else {
 			tracing::warn!(id, "malformed browser operation");
 			let error = browser_error("invalid", "a browser op is a JSON object");
 			return (script, Reply::Browser { id, json: error });
 		};
+		// A distinct op, not an optional field: an older daemon must not silently
+		// execute the request in the local window's login instead.
+		let client = if op.get("op").and_then(Json::as_str) == Some("on_client") {
+			let (Some(conn), Some(Json::Object(inner))) =
+				(op.get("conn").and_then(Json::as_u64), op.remove("request"))
+			else {
+				let error =
+					browser_error("invalid", "on_client requires a connection id and a request");
+				return (script, Reply::Browser { id, json: error });
+			};
+			op = inner;
+			json = serde_json::to_string(&op).expect("a parsed JSON object");
+			Some(conn)
+		} else {
+			None
+		};
 		let block = op.get("block").and_then(Json::as_u64);
 		let pinned = block.and_then(|b| self.pins.get(&b).copied());
-		let Some(window) = choose(pinned, op.get("owner").and_then(Json::as_u64)) else {
+		let owner = op.get("owner").and_then(Json::as_u64);
+		let Some(window) = choose(pinned, (owner, client)) else {
+			if client.is_some() {
+				let error = browser_error("no_window", "that client cannot run this browser request");
+				return (script, Reply::Browser { id, json: error });
+			}
 			let error = browser_error(
 				"no_window",
 				"no Tern window is open to show the browser: none on this machine runs browser ops, \

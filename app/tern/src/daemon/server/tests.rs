@@ -2637,12 +2637,57 @@ fn a_remote_clients_browser_answer_reaches_the_hosts_script_and_an_older_client_
 	let (id, ok) = answer(heard(&cli));
 	assert_eq!((id, &ok["ok"]["block"]), (4, &serde_json::json!(12)));
 
+	// Both windows see the same block ids, but have different login sessions.
+	let local = join(&mut daemon, 4);
+	daemon.note(Note::Request(4, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+	}));
+	daemon.note(Note::Request(4, Request::Browsers));
+	heard(&local);
+	let list = |conn: u64| {
+		serde_json::json!({
+			"op": "on_client", "conn": conn, "request": { "op": "blocks" }
+		})
+	};
+	ask(&mut daemon, 6, list(3));
+	let routed = calls(heard(&client));
+	assert_eq!(routed.len(), 1);
+	assert_eq!(routed[0].1, r#"{"op":"blocks"}"#);
+	assert!(calls(heard(&local)).is_empty());
+	daemon.note(Note::Request(3, Request::BrowserAnswer {
+		call: routed[0].0,
+		json: String::from(r#"{"ok":{"blocks":[]}}"#),
+	}));
+	assert_eq!(answer(heard(&cli)).0, 6);
+	for conn in [1, 2, 99] {
+		ask(&mut daemon, 7, list(conn));
+		assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
+	}
+	ask(
+		&mut daemon,
+		8,
+		serde_json::json!({
+			"op":"on_client", "conn":4, "request":{"op":"state","block":12}
+		}),
+	);
+	assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
+	assert!(calls(heard(&local)).is_empty());
+	assert_eq!(browser_on_client(&daemon.clients, "other", None, 3), None);
+
 	// The block stays with that client, and its leaving fails what it held.
 	ask(&mut daemon, 5, serde_json::json!({ "op": "state", "block": 12 }));
 	assert_eq!(calls(heard(&client)).len(), 1, "the block's client runs it");
 	daemon.note(Note::Gone(3));
 	let (id, closed) = answer(heard(&cli));
 	assert_eq!((id, &closed["error"]["kind"]), (5, &serde_json::json!("window_closed")));
+	ask(&mut daemon, 9, list(3));
+	assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
+	assert!(calls(heard(&local)).is_empty());
 }
 
 #[test]

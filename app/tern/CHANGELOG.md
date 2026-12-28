@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- `tern browser` can target a connected window even with a local window open: `{"op":"on_client","conn":3,"request":{"op":"blocks"}}` uses the connection from `tern inspect --json`.
+
 ## 1.0.6
 
 ### Added

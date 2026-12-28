@@ -3160,11 +3160,15 @@ impl Daemon {
 						panes,
 						..
 					} = self;
-					let (to, reply) = relay.ask(from, id, json, |pinned, owner| {
+					let (to, reply) = relay.ask(from, id, json, |pinned, (owner, requested)| {
 						// The pane an op's `owner` names (an `open`'s)
 						// picks the session it shows in; else the
 						// script's own key does.
 						let owner = owner.and_then(|o| Some((o, panes.get(&o)?.window.as_str())));
+						if let Some(conn) = requested {
+							let session = owner.map_or(window.as_str(), |(_, key)| key);
+							return browser_on_client(clients, session, pinned, conn);
+						}
 						browser_window(clients, &window, *focused, pinned, owner)
 					});
 					self.send(to, &reply);
