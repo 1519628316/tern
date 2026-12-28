@@ -3932,6 +3932,32 @@ fn input_waiting_for_a_wake_goes_with_its_lost_host() {
 	}
 }
 
+/// The phone's bar over a remote pane that ended says what it does: with the
+/// host there, it starts a program in place of the text; with the host lost,
+/// it calls the host.
+#[cfg(desktop)]
+#[test]
+fn a_phone_offers_reconnect_only_while_the_host_is_lost() {
+	let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+	app.ui.set_viewport(390.0, 844.0, 3.0);
+	crate::view::phone::Script::Phone(None)
+		.run(&mut app)
+		.unwrap();
+	let offered = |app: &mut Tern, t: f64| {
+		app.render();
+		frame_at(app, t);
+		let button = app.ui.query_all(".ta-exit .ta-primary").unwrap()[0];
+		app.ui.text_content(button)
+	};
+	let p = app.session.pane_mut(pane).unwrap();
+	p.term = None;
+	p.error = Some(String::from("The session is gone"));
+	assert_eq!(offered(&mut app, 100.0), "Retry");
+	client.lose();
+	app.session.poll();
+	assert_eq!(offered(&mut app, 200.0), "Reconnect");
+}
+
 /// The link of a program that exited, with its status.
 #[cfg(desktop)]
 struct Exited(Option<i32>);
@@ -4783,6 +4809,50 @@ fn a_lost_hosts_card_is_titled_with_the_loss() {
 	let why = app.session.pane(pane).unwrap().error.clone().unwrap();
 	assert_eq!(why, "Lost the connection to desk");
 	assert_card_says(&mut app, pane, &why);
+}
+
+/// Nor in one its daemon no longer runs: its card says that the session is
+/// gone.
+#[cfg(desktop)]
+#[test]
+fn a_gone_panes_card_is_titled_with_the_reason() {
+	let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+	let native = crate::session::hosts::native(pane);
+	let synced = |gone| wire::Reply::Synced {
+		pane: native,
+		seq: 0,
+		lines: 0,
+		replayed: false,
+		gone,
+		generation: 0,
+		child_pid: None,
+	};
+	client.hear(wire::Reply::Panes { epoch: 7, panes: vec![native] });
+	client.hear(wire::Reply::Snapshot {
+		pane:       native,
+		cols:       80,
+		rows:       24,
+		exited:     None,
+		keep_open:  true,
+		screen:     bytes::Bytes::from(numbered_screen().save()),
+		instance:   1,
+		restart_id: 0,
+	});
+	client.hear(synced(false));
+	for _ in 0..200 {
+		app.session.poll();
+		if !client.screen_waits(native) {
+			break;
+		}
+		std::thread::sleep(std::time::Duration::from_millis(5));
+	}
+	client.drops();
+	client.reconnects(wire::VERSION);
+	client.hear(wire::Reply::Panes { epoch: 8, panes: Vec::new() });
+	client.hear(synced(true));
+	app.session.poll();
+	assert!(app.session.pane(pane).unwrap().keeps_text());
+	assert_card_says(&mut app, pane, "The session is gone");
 }
 
 /// However short its pane, a lost host's text shows a whole row clear of the

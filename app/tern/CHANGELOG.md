@@ -17,6 +17,7 @@ versions (`src/changelog.rs`).
 
 - Losing a remote host for good took away the text of its terminals: it now stays to be read, searched and copied
 - A prompt sent to a sleeping chat as its remote host was lost went out on its own after a reconnect: it now stays as an unsent draft
+- A program its remote host no longer ran could look alive after a reconnect: its pane now says that the session is gone and keeps its text
 - Select All in a terminal left out a finished command block that was its first or last output
 - Pressing Enter in the find bar or another text field restarted the focused pane's exited shell
 

@@ -541,6 +541,15 @@ pub enum Update {
 		/// The pane.
 		pane: u64,
 	},
+	/// The daemon, asked for the screen of pane `pane`, which the window
+	/// holds, runs no such pane. [`Client::take_gone`] tells whether it was
+	/// started again since.
+	Gone {
+		/// The pane.
+		pane:    u64,
+		/// The restart asked for while the link was down, which never went out.
+		restart: Option<u64>,
+	},
 	/// A network link's state changed.
 	Link(LinkState),
 	/// A script's browser automation op for this window
@@ -1602,12 +1611,13 @@ impl Client {
 		let generation = {
 			let mut panes = self.shared.panes.lock();
 			let generation = panes.pull.generation();
-			panes.pull.invalidate(pane);
+			panes.pull.restarting(pane);
 			// A pending screen has no parser to repay its receipts. Release
 			// its credit before the daemon tries to sync a replacement (or
 			// the original if restart fails). Keep an installed mirror live.
 			let state = panes.map.entry(pane).or_default();
 			state.exit = None;
+			state.gone = false;
 			state.pending_restart = Some(restart_id);
 			if state.pending.is_some() {
 				state.resync = true;
@@ -1635,6 +1645,7 @@ impl Client {
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
 			state.pending = None;
+			state.gone = false;
 			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
@@ -1884,6 +1895,19 @@ impl Client {
 	pub fn screen_due(&self, pane: u64) -> bool {
 		let panes = self.shared.panes.lock();
 		panes.waits(pane) || panes.pull.runs(pane)
+	}
+
+	/// Whether the daemon said that it runs pane `pane` no more
+	/// ([`Update::Gone`]) and neither this window nor another started it
+	/// again since; says so once.
+	pub fn take_gone(&self, pane: u64) -> bool {
+		self
+			.shared
+			.panes
+			.lock()
+			.map
+			.get_mut(&pane)
+			.is_some_and(|state| std::mem::take(&mut state.gone))
 	}
 
 	/// Takes `reply` as if the daemon sent it (window tests).

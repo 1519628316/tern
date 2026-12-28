@@ -266,6 +266,9 @@ pub(super) struct PaneState {
 	/// A restart retired a waiting screen: its successor still replaces
 	/// the window's mirror, even if the original program survived.
 	pub(super) resync:          bool,
+	/// The daemon runs it no more, which the session has yet to take
+	/// ([`Client::take_gone`]); a start or a new screen takes it back.
+	pub(super) gone:            bool,
 	/// Its program's exit status.
 	pub(super) exit:            Option<i32>,
 	/// Live PTY child as last confirmed on a local daemon connection.
@@ -874,6 +877,7 @@ impl Shared {
 			let known = state.inbox.replace(inbox.clone()).is_some() || state.resync;
 			state.cold_inbox = None;
 			state.resync = false;
+			state.gone = false;
 			state.told = Some((cols, rows));
 			state.strayed = false;
 			// The screen carries what the engine sent before it.
@@ -1033,22 +1037,23 @@ impl Shared {
 			},
 			Reply::Layout { json, revision } => self.push(Update::Layout { json, revision }),
 			Reply::Failed { pane, error, terminal, restart_id } => {
-				if restart_id != 0
-					&& let Some(state) = self.panes.lock().map.get_mut(&pane)
-					&& state.pending_restart == Some(restart_id)
-				{
-					state.pending_restart = None;
-				}
-				if terminal {
-					// Failed and Snapshot share the pane stream. Discard earlier
-					// screens here, not when the window drains the failure: a
-					// newer instance may have started by then. The daemon
-					// already retired the old instance's credit account.
-					self.schedule(|panes, out| {
+				self.schedule(|panes, out| {
+					if restart_id != 0
+						&& let Some(state) = panes.map.get_mut(&pane)
+						&& state.pending_restart == Some(restart_id)
+					{
+						state.pending_restart = None;
+						panes.pull.restart_failed(pane);
+					}
+					if terminal {
+						// Failed and Snapshot share the pane stream. Discard earlier
+						// screens here, not when the window drains the failure: a
+						// newer instance may have started by then. The daemon
+						// already retired the old instance's credit account.
 						panes.forget(pane);
-						panes.pull.pump(out);
-					});
-				}
+					}
+					panes.pull.pump(out);
+				});
 				self.push(Update::Failed { pane, error, terminal, restart_id });
 			},
 			Reply::Dir { id, root, entries, done, error } => {
@@ -1269,14 +1274,35 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Synced { pane, seq, lines, replayed, gone, generation, child_pid } => {
+				let mut ended = false;
+				let mut restart = None;
 				self.schedule(|panes, out| {
+					let stale = gone && !panes.pull.in_sync(pane);
 					if let Some(state) = panes.map.get_mut(&pane) {
 						state.child_pid = child_pid;
+						if stale {
+							// Its last screens came before this answer. An older
+							// daemon counts the programs started under this id from 1
+							// again, also that of a restart in flight.
+							state.last_instance = 0;
+						}
 					}
-					panes
+					ended = panes
 						.pull
 						.synced(pane, (seq, lines, generation), replayed, gone, out);
+					if ended && let Some(state) = panes.map.get_mut(&pane) {
+						state.gone = true;
+						// One asked for while the link was down never went out.
+						restart = state.pending_restart.take();
+						// A screen of the last connection that still waits must not
+						// bring the pane back; one that comes later does.
+						state.resync |= state.inbox.is_some();
+						self.discard_inbox(panes, pane);
+					}
 				});
+				if ended {
+					self.push(Update::Gone { pane, restart });
+				}
 				self.notify(Capability::Session);
 			},
 			// A restart answers at once, then (as [`Reply::Error`]) when the

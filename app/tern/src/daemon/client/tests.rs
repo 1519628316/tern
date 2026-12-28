@@ -13,6 +13,19 @@ use super::{
 	*,
 };
 
+/// The link as window tests move it.
+impl Client {
+	/// The link drops.
+	pub(crate) fn drops(&self) {
+		self.shared.end_pending("the connection dropped");
+	}
+
+	/// The dropped link reaches a daemon of protocol `level`.
+	pub(crate) fn reconnects(&self, level: u32) {
+		self.shared.welcomed(2, level, None);
+	}
+}
+
 /// Requests within the byte budget arrive in the order sent, and `close`
 /// finishes the connection cleanly after them.
 #[cfg(unix)]

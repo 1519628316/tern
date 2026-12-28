@@ -3072,6 +3072,7 @@ fn sync(app: &mut Tern, change: Change) {
 			}
 		});
 		let wait = wait_of(session, view.id);
+		let reconnects = session.retry_reconnects(view.id);
 		let Some(pane) = session.pane_mut(view.id) else {
 			continue;
 		};
@@ -3111,7 +3112,7 @@ fn sync(app: &mut Tern, change: Change) {
 		let zoomed = worn.zoomed && on && !session_pip;
 		let lone = worn.lone && lying.is_none();
 		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
-		sync_card(ui, view, pane, &place, one);
+		sync_card(ui, view, pane, &place, one.then_some(reconnects));
 		sync_wait(ui, view.inner, wait);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
@@ -4552,10 +4553,12 @@ fn card_host(doc: &mut Document, inner: NodeId) -> NodeId {
 
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
 /// names it). A pane that keeps its text did not fail to start: the reason is
-/// its card's title. On the phone shell (`phone`) the scrollback stays at full
-/// contrast and the card is the exit line and recover bar instead
-/// ([`super::term_run::exit_card`]).
-fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: bool) {
+/// its card's title. On the phone shell (`phone`: whether Retry reconnects the
+/// pane's host) the scrollback stays at full contrast and the card is the exit
+/// line and recover bar instead ([`super::term_run::exit_card`]).
+fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: Option<bool>) {
+	let reconnects = phone.unwrap_or_default();
+	let phone = phone.is_some();
 	let ended = pane.error.is_some() || pane.exited.is_some();
 	ui.toggle_class(view.root, "ended", ended);
 	ui.toggle_class(view.root, "kept", pane.keeps_text());
@@ -4619,6 +4622,7 @@ fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, pho
 		if ui.children(slot).is_empty() {
 			super::term_run::exit_card(ui, slot, id, pane, pane.error.as_deref());
 		}
+		super::term_run::sync_exit_action(ui, slot, pane, reconnects);
 		place_exit_line(ui, view, pane, slot);
 	}
 }

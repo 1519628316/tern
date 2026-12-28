@@ -2849,17 +2849,21 @@ impl Session {
 	/// program ([`Self::restart`]), which there would only say again that
 	/// the host is not connected.
 	pub fn retry(&mut self, id: u64) {
-		// The web client has no other hosts to reconnect to.
 		#[cfg(native)]
-		{
+		if self.retry_reconnects(id) {
 			let host = hosts::host_of(id);
-			if host != hosts::LOCAL && self.host(host).is_some_and(|h| !h.link.attached()) {
-				tracing::debug!(id, host, "pane retry reconnects its host");
-				self.retry_host(host);
-				return;
-			}
+			tracing::debug!(id, host, "pane retry reconnects its host");
+			self.retry_host(host);
+			return;
 		}
 		self.restart(id);
+	}
+
+	/// Whether [`Self::retry`] of pane `id` connects its host again rather
+	/// than starting a program. The web client has no other hosts to
+	/// reconnect to.
+	pub fn retry_reconnects(&self, id: u64) -> bool {
+		cfg!(native) && self.remote_host_of(id).is_some_and(|h| !h.link.attached())
 	}
 
 	/// Pastes `text` into the focused pane (bracketed when its program asked).
