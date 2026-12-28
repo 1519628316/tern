@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- On iPhone and iPad, Photo Library, Take Photo and Choose Files in a chat's + menu did nothing once the message field had grown under them
+
 ## 1.0.6
 
 ### Added
