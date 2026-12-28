@@ -108,16 +108,16 @@
 //! directory, under its saved screen and scrollback (without the prompt a
 //! shell sat at; omp transcripts as read-only surfaces): any pane with an
 //! accepted OSC 7577 record resumes that program verbatim (including omp's
-//! `--restore`); otherwise an agent pane whose session file is still there runs
-//! its command again with `--resume`, and every other pane starts a login shell
-//! that reopens its chat or restartable command at its first prompt.
-//! A program whose directory is not there (an unmounted drive or checkout)
-//! runs nowhere else: a login shell at home stands in, saying so, and the
-//! pane is saved as it was kept until the directory is back, when its
-//! program starts there in its place (`server::persist`); a command its
-//! user runs in that shell keeps the shell instead.
-//! It offers each saved structure to the next window of its key, the login
-//! shells marked restored.
+//! `--restore`), a `tern acp` chat in the running Tern; otherwise an agent pane
+//! whose session file is still there runs its command again with `--resume`,
+//! and every other pane starts a login shell that reopens its chat or
+//! restartable command at its first prompt. A program whose directory is not
+//! there (an unmounted drive or checkout) runs nowhere else: a login shell at
+//! home stands in, saying so, and the pane is saved as it was kept until the
+//! directory is back, when its program starts there in its place
+//! (`server::persist`); a command its user runs in that shell keeps the shell
+//! instead. It offers each saved structure to the next window of its key, the
+//! login shells marked restored.
 //!
 //! # Upgrades
 //!

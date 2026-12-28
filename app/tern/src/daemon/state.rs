@@ -29,7 +29,9 @@
 //! own resume command and working directory ([`plan_resume`]). When a pane
 //! carries an accepted OSC 7577 record from the same OS user (still alive or
 //! exited within [`RESUME_EXIT_GRACE_MS`] before the daemon ended), the daemon
-//! resumes it directly—passing `argv` verbatim without shell parsing, either
+//! resumes it directly—passing `argv` verbatim without shell parsing (only a
+//! `tern acp` chat's launcher becomes the running Tern's: [`resume_argv`];
+//! its arguments and directory stay as recorded), either
 //! via a private one-time file at the integrated shell's first prompt, via a
 //! login shell positional-argument exec for `-c` panes, or as the first
 //! process on the pseudoterminal.
@@ -940,7 +942,7 @@ pub(super) fn plan_resume(
 	{
 		return None;
 	}
-	let argv = own_argv(&record.argv);
+	let argv = resume_argv(&record.argv);
 	// Working directory priority: explicit `cwd` key (must exist or do not
 	// resume!), else OS process cwd at acceptance (if it still exists), else
 	// the pane's start directory (never untrusted OSC 7).
@@ -992,17 +994,37 @@ pub(super) fn stand_in(pane: &PaneState) -> &str {
 	if bare { "" } else { &pane.program }
 }
 
-/// `argv` with this Tern's own program ([`crate::exe`]) in a `tern acp`
-/// command. A chat reports the path of the Tern it ran in: after an update
-/// that installs to a new path that is the previous version, or gone; on
-/// Windows, the chats of earlier builds reported `tern.exe`, which shells
-/// neither wait for nor hand their console.
-fn own_argv(argv: &[String]) -> Cow<'_, [String]> {
-	let Some(exe) = crate::exe().filter(|_| runs_acp(argv)) else {
+/// The command that runs a record's `argv` now, for its launch and for
+/// telling that it is back: a chat's launcher is this Tern's ([`own_argv`]),
+/// everything else is as recorded.
+pub(super) fn resume_argv(argv: &[String]) -> Cow<'_, [String]> {
+	own_argv(argv, crate::exe())
+}
+
+/// `argv` with the program of the running Tern, `exe`, when it is a Tern
+/// launcher's `acp`. A chat reports the path of the Tern it ran in: after an
+/// update that installs to a new path that is the previous version, or gone.
+///
+/// Windows shells neither wait for the GUI-subsystem `tern.exe` nor hand it
+/// their console, so where `exe` is that, the `tern.com` console launcher
+/// recorded, or beside a recorded `tern.exe`, runs instead while it is there.
+fn own_argv<'a>(argv: &'a [String], exe: Option<&str>) -> Cow<'a, [String]> {
+	let named = |path: &str, names: &[&str]| {
+		Path::new(path)
+			.file_name()
+			.is_some_and(|name| names.iter().any(|n| name.eq_ignore_ascii_case(n)))
+	};
+	let (Some(exe), [recorded, command, ..]) = (exe, argv) else {
 		return Cow::Borrowed(argv);
 	};
+	if command != "acp" || !named(recorded, &["tern", "tern.exe", "tern.com"]) {
+		return Cow::Borrowed(argv);
+	}
+	let console = Some(Path::new(recorded).with_file_name("tern.com"))
+		.filter(|launcher| named(exe, &["tern.exe"]) && launcher.is_file())
+		.and_then(|launcher| launcher.into_os_string().into_string().ok());
 	let mut argv = argv.to_vec();
-	exe.clone_into(&mut argv[0]);
+	argv[0] = console.unwrap_or_else(|| exe.to_owned());
 	Cow::Owned(argv)
 }
 
@@ -2563,51 +2585,37 @@ mod tests {
 	}
 
 	#[test]
-	fn a_chat_resumes_in_this_tern_not_the_one_it_reported() {
-		let exe = crate::exe().expect("this program");
-		let record = |program: &str| ResumeRecord {
-			pid:           7,
-			argv:          words(&[program, "acp", "--resume", "agy:abc"]),
-			cwd:           None,
-			process_cwd:   None,
-			first_process: false,
-			ancestors:     Vec::new(),
-			user:          String::from("uid:501"),
-			started:       Some(1),
-			exited_at_ms:  None,
+	fn a_chat_resumes_in_this_tern_and_other_programs_as_recorded() {
+		let program = |recorded: &str, exe: &str| {
+			let argv = words(&[recorded, "acp", "--resume", "agy:abc"]);
+			let resumed = own_argv(&argv, Some(exe));
+			assert_eq!(resumed[1..], argv[1..], "the arguments stay");
+			resumed[0].clone()
 		};
-		let mut p = saved(1, &Screen::new(80, 24));
-		p.saved_at_ms = Some(10_000);
-		p.acp_session = Some(String::from("agy:abc"));
-		p.resume = vec![record("/opt/tern-1.0.5/tern")];
+		let own = "/opt/tern-1.0.6/tern";
+		assert_eq!(program("/opt/tern-1.0.5/tern", own), own);
+		assert_eq!(program("/opt/tern-1.0.5/Tern", own), own);
+		for other in ["/opt/bin/other", "/opt/bin/tern.sh", "/opt/bin/tern-dev"] {
+			assert_eq!(program(other, own), other);
+		}
+		let list = words(&["/opt/tern-1.0.5/tern", "list"]);
+		assert_eq!(*own_argv(&list, Some(own)), list[..], "only chats");
+	}
 
-		p.program = String::from("pwsh.exe");
-		p.args = words(&["-NoLogo", "-c", "tern acp agy"]);
-		let command = format!(
-			"& (Get-Command -CommandType Application -TotalCount 1 -Name '{exe}') 'acp' '--resume' \
-			 'agy:abc'"
-		);
-		assert_eq!(
-			plan_resume(&p, "uid:501", false),
-			Some(ResumePlan::ShellExec {
-				program: String::from("pwsh.exe"),
-				args:    words(&["-NoLogo", "-c", &command]),
-				cwd:     p.cwd.clone(),
-			})
-		);
-
-		p.program = String::from("bash");
-		p.args = words(&["-l"]);
-		let resumed = |program: &str| {
-			Some(ResumePlan::ShellFile {
-				argv: words(&[program, "acp", "--resume", "agy:abc"]),
-				cwd:  p.cwd.clone(),
-			})
+	#[test]
+	fn a_chat_keeps_a_console_launcher_where_this_tern_has_none() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let at = |name: &str| dir.path().join(name).to_str().expect("UTF-8").to_owned();
+		let program = |recorded: &str, exe: &str| {
+			own_argv(&words(&[&at(recorded), "acp", "--resume", "agy:abc"]), Some(exe))[0].clone()
 		};
-		assert_eq!(plan_resume(&p, "uid:501", false), resumed(exe));
-		// Another program that takes the same arguments stays itself.
-		let other = PaneState { resume: vec![record("/opt/bin/other")], ..p.clone() };
-		assert_eq!(plan_resume(&other, "uid:501", false), resumed("/opt/bin/other"));
+		let (gui, console) = ("/new/tern.exe", "/new/tern.com");
+		// What was recorded is gone: this Tern is all there is.
+		assert_eq!(program("tern.com", gui), gui);
+		std::fs::write(at("tern.com"), b"").expect("writes");
+		assert_eq!(program("tern.com", gui), at("tern.com"));
+		assert_eq!(program("tern.exe", gui), at("tern.com"), "beside an earlier build's");
+		assert_eq!(program("tern.com", console), console, "this Tern's own is preferred");
 	}
 
 	#[test]
