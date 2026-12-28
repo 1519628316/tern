@@ -92,29 +92,31 @@ impl Decoder {
 			.find(|entry| entry.id == VIDEO_EXTRA_DATA_ID_AVC_DECODER_CONFIG)
 			.and_then(|entry| avc::Config::parse(&entry.data))
 			.ok_or_else(|| error("missing or malformed AVC configuration"))?;
-		let (session, software) = open_with_fallback(width, height, &config)?;
-		Ok(Self {
+		let mut decoder = Self {
 			width,
 			height,
 			config,
-			software,
+			software: false,
 			initial: avc::Initial::new(),
-			session: Some(session),
-		})
+			session: None,
+		};
+		decoder.open_session()?;
+		Ok(decoder)
 	}
 
 	pub fn reset(&mut self) -> Result<()> {
-		self.session = None;
-		self.initial.clear_on_reset();
+		self.initial = avc::Initial::new();
 		self.open_session()
 	}
 
 	fn open_session(&mut self) -> Result<()> {
-		let session = if self.software {
-			open_software(self.width, self.height, &self.config)?
+		self.session = None;
+		let (session, software) = if self.software {
+			(open_software(self.width, self.height, &self.config)?, true)
 		} else {
-			Session::open(self.width, self.height, &self.config, false).map_err(|err| err.error)?
+			open_with_fallback(self.width, self.height, &self.config)?
 		};
+		self.software = software;
 		self.session = Some(session);
 		Ok(())
 	}
@@ -173,12 +175,7 @@ impl Decoder {
 	}
 
 	fn can_recover(&self) -> bool {
-		!self.software
-			&& self.initial.samples().is_some_and(|samples| {
-				samples
-					.first()
-					.is_some_and(|(data, _)| avc::is_idr(data, self.config.length_size))
-			})
+		!self.software && self.initial.can_replay()
 	}
 
 	fn can_retry_software(&self) -> bool {

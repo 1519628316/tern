@@ -36,15 +36,11 @@ impl Initial {
 		self.bytes = bytes;
 	}
 
-	pub(super) fn clear_on_reset(&mut self) {
-		if let Some(samples) = &mut self.samples {
-			samples.clear();
-		}
-		self.bytes = 0;
-	}
-
-	pub(super) fn samples(&self) -> Option<&[(Vec<u8>, u64)]> {
-		self.samples.as_deref()
+	pub(super) fn can_replay(&self) -> bool {
+		self
+			.samples
+			.as_ref()
+			.is_some_and(|samples| !samples.is_empty())
 	}
 
 	pub(super) fn is_active(&self) -> bool {
@@ -123,15 +119,6 @@ fn unit<'a>(data: &mut &'a [u8], length_size: usize) -> Option<&'a [u8]> {
 	let (nal, rest) = payload.split_at_checked(len)?;
 	*data = rest;
 	(!nal.is_empty()).then_some(nal)
-}
-
-pub(super) fn is_idr(mut data: &[u8], length_size: usize) -> bool {
-	while let Some(nal) = unit(&mut data, length_size) {
-		if nal[0] & 0x1f == 5 {
-			return true;
-		}
-	}
-	false
 }
 
 fn parameter_sets(data: &mut &[u8], count: u8) -> Option<Vec<u8>> {
@@ -262,20 +249,18 @@ mod tests {
 	}
 
 	#[test]
-	fn android_initial_samples_stop_after_first_frame_and_reset() {
+	fn android_initial_samples_replay_once_with_pts() {
 		let mut initial = Initial::new();
-		initial.push(&[0, 0, 0, 2, 0x65, 0x88], 7);
-		assert_eq!(initial.samples().unwrap().len(), 1);
-		initial.clear_on_reset();
+		assert!(!initial.can_replay());
 		assert!(initial.is_active());
-		assert!(initial.samples().unwrap().is_empty());
-		initial.push(&[1], 8);
-		assert_eq!(initial.samples().unwrap().len(), 1);
-		initial.disable();
-		initial.clear_on_reset();
-		initial.push(&[2], 9);
+		let sample = [0, 0, 0, 2, 0x41, 0x9a];
+		initial.push(&sample, 7);
+		assert!(initial.can_replay());
+		assert!(initial.is_active());
+		assert_eq!(initial.take(), Some(vec![(sample.to_vec(), 7)]));
+		assert!(!initial.can_replay());
 		assert!(!initial.is_active());
-		assert!(initial.samples().is_none());
+		assert_eq!(initial.take(), None);
 	}
 
 	#[test]
@@ -284,26 +269,35 @@ mod tests {
 		for pts in 0..MAX_RECOVERY_PACKETS as u64 {
 			initial.push(&[1], pts);
 		}
-		assert_eq!(initial.samples().unwrap().len(), MAX_RECOVERY_PACKETS);
+		assert!(initial.can_replay());
 		initial.push(&[2], 99);
+		assert!(!initial.can_replay());
 		assert!(!initial.is_active());
+		assert_eq!(initial.take(), None);
 		let mut taken = Initial::new();
 		taken.push(&[3], 1);
 		assert_eq!(taken.take().unwrap().len(), 1);
+		assert!(!taken.can_replay());
 		assert!(!taken.is_active());
 	}
 
 	#[test]
-	fn android_identifies_idr_for_bounded_recovery() {
-		let idr = [0, 0, 0, 2, 0x65, 0x88];
-		let non_idr = [0, 0, 0, 2, 0x41, 0x9a];
-		let parameter_set = [0, 0, 0, 2, 0x67, 0x42];
-		let with_parameter_set = [0, 0, 0, 2, 0x67, 0x42, 0, 0, 0, 2, 0x65, 0x88];
-		assert!(is_idr(&idr, 4));
-		assert!(!is_idr(&non_idr, 4));
-		assert!(!is_idr(&parameter_set, 4));
-		assert!(is_idr(&with_parameter_set, 4));
-		assert!(!is_idr(&idr[..5], 4));
-		assert!(!is_idr(&[], 4));
+	fn android_initial_samples_disabled_stream_needs_fresh_initial() {
+		let mut initial = Initial::new();
+		initial.push(&[1], 8);
+		initial.disable();
+		assert!(!initial.can_replay());
+		assert!(!initial.is_active());
+		initial.push(&[2], 9);
+		assert!(!initial.can_replay());
+		assert!(!initial.is_active());
+		assert_eq!(initial.take(), None);
+		let mut fresh = Initial::new();
+		assert!(!fresh.can_replay());
+		assert!(fresh.is_active());
+		fresh.push(&[3], 10);
+		assert!(fresh.can_replay());
+		assert_eq!(fresh.take(), Some(vec![(vec![3], 10)]));
+		assert!(!fresh.can_replay());
 	}
 }
