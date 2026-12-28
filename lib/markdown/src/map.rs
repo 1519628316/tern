@@ -440,6 +440,17 @@ impl SourceMap {
 		Some((i, &self.runs[i]))
 	}
 
+	/// First byte in the source range outside markers and gaps, or its end.
+	/// Stop at the range boundary even on a line containing only markers.
+	pub fn content_start(&self, range: Range<usize>) -> usize {
+		self
+			.search::<true>(
+				|r| r.src.end as usize <= range.start,
+				|r| r.is_stop() || r.src.start as usize >= range.end,
+			)
+			.map_or(range.end, |(_, r)| (r.src.start as usize).clamp(range.start, range.end))
+	}
+
 	/// The caret stop for source `offset`: the visible position there, or,
 	/// inside hidden syntax (markers, the middle of an escape, entity or
 	/// atom, between blocks), the nearest visible position on its right;
