@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Pinch to zoom into slides and drag to pan; switching slides fits the new slide to the view.
+
 ## 1.0.6
 
 ### Added
