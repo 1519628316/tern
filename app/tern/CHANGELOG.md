@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- `opencode --help` now shows subcommands and their descriptions in a table instead of running them together in one paragraph.
+
 ## 1.0.6
 
 ### Added
