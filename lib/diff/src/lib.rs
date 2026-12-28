@@ -135,10 +135,15 @@ const DEFAULT_WORK: usize = 2_000_000;
 ///
 /// Beyond the default edit or work budget, keeps the common prefix and
 /// suffix and represents the changed middle as a replacement. Use
-/// [`myers_diff_bounded`] when an exact edit script is required.
+/// [`try_myers_diff`] when a coarse replacement would be misleading.
 pub fn myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Vec<Run> {
+	try_myers_diff(old, new).unwrap_or_else(|| coarse_diff(old, new))
+}
+
+/// An exact Myers edit script within the default edit and work budgets,
+/// or `None` if the search exceeds either budget.
+pub fn try_myers_diff<T: PartialEq>(old: &[T], new: &[T]) -> Option<Vec<Run>> {
 	myers_with_budget(old, new, DEFAULT_MAX_EDIT, DEFAULT_WORK)
-		.unwrap_or_else(|| coarse_diff(old, new))
 }
 
 /// A complete script for replacing a middle span, with optional common
@@ -289,37 +294,45 @@ pub struct Change<V> {
 	pub removed: bool,
 }
 
-/// Checks that externally supplied runs consume each side exactly once.
-/// A malformed script is replaced in full: partial or clamped runs could
-/// otherwise omit input, or falsely present changed text as common.
-fn checked_runs(runs: &[Run], old: usize, new: usize) -> std::borrow::Cow<'_, [Run]> {
-	let mut old_left = old;
-	let mut new_left = new;
+/// Checks run flags and consumption, and verifies common spans using the
+/// equality supplied by the caller. Invalid scripts become a full replacement.
+fn checked_runs<'a, T: ?Sized>(
+	runs: &'a [Run],
+	old: &[&T],
+	new: &[&T],
+	common: impl Fn(&[&T], &[&T]) -> bool,
+) -> std::borrow::Cow<'a, [Run]> {
+	let (mut old_left, mut new_left) = (old, new);
+	let replacement = || std::borrow::Cow::Owned(replacement_runs(0, old.len(), new.len(), 0));
 	for run in runs {
 		let count = run.count as usize;
 		if count == 0
 			|| (run.added && run.removed)
-			|| (!run.added && count > old_left)
-			|| (!run.removed && count > new_left)
+			|| (!run.added && count > old_left.len())
+			|| (!run.removed && count > new_left.len())
 		{
-			return std::borrow::Cow::Owned(replacement_runs(0, old, new, 0));
+			return replacement();
+		}
+		if !run.added && !run.removed && !common(&old_left[..count], &new_left[..count]) {
+			return replacement();
 		}
 		if !run.added {
-			old_left -= count;
+			old_left = &old_left[count..];
 		}
 		if !run.removed {
-			new_left -= count;
+			new_left = &new_left[count..];
 		}
 	}
-	if old_left == 0 && new_left == 0 {
+	if old_left.is_empty() && new_left.is_empty() {
 		std::borrow::Cow::Borrowed(runs)
 	} else {
-		std::borrow::Cow::Owned(replacement_runs(0, old, new, 0))
+		replacement()
 	}
 }
 
 /// Maps runs back to values, taking common-run text from `new_tokens`.
-/// An invalid or incomplete edit script produces a full replacement.
+/// Structurally invalid or incomplete scripts produce a full replacement.
+/// The caller defines token equality and must supply valid common runs.
 pub fn build_changes<'a, T: ?Sized, V>(
 	runs: &[Run],
 	old_tokens: &[&'a T],
@@ -328,7 +341,7 @@ pub fn build_changes<'a, T: ?Sized, V>(
 ) -> Vec<Change<V>> {
 	let mut old_pos = 0usize;
 	let mut new_pos = 0usize;
-	checked_runs(runs, old_tokens.len(), new_tokens.len())
+	checked_runs(runs, old_tokens, new_tokens, |_, _| true)
 		.iter()
 		.map(|run| {
 			let count = run.count as usize;
@@ -501,14 +514,18 @@ fn prefixed(prefix: u8, line: &[u8]) -> Vec<u8> {
 /// jsdiff-compatible unified hunks from precomputed line runs over line tokens.
 ///
 /// Tokens are `&str` or `&[u8]` lines keeping their `\n`; body lines are raw
-/// bytes. An invalid or incomplete edit script produces a full replacement.
+/// bytes. An invalid or incomplete edit script, including unequal common
+/// lines, produces a full replacement.
 pub fn structured_patch_hunks_from_runs<T: AsRef<[u8]> + ?Sized>(
 	context: Option<u32>,
 	old_tokens: &[&T],
 	new_tokens: &[&T],
 	runs: &[Run],
 ) -> Vec<Hunk<Vec<u8>>> {
-	render_hunks(context, old_tokens, new_tokens, runs, |lines, marker, token| {
+	let runs = checked_runs(runs, old_tokens, new_tokens, |old, new| {
+		old.iter().zip(new).all(|(a, b)| a.as_ref() == b.as_ref())
+	});
+	render_hunks(context, old_tokens, new_tokens, &runs, |lines, marker, token| {
 		let bytes = token.as_ref();
 		if let Some(body) = bytes.strip_suffix(b"\n") {
 			lines.push(prefixed(marker, body));
@@ -551,14 +568,16 @@ pub enum HunkLine<'a, T: ?Sized> {
 }
 
 /// Unified hunks borrowing their rows from pre-split line tokens.
-/// An invalid or incomplete edit script produces a full replacement.
-pub fn structured_patch_hunk_rows<'a, T: LineToken + ?Sized>(
+/// An invalid or incomplete edit script, including unequal common lines,
+/// produces a full replacement.
+pub fn structured_patch_hunk_rows<'a, T: LineToken + PartialEq + ?Sized>(
 	context: Option<u32>,
 	old_tokens: &[&'a T],
 	new_tokens: &[&'a T],
 	runs: &[Run],
 ) -> Vec<Hunk<HunkLine<'a, T>>> {
-	render_hunks(context, old_tokens, new_tokens, runs, |lines, marker, token| {
+	let runs = checked_runs(runs, old_tokens, new_tokens, |old, new| old == new);
+	render_hunks(context, old_tokens, new_tokens, &runs, |lines, marker, token| {
 		let body = token.strip_lf();
 		let text = body.unwrap_or(token);
 		lines.push(match marker {
@@ -572,7 +591,7 @@ pub fn structured_patch_hunk_rows<'a, T: LineToken + ?Sized>(
 	})
 }
 
-/// Group nearby edits and emit each row directly in the requested format.
+/// Group validated edits and emit each row directly in the requested format.
 fn render_hunks<'a, T: ?Sized, L>(
 	context: Option<u32>,
 	old: &[&'a T],
@@ -581,7 +600,6 @@ fn render_hunks<'a, T: ?Sized, L>(
 	mut emit: impl FnMut(&mut Vec<L>, u8, &'a T),
 ) -> Vec<Hunk<L>> {
 	let context = context.map_or(DEFAULT_CONTEXT, |value| value as usize);
-	let runs = checked_runs(runs, old.len(), new.len());
 	let mut hunks = Vec::new();
 	let mut lines = Vec::new();
 	let (mut old_pos, mut new_pos) = (0, 0);
@@ -1342,6 +1360,7 @@ mod tests {
 			Run { count: (DEFAULT_MAX_EDIT / 2 + 2) as u32, added: true, removed: false },
 			Run { count: 1, added: false, removed: false },
 		];
+		assert_eq!(try_myers_diff(&old, &new), None);
 		let runs = myers_diff(&old, &new);
 		assert_eq!(runs, expected);
 		assert_eq!(diff_line_tokens(&old, &new), expected);
@@ -1424,6 +1443,55 @@ mod tests {
 				],
 			}]);
 		}
+	}
+
+	#[test]
+	fn unequal_common_lines_recover_as_a_full_patch() {
+		let old = ["old\n"];
+		let new = ["new\n"];
+		let runs = [Run { count: 1, added: false, removed: false }];
+		assert_eq!(structured_patch_hunks_from_runs(Some(0), &old, &new, &runs), vec![Hunk {
+			old_start: 1,
+			old_lines: 1,
+			new_start: 1,
+			new_lines: 1,
+			lines:     vec![b"-old".to_vec(), b"+new".to_vec()],
+		}]);
+		let old = [0xd800, u16::from(b'\n')];
+		let new = [0xd801, u16::from(b'\n')];
+		assert_eq!(structured_patch_hunk_rows(Some(0), &[&old[..]], &[&new[..]], &runs), vec![
+			Hunk {
+				old_start: 1,
+				old_lines: 1,
+				new_start: 1,
+				new_lines: 1,
+				lines:     vec![HunkLine::Removed(&old[..1]), HunkLine::Added(&new[..1])],
+			}
+		]);
+	}
+
+	#[test]
+	fn unequal_common_lines_after_an_insertion_cannot_hide_a_change() {
+		let old = ["same\n", "old\n"];
+		let new = ["inserted\n", "same\n", "new\n"];
+		let runs = [Run { count: 1, added: true, removed: false }, Run {
+			count:   2,
+			added:   false,
+			removed: false,
+		}];
+		assert_eq!(structured_patch_hunks_from_runs(Some(0), &old, &new, &runs), vec![Hunk {
+			old_start: 1,
+			old_lines: 2,
+			new_start: 1,
+			new_lines: 3,
+			lines:     vec![
+				b"-same".to_vec(),
+				b"-old".to_vec(),
+				b"+inserted".to_vec(),
+				b"+same".to_vec(),
+				b"+new".to_vec(),
+			],
+		}]);
 	}
 
 	#[test]
