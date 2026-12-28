@@ -86,7 +86,8 @@ impl<A: 'static> Slider<A> {
 }
 
 /// A stack of sliders whose values share a column. A step change only
-/// moves the thumb; a change to the list of steps resizes the column.
+/// moves the thumb; a change to the list of steps or to the zoom, under
+/// which text does not scale exactly, resizes the column.
 struct ValueColumn {
 	values:  Vec<NodeId>,
 	pending: bool,
@@ -109,10 +110,16 @@ impl Slider {
 			}
 			return;
 		}
-		if let Some(column) = doc.state_mut::<ValueColumn>(parent) {
-			column.values = values;
+		let first = values[0];
+		let observed = if let Some(column) = doc.state_mut::<ValueColumn>(parent) {
+			std::mem::replace(&mut column.values, values)[0] == first
 		} else {
 			doc.set_state(parent, ValueColumn { values, pending: false });
+			false
+		};
+		if !observed {
+			// Every value has the column's width: one tells of a new zoom.
+			doc.observe_size(first, move |doc, _, _| Self::resize_column(doc, parent));
 		}
 		Self::resize_column(doc, parent);
 	}
@@ -125,18 +132,23 @@ impl Slider {
 			return;
 		}
 		doc.after_layout(parent, move |doc| {
+			// Read first: it lays out pending changes, whose patches look for
+			// the column.
+			let zoom = doc.zoom_of(parent).at_least(f32::EPSILON);
 			let Some(mut column) = doc.take_state::<ValueColumn>(parent) else {
 				return;
 			};
 			column.pending = false;
 			// The sheet already lays out all the steps in ::before. Read
 			// that box, not the value's previous (possibly clipped) width.
+			// It is window px, the width written the values' own.
 			let width = column
 				.values
 				.iter()
 				.filter_map(|&v| doc.children(v).first())
 				.map(|&probe| doc.box_size(probe).w)
 				.fold(0.0, f32::max);
+			let width = zoom.local(width);
 			for &value in &column.values {
 				doc.style(value).set(P::Width, Length::Px(width));
 			}
@@ -934,6 +946,50 @@ mod tests {
 		Slider::align_values(&mut doc, body);
 		settle(&mut doc);
 		assert_eq!(doc.box_size(a).w, single);
+	}
+
+	/// The column is as wide as its widest step at the zoom it was measured
+	/// at, and at one its host takes later.
+	#[test]
+	fn a_zoomed_menus_slider_column_is_as_wide_as_its_widest_step() {
+		const SMALL: f32 = 10.0 / 13.0;
+		for (opened, later) in [(SMALL, 2.0), (2.0, SMALL)] {
+			let mut doc = Document::new();
+			crate::install(&mut doc, &[&crate::testing::GEIST]);
+			doc.set_viewport(1600.0, 1200.0, 1.0);
+			let body = doc.body();
+			doc.style(body).var("--z", opened);
+			doc.add_sheet("zoom", "body > .pop { zoom: var(--z) }");
+			let mut row = |label: &'static str, step: &str| {
+				let host = doc.create(Tag::Span);
+				let steps = vec!["1".into(), step.into()];
+				let slider = doc.mount_component::<Slider>(host, Slider::new(label, steps));
+				(MenuItem::row(label, host), slider)
+			};
+			let (quality, first) = row("JPEG quality", "100");
+			let (bitrate, second) = row("Bitrate", "No bandwidth limit");
+			Menu::default()
+				.item(quality)
+				.item(bitrate)
+				.open(&mut doc, 10.0, 10.0);
+			for zoom in [opened, later] {
+				doc.style(body).var("--z", zoom);
+				doc.update(0.0);
+				settle(&mut doc);
+				doc.update(1000.0);
+				assert_eq!(doc.current_zoom(second), zoom);
+				let [a, b] = [first, second].map(|root| doc.children(root)[1]);
+				let widest = doc.box_size(doc.children(b)[0]).w;
+				assert!(widest > 50.0 * zoom, "wider than the value's least width: {widest}");
+				for value in [a, b] {
+					let width = doc.box_size(value).w;
+					assert!(
+						(width - widest).abs() < 0.01,
+						"opened at {opened}, now {zoom}: {width} for a step of {widest}"
+					);
+				}
+			}
+		}
 	}
 
 	#[test]
