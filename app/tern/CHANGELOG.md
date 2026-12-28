@@ -13,6 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Clicking a page in the Settings sidebar blanked its highlight until the selection slid over to it
+- Sliding selections, as in Settings and segmented controls, jumped the last few pixels into place
+
 ## 1.0.6
 
 ### Added

@@ -90,8 +90,8 @@ use stencil_icons::{AnyIcon, Icon, IconHandle, IconSet};
 use stencil_ui::{
 	Document, Event, EventKind, Flip, FlipTravel, Key, KeyPress, Modifiers, NodeId,
 	RetainedComponent, ScrollBehavior, ScrollBlock, Sheet, Shortcut, Tag,
-	anim::{Keyframe, Timing},
-	css::{InsetRect, Length, Property, TimingFunction, Value},
+	anim::{AnimId, Keyframe},
+	css::{InsetRect, Length, Property, Value},
 	gfx::Rect,
 	sheet,
 	text::FamilyInfo,
@@ -1120,7 +1120,14 @@ fn mount_dom(
 	IconHandle::mount(Icon::Sliders, doc, mark);
 	doc.set_text(name, &title);
 	doc.set_attr(groups, "role", "tablist");
-	doc.on_flip_travel(plate, move |doc, travel| wipe(doc, groups, wake, travel));
+	let mut wiping = None;
+	doc.on_flip_travel(plate, move |doc, travel| {
+		// A new travel ends the last one's wipe: the wake has moved on.
+		if let Some(last) = wiping.take() {
+			doc.anim_cancel(last);
+		}
+		wiping = wipe(doc, groups, wake, travel);
+	});
 	doc.set_attr(groups, "aria-orientation", match form {
 		Form::Page => "vertical",
 		Form::Sheet => "horizontal",
@@ -2564,12 +2571,6 @@ fn build_nav(
 	);
 }
 
-/// The plate's travel: the snappy spring (.5 s, bounce .15), which [`wipe`]
-/// keeps pace with. It runs until the spring rests: at .5 s a long travel is
-/// still px past its row, and ending there would snap it back.
-const PLATE_MS: f64 = 900.0;
-const PLATE_SPRING: TimingFunction = TimingFunction::Spring { duration: 0.5, bounce: 0.15 };
-
 /// Glides the nav's plate (`.pf-plate`, the open page's card) to `row` on
 /// the snappy spring, turning mid-flight from where it shows; a rebuilt row
 /// in the same place keeps it still. `None` releases it (hidden, the row
@@ -2586,7 +2587,7 @@ fn place_plate(doc: &mut Document, root: NodeId, row: Option<NodeId>) {
 	};
 	doc.toggle_class(groups, "plated", row.is_some());
 	doc.glide_to(wake, row, Flip::spring(0.0, 0.0));
-	doc.glide_to(plate, row, Flip::eased(PLATE_MS, PLATE_SPRING));
+	doc.glide_to(plate, row, Flip::spring(500.0, 0.15));
 }
 
 /// Keeps the pointer's tint on the row the plate sets off to, and lets the
@@ -2594,11 +2595,11 @@ fn place_plate(doc: &mut Document, root: NodeId, row: Option<NodeId>) {
 /// cropped at the edge on the plate's own spring, so the two never overlap
 /// and the row is never bare, however far the plate comes from. A page
 /// chosen from the keyboard had no tint to keep.
-fn wipe(doc: &mut Document, groups: NodeId, wake: NodeId, travel: FlipTravel) {
-	let FlipTravel { from, to, .. } = travel;
+fn wipe(doc: &mut Document, groups: NodeId, wake: NodeId, travel: FlipTravel) -> Option<AnimId> {
+	let FlipTravel { from, to, flip, .. } = travel;
 	let clicked = find(doc, groups, "on").is_some_and(|row| doc.hovered_within(row).is_some());
 	if !clicked || from.y == to.y {
-		return;
+		return None;
 	}
 	let zoom = doc.node(wake).style().computed.zoom();
 	let down = to.y > from.y;
@@ -2624,11 +2625,7 @@ fn wipe(doc: &mut Document, groups: NodeId, wake: NodeId, travel: FlipTravel) {
 		};
 		Keyframe::new().set(Property::ClipPath, Value::from(clip))
 	};
-	doc.animate(wake, vec![crop(from), crop(to)], Timing {
-		duration: PLATE_MS,
-		easing: PLATE_SPRING,
-		..Timing::default()
-	});
+	Some(doc.animate(wake, vec![crop(from), crop(to)], flip.timing()))
 }
 
 /// Builds `page` ([`PrefsModel::build`]) into `into`, an element off the
@@ -5546,15 +5543,14 @@ mod tests {
 		use stencil_i18n::{Locale, active_locale, pseudo_localize, with_locale};
 		use stencil_icons::Icon;
 		use stencil_ui::{
-			Document, Flip, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton,
-			ScrollBehavior, Tag,
+			Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
 			css::{ClipShape, Length, Property, Value},
 		};
 
 		use super::super::{
-			Form, Group, Options, PLATE_MS, PLATE_SPRING, Page, Prefs, PrefsAction, PrefsModel,
-			PrefsPolicy, Steps, back, find, font, list, mount_model, nav_rows, section, segmented,
-			set_query, set_stacked, set_wide, show, stepper_input, switch, switch_input, sync,
+			Form, Group, Options, Page, Prefs, PrefsAction, PrefsModel, PrefsPolicy, Steps, back,
+			find, font, list, mount_model, nav_rows, section, segmented, set_query, set_stacked,
+			set_wide, show, stepper_input, switch, switch_input, sync,
 		};
 		use crate::components::{FontKind, FontPicker};
 
@@ -5977,8 +5973,9 @@ mod tests {
 			assert!(!doc.has_class(prefs.root(), "wide"));
 		}
 
-		#[test]
-		fn the_plates_edge_wipes_a_clicked_pages_tint_away() {
+		/// A wide sheet whose second page was just clicked, with the first
+		/// open.
+		fn second_page_clicked() -> (Document, Prefs) {
 			let (mut doc, prefs, ..) = open();
 			set_wide(&mut doc, prefs, true);
 			sync(&mut doc, prefs);
@@ -5993,7 +5990,12 @@ mod tests {
 			doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
 			doc.update(0.0);
 			assert_eq!(prefs.page::<P>(&doc), Some(P::Two));
+			(doc, prefs)
+		}
 
+		#[test]
+		fn the_plates_edge_wipes_a_clicked_pages_tint_away() {
+			let (mut doc, prefs) = second_page_clicked();
 			let groups = prefs.groups(&doc);
 			let plate = find(&doc, groups, "pf-plate").expect("the plate");
 			let wake = find(&doc, groups, "pf-wake").expect("the tint");
@@ -6018,10 +6020,30 @@ mod tests {
 		}
 
 		#[test]
-		fn a_long_plate_travel_rests_before_it_ends() {
-			let last_frame = Flip::eased(PLATE_MS, PLATE_SPRING).progress(PLATE_MS - 1.0);
-			let off = (last_frame - 1.0).abs() * 1000.0;
-			assert!(off < 0.25, "a 1000px travel ends {off}px off its row");
+		fn an_arrow_key_mid_travel_takes_no_tint_along() {
+			let (mut doc, prefs) = second_page_clicked();
+			let wake = find(&doc, prefs.groups(&doc), "pf-wake").expect("the tint");
+			let clip = |doc: &Document| {
+				let style = doc.node(wake).style();
+				style.computed.get(Property::ClipPath).clone()
+			};
+			doc.update(80.0);
+			let wiping = clip(&doc);
+			let mods = Modifiers::default();
+			doc.handle_input(InputEvent::KeyDown {
+				key: Key::Up,
+				mods,
+				repeat: false,
+				physical: Default::default(),
+			});
+			doc.update(80.0);
+			assert_eq!(prefs.page::<P>(&doc), Some(P::One));
+			let hidden = clip(&doc);
+			assert_ne!(hidden, wiping, "the click's wipe ended");
+			doc.update(160.0);
+			assert_eq!(clip(&doc), hidden, "and nothing crops the tint on the new row");
+			doc.update(5000.0);
+			assert_eq!(clip(&doc), hidden, "which stays as it is at rest");
 		}
 
 		#[test]
