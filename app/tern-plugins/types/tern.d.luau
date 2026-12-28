@@ -29,8 +29,9 @@ export type PaneUI = {
 	--- Forward a native event as `event(ui, ev)`. `contextmenu` is a secondary press (⌃-click, a
 	--- touch long press) and claims it; `keydown`/`keyup` observe without claiming and never fire
 	--- while an IME composes; `wheel` and `scroll` arrive once as a burst starts and once as it
-	--- settles. For a virtual viewport, `ui.bind(key,"scroll","frame")` instead reports the latest
-	--- offset and sizes after layout, at most once per frame. The last binding sets the cadence.
+	--- settles. Prefer `ui.vlist` or `ui.vgrid` for fixed-height rows from a `CapView`. For other
+	--- data or variable heights, `ui.bind(key,"scroll","frame")` reports the latest offset and sizes
+	--- after layout, at most once per frame. Rebinding changes the cadence for future scrolls.
 	--- Allow extra rows for the round trip in a browser. `pointermove` arrives at most once a frame
 	--- per pointer, folding the moves between
 	--- (`ev.coalesced` counts them), never while the node is hidden; a `pointerup` (bound anywhere or

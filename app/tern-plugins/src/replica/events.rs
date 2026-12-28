@@ -503,7 +503,8 @@ fn bind(
 			let (events, listener) = (events.clone(), listener.clone());
 			doc.after_layout(n, move |doc| {
 				burst.borrow_mut().armed = false;
-				if active.get() && doc.attr(n, FRAME_SCROLL).is_some() {
+				// Rebinding changes the next scroll, not the report already queued.
+				if active.get() {
 					scroll_metrics(doc, n, &mut out);
 					emit(doc, &events, &listener, &out);
 				}

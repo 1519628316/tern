@@ -1482,6 +1482,58 @@ return {
 	}
 
 	#[test]
+	fn returning_to_burst_keeps_the_pending_frame_report() {
+		let mut doc = Document::new();
+		doc.set_viewport(400.0, 300.0, 1.0);
+		doc.add_sheet(
+			"test",
+			".box{display:block;height:100px;overflow:auto}.page{display:block;height:800px}",
+		);
+		let body = doc.body();
+		let a = Instance::mount(
+			r#"return {mount=function(ui)
+				ui.el("box","","div");ui.classes("box","box")
+				ui.el("page","box","div");ui.classes("page","page")
+				ui.bind("box","scroll","frame")
+			end, update=function(ui) ui.bind("box","scroll") end}"#,
+			&mut doc,
+			body,
+			Json::Null,
+		)
+		.unwrap();
+		let heard = hear(|sink| a.set_service_sink(sink));
+		let n = a.state.borrow().tree.node("box").unwrap();
+		let offsets = || heard.borrow().iter().map(|ev| ev.dy).collect::<Vec<_>>();
+		frame(&mut doc, 0.0);
+		doc.scroll_to(n, 0.0, 20.0, stencil_ui::ScrollBehavior::Auto);
+		assert!(doc.dispatch_pending());
+		assert!(heard.borrow().is_empty());
+		a.update(&mut doc, true.into()).unwrap();
+		frame(&mut doc, 16.0);
+		assert_eq!(offsets(), [20]);
+		doc.scroll_to(n, 0.0, 40.0, stencil_ui::ScrollBehavior::Auto);
+		frame(&mut doc, 32.0);
+		doc.scroll_to(n, 0.0, 60.0, stencil_ui::ScrollBehavior::Auto);
+		frame(&mut doc, 48.0);
+		assert_eq!(offsets(), [20, 40]);
+		frame(&mut doc, 160.0);
+		assert_eq!(offsets(), [20, 40, 60]);
+	}
+
+	#[test]
+	fn only_scroll_accepts_frame_cadence() {
+		let script = Script::new(
+			r#"return {mount=function(ui,args) ui.bind("box",args.event,args.cadence) end}"#,
+		)
+		.unwrap();
+		for (event, cadence) in [("wheel", "frame"), ("scroll", "unknown")] {
+			let args = serde_json::json!({"event": event, "cadence": cadence});
+			let error = script.model(true, &args).unwrap_err();
+			assert!(error.contains("only scroll supports the 'frame' cadence"), "{error}");
+		}
+	}
+
+	#[test]
 	fn follow_holds_the_end_until_the_user_scrolls_back_and_resumes_there() {
 		let mut doc = Document::new();
 		doc.set_viewport(400.0, 300.0, 1.0);
