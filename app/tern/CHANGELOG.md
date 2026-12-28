@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- **Recorded changes** ignored Settings › Appearance › Edits and always opened unified; with Split it now opens side by side where that fits
+
 ## 1.0.6
 
 ### Added

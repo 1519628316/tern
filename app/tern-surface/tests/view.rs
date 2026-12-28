@@ -18083,6 +18083,40 @@ fn review_row(pane: &Pane, path: &str) -> NodeId {
 		.expect("listed")
 }
 
+/// The review follows the Edits setting where side by side fits, and its own
+/// toggle wins over both.
+#[test]
+fn a_review_takes_the_edits_setting_until_its_layout_is_picked() {
+	let open = |split_diffs: bool, width: f32| {
+		let mut pane = Pane::new();
+		pane.app.ui.set_viewport(width, 800.0, 1.0);
+		pane.work = true;
+		pane.split_diffs = split_diffs;
+		pane.main(&[recorded_edit("a", "src/a.rs", "@@ -1 +1 @@\n-before\n+after"), answer("reply")]);
+		pane.sync();
+		pane.pass(FOLDED_MS);
+		let head = with_class(&pane, "sf-work-head")[0];
+		let counter = pane.child(head, "sf-work-counter");
+		pane.click(counter);
+		settle_review(&mut pane);
+		pane
+	};
+	let split = |pane: &Pane| {
+		let drawn = !all(pane, ".sf-wr-diff .sf-dr").is_empty();
+		let on = with_class(pane, "kd-lay-s")[0];
+		assert_eq!(pane.app.ui.has_class(on, "on"), drawn, "the toggle shows the layout drawn");
+		drawn
+	};
+	assert!(!split(&open(false, 1600.0)), "Inline");
+	assert!(!split(&open(true, 700.0)), "Split without the width for it");
+	let mut pane = open(true, 1600.0);
+	assert!(split(&pane), "Split");
+	let unified = with_class(&pane, "kd-lay-u")[0];
+	pane.click(unified);
+	settle_review(&mut pane);
+	assert!(!split(&pane), "the layout picked wins");
+}
+
 #[test]
 fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	use stencil_ui::Key;

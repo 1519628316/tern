@@ -22,6 +22,10 @@ use crate::{
 /// How far (px) a landed jump may sit from its target: layout rounding.
 const LANDED: f32 = 1.0;
 
+/// The least width (columns) the Edits setting splits a review at: what an
+/// ordinary diff takes (`@container sf-diff`, content.css).
+const SPLIT_COLS: f32 = 112.0;
+
 /// A recorded change: `hunk` of file `file`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Spot {
@@ -135,6 +139,9 @@ pub(super) struct PatchPane {
 	/// The scroll offset the last fit left.
 	fitted:              f32,
 	split:               bool,
+	/// The layout picked in the header; `None` follows the user's Edits
+	/// setting ([`crate::Env::split_diffs`]) where side by side fits.
+	picked:              Option<bool>,
 }
 
 fn button(ui: &mut Document, parent: NodeId, class: &str, icon: Icon, label: &str) -> NodeId {
@@ -203,6 +210,7 @@ impl PatchPane {
 			follow: Follow::Scroll,
 			fitted: 0.0,
 			split: false,
+			picked: None,
 		};
 		for b in pane.layout {
 			available(ui, b, total > 0);
@@ -390,8 +398,17 @@ impl PatchPane {
 			}
 			part.diff = Some(diff);
 		}
+		let split = self.picked.unwrap_or_else(|| {
+			let wide = SPLIT_COLS * cx.st.css(cx.env.cell.w);
+			cx.env.split_diffs && cx.ui.client_size(self.viewport).w > wide
+		});
+		if self.split != split {
+			self.split = split;
+			self.show_layout(cx.ui);
+			self.follow = Follow::Due;
+		}
 		for diff in self.parts.iter_mut().filter_map(|p| p.diff.as_mut()) {
-			diff.fit(cx, self.split);
+			diff.fit(cx, split);
 		}
 		self.settle(cx.ui)
 	}
@@ -435,10 +452,11 @@ impl PatchPane {
 		let hit = |node: NodeId| ui.inclusive_ancestors(target).any(|n| n == node);
 		if let Some(i) = self.layout.iter().position(|&b| hit(b)) {
 			let split = i == 1;
-			if self.total > 0 && self.split != split {
-				self.split = split;
-				self.show_layout(ui);
-				self.follow = Follow::Due;
+			if self.total > 0 {
+				self.picked = Some(split);
+				if self.split != split {
+					self.follow = Follow::Due;
+				}
 			}
 		} else if let Some(i) = self.nav.iter().position(|&b| hit(b)) {
 			self.step(ui, if i == 0 { -1 } else { 1 });
