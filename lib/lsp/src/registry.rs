@@ -284,6 +284,13 @@ fn command(ov: Option<&ServerOverride>) -> Option<&str> {
 	ov?.command.as_deref().filter(|cmd| !cmd.is_empty())
 }
 
+/// An explicit path cannot be fixed by a later PATH lookup.
+#[cfg(native)]
+pub(crate) fn uses_path(config: &LspConfig, group: &str) -> bool {
+	let key = group.strip_prefix("custom:").unwrap_or(group);
+	command(config.servers.get(key)).is_none_or(|program| !program.contains('/'))
+}
+
 /// Which server the configuration selects, before checking the host's PATH.
 #[derive(Clone, Copy, Debug)]
 pub enum ServerPreference {

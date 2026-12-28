@@ -891,6 +891,34 @@ fn repeated_start_failures(dir: &Path, exe: &Path) {
 		)
 		.unwrap(),
 	);
+	// A second document joins while the host is still capturing PATH.
+	// Both should reach the same server without a manual restart.
+	let (entered, waiting) = flume::bounded(1);
+	let (release, latch) = flume::bounded(1);
+	*SEARCH_GATE.lock() = Some((entered, latch));
+	let late = LspManager::with_host_env(cfg.clone(), |_| {
+		let path = SEARCH_PATH.lock().clone();
+		if path.is_empty() {
+			HostEnvironment::LoginPath(Cow::Borrowed(&[]), |_, _| {
+				let (entered, release) = SEARCH_GATE.lock().take().unwrap();
+				entered.send(()).unwrap();
+				release.recv_timeout(Duration::from_secs(5)).is_ok()
+			})
+		} else {
+			HostEnvironment::Inherit(path)
+		}
+	});
+	let second = workspace.join("second.ts");
+	late.did_open(file.clone(), 1, Rope::from("const a = 1"));
+	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+	late.did_open(second.clone(), 1, Rope::from("const b = 2"));
+	*SEARCH_PATH.lock() = installed();
+	release.send(()).unwrap();
+	await_status(&late, &file, |s| matches!(s, ServerStatus::Ready));
+	assert!(Arc::ptr_eq(&late.client_for(&file).unwrap(), &late.client_for(&second).unwrap()));
+	late.shutdown_all();
+	SEARCH_PATH.lock().clear();
+
 	let mgr =
 		LspManager::with_host_env(cfg, |_| HostEnvironment::Inherit(SEARCH_PATH.lock().clone()));
 	let open = |file: &Path| mgr.did_open(file.to_owned(), 1, Rope::from("const x = 1"));

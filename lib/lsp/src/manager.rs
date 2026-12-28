@@ -212,6 +212,9 @@ pub enum HostEnvironment {
 	/// A full login environment captured by the host, without daemon-only
 	/// variables.
 	Login(Cow<'static, [(String, String)]>),
+	/// A host that can finish populating PATH after discovery. On a miss,
+	/// the callback waits for a change or cancellation.
+	LoginPath(Cow<'static, [(String, String)]>, fn(&OsStr, &Receiver<()>) -> bool),
 }
 
 impl Default for HostEnvironment {
@@ -224,7 +227,7 @@ impl HostEnvironment {
 	fn path(&self) -> &OsStr {
 		match self {
 			Self::Inherit(path) => path,
-			Self::Login(vars) => vars
+			Self::Login(vars) | Self::LoginPath(vars, _) => vars
 				.iter()
 				.rev()
 				.find(|(k, _)| k == "PATH" || (cfg!(windows) && k.eq_ignore_ascii_case("PATH")))
@@ -236,7 +239,7 @@ impl HostEnvironment {
 	fn var(&self, name: &str) -> Option<OsString> {
 		match self {
 			Self::Inherit(_) => std::env::var_os(name),
-			Self::Login(vars) => vars
+			Self::Login(vars) | Self::LoginPath(vars, _) => vars
 				.iter()
 				.rev()
 				.find(|(k, _)| k == name || (cfg!(windows) && k.eq_ignore_ascii_case(name)))
@@ -247,7 +250,7 @@ impl HostEnvironment {
 	fn vars(&self) -> Option<&[(String, String)]> {
 		match self {
 			Self::Inherit(_) => None,
-			Self::Login(vars) => Some(vars.as_ref()),
+			Self::Login(vars) | Self::LoginPath(vars, _) => Some(vars.as_ref()),
 		}
 	}
 }
@@ -786,8 +789,9 @@ impl LspManager {
 		let config = inner.config.clone();
 		let host_env = self.host_env;
 		let worker_key = key.clone();
+		let mut retried = false;
 		let started = stencil_thread::Builder::new(format!("lsp-{}", key.group), Qos::Utility).spawn(
-			move || {
+			move || loop {
 				if stop.is_disconnected() {
 					return;
 				}
@@ -819,7 +823,18 @@ impl LspManager {
 							(worker_key.group.clone(), Err((scope, err)))
 						},
 					};
-				Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
+				// Only discovery can benefit from a late login PATH. Never
+				// repeat a spawn or initialize failure.
+				if !retried
+					&& matches!(launch.1, Err((FailureScope::Group(_), _)))
+					&& let HostEnvironment::LoginPath(_, wait) = env
+					&& crate::registry::uses_path(&config, &worker_key.group)
+					&& wait(env.path(), &stop)
+				{
+					retried = true;
+					continue;
+				}
+				return Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
 			},
 		);
 		if let Err(err) = started {

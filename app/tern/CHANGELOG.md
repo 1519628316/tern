@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A language server could stay unavailable for the first project opened while the login shell was still starting
+
 ## 1.0.6
 
 ### Added
