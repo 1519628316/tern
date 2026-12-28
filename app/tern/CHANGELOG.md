@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Git & Review changes
+
+- Files › Changes and the Git graph could miss uncommitted work when a repository had more than 16 ovnfs checkouts open
+
 ## 1.0.6
 
 ### Added
