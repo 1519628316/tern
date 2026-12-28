@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - On the main session the agents tray highlighted the first subagent's card instead of its Main tab
+- Clicking a web address in inline code copied it instead of opening it
 
 ## 1.0.6
 
