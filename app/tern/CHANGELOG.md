@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Chats can show model logos in a draft and the sent message, with the original symbol for models without a logo.
+
 ## 1.0.6
 
 ### Added

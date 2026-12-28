@@ -177,26 +177,28 @@ use crate::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Decor {
 	/// Start (UTF-16 offset, inclusive).
-	pub from:      usize,
+	pub from:         usize,
 	/// End (UTF-16 offset, exclusive).
-	pub to:        usize,
+	pub to:           usize,
 	/// Span style tokens.
-	pub s:         String,
+	pub s:            String,
 	/// Span effect (`shimmer`, `pulse`) or empty.
-	pub fx:        String,
+	pub fx:           String,
+	/// Icon drawn over the decoration's first Unicode scalar when available.
+	pub leading_icon: Option<Arc<str>>,
 	/// The image blob the range stands for: a native copy copies it
 	/// ([`Copied`]).
-	pub blob:      Option<String>,
+	pub blob:         Option<String>,
 	/// Explicit indivisibility; absent means the old phone heuristic may apply.
-	pub atom:      Option<bool>,
+	pub atom:         Option<bool>,
 	/// Structured `RichText` payload, copied without interpreting it.
-	pub rich_atom: Option<Value>,
+	pub rich_atom:    Option<Value>,
 	/// Plain-text clipboard fallback for the range.
-	pub plain:     Option<String>,
+	pub plain:        Option<String>,
 	/// What a click on the range opens: a skill chip's `SKILL.md`.
-	pub href:      Option<String>,
+	pub href:         Option<String>,
 	/// Whether a click opens this pasted-text atom for editing.
-	pub paste:     bool,
+	pub paste:        bool,
 }
 
 impl Decor {
@@ -225,6 +227,10 @@ impl Decor {
 			to,
 			s: p.str("s").unwrap_or_default().to_owned(),
 			fx: p.str("fx").unwrap_or_default().to_owned(),
+			leading_icon: p
+				.str("leadingIcon")
+				.filter(|s| !s.is_empty())
+				.map(Arc::from),
 			blob: p.str("blob").map(str::to_owned),
 			atom,
 			rich_atom: rich_atom.cloned(),
@@ -244,6 +250,9 @@ impl Decor {
 		}
 		if !self.fx.is_empty() {
 			map.insert("fx".into(), Value::String(self.fx.clone()));
+		}
+		if let Some(icon) = &self.leading_icon {
+			map.insert("leadingIcon".into(), Value::from(icon.as_ref()));
 		}
 		if let Some(blob) = &self.blob {
 			map.insert("blob".into(), Value::String(blob.clone()));
@@ -322,13 +331,15 @@ pub enum Piece {
 	/// A run of text with one look.
 	Text {
 		/// Byte range in the text.
-		range:    Range<usize>,
+		range:        Range<usize>,
 		/// Style tokens of the decorations covering it (space-separated).
-		s:        String,
+		s:            String,
 		/// Effect of the last decoration covering it that has one.
-		fx:       String,
+		fx:           String,
+		/// Icon at the start of this run, never repeated after a split.
+		leading_icon: Option<Arc<str>>,
 		/// Inside the selection.
-		selected: bool,
+		selected:     bool,
 	},
 	/// The caret (exactly once).
 	Caret,
@@ -379,13 +390,14 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 		if a == caret {
 			out.push(Piece::Caret);
 		}
-		let covering = spans
-			.iter()
-			.filter(|(r, _)| r.start <= a && r.end >= b)
-			.map(|(_, d)| *d);
+		let covering = spans.iter().filter(|(r, _)| r.start <= a && r.end >= b);
 		let mut s = String::new();
 		let mut fx = String::new();
-		for d in covering {
+		let mut leading_icon = None;
+		for (r, d) in covering {
+			if r.start == a && d.leading_icon.is_some() {
+				leading_icon.clone_from(&d.leading_icon);
+			}
 			if !d.s.is_empty() {
 				if !s.is_empty() {
 					s.push(' ');
@@ -397,7 +409,8 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 			}
 		}
 		let selected = sel.as_ref().is_some_and(|r| r.start <= a && r.end >= b);
-		if let Some(Piece::Text { range, s: ps, fx: pfx, selected: psel }) = out.last_mut()
+		if leading_icon.is_none()
+			&& let Some(Piece::Text { range, s: ps, fx: pfx, selected: psel, .. }) = out.last_mut()
 			&& *ps == s
 			&& *pfx == fx
 			&& *psel == selected
@@ -405,7 +418,7 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 			range.end = b;
 			continue;
 		}
-		out.push(Piece::Text { range: a..b, s, fx, selected });
+		out.push(Piece::Text { range: a..b, s, fx, leading_icon, selected });
 	}
 	if caret == text.len() {
 		out.push(Piece::Caret);
@@ -3450,10 +3463,16 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 					line += d.text[range.clone()].matches('\n').count();
 				}
 			},
-			Piece::Text { range, s, fx, selected } => {
+			Piece::Text { range, s, fx, leading_icon, selected } => {
+				let style = RunStyle {
+					s,
+					fx,
+					leading_icon: leading_icon.as_deref().map(|name| (range.start, name)),
+					selected: *selected,
+				};
 				// Preserve contiguous text runs when there are no line decorations.
 				if !lined {
-					draw_run(ui, flow, d, range.clone(), s, fx, *selected);
+					draw_run(ui, flow, d, range.clone(), style);
 					continue;
 				}
 				let mut at = range.start;
@@ -3465,7 +3484,7 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 					let nl = d.text[at..range.end].find('\n').map(|i| at + i);
 					let end = nl.unwrap_or(range.end);
 					if end > at {
-						draw_run(ui, flow, d, at..end, s, fx, *selected);
+						draw_run(ui, flow, d, at..end, style);
 					}
 					if nl.is_some() {
 						draw_virt(ui, flow, d, line);
@@ -3501,51 +3520,45 @@ fn draw(ui: &mut Document, flow: NodeId, caret: NodeId, d: &Drawn) {
 	}
 }
 
+/// The icon stays at its source byte even as lines, elision, Markdown and
+/// syntax highlighting split the run into smaller parts.
+#[derive(Clone, Copy)]
+struct RunStyle<'a> {
+	s:            &'a str,
+	fx:           &'a str,
+	leading_icon: Option<(usize, &'a str)>,
+	selected:     bool,
+}
+
 /// Draws one run `range` of the text ([`draw_text`]), the part of it a
 /// picker's search bar shows ([`elide`]) inside a `span.sf-ed-elided`: in
 /// the text, so every offset holds, and laid out nowhere.
-fn draw_run(
-	ui: &mut Document,
-	flow: NodeId,
-	d: &Drawn,
-	range: Range<usize>,
-	s: &str,
-	fx: &str,
-	selected: bool,
-) {
+fn draw_run(ui: &mut Document, flow: NodeId, d: &Drawn, range: Range<usize>, style: RunStyle<'_>) {
 	let Some(elided) = d
 		.elided
 		.as_ref()
 		.map(|e| e.start.max(range.start)..e.end.min(range.end))
 		.filter(|e| e.start < e.end)
 	else {
-		draw_text(ui, flow, d, range, s, fx, selected);
+		draw_text(ui, flow, d, range, style);
 		return;
 	};
 	if range.start < elided.start {
-		draw_text(ui, flow, d, range.start..elided.start, s, fx, selected);
+		draw_text(ui, flow, d, range.start..elided.start, style);
 	}
 	let away = ui.create(Tag::Span);
 	ui.add_class(away, "sf-ed-elided");
 	ui.append(flow, away);
-	draw_text(ui, away, d, elided.clone(), s, fx, selected);
+	draw_text(ui, away, d, elided.clone(), style);
 	if elided.end < range.end {
-		draw_text(ui, flow, d, elided.end..range.end, s, fx, selected);
+		draw_text(ui, flow, d, elided.end..range.end, style);
 	}
 }
 
 /// Draws one run `range` of the text: Markdown looks, then highlighted
 /// token runs, inside a selection span when selected.
-fn draw_text(
-	ui: &mut Document,
-	flow: NodeId,
-	d: &Drawn,
-	range: Range<usize>,
-	s: &str,
-	fx: &str,
-	selected: bool,
-) {
-	let parent = if selected {
+fn draw_text(ui: &mut Document, flow: NodeId, d: &Drawn, range: Range<usize>, style: RunStyle<'_>) {
+	let parent = if style.selected {
 		let sel = ui.create(Tag::Span);
 		ui.add_class(sel, "sf-ed-sel");
 		ui.append(flow, sel);
@@ -3589,15 +3602,6 @@ fn draw_text(
 						.map(|&(_, from)| from)
 				})
 				.flatten();
-			let span = Span {
-				t: d.text[part].to_owned(),
-				s: s.to_owned(),
-				fx: fx.to_owned(),
-				href,
-				title: None,
-				cite: Vec::new(),
-				status: None,
-			};
 			let into = match paste_from {
 				Some(from) => {
 					let paste = ui.create(Tag::Span);
@@ -3617,7 +3621,26 @@ fn draw_text(
 				},
 				None => into,
 			};
-			text::append(ui, into, std::slice::from_ref(&span));
+			let mut t = &d.text[part.clone()];
+			if let Some((at, name)) = style.leading_icon
+				&& at == part.start
+				&& let Some(first) = t.chars().next()
+				&& text::append_leading_icon(ui, into, &t[..first.len_utf8()], name)
+			{
+				t = &t[first.len_utf8()..];
+			}
+			if !t.is_empty() {
+				let span = Span {
+					t: t.to_owned(),
+					s: style.s.to_owned(),
+					fx: style.fx.to_owned(),
+					href,
+					title: None,
+					cite: Vec::new(),
+					status: None,
+				};
+				text::append(ui, into, std::slice::from_ref(&span));
+			}
 		}
 		for (idx, m) in d.md_math.iter().enumerate() {
 			if m.range.end > stretch.start && m.range.end <= stretch.end {
@@ -4095,7 +4118,7 @@ mod tests {
 	use super::*;
 
 	fn text_piece(range: Range<usize>, s: &str, selected: bool) -> Piece {
-		Piece::Text { range, s: s.to_owned(), fx: String::new(), selected }
+		Piece::Text { range, s: s.to_owned(), fx: String::new(), leading_icon: None, selected }
 	}
 
 	fn decor(from: usize, to: usize, s: &str) -> Decor {

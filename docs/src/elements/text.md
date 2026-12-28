@@ -413,6 +413,12 @@ agent chat's transcript takes the hold there for its own menu.
 **Build it:** `tern.ui.md(text, opts?)` (`opts`: `cwd`, `run`, `icons`, `head`, as below; see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.
 
+A `marks` entry can set `leadingIcon` to an [icon name](data.md#icon).
+For example, `{"t":"✦ Astra","leadingIcon":"provider:openai"}` draws the
+logo in place of `✦` without changing the text. An unknown name leaves
+the fallback character visible. If marks with the same text specify
+different icons, all occurrences keep the fallback.
+
 | Prop | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `text` | string | `""` | The Markdown source |

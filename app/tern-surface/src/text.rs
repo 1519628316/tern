@@ -43,6 +43,28 @@ use stencil_ui::{
 
 use crate::tokens;
 
+/// Keep the fallback character in the text flow for selection and editor
+/// offsets. Unknown icons leave the caller's normal text rendering untouched.
+pub(crate) fn append_leading_icon(
+	ui: &mut Document,
+	parent: NodeId,
+	fallback: &str,
+	name: &str,
+) -> bool {
+	let Some(icon) = crate::icons::named(name) else {
+		return false;
+	};
+	let slot = ui.create(Tag::Span);
+	ui.add_class(slot, "sf-t-icon");
+	ui.add_class(slot, "sf-leading-icon");
+	ui.append(parent, slot);
+	let glyph = ui.create(Tag::Span);
+	ui.append(slot, glyph);
+	ui.append_text(glyph, fallback);
+	crate::kinds::chips::append_icon(ui, slot, icon);
+	true
+}
+
 /// One styled run (`TspSpan`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Span {
