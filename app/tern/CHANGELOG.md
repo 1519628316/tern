@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Password needed**: a system notification when a shell command stops to ask for a password and Tern is in the background. Off by default; what you type is never read (Settings › Agents › Notifications)
+- **Password needed**: optional system notification when a shell command waits for a password while Tern is in the background (Settings › Agents › Notifications)
 
 ### Fixed
 
