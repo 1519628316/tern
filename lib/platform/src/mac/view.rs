@@ -1923,7 +1923,7 @@ impl StencilView {
 		target.reply()
 	}
 
-	/// Asks the app again, entering if the page just stopped taking the drag.
+	/// Asks the app again, entering on the first query from a native page.
 	pub(super) fn drag_updated(
 		&self,
 		info: &ProtocolObject<dyn NSDraggingInfo>,
@@ -1944,7 +1944,7 @@ impl StencilView {
 	}
 
 	/// Whether the app takes this drop, ending the drag if not.
-	pub(super) fn accepts_drop(&self) -> bool {
+	fn accepts_drop(&self) -> bool {
 		let accepted = self.ivars().drop_target.accepted().is_some();
 		if !accepted {
 			self.drag_left();
@@ -1952,8 +1952,8 @@ impl StencilView {
 		accepted
 	}
 
-	/// Delivers the accepted pasteboard to the app.
-	pub(super) fn perform_drop(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+	/// The app can still reject the drop once it sees the pasteboard data.
+	fn perform_drop(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
 		let target = &self.ivars().drop_target;
 		let Some(op) = target.accepted() else {
 			self.drag_left();
@@ -1961,8 +1961,7 @@ impl StencilView {
 		};
 		target.leave();
 		let data = drag::read(&info.draggingPasteboard());
-		self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op });
-		true
+		self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op })
 	}
 
 	/// The drag over the view left, was canceled or rejected: forgets it

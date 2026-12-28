@@ -584,16 +584,19 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 		}
 	});
 	ui.on(view.root(), EventKind::Drop, move |doc, ev| {
-		if ev.kinds.files == 0
-			&& let Some(url) = ev.data.as_ref().and_then(dropped_link)
-		{
-			ev.stop();
-			super::defer(doc, move |app| {
-				app.ui.blur();
-				app.session.focus(id);
-				load(app, id, url.as_str());
-			});
+		if ev.kinds.files != 0 {
+			return;
 		}
+		let Some(url) = ev.data.as_ref().and_then(dropped_link) else {
+			ev.reject_drop();
+			return;
+		};
+		ev.stop();
+		super::defer(doc, move |app| {
+			app.ui.blur();
+			app.session.focus(id);
+			load(app, id, url.as_str());
+		});
 	});
 	ui.on_action::<CapsuleAction>(view.root(), move |doc, action| {
 		let action = *action;
@@ -1386,16 +1389,20 @@ mod tests {
 			app.ui
 				.handle_input(InputEvent::DragEnter { x, y, kinds, allowed, mods });
 			assert_eq!(app.ui.input().drop_operation(), Some(op));
-			app.ui.handle_input(InputEvent::Drop { x, y, data, op });
+			let accepted = app.ui.handle_input(InputEvent::Drop { x, y, data, op });
 			app.drain_deferred();
+			accepted
 		};
+		let subject = DragData { text: Some(String::from("Message subject")), ..Default::default() };
+		assert!(!drop_on(&mut app, page, subject, DragOps::COPY, DropOp::Copy));
+		assert_eq!(app.session.focus_id(), Some(other));
 		let url = "https://example.com/mail?a=1&b=2#section";
 		let link = DragData {
 			urls: vec![url.to_owned()],
 			text: Some(String::from("Read this message")),
 			..DragData::default()
 		};
-		drop_on(&mut app, page, link, DragOps::COPY, DropOp::Copy);
+		assert!(drop_on(&mut app, page, link, DragOps::COPY, DropOp::Copy));
 		assert_eq!(app.session.focus_id(), Some(id));
 		assert_eq!(url_of(&app, id), url);
 		assert_eq!(url_of(&app, other), "https://other.example/");
@@ -1405,7 +1412,7 @@ mod tests {
 		app.ui.set_input_value(view.field(), "unfinished");
 		let text =
 			DragData { text: Some(String::from(" http://localhost:8080/ ")), ..Default::default() };
-		drop_on(&mut app, view.field(), text, DragOps::LINK, DropOp::Link);
+		assert!(drop_on(&mut app, view.field(), text, DragOps::LINK, DropOp::Link));
 		assert_eq!(app.ui.input_value(view.field()), "http://localhost:8080/");
 		assert_ne!(app.ui.focused(), Some(view.field()));
 		run(&mut app, BrowserKey::PrevTab);
