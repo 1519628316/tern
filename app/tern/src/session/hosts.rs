@@ -2454,11 +2454,18 @@ impl Session {
 		}
 	}
 
-	/// Forgets a saved host whose provider has discarded its machine.
+	/// Forgets a saved host whose provider has discarded its machine, and the
+	/// machine's record. Only here, not on the worker that asked: an attempt
+	/// that overtook it still looks the machine up by that record.
 	#[cfg(hosts)]
 	fn cloud_host_gone(&mut self, id: HostId) {
 		if let Some(host) = self.host(id) {
 			let name = host.name.clone();
+			if !self.ephemeral
+				&& let Err(error) = forget_machine(host.address())
+			{
+				tracing::warn!(host = id, %error, "cannot forget cloud machine");
+			}
 			self.disconnect_host(id);
 			self.out.toasts.push(Toast {
 				level: stencil_kit::ToastLevel::Error,
@@ -2858,14 +2865,12 @@ fn resume_decision(
 	}
 }
 
-/// Applies lifecycle recovery with injectable provider and persistence
-/// operations.
+/// Applies lifecycle recovery with injectable provider operations.
 #[cfg(desktop)]
 fn recover_cloud(
 	state: Result<stencil_e2b::State, stencil_e2b::Error>,
 	resuming: impl FnOnce(),
 	connect: impl FnOnce() -> Result<(), stencil_e2b::Error>,
-	forget: impl FnOnce() -> Result<(), String>,
 ) -> Result<ResumeAction, String> {
 	let action = resume_decision(state).map_err(|error| error.to_string())?;
 	match action {
@@ -2873,15 +2878,11 @@ fn recover_cloud(
 			resuming();
 			match connect() {
 				Ok(()) => {},
-				Err(stencil_e2b::Error::NotFound) => {
-					forget()?;
-					return Ok(ResumeAction::Gone);
-				},
+				Err(stencil_e2b::Error::NotFound) => return Ok(ResumeAction::Gone),
 				Err(error) => return Err(error.to_string()),
 			}
 		},
-		ResumeAction::Gone => forget()?,
-		ResumeAction::Retry => {},
+		ResumeAction::Gone | ResumeAction::Retry => {},
 	}
 	Ok(action)
 }
@@ -2889,7 +2890,6 @@ fn recover_cloud(
 /// The saved identity and its authenticated provider, resolved only on workers.
 #[cfg(desktop)]
 struct CloudRecovery {
-	store:    crate::cloud::machines::Store,
 	sandbox:  String,
 	provider: crate::cloud::provider::Provider,
 }
@@ -2933,7 +2933,18 @@ fn cloud_recovery(
 		);
 	}
 	let sandbox = machine.sandbox.clone();
-	Ok(Some(CloudRecovery { store, sandbox, provider }))
+	Ok(Some(CloudRecovery { sandbox, provider }))
+}
+
+/// Removes the record of the machine behind remote daemon address `host`.
+#[cfg(desktop)]
+fn forget_machine(host: &str) -> std::io::Result<()> {
+	let mut store = crate::cloud::machines::Store::load()?;
+	let Some(machine) = store.host(host) else {
+		return Ok(());
+	};
+	let (provider, sandbox) = (machine.provider.clone(), machine.sandbox.clone());
+	store.remove(&provider, &sandbox)
 }
 
 /// Wakes a saved machine, leaving reconnecting to the caller or its client.
@@ -2943,24 +2954,15 @@ fn wake_cloud(
 	secrets: stencil_secrets::Secrets,
 	resuming: impl FnOnce(),
 ) -> Result<Option<ResumeAction>, String> {
-	let Some(CloudRecovery { mut store, sandbox, provider }) = cloud_recovery(host, secrets)? else {
+	let Some(CloudRecovery { sandbox, provider }) = cloud_recovery(host, secrets)? else {
 		return Ok(None);
 	};
-	recover_cloud(
-		provider.client.get(&sandbox).map(|sandbox| sandbox.state),
-		resuming,
-		|| {
-			provider
-				.client
-				.connect(&sandbox, u64::from(provider.pause_after_min) * 60)
-				.map(|_| ())
-		},
-		|| {
-			store
-				.remove(&provider.id, &sandbox)
-				.map_err(|error| error.to_string())
-		},
-	)
+	recover_cloud(provider.client.get(&sandbox).map(|sandbox| sandbox.state), resuming, || {
+		provider
+			.client
+			.connect(&sandbox, u64::from(provider.pause_after_min) * 60)
+			.map(|_| ())
+	})
 	.map(Some)
 }
 

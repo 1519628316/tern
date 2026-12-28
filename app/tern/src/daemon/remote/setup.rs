@@ -2703,7 +2703,7 @@ fn save(done: &SetupDone, replaces: Option<&HostSpec>) -> ExitCode {
 			}
 		})
 		.and_then(|()| match replaces {
-			Some(old) if *old != done.spec => super::remove_host(old),
+			Some(old) if *old != done.spec => super::remove_replaced(old, Some(&done.spec)),
 			_ => Ok(()),
 		});
 	if let Err(error) = saved {
@@ -2764,6 +2764,58 @@ mod tests {
 		assert_eq!(saved(), ["devbox"], "the same spec stays saved");
 		assert_eq!(save(&done("me@devbox"), Some(&old)), ExitCode::SUCCESS);
 		assert_eq!(saved(), ["me@devbox"]);
+	}
+
+	/// A window saving its hosts at the same time can write back a list it read
+	/// before the new address was in it: the old one is then all that is left.
+	#[test]
+	#[cfg(unix)]
+	fn a_new_address_another_save_dropped_does_not_replace_the_old_one() {
+		use std::os::unix::fs::FileTypeExt as _;
+
+		let dir = tempfile::tempdir().expect("a config directory");
+		// SAFETY: nextest runs each test in a process of its own; nothing
+		// else reads the environment here.
+		unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+		let hosts = dir.path().join("hosts");
+		fs::write(&hosts, "devbox\n").expect("a hosts file");
+		// The list with the new address goes through a pipe, which then takes
+		// the hosts file's place: the next read waits for the window's list.
+		let pipe = hosts.with_extension("tmp");
+		let made = Command::new("mkfifo").arg(&pipe).status();
+		assert!(made.is_ok_and(|status| status.success()), "mkfifo");
+		let window = stencil_thread::Builder::new("window", stencil_thread::Qos::User)
+			.spawn(move || {
+				let added = fs::read_to_string(&pipe).expect("the list with the new address");
+				let deadline = Instant::now() + Duration::from_secs(20);
+				while !fs::metadata(&hosts).is_ok_and(|m| m.file_type().is_fifo()) {
+					assert!(Instant::now() < deadline, "the new address was not saved");
+					thread::sleep(Duration::from_millis(1));
+				}
+				let mut read = File::options()
+					.write(true)
+					.open(&hosts)
+					.expect("the next read");
+				let stale = "devbox\nlab\n";
+				let written = hosts.with_extension("window");
+				fs::write(&written, stale).expect("the window's list");
+				fs::rename(&written, &hosts).expect("saved over the new address");
+				read.write_all(stale.as_bytes()).expect("the window's list");
+				added
+			})
+			.expect("spawn");
+
+		let old: HostSpec = "devbox".parse().expect("a spec");
+		let done =
+			SetupDone { spec: "me@devbox".parse().expect("a spec"), name: String::from("devbox") };
+		let _ = save(&done, Some(&old));
+		let added = window.join().expect("the window");
+		assert!(added.contains("me@devbox"), "the new address was saved: {added}");
+		let saved: Vec<String> = super::super::hosts()
+			.iter()
+			.map(|h| h.spec.to_string())
+			.collect();
+		assert_eq!(saved, ["devbox", "lab"], "the old address stays saved");
 	}
 
 	#[test]

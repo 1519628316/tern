@@ -18,6 +18,7 @@ versions (`src/changelog.rs`).
 - Canceling Add remote host while it was still connecting to a saved host removed that host from your saved hosts
 - An address given up in Add remote host could, by answering late, connect the next address to the wrong machine
 - Setting up another machine over SSH in Add remote host took a host that was reconnecting, and its tabs, out of the window
+- Esc on the host key question after an SSH setup closed Add remote host and kept the host; it now refuses the key, as Cancel does
 
 ## 1.0.6
 
