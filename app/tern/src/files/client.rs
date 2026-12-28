@@ -1275,7 +1275,7 @@ impl Files {
 		if let Some(d) = self.docs.get(&doc)
 			&& let (Some(handle), Some(link)) = (old, self.links.get(&d.host))
 		{
-			link.send(Request::Close { handle });
+			link.send(Request::Close { handle, replica: d.replica });
 		}
 	}
 
@@ -1539,7 +1539,7 @@ impl Files {
 			return;
 		}
 		if let (Some(handle), Some(link)) = (d.handle, self.links.get(&d.host)) {
-			link.send(Request::Close { handle });
+			link.send(Request::Close { handle, replica: d.replica });
 		}
 		self.let_go(doc);
 	}
@@ -1633,7 +1633,7 @@ impl Files {
 				},
 				Held::Revert => Request::Revert { handle },
 				Held::Reopen(encoding) => Request::Reopen { handle, encoding },
-				Held::Close => Request::Close { handle },
+				Held::Close => Request::Close { handle, replica: d.replica },
 			});
 		}
 		if closed {
@@ -1809,7 +1809,7 @@ impl Files {
 					_ => {
 						// Closed before the hub answered: let go of the replica.
 						if let Some(link) = self.links.get(&host) {
-							link.send(Request::Close { handle });
+							link.send(Request::Close { handle, replica });
 						}
 						return;
 					},
