@@ -4,6 +4,7 @@
 
 mod support;
 
+mod app_phone;
 mod attachment;
 mod avatar;
 mod breadcrumb;

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- The changed files in omp's `/git` view were hidden behind the commit box and could not be scrolled, and its toolbar buttons overlapped
+
 ## 1.0.6
 
 ### Added
