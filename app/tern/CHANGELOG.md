@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### Windows
+
+- Tapping a terminal or a chat's message box with a finger didn't open the on-screen keyboard
+
 ## 1.0.7
 
 ### Changed
