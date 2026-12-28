@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Pictures still loading when the connection to a chat's host dropped stayed blank until you reopened the app
+
 ## 1.0.6
 
 ### Added
