@@ -302,9 +302,9 @@ impl Host {
 			.is_none_or(|w| w.screen_origin().is_some())
 	}
 
-	/// While the window is maximized (not in full screen), where it restores
-	/// to: its content size in points and, as no server tells where it puts
-	/// a restored window, its content's top-left corner now in screen points
+	/// While the window is maximized or in full screen, where it restores to:
+	/// its content size in points and, as no server tells where it puts a
+	/// restored window, its content's top-left corner now in screen points
 	/// (the space of [`Window::frame`]); `None` otherwise.
 	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
 		self

@@ -204,11 +204,12 @@ impl Host {
 	}
 
 	/// The client size in points and the outer frame anchor to save on close.
-	/// A maximized window gives its normal bounds and sets the last field.
-	/// A minimized window has no visible place to save.
+	/// A maximized window gives its normal bounds and sets the last field; one
+	/// in full screen gives the bounds it leaves full screen to.
+	/// Any other minimized window has no visible place to save.
 	pub fn windowed_place(&self) -> Option<(DSize, WindowAnchor, bool)> {
 		// SAFETY: plain query of this window.
-		if unsafe { IsIconic(self.shared.hwnd()) } != 0 {
+		if !self.shared.is_fullscreen() && unsafe { IsIconic(self.shared.hwnd()) } != 0 {
 			return None;
 		}
 		let (size, frame, maximized) = self.shared.windowed_place();

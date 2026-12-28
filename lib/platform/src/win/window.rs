@@ -341,6 +341,9 @@ struct Restore {
 	style:     isize,
 	/// Position, size and show state before full screen.
 	placement: WINDOWPLACEMENT,
+	/// The client size and frame [`Shared::windowed_place`] gives in full
+	/// screen.
+	place:     (DSize, [i32; 4]),
 }
 
 /// Everything the window procedure and the [`Host`] share.
@@ -2605,7 +2608,10 @@ impl Shared {
 			GetWindowLongPtrW(hwnd, GWL_STYLE)
 		};
 		let monitor = monitor_rect(hwnd, false);
-		self.fullscreen.replace(Some(Restore { style, placement }));
+		let (size, frame, _) = self.windowed_place();
+		self
+			.fullscreen
+			.replace(Some(Restore { style, placement, place: (size, frame) }));
 		self.apply_backdrop();
 		self.dispatch(Event::Fullscreen(true));
 		let windowed = WS_OVERLAPPEDWINDOW as isize;
@@ -2649,11 +2655,16 @@ impl Shared {
 	}
 
 	/// The client size in points and outer frame in pixels; for a maximized
-	/// window, the normal bounds and a flag to maximize after reopening.
+	/// window, the normal bounds and a flag to maximize after reopening; in
+	/// full screen, the bounds it had before.
 	pub fn windowed_place(&self) -> (DSize, [i32; 4], bool) {
+		if let Some(restore) = &*self.fullscreen.borrow() {
+			let (size, frame) = restore.place;
+			return (size, frame, false);
+		}
 		let hwnd = self.hwnd();
 		// SAFETY: plain query of this window.
-		if self.is_fullscreen() || unsafe { IsZoomed(hwnd) } == 0 {
+		if unsafe { IsZoomed(hwnd) } == 0 {
 			return (self.size.get(), system::window_pixels(hwnd), false);
 		}
 		// SAFETY: `WINDOWPLACEMENT` is plain data; all-zero is valid.

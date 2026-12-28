@@ -474,6 +474,12 @@ define_class!(
 			self.ivars().layout_traffic_lights();
 		}
 
+		/// macOS refuses full screen behind the lock screen.
+		#[unsafe(method(windowDidFailToEnterFullScreen:))]
+		fn window_did_fail_to_enter_full_screen(&self, _window: &NSWindow) {
+			self.ivars().set_fullscreen(false);
+		}
+
 		#[unsafe(method(windowWillExitFullScreen:))]
 		fn window_will_exit_full_screen(&self, _notification: &NSNotification) {
 			self.ivars().set_fullscreen(false);
@@ -883,6 +889,18 @@ pub fn rect_to_screen(mtm: MainThreadMarker, rect: DRect) -> NSRect {
 	)
 }
 
+/// `frame` moved into `area`, and shrunk where it is larger (both in AppKit
+/// screen coordinates).
+pub fn within(frame: NSRect, area: NSRect) -> NSRect {
+	let fit = |at: f64, len: f64, start: f64, room: f64| {
+		let len = len.min(room);
+		(at.clamp(start, start + room - len), len)
+	};
+	let (x, w) = fit(frame.origin.x, frame.size.width, area.origin.x, area.size.width);
+	let (y, h) = fit(frame.origin.y, frame.size.height, area.origin.y, area.size.height);
+	NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
 /// Close, minimize and zoom buttons.
 fn traffic_lights(window: &NSWindow) -> Option<[Retained<NSButton>; 3]> {
 	Some([
@@ -998,6 +1016,23 @@ pub fn titlebar_double_click(window: &NSWindow) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A full-screen window whose Space moved to another display, or whose
+	/// frame outgrew it, leaves full screen wholly on that display.
+	#[test]
+	fn a_frame_from_another_display_lands_inside_this_one() {
+		let rect =
+			|x: f64, y: f64, w: f64, h: f64| NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+		let area = rect(1130.0, 1329.0, 2560.0, 1410.0);
+		let inside = rect(1500.0, 1400.0, 900.0, 600.0);
+		assert_eq!(within(inside, area), inside);
+		assert_eq!(
+			within(rect(100.0, 200.0, 900.0, 600.0), area),
+			rect(1130.0, 1329.0, 900.0, 600.0)
+		);
+		let laptop = rect(0.0, 0.0, 2056.0, 1290.0);
+		assert_eq!(within(rect(1130.0, 1329.0, 2560.0, 1440.0), laptop), laptop);
+	}
 
 	/// A logout, restart or shutdown is held for the answer; quitting every
 	/// app, or a quit that gives no reason, is not.

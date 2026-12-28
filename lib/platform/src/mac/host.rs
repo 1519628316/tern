@@ -476,16 +476,18 @@ impl Host {
 		self.view.defer(Deferred::Maximize);
 	}
 
-	/// While the window is zoomed (not in full screen), where it restores
-	/// to: its content size in points and its frame's top-left corner in
-	/// screen points (the space of [`Window::frame`]); `None` otherwise. A
-	/// window zoomed other than by `zoom:` (tiled to fill the screen) gives
-	/// its own.
+	/// While the window is zoomed or in full screen, where it restores to:
+	/// its content size in points and its frame's top-left corner in screen
+	/// points (the space of [`Window::frame`]); `None` otherwise. A window
+	/// zoomed other than by `zoom:` (tiled to fill the screen) gives its own.
 	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
-		if self.view.is_fullscreen() || !self.window.isZoomed() {
+		let frame = if self.view.is_fullscreen() {
+			self.view.windowed()
+		} else if self.window.isZoomed() {
+			self.view.unzoomed().unwrap_or_else(|| self.window.frame())
+		} else {
 			return None;
-		}
-		let frame = self.view.unzoomed().unwrap_or_else(|| self.window.frame());
+		};
 		let content = self.window.contentRectForFrameRect(frame).size;
 		let at: Rect = window::rect_from_screen(self.window.mtm(), frame).as_rect();
 		Some((DSize { w: content.width, h: content.height }.as_size(), at.origin()))

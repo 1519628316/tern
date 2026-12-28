@@ -353,6 +353,9 @@ pub struct ViewIvars {
 	/// The window's frame (screen coordinates) before `zoom:` last zoomed
 	/// it, until it zooms back.
 	unzoomed: Cell<Option<NSRect>>,
+	/// The window's frame (screen coordinates) before it last entered full
+	/// screen.
+	windowed: Cell<NSRect>,
 	/// Last reported dark appearance.
 	dark: Cell<bool>,
 	/// Last reported Reduce Motion setting.
@@ -464,6 +467,7 @@ impl ViewIvars {
 			live_resizing: Cell::new(false),
 			fullscreen: Cell::new(false),
 			unzoomed: Cell::new(None),
+			windowed: Cell::new(NSRect::ZERO),
 			dark: Cell::new(false),
 			reduce_motion: Cell::new(false),
 			reduce_transparency: Cell::new(false),
@@ -1514,6 +1518,9 @@ impl StencilView {
 	/// app draws its own.
 	pub(crate) fn set_fullscreen(&self, on: bool) {
 		if self.ivars().fullscreen.replace(on) != on {
+			if on && let Some(window) = self.window() {
+				self.ivars().windowed.set(window.frame());
+			}
 			self.dispatch(Event::Fullscreen(on));
 		}
 		self.layout_traffic_lights();
@@ -1522,6 +1529,17 @@ impl StencilView {
 	/// Entering or in full screen.
 	pub(crate) fn is_fullscreen(&self) -> bool {
 		self.ivars().fullscreen.get()
+	}
+
+	/// The frame (screen coordinates) the window had before full screen,
+	/// moved onto the display its Space is on now (Mission Control moves a
+	/// full-screen Space between displays).
+	pub(crate) fn windowed(&self) -> NSRect {
+		let frame = self.ivars().windowed.get();
+		self
+			.window()
+			.and_then(|window| window.screen())
+			.map_or(frame, |screen| window::within(frame, screen.visibleFrame()))
 	}
 
 	/// Notes the frame the window is about to zoom from
