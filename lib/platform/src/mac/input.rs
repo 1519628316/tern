@@ -349,21 +349,21 @@ pub fn utf16_len(text: &str) -> usize {
 	text.chars().map(char::len_utf16).sum()
 }
 
-/// How many characters at the end of `typed`, the text `insertText:` last
-/// committed with the caret after it, an `insertText:` replacing
-/// `replacement` (UTF-16, `NOT_FOUND` for none) takes back: the
-/// press-and-hold accent menu replaces the letter typed as the key went
-/// down. None for a range that does not end at the caret.
-pub fn typed_replaced(typed: &str, replacement: NSRange) -> usize {
+/// Backspaces to replace a UTF-16 suffix of the last commit, and any
+/// part of the first grapheme to put back before the new text.
+pub fn typed_replaced(typed: &str, replacement: NSRange) -> (usize, &str) {
 	if replacement.location == super::view::NOT_FOUND
 		|| replacement.length == 0
 		|| replacement.location.checked_add(replacement.length) != Some(utf16_len(typed))
 	{
-		return 0;
+		return (0, "");
 	}
-	typed[utf16_to_byte(typed, replacement.location)..]
-		.chars()
-		.count()
+	let start = utf16_to_byte(typed, replacement.location);
+	let mut graphemes = xutf::grapheme_indices_str(typed);
+	let Some((at, _)) = graphemes.find(|(i, g)| i + g.len() > start) else {
+		return (0, "");
+	};
+	(1 + graphemes.count(), &typed[at..start])
 }
 
 #[cfg(test)]
@@ -442,17 +442,27 @@ mod tests {
 	}
 
 	#[test]
+	fn replacement_takes_one_backspace_per_grapheme() {
+		for text in ["e\u{301}", "👍🏽", "🇺🇸", "👨‍👩‍👧"] {
+			assert_eq!(typed_replaced(text, NSRange::new(0, utf16_len(text))), (1, ""), "{text:?}");
+		}
+		assert_eq!(typed_replaced("😀a👍🏽", NSRange::new(2, 5)), (2, ""));
+		// A range can start inside a grapheme.
+		assert_eq!(typed_replaced("👨‍👩‍👧", NSRange::new(2, 6)), (1, "👨"));
+	}
+
+	#[test]
 	fn accent_menu_replaces_the_letter_before_the_caret() {
 		use super::super::view::NOT_FOUND;
 		// Holding `e` types it, then picking `é` replaces it.
-		assert_eq!(typed_replaced("e", NSRange::new(0, 1)), 1);
-		assert_eq!(typed_replaced("😀", NSRange::new(0, 2)), 1);
-		assert_eq!(typed_replaced("ab", NSRange::new(1, 1)), 1);
+		assert_eq!(typed_replaced("e", NSRange::new(0, 1)), (1, ""));
+		assert_eq!(typed_replaced("😀", NSRange::new(0, 2)), (1, ""));
+		assert_eq!(typed_replaced("ab", NSRange::new(1, 1)), (1, ""));
 		// Plain typing, an empty range, or one not ending at the caret
 		// replace nothing.
-		assert_eq!(typed_replaced("e", NSRange::new(NOT_FOUND, 0)), 0);
-		assert_eq!(typed_replaced("e", NSRange::new(0, 0)), 0);
-		assert_eq!(typed_replaced("ab", NSRange::new(0, 1)), 0);
-		assert_eq!(typed_replaced("", NSRange::new(0, 1)), 0);
+		assert_eq!(typed_replaced("e", NSRange::new(NOT_FOUND, 0)), (0, ""));
+		assert_eq!(typed_replaced("e", NSRange::new(0, 0)), (0, ""));
+		assert_eq!(typed_replaced("ab", NSRange::new(0, 1)), (0, ""));
+		assert_eq!(typed_replaced("", NSRange::new(0, 1)), (0, ""));
 	}
 }

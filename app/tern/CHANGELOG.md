@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Replacing an emoji or an accented letter in a text field could delete text before it
+
 ## 1.0.6
 
 ### Added

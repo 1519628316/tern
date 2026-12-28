@@ -1111,14 +1111,19 @@ define_class!(
 
 		#[unsafe(method(insertText:replacementRange:))]
 		fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
-			let text = ns_text(string);
+			let mut text = ns_text(string);
 			let iv = self.ivars();
 			// A composition's commit replaces the marked text; otherwise the
 			// range is in what was typed before (the press-and-hold accent
 			// menu replacing the `e` typed as the key went down with `é`),
 			// which Backspace takes back as typing would.
 			let replaced = if iv.marked.borrow().is_empty() {
-				input::typed_replaced(&iv.typed.borrow(), replacement)
+				let typed = iv.typed.borrow();
+				let (count, keep) = input::typed_replaced(&typed, replacement);
+				if !keep.is_empty() {
+					text.insert_str(0, keep);
+				}
+				count
 			} else {
 				0
 			};
