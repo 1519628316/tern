@@ -707,11 +707,20 @@ mod tests {
 		for name in ["alpha", "alpine"] {
 			std::fs::create_dir(dir.path().join(name)).unwrap();
 		}
-		for (pick, duplicate, expected) in [
-			(true, false, "cd alpha/"),
-			(false, false, "cd alpine"),
-			(true, true, "cd alpha/"),
-			(false, true, "cd alpine"),
+		#[derive(Clone, Copy, Debug)]
+		enum Answer {
+			Pick,
+			Dismiss,
+			Timeout,
+			TypeAhead,
+		}
+		for (answer, duplicate, expected) in [
+			(Answer::Pick, false, "cd alpha/"),
+			(Answer::Dismiss, false, "cd alpine"),
+			(Answer::Pick, true, "cd alpha/"),
+			(Answer::Dismiss, true, "cd alpine"),
+			(Answer::Timeout, false, "cd alpha"),
+			(Answer::TypeAhead, false, "cd alpha"),
 		] {
 			let mut options = SpawnOptions::new(
 				bash.to_str().unwrap(),
@@ -736,7 +745,8 @@ mod tests {
 				std::thread::sleep(Duration::from_millis(10));
 			}
 			term.write(b"cd al\t");
-			let mut replied = false;
+			let mut asked = None;
+			let mut ended = None;
 			let mut commands = Vec::new();
 			let mut status = None;
 			while status.is_none() || !term.screen().at_shell_prompt() {
@@ -746,10 +756,12 @@ mod tests {
 						Event::Completion(request) => {
 							assert_eq!(request.items.len(), 2);
 							let id = request.id;
-							let answer = if pick {
-								completion::pick(id, "alpha", "alp")
-							} else {
-								completion::dismiss(id, "alpine")
+							asked = Some(id);
+							let reply = match answer {
+								Answer::Pick => completion::pick(id, "alpha", "alp"),
+								Answer::Dismiss => completion::dismiss(id, "alpine"),
+								Answer::Timeout => continue,
+								Answer::TypeAhead => b"h".to_vec(),
 							};
 							// Two focused viewers can both acknowledge the same
 							// request.
@@ -757,10 +769,18 @@ mod tests {
 							if duplicate {
 								bytes.extend(completion::ack(id));
 							}
-							bytes.extend(answer);
+							bytes.extend(reply);
 							term.write(&bytes);
-							term.write(b"\r");
-							replied = true;
+						},
+						Event::CompletionEnded(id) => {
+							ended = Some(id);
+							// Continue from the common prefix after timeout or
+							// from the key that interrupted the widget.
+							term.write(match answer {
+								Answer::Timeout => b"ha\r",
+								Answer::TypeAhead => b"a\r",
+								_ => b"\r",
+							});
 						},
 						Event::CommandStarted { cmdline, .. } => commands.push(cmdline),
 						Event::CommandFinished { exit_status } => status = Some(exit_status),
@@ -769,12 +789,13 @@ mod tests {
 				}
 				assert!(
 					Instant::now() < deadline,
-					"{expected} timed out: duplicate={duplicate}, replied={replied}, {commands:?}, \
+					"{answer:?} timed out: duplicate={duplicate}, {asked:?}, {ended:?}, {commands:?}, \
 					 {status:?}"
 				);
 				std::thread::sleep(Duration::from_millis(10));
 			}
-			assert!(replied);
+			assert!(asked.is_some());
+			assert_eq!(ended, asked);
 			assert_eq!(commands, [expected]);
 			assert_eq!(status, Some(0));
 		}
