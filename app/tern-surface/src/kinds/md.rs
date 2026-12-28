@@ -1420,7 +1420,7 @@ fn marked_spans(
 	hosts: &MarkHosts,
 ) {
 	let mut run = Vec::new();
-	for (mut span, mark) in spans {
+	for (span, mark) in spans {
 		let Some(mark) =
 			mark.filter(|m| m.part.is_some() || m.expansion.is_some() || m.leading_icon.is_some())
 		else {
@@ -1429,13 +1429,14 @@ fn marked_spans(
 		};
 		prose_spans(ui, el, std::mem::take(&mut run), linked);
 		let start = ui.children(el).len();
-		if let Some(name) = &mark.leading_icon
-			&& let Some(first) = span.t.chars().next()
-			&& text::append_leading_icon(ui, el, &span.t[..first.len_utf8()], name)
-		{
-			span.t.drain(..first.len_utf8());
+		let icon = mark.leading_icon.as_deref().and_then(crate::icons::named);
+		if let Some(id) = span.href.as_deref().and_then(fleet_ref) {
+			fleet_chip(ui, el, &span, id, icon);
+		} else if linked {
+			text::append_with_icon(ui, el, std::slice::from_ref(&span), icon);
+		} else {
+			text::append_with_icon(ui, el, &with_files(vec![span]), icon);
 		}
-		prose_spans(ui, el, vec![span], linked);
 		let chip = match ui.children(el).get(start..) {
 			Some(&[only]) if !ui.node(only).is_text() => only,
 			Some(children) if !children.is_empty() => {
@@ -1488,7 +1489,7 @@ fn prose_spans(ui: &mut Document, el: NodeId, spans: Vec<Span>, linked: bool) {
 			Some(id) => {
 				let id = id.to_owned();
 				flush(ui, std::mem::take(&mut run));
-				fleet_chip(ui, el, &span, &id);
+				fleet_chip(ui, el, &span, &id, None);
 			},
 			None => run.push(span),
 		}
@@ -1508,7 +1509,13 @@ pub fn fleet_ref(href: &str) -> Option<&str> {
 /// Draws fleet mention `span` of item `id` into `parent` as a chip: the
 /// state's glyph, then the text, in the state's color, titled with the
 /// name, its state and what a click does.
-fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
+fn fleet_chip(
+	ui: &mut Document,
+	parent: NodeId,
+	span: &Span,
+	id: &str,
+	icon: Option<tern_icons::Icon>,
+) {
 	let chip = ui.create(Tag::Span);
 	ui.add_class(chip, "sf-fleet");
 	ui.set_attr(chip, "data-fleet", id.to_owned());
@@ -1525,7 +1532,10 @@ fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
 	} else {
 		ui.set_attr(chip, "title", tr!("md.fleet_chip_bare", name = span.t.as_str()));
 	}
-	ui.append_text(chip, &span.t);
+	let label = text::append_leading_icon(ui, chip, &span.t, icon);
+	if !label.is_empty() {
+		ui.append_text(chip, label);
+	}
 	ui.append(parent, chip);
 }
 

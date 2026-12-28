@@ -6905,7 +6905,8 @@ fn a_selection_split_does_not_repeat_a_decorations_icon_on_the_label() {
 	pane.sync();
 	assert_eq!(only_text(&pane, ".sf-leading-icon"), "◇");
 	assert_eq!(pane.selected("ed"), "◇");
-	assert_eq!(only_text(&pane, ".sf-ed-text .sf-t-strong"), " GPT");
+	assert_eq!(only_text(&pane, ".sf-ed-sel .sf-t-strong"), "◇");
+	assert_eq!(only_text(&pane, ".sf-ed-text"), "◇ GPT");
 }
 
 #[test]
@@ -10956,6 +10957,43 @@ fn plain_links_open_inline_links_on_click_but_not_node_links_or_shift_clicks() {
 		target: "https://google.com".into(),
 		mods:   Modifiers::default(),
 	}]);
+}
+
+#[test]
+fn leading_icons_open_single_character_mark_and_skill_links() {
+	let mut pane = Pane::new();
+	pane.plain = true;
+	let url = "https://example.org";
+	let path = "/skills/review/SKILL.md";
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "msg", "k": "md", "p": {
+			"text": "✦", "marks": [{"t": "✦", "href": url, "leadingIcon": "provider:openai"}],
+		}}],
+		["add", "dock", "s1", null, {"id": "ed", "k": "editor", "p": {
+			"text": "◇", "cursor": 1, "decor": [{
+				"from": 0, "to": 1, "s": "strong", "atom": true, "leadingIcon": "provider:openai",
+				"richAtom": {"type": "skill", "name": "review", "path": path},
+			}],
+		}}],
+	]));
+	pane.sync();
+	pane.view.take();
+	for (label, target) in [("✦", url), ("◇", path)] {
+		let link = link_text(&pane, label);
+		assert_eq!(attr(&pane, link, "data-href").as_deref(), Some(target));
+		let icon = all(&pane, ".sf-link .sf-leading-icon")
+			.into_iter()
+			.find(|&el| pane.app.ui.text_content(el) == label)
+			.expect("the icon belongs to the link");
+		pane.click(icon);
+		pane.sync();
+		assert!(
+			pane
+				.view
+				.take()
+				.contains(&Output::Open { target: target.into(), mods: Modifiers::default() })
+		);
+	}
 }
 
 #[test]
@@ -16827,6 +16865,22 @@ fn markdown_leading_icons_keep_the_text_and_fall_back_for_unknown_names() {
 	assert_eq!(pane.app.ui.text_content(icons[0]), "✦");
 	let message = pane.el("say").expect("message drawn");
 	assert!(pane.app.ui.text_content(message).contains(text));
+}
+
+#[test]
+fn a_leading_icon_keeps_the_path_label_and_line_number_inside_the_link() {
+	let mut pane = Pane::new();
+	let path = "✦src/lib.rs:42";
+	pane.frame(json!([["add", "main", "s1", null, {"id": "msg", "k": "md", "p": {
+		"text": path, "marks": [{
+			"t": path, "s": "path", "href": "file:///src/lib.rs:42", "leadingIcon": "provider:openai",
+		}],
+	}}]]));
+	pane.sync();
+	assert_eq!(only_text(&pane, ".sf-link .sf-leading-icon"), "✦");
+	assert_eq!(only_text(&pane, ".sf-link .dir"), "src/");
+	assert_eq!(only_text(&pane, ".sf-link .ln"), ":42");
+	assert_eq!(only_text(&pane, ".sf-link"), path);
 }
 
 #[test]

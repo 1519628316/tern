@@ -3621,26 +3621,18 @@ fn draw_text(ui: &mut Document, flow: NodeId, d: &Drawn, range: Range<usize>, st
 				},
 				None => into,
 			};
-			let mut t = &d.text[part.clone()];
-			if let Some((at, name)) = style.leading_icon
-				&& at == part.start
-				&& let Some(first) = t.chars().next()
-				&& text::append_leading_icon(ui, into, &t[..first.len_utf8()], name)
-			{
-				t = &t[first.len_utf8()..];
-			}
-			if !t.is_empty() {
-				let span = Span {
-					t: t.to_owned(),
-					s: style.s.to_owned(),
-					fx: style.fx.to_owned(),
-					href,
-					title: None,
-					cite: Vec::new(),
-					status: None,
-				};
-				text::append(ui, into, std::slice::from_ref(&span));
-			}
+			let icon = style
+				.leading_icon
+				.filter(|(at, _)| *at == part.start)
+				.and_then(|(_, name)| crate::icons::named(name));
+			let span = Span {
+				t: d.text[part].to_owned(),
+				s: style.s.to_owned(),
+				fx: style.fx.to_owned(),
+				href,
+				..Span::default()
+			};
+			text::append_with_icon(ui, into, std::slice::from_ref(&span), icon);
 		}
 		for (idx, m) in d.md_math.iter().enumerate() {
 			if m.range.end > stretch.start && m.range.end <= stretch.end {
