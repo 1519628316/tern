@@ -618,7 +618,13 @@ fn swipe_deferred(app: &mut Tern, way: Way, phase: ScrollPhase, progress: f32) {
 			let to = match app.peek.gesture.take() {
 				Some((from, way)) => {
 					let commit = app.ui.host_config().tuning.swipe.commit;
-					settle(from, way, progress, committed, commit)
+					let to = settle(from, way, progress, committed, commit);
+					// Also short of the engine's commit, where the swipe is
+					// `Canceled`.
+					if to != from {
+						super::termlinks::interrupt(app);
+					}
+					to
 				},
 				// A discrete three-finger swipe: one level.
 				None if committed => {

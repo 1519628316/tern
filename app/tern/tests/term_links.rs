@@ -6,7 +6,10 @@ use serde_json::Value;
 use stencil_harness::{Session, Viewport};
 use stencil_math::Vec2;
 use stencil_platform::{DragData, DropOp, Event, Modifiers, ScrollPhase, SwipeDirection};
-use stencil_window::{App, Doc, Lent};
+use stencil_window::{
+	App, Doc, Lent,
+	system::{HasSystem as _, Notification},
+};
 use tern::{settings::LinkClick, view::Tern};
 
 /// A point on the output's top row, inside what it starts with.
@@ -116,9 +119,24 @@ fn fingers(dx: f64, dy: f64) -> [Event; 3] {
 		.map(|(dx, dy, phase)| Event::FingerSwipe { pos: FINGERS, dx, dy, phase })
 }
 
+/// Three fingers claiming a swipe down (the tab peek), `dy` points so far and
+/// barely moving.
+fn claimed(dy: f64) -> [Event; 3] {
+	[(0.0, ScrollPhase::Began), (dy, ScrollPhase::Changed), (1.0, ScrollPhase::Changed)]
+		.map(|(dy, phase)| Event::FingerSwipe { pos: FINGERS, dx: 0.0, dy, phase })
+}
+
+const LIFT: Event =
+	Event::FingerSwipe { pos: FINGERS, dx: 0.0, dy: 0.0, phase: ScrollPhase::Ended };
+
 /// Whether the file of a clicked path still opens when `events` follow the
 /// click, with Three-finger swipes on or off (`swipes`).
 fn opens_despite(events: impl IntoIterator<Item = Event>, swipes: bool) -> bool {
+	opens_after(swipes, |window| events.into_iter().for_each(|event| window.host(event)))
+}
+
+/// [`opens_despite`], for what `then` does after the click.
+fn opens_after(swipes: bool, then: impl FnOnce(&mut Window)) -> bool {
 	let mut window = Window::new("term-links-elsewhere", LinkClick::Click);
 	let app = window.session.app();
 	app.session.settings.three_finger_swipes = swipes;
@@ -127,9 +145,7 @@ fn opens_despite(events: impl IntoIterator<Item = Event>, swipes: bool) -> bool 
 	window.show(&format!("{main}:1:4 is here"));
 	assert_eq!(window.hovered(), Some(main));
 	window.run(&format!("click {AT}"));
-	for event in events {
-		window.host(event);
-	}
+	then(&mut window);
 	!window.opened().is_empty()
 }
 
@@ -224,7 +240,9 @@ fn a_click_gives_way_to_what_comes_without_a_press_or_key() {
 		("a menu's Settings", vec![Event::Menu(String::from("settings"))]),
 		("a drop", vec![Event::Drop { pos, data: text, op: DropOp::Copy }]),
 		("a swipe", vec![Event::Swipe { pos, direction: SwipeDirection::Up }]),
-		("three fingers swiping", fingers(0.0, -300.0).into()),
+		("three fingers swiping", fingers(0.0, 300.0).into()),
+		("three fingers still swiping", claimed(300.0).into()),
+		("three fingers leaving the tab peek open", [&claimed(100.0)[..], &[LIFT]].concat()),
 		("a clicked notification", vec![Event::NotificationClicked {
 			id:     String::from("carly"),
 			action: None,
@@ -235,6 +253,16 @@ fn a_click_gives_way_to_what_comes_without_a_press_or_key() {
 		if opens_despite(events, true) {
 			opened.push(what);
 		}
+	}
+	// The command reaches the app without a host event.
+	let command = opens_after(true, |window| {
+		let id = String::from("carly");
+		let posted = Notification { id, ..Notification::default() };
+		window.session.app().system().notify(posted);
+		window.run("notification-click carly");
+	});
+	if command {
+		opened.push("the notification-click command");
 	}
 	assert!(opened.is_empty(), "the file opened after {opened:?}");
 }
@@ -260,12 +288,22 @@ fn a_click_outlasts_fingers_that_make_no_swipe() {
 		events.push(scroll(0.0, ScrollPhase::Ended));
 		events
 	};
+	// Its motion may arrive before the first scroll step.
+	let palm_first = [&claimed(300.0)[..], &[
+		scroll(-10.0, ScrollPhase::Began),
+		scroll(0.0, ScrollPhase::Ended),
+		LIFT,
+	]]
+	.concat();
 	let cases = [
-		("a palm moving during a scroll", scrolling(fingers(0.0, -300.0).into()), true),
+		("a palm moving before a scroll", palm_first, true),
+		("a swipe lifted short", [&claimed(26.0)[..], &[LIFT]].concat(), true),
+		("a swipe with nowhere to go", fingers(0.0, -300.0).into(), true),
+		("a palm moving during a scroll", scrolling(fingers(0.0, 300.0).into()), true),
 		("a discrete swipe during a scroll", scrolling(vec![discrete()]), true),
 		("a short move", fingers(0.0, -10.0).into(), true),
 		("a diagonal move", fingers(-200.0, -200.0).into(), true),
-		("three fingers with swipes off", fingers(0.0, -300.0).into(), false),
+		("three fingers with swipes off", fingers(0.0, 300.0).into(), false),
 		("a discrete swipe with swipes off", vec![discrete()], false),
 	];
 	let mut dropped = Vec::new();

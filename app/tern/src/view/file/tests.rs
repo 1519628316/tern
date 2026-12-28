@@ -9,7 +9,7 @@ use std::{
 #[cfg(all(desktop, unix))]
 use stencil_math::Vec2;
 #[cfg(all(desktop, unix))]
-use stencil_platform::Event;
+use stencil_platform::{Event, ScrollPhase};
 #[cfg(all(desktop, unix))]
 use stencil_ui::{Key, Modifiers, Pointer, PointerButton};
 
@@ -2486,6 +2486,65 @@ fn page_focused(app: &mut Tern, page: stencil_ui::NodeId) {
 	app.drain_deferred();
 }
 
+/// Three fingers on the trackpad moving `dy` points, or lifting.
+#[cfg(all(desktop, unix))]
+fn fingers(app: &mut Tern, dy: f64, phase: ScrollPhase) {
+	send(app, Event::FingerSwipe { pos: Vec2::new(640.0, 400.0), dx: 0.0, dy, phase });
+}
+
+/// Three fingers swiping down to the tab peek, not lifted yet.
+#[cfg(all(desktop, unix))]
+fn swiping(app: &mut Tern) {
+	fingers(app, 0.0, ScrollPhase::Began);
+	fingers(app, 300.0, ScrollPhase::Changed);
+}
+
+/// Two fingers scrolling: a third touch is a palm, not a swipe.
+#[cfg(all(desktop, unix))]
+fn scrolled(app: &mut Tern) {
+	for (dy, phase) in [(-10.0, ScrollPhase::Began), (0.0, ScrollPhase::Ended)] {
+		send(app, Event::Scroll {
+			pos: Vec2::new(640.0, 400.0),
+			dx: 0.0,
+			dy,
+			precise: true,
+			phase,
+			momentum: ScrollPhase::None,
+			mods: NONE,
+		});
+	}
+}
+
+/// ⌘-presses the path on `pane`'s top row, which waits for the host's answer;
+/// where it is.
+#[cfg(all(desktop, unix))]
+fn press_path(app: &mut Tern, pane: u64, what: &str) -> Vec2 {
+	const LINK: Modifiers = Modifiers { primary: true, ..NONE };
+	app.session.focus(pane);
+	app.render();
+	// The frame that measures the grid's cells.
+	stencil_window::Doc::tick(app, 16.0);
+	stencil_window::update(app, 16.0);
+	let cell = app
+		.stage
+		.grid(&app.ui, pane)
+		.and_then(|grid| grid.cell_rect(&app.ui, 0, 1, 1))
+		.expect("the first cell of the path");
+	let at = Vec2::new(cell.x + 0.5, cell.center().y);
+	send(app, down(at, 1, LINK));
+	assert!(crate::view::termlinks::pending(app), "{what}: the click waits for the host");
+	at
+}
+
+/// The block showing `file`.
+#[cfg(all(desktop, unix))]
+fn block_of(app: &Tern, file: &Path) -> Option<u64> {
+	let mut panes = app.session.panes.iter();
+	panes
+		.find(|p| p.file().is_some_and(|f| f.file.path == file))
+		.map(|p| p.id)
+}
+
 /// A ⌘-click on a path a remote host has not answered about yet opens nothing
 /// once the user did something else.
 #[cfg(all(desktop, unix))]
@@ -2495,7 +2554,9 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 	const AWAY: Vec2 = Vec2::new(2.0, 2.0);
 	/// What is done, with the path at the point, while the click waits.
 	type Then = fn(&mut Tern, Vec2);
-	let cases: [(&str, Then, bool); 15] = [
+	/// How a swipe the answer came during ends.
+	type End = fn(&mut Tern);
+	let cases: [(&str, Then, bool); 22] = [
 		("nothing", |_, _| {}, true),
 		(
 			"a double click",
@@ -2534,6 +2595,60 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 		("Edit > Paste", |app, _| send(app, Event::Command(stencil_ui::EditCommand::Paste)), false),
 		("text without a key", |app, _| send(app, Event::Text("a".into())), false),
 		("a preedit", |app, _| send(app, preedit("に")), false),
+		("a menu item", |app, _| send(app, Event::Menu(String::from("settings"))), false),
+		(
+			"a drop",
+			|app, _| {
+				let data = stencil_platform::DragData::default();
+				send(app, Event::Drop { pos: AWAY, data, op: stencil_platform::DropOp::Copy });
+			},
+			false,
+		),
+		(
+			"a clicked notification",
+			|app, _| {
+				use stencil_window::system::{HasSystem as _, SystemEvent};
+				let id = String::from("another app's");
+				app.system_event(&SystemEvent::NotificationClicked { id, action: None });
+			},
+			false,
+		),
+		(
+			"a discrete swipe",
+			|app, pos| {
+				let direction = stencil_platform::SwipeDirection::Down;
+				send(app, Event::Swipe { pos, direction });
+			},
+			false,
+		),
+		(
+			"three fingers swiping",
+			|app, _| {
+				swiping(app);
+				fingers(app, 0.0, ScrollPhase::Ended);
+				crate::view::peek::show(app, crate::view::peek::Level::Closed);
+			},
+			false,
+		),
+		(
+			"a palm moving before a scroll",
+			|app, _| {
+				swiping(app);
+				scrolled(app);
+				fingers(app, 0.0, ScrollPhase::Ended);
+				crate::view::peek::show(app, crate::view::peek::Level::Closed);
+			},
+			true,
+		),
+		(
+			"a swipe with nowhere to go",
+			|app, _| {
+				fingers(app, 0.0, ScrollPhase::Began);
+				fingers(app, -300.0, ScrollPhase::Changed);
+				fingers(app, 0.0, ScrollPhase::Ended);
+			},
+			true,
+		),
 		(
 			"a press no element gets, on a scrollbar",
 			|app, _| {
@@ -2605,29 +2720,14 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 		.new_browser("https://example.com/", Where::Beside);
 	let mut wrong = Vec::new();
 	for (what, then, opens) in cases {
-		app.session.focus(pane);
-		app.render();
-		// The frame that measures the grid's cells.
-		stencil_window::Doc::tick(&mut app, 16.0);
-		stencil_window::update(&mut app, 16.0);
-		let cell = app
-			.stage
-			.grid(&app.ui, pane)
-			.and_then(|grid| grid.cell_rect(&app.ui, 0, 1, 1))
-			.expect("the first cell of the path");
-		let at = Vec2::new(cell.x + 0.5, cell.center().y);
-		send(&mut app, down(at, 1, LINK));
-		assert!(crate::view::termlinks::pending(&app), "{what}: the click waits for the host");
+		let at = press_path(&mut app, pane, what);
 		then(&mut app, at);
 		// Over the path again, whose answer is still to come.
 		send(&mut app, up(at, LINK));
 		send(&mut app, moved(at, LINK));
 		assert!(crate::view::termlinks::pending(&app), "{what}: the host has not answered");
 		until(&mut app, "the host's answer", |app| !crate::view::termlinks::pending(app));
-		let mut panes = app.session.panes.iter();
-		let opened = panes
-			.find(|p| p.file().is_some_and(|f| f.file.path == file))
-			.map(|p| p.id);
+		let opened = block_of(&app, &file);
 		if opened.is_some() != opens {
 			wrong.push(what);
 		}
@@ -2640,4 +2740,37 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 		send(&mut app, moved(at, NONE));
 	}
 	assert!(wrong.is_empty(), "opened, or did not, against the rule: {wrong:?}");
+
+	// The answer comes during a swipe, whose end decides.
+	let ends: [(&str, End, bool); 4] = [
+		("lifted", |app| fingers(app, 0.0, ScrollPhase::Ended), false),
+		("a palm after all", scrolled, true),
+		("the window losing the focus", |app| send(app, Event::WindowFocus(false)), true),
+		(
+			"a palm too late",
+			|app| {
+				let late = app.ui.now + 2000.0;
+				stencil_window::Doc::tick(app, late);
+				stencil_window::update(app, late);
+				scrolled(app);
+			},
+			false,
+		),
+	];
+	for (what, end, opens) in ends {
+		let at = press_path(&mut app, pane, what);
+		send(&mut app, up(at, LINK));
+		swiping(&mut app);
+		until(&mut app, "the host's answer", |app| !crate::view::termlinks::pending(app));
+		assert_eq!(block_of(&app, &file), None, "{what}: opened during the swipe");
+		end(&mut app);
+		let opened = block_of(&app, &file);
+		assert_eq!(opened.is_some(), opens, "{what}");
+		if let Some(block) = opened {
+			app.session.close_pane(block);
+		}
+		fingers(&mut app, 0.0, ScrollPhase::Ended);
+		crate::view::peek::show(&mut app, crate::view::peek::Level::Closed);
+		send(&mut app, moved(at, NONE));
+	}
 }

@@ -100,11 +100,30 @@ pub(in crate::view) fn install(app: &mut Tern) {
 		});
 	}
 	// Only the document tells a swipe from a palm beside two scrolling fingers
-	// or swipes turned off, so [`Interrupts`] leaves it to this. One that ends
-	// `Canceled` took the click back when it began.
+	// or swipes turned off, so [`Interrupts`] leaves it to this. A swipe holds
+	// the click until its end tells which it was. `Began` holds nothing: one
+	// nobody claims has no end, and a claimed one reports `Changed` with it.
 	app.ui.on_capture(body, EventKind::Swipe, |doc, ev| {
-		if ev.swipe_kind == SwipeKind::Fingers && ev.phase != ScrollPhase::Canceled {
-			super::defer_tracked(doc, interrupt);
+		if ev.swipe_kind != SwipeKind::Fingers {
+			return;
+		}
+		match ev.phase {
+			ScrollPhase::Changed => super::defer_tracked(doc, |app| {
+				if let Some(open) = &mut app.links.armed {
+					open.swiping = true;
+				}
+			}),
+			ScrollPhase::Ended => super::defer_tracked(doc, interrupt),
+			// After what the swipe moved settled: the tab peek may stay open.
+			ScrollPhase::Canceled => super::defer_tracked(doc, |app| {
+				super::defer_tracked(&mut app.ui, |app| {
+					if let Some(open) = &mut app.links.armed {
+						open.swiping = false;
+						answered(app);
+					}
+				});
+			}),
+			ScrollPhase::Began | ScrollPhase::None => {},
 		}
 	});
 }
@@ -161,6 +180,8 @@ struct PendingOpen {
 	/// press can make the click a double click (infinite until the release).
 	from:     f64,
 	until:    f64,
+	/// Three fingers are swiping: it opens only if that is `Canceled` in time.
+	swiping:  bool,
 	pane:     u64,
 	path:     Destination,
 	fallback: Option<Destination>,
@@ -505,8 +526,9 @@ impl<D: 'static> Extension<D> for Interrupts {
 			Event::Key { key, down: true, .. } => key.modifier().is_none(),
 			Event::PointerDown { .. } | Event::Text(_) | Event::Command(_) => true,
 			Event::Preedit { text, .. } => !text.is_empty(),
-			// These show or change something else without a press or key here.
-			Event::Menu(_) | Event::Drop { .. } | Event::NotificationClicked { .. } => true,
+			// These show or change something else without a press or key here. So
+			// does a clicked notification, which `Tern::system_event` hears.
+			Event::Menu(_) | Event::Drop { .. } => true,
 			_ => false,
 		};
 		if went_on && let Some(app) = doc.any().downcast_mut::<Tern>() {
@@ -538,6 +560,7 @@ fn answered(app: &mut Tern) {
 		&& !(open.plain && now >= open.from && app.session.focus_id() != Some(open.pane))
 	{
 		if now >= open.from
+			&& !open.swiping
 			&& let Some(kind) = open.resolve(&app.links.exists)
 		{
 			let Destination { file, line, col } = open.path;
@@ -606,6 +629,7 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 		plain: !held,
 		from,
 		until: from + ARM_MS,
+		swiping: false,
 		pane: over.pane,
 		path: Destination { file, line, col },
 		fallback,
@@ -1031,7 +1055,7 @@ pub fn pending(app: &Tern) -> bool {
 		|| links
 			.armed
 			.as_ref()
-			.is_some_and(|open| (open.from..=open.until).contains(&app.ui.now))
+			.is_some_and(|open| !open.swiping && (open.from..=open.until).contains(&app.ui.now))
 		|| app.stage.grid_handles().any(|(_, root, _)| {
 			marks_layer(&app.ui, root)
 				.and_then(|layer| app.ui.state::<PaneMarks>(layer))
@@ -1625,6 +1649,7 @@ mod tests {
 			plain:    false,
 			from:     0.0,
 			until:    1.0,
+			swiping:  false,
 			pane:     1,
 			beside:   false,
 			path:     Destination {
