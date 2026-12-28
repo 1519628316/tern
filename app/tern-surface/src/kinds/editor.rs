@@ -614,8 +614,10 @@ struct Unsent {
 	/// Its text and caret (UTF-16).
 	draft: Echo,
 	/// The program's text the last `edit` sending it was measured against,
-	/// and when that went (document ms): it goes again only once the
-	/// program's text moved on ([`resend`]).
+	/// and when that went (document ms): over the same connection it goes
+	/// again only once the program's text moved on ([`resend`]). `None` until
+	/// it goes over the current one: losing the link clears it
+	/// ([`go_offline`]).
 	over:  Option<(String, f64)>,
 }
 
@@ -954,7 +956,19 @@ impl Ed {
 		self.predict.clear();
 	}
 
-	/// Input with an unknown effect went to the program
+	/// Input of unknown effect went to the program
+	/// ([`editing::Predict::hold`]).
+	fn hold(&mut self) {
+		let (Some(d), false) = (&self.drawn, self.masked()) else {
+			return;
+		};
+		let reported = self.reported;
+		self
+			.predict
+			.hold(|| Echo { text: d.text.clone(), cursor: reported });
+	}
+
+	/// Input that leaves nothing to expect went to the program
 	/// ([`editing::Predict::forwarded`]).
 	fn forwarded(&mut self) {
 		let (Some(d), false) = (&self.drawn, self.masked()) else {
@@ -971,9 +985,10 @@ impl Ed {
 	}
 
 	fn expire_prediction(&mut self, now: f64) {
-		if self.predict.expired(now) {
-			self.clear_prediction();
+		if self.predict.expired(now) && self.predict.has_splices() {
+			self.sel = None;
 		}
+		self.predict.expire(now);
 	}
 
 	/// Maps a caret in the text the program will hold back to its drawing.
@@ -1837,16 +1852,24 @@ pub fn edit(
 /// The program's link is lost: what editor `m` expects it to show at `now`
 /// (input that may never reach it) becomes its unsent draft, which native
 /// editing edits here from now on ([`drafted`]) and which goes to the
-/// program once the link is back ([`resend`]). False when nothing changed:
-/// it expected nothing new, already kept a draft, or is a secret.
+/// program once the link is back ([`resend`]).
+///
+/// True when this captured a new draft, so the editor must draw again.
+/// False when it expected nothing new, is a secret, or already kept a draft:
+/// that one draws as before, but the `edit` that last sent it may be lost
+/// with the link, so it goes again over the next connection.
 pub fn go_offline(m: &mut Mounted, now: f64) -> bool {
-	let Some(ed) = m.get::<Ed>() else {
-		return false;
-	};
-	if ed.unsent.is_some() || ed.masked() || ed.predict.expired(now) {
+	if m.get::<Ed>().is_none() {
 		return false;
 	}
 	let ed = m.state::<Ed>();
+	if let Some(unsent) = &mut ed.unsent {
+		unsent.over = None;
+		return false;
+	}
+	if ed.masked() || ed.predict.expired(now) {
+		return false;
+	}
 	let Some(draft) = ed.predict.newest().cloned() else {
 		return false;
 	};
@@ -1874,12 +1897,21 @@ pub fn unsent(m: &Mounted) -> bool {
 	m.get::<Ed>().is_some_and(|ed| ed.unsent.is_some())
 }
 
+/// Whether editor `m` holds input its program does not have: a draft it has
+/// not shown yet ([`unsent`]) or typing kept until it reads ([`Ahead`]).
+pub fn holds_input(m: &Mounted) -> bool {
+	m.get::<Ed>()
+		.is_some_and(|ed| ed.unsent.is_some() || !ed.ahead.kept.is_empty())
+}
+
 /// The `edit` event bringing editor `m`'s program (node `id`, its text
 /// `program`) to the draft edited while its link was lost, the link being
 /// back at `now`: all of the program's text replaced, measured against it.
-/// It goes again only once the program's text moved on from what the last
-/// one was measured against: an edit that went before the link was lost,
-/// landing late, makes the program drop this one (the event's `len`).
+/// Each new connection sends it anew ([`go_offline`]), unless the program
+/// already shows it. Over the same one it goes again only once the program's
+/// text moved on from what the last one was measured against: an edit that
+/// went before the link was lost, landing late, makes the program drop this
+/// one (the event's `len`).
 /// The draft settles once the program shows its text, or [`EXPECT_MS`]
 /// after the program kept showing what the last one was measured against
 /// (it took the draft its own way, or would not take it): `None` then, as
@@ -1913,9 +1945,10 @@ pub fn resend(m: &mut Mounted, id: &str, program: &str, now: f64) -> Option<Valu
 ///
 /// Typing and ⌫ leave what the text and caret will become
 /// ([`editing::Predict`]), and the typing expected draws at the caret at
-/// once ([`Ed::expected_typing`]); anything else drops what was expected, as
-/// its effect is unknown until the program answers
-/// ([`editing::Predict::unconfirmed`]).
+/// once ([`Ed::expected_typing`]). A key of unknown effect leaves it drawn
+/// until the program answers ([`editing::Predict::hold`]); one that sends
+/// the text drops it. Until then the text and caret are
+/// [`editing::Predict::unconfirmed`].
 pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
@@ -1937,16 +1970,18 @@ pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 				ed.expect_edit(next, from, at.cursor, 0);
 			}
 		},
-		Sent::Text(_) | Sent::Other => ed.forwarded(),
+		Sent::Other => ed.hold(),
+		Sent::Text(_) | Sent::Submit => ed.forwarded(),
 	}
 	redraw_ahead(ui, m)
 }
 
 /// Editor `m`'s program drew at `now`: the wait of what the editor expects
-/// starts ([`editing::Predict::heard`]). Whether it started: the host then
-/// runs [`lapse`] once it may be over, as no frame may follow.
-pub fn heard(m: &mut Mounted, now: f64) -> bool {
-	m.get::<Ed>().is_some() && m.state::<Ed>().predict.heard(now)
+/// starts ([`editing::Predict::heard`]). Its length (ms) if it started: the
+/// host then runs [`lapse`] once it may be over, as no frame may follow.
+pub fn heard(m: &mut Mounted, now: f64) -> Option<f64> {
+	m.get::<Ed>()?;
+	m.state::<Ed>().predict.heard(now)
 }
 
 /// Drops what editor `m` expects once its wait is over without a match

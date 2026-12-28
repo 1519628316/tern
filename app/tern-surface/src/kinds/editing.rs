@@ -428,6 +428,12 @@ pub fn line(text: &str, at: usize, down: bool) -> Option<usize> {
 /// keyboard drops the word it is composing).
 pub const EXPECT_MS: f64 = 5000.0;
 
+/// [`EXPECT_MS`] once input of unknown effect followed what is expected
+/// ([`Predict::hold`]): longer than a busy program takes to read it, short
+/// as it may have undone the typing (a word typed and deleted in one read
+/// changes nothing the program would report).
+pub const HOLD_MS: f64 = 1000.0;
+
 /// A program's text and caret (UTF-16): one it reported, or one it is
 /// expected to report ([`Predict`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -486,6 +492,8 @@ pub enum Sent<'a> {
 	Text(&'a str),
 	/// ⌫, unmodified.
 	Backspace,
+	/// Return, or another key that sends what the field holds: its text goes.
+	Submit,
 	/// Any other key, or a paste: what it does to the text is unknown.
 	Other,
 }
@@ -569,11 +577,14 @@ struct Pending {
 /// the program is slow never drops them, and input it took without showing
 /// never leaves them standing.
 ///
-/// Input whose effect is unknown ([`Predict::forwarded`]: an arrow, a paste)
-/// leaves nothing to expect, only a count of what the program has yet to
-/// answer ([`Predict::unconfirmed`]). Each new state it reports answers one;
-/// a match answers them all, as input is read in order; the rest go after
-/// the same wait.
+/// Input of unknown effect after them ([`Predict::hold`]: an arrow, a paste)
+/// keeps them, as the program reads them first, but nothing after it is
+/// expected until the program answers, and the wait is [`HOLD_MS`].
+///
+/// Such input is also counted until the program answers it
+/// ([`Predict::unconfirmed`]). Each new state the program reports answers
+/// one; a match answers all that went out before it, as input is read in
+/// order; the rest go [`EXPECT_MS`] after the program drew.
 #[derive(Clone, Debug, Default)]
 pub struct Predict {
 	/// The program's state when the oldest pending expectation went out.
@@ -586,6 +597,9 @@ pub struct Predict {
 	/// (document ms), where the wait runs from; `None` while it has drawn
 	/// nothing since.
 	drew:   Option<f64>,
+	/// Input not answered yet that went out after the queue's, the first of
+	/// unknown effect. Only while expectations are pending.
+	held:   usize,
 }
 
 impl Predict {
@@ -611,13 +625,18 @@ impl Predict {
 
 	/// Expects the program to show `next` after input sent just now, while
 	/// its last report is `shown` (the base when nothing was pending); the
-	/// wait starts over at its next frame.
+	/// wait starts over at its next frame. Nothing while held: where that
+	/// input lands is unknown.
 	pub(super) fn expect(
 		&mut self,
 		shown: impl FnOnce() -> Echo,
 		next: Echo,
 		splice: Option<Splice>,
 	) {
+		if self.held > 0 {
+			self.held += 1;
+			return;
+		}
 		if self.queue.is_empty() {
 			self.base = shown();
 		}
@@ -625,22 +644,46 @@ impl Predict {
 		self.queue.push_back(Pending { next, splice });
 	}
 
-	/// Input with an unknown effect went out while the program's last report
-	/// is `shown`: nothing pending can be expected any more, and the program
-	/// has all of it to answer.
+	/// Input of unknown effect went out while the program's last report is
+	/// `shown`: what is expected so far still shows first, so it stays until
+	/// the program answers or [`HOLD_MS`] after its next frame.
+	pub(super) fn hold(&mut self, shown: impl FnOnce() -> Echo) {
+		if self.queue.is_empty() {
+			self.base = shown();
+			self.unread += 1;
+			self.drew = None;
+			return;
+		}
+		if self.held == 0 {
+			self.drew = None;
+		}
+		self.held += 1;
+	}
+
+	/// Input that leaves nothing to expect (a Return sending the text) went
+	/// out while the program's last report is `shown`: the program has all
+	/// that is pending to answer.
 	pub(super) fn forwarded(&mut self, shown: impl FnOnce() -> Echo) {
 		if self.queue.is_empty() {
 			self.base = shown();
 		}
-		self.unread += self.queue.len() + 1;
-		self.queue.clear();
+		self.forget();
+		self.unread += 1;
 		self.drew = None;
+	}
+
+	/// Expects nothing any more, but still counts what the program has yet
+	/// to answer.
+	fn forget(&mut self) {
+		self.unread += self.queue.len() + self.held;
+		self.queue.clear();
+		self.held = 0;
 	}
 
 	/// Whether the text or caret may still change by input that went out
 	/// with an unknown effect, at `now`.
 	pub fn unconfirmed(&self, now: f64) -> bool {
-		self.unread > 0 && !self.expired(now)
+		self.unread + self.held > 0 && !self.drew.is_some_and(|at| now - at > EXPECT_MS)
 	}
 
 	/// Whether the program has input to answer.
@@ -648,14 +691,20 @@ impl Predict {
 		self.unread > 0 || !self.queue.is_empty()
 	}
 
+	/// How long the program's answers are waited for once it draws (ms).
+	const fn wait(&self) -> f64 {
+		if self.held > 0 { HOLD_MS } else { EXPECT_MS }
+	}
+
 	/// The program drew at `now`: the wait for its answers starts, unless it
-	/// already runs. Whether it started (false with nothing to answer).
-	pub const fn heard(&mut self, now: f64) -> bool {
+	/// already runs. Its length (ms) if it started; `None` with nothing to
+	/// answer.
+	pub const fn heard(&mut self, now: f64) -> Option<f64> {
 		if !self.waits() || self.drew.is_some() {
-			return false;
+			return None;
 		}
 		self.drew = Some(now);
-		true
+		Some(self.wait())
 	}
 
 	/// Drops every expectation and what the program had yet to answer: its
@@ -663,16 +712,23 @@ impl Predict {
 	pub fn clear(&mut self) {
 		self.queue.clear();
 		self.unread = 0;
+		self.held = 0;
 	}
 
-	/// Whether the answers were waited for past [`EXPECT_MS`] at `now`
-	/// since the program drew after the latest input or match.
+	/// Whether the answers were waited for past [`EXPECT_MS`] ([`HOLD_MS`]
+	/// while held) at `now` since the program drew after the latest input or
+	/// match.
 	pub fn expired(&self, now: f64) -> bool {
-		self.waits() && self.drew.is_some_and(|at| now - at > EXPECT_MS)
+		self.waits() && self.drew.is_some_and(|at| now - at > self.wait())
 	}
 
-	/// Drops the expectations once [`Predict::expired`].
+	/// Drops the expectations once [`Predict::expired`]. The input held
+	/// after them stays unconfirmed for the rest of [`EXPECT_MS`].
 	pub fn expire(&mut self, now: f64) {
+		if !self.expired(now) {
+			return;
+		}
+		self.forget();
 		if self.expired(now) {
 			self.clear();
 		}
@@ -686,7 +742,11 @@ impl Predict {
 			return;
 		}
 		if self.newest().is_some_and(|next| next.is(text, cursor)) {
-			self.clear();
+			// Only what was held after it is left to answer.
+			self.base = Echo { text: text.to_owned(), cursor };
+			self.queue.clear();
+			self.unread = std::mem::take(&mut self.held);
+			self.drew = None;
 		} else if let Some(i) = self.queue.iter().position(|e| e.next.is(text, cursor)) {
 			self.base = self
 				.queue
@@ -698,12 +758,14 @@ impl Predict {
 			self.drew = None;
 			self.unread = 0;
 		} else if !self.base.is(text, cursor) {
-			if self.unread > 0 {
-				self.unread = self.unread + self.queue.len() - 1;
-				self.base = Echo { text: text.to_owned(), cursor };
-				self.drew = None;
+			if self.unread + self.held == 0 {
+				self.queue.clear();
+				return;
 			}
-			self.queue.clear();
+			self.forget();
+			self.unread -= 1;
+			self.base = Echo { text: text.to_owned(), cursor };
+			self.drew = None;
 		}
 	}
 }
@@ -1026,7 +1088,7 @@ mod tests {
 	#[test]
 	fn an_older_expectation_drops_those_through_it() {
 		let mut p = typed_abc();
-		assert!(p.heard(10.0));
+		assert_eq!(p.heard(10.0), Some(EXPECT_MS));
 		p.reconcile("ab", 2, 10.0);
 		assert_eq!(p.newest(), Some(&echo("abc", 3)));
 		// The matched state is the new base: reporting it again waits on.
@@ -1034,7 +1096,7 @@ mod tests {
 		assert_eq!(p.newest(), Some(&echo("abc", 3)));
 		// Its match restarted the wait, from the program's next frame.
 		assert!(!p.expired(20.0 + EXPECT_MS));
-		assert!(p.heard(20.0));
+		assert_eq!(p.heard(20.0), Some(EXPECT_MS));
 		assert!(p.expired(21.0 + EXPECT_MS));
 	}
 
@@ -1054,13 +1116,13 @@ mod tests {
 		// Drawing nothing, the program has not read the input, however long.
 		assert!(!p.expired(10.0 * EXPECT_MS));
 		let at = 10.0 * EXPECT_MS;
-		assert!(p.heard(at));
-		assert!(!p.heard(at + 1.0), "the wait already runs");
+		assert_eq!(p.heard(at), Some(EXPECT_MS));
+		assert_eq!(p.heard(at + 1.0), None, "the wait already runs");
 		assert!(!p.expired(at + EXPECT_MS));
 		// Typing on stops the wait until the program draws again.
 		p.expect(|| echo("", 0), echo("abcd", 4), None);
 		assert!(!p.expired(at + 3.0 * EXPECT_MS));
-		assert!(p.heard(at + 3.0 * EXPECT_MS));
+		assert_eq!(p.heard(at + 3.0 * EXPECT_MS), Some(EXPECT_MS));
 		p.reconcile("", 0, at + 3.0 * EXPECT_MS);
 		assert_eq!(p.newest(), Some(&echo("abcd", 4)), "the program has not read it yet");
 		// Drawing on without showing it, it took the input some other way.
@@ -1074,13 +1136,13 @@ mod tests {
 	}
 
 	#[test]
-	fn forwarded_input_is_unconfirmed_until_the_program_answers_all_of_it() {
+	fn input_of_unknown_effect_is_unconfirmed_until_the_program_answers_all_of_it() {
 		let shown = || echo("abc", 3);
 		let mut p = Predict::default();
 		assert!(!p.unconfirmed(0.0));
 		// Two arrows: the frame of the first leaves the second.
-		p.forwarded(shown);
-		p.forwarded(shown);
+		p.hold(shown);
+		p.hold(shown);
 		p.reconcile("abc", 3, 10.0);
 		assert!(p.unconfirmed(10.0), "the same state again answers nothing");
 		p.reconcile("abc", 2, 20.0);
@@ -1090,8 +1152,7 @@ mod tests {
 
 		// Typing on its way before the arrow is answered first.
 		let mut p = typed_abc();
-		p.forwarded(|| echo("", 0));
-		assert_eq!(p.newest(), None);
+		p.hold(|| echo("", 0));
 		for (text, cursor) in [("a", 1), ("ab", 2), ("abc", 3)] {
 			p.reconcile(text, cursor, 40.0);
 			assert!(p.unconfirmed(40.0), "{text}");
@@ -1100,7 +1161,7 @@ mod tests {
 		assert!(!p.unconfirmed(50.0));
 
 		// Typing after a key that moved nothing shows as expected: both read.
-		p.forwarded(|| echo("abc", 2));
+		p.hold(|| echo("abc", 2));
 		p.expect(|| echo("abc", 2), echo("abxc", 3), None);
 		p.reconcile("abxc", 3, 60.0);
 		assert!(!p.unconfirmed(60.0));
@@ -1109,12 +1170,54 @@ mod tests {
 	#[test]
 	fn a_key_the_program_never_answers_is_waited_for_no_longer_than_typing() {
 		let mut p = Predict::default();
-		p.forwarded(|| echo("abc", 0));
+		p.hold(|| echo("abc", 0));
 		assert!(p.unconfirmed(10.0 * EXPECT_MS), "it has drawn nothing since");
 		let at = 10.0 * EXPECT_MS;
-		assert!(p.heard(at));
+		assert_eq!(p.heard(at), Some(EXPECT_MS));
 		assert!(p.unconfirmed(at + EXPECT_MS));
 		assert!(!p.unconfirmed(at + EXPECT_MS + 1.0));
+	}
+
+	#[test]
+	fn input_of_unknown_effect_holds_what_was_typed_until_the_program_answers() {
+		let mut p = typed_abc();
+		assert_eq!(p.heard(10.0), Some(EXPECT_MS));
+		p.hold(|| echo("", 0));
+		// Typed after it: nobody knows where that lands.
+		p.expect(|| echo("", 0), echo("abcd", 4), None);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		// The wait starts over at the program's next frame, and is shorter.
+		assert!(!p.expired(10.0 + 2.0 * EXPECT_MS));
+		assert_eq!(p.heard(20.0), Some(HOLD_MS));
+		assert!(!p.expired(20.0 + HOLD_MS));
+		assert!(p.expired(21.0 + HOLD_MS));
+		// The program reads the typing first, then the key.
+		p.reconcile("ab", 2, 30.0);
+		assert_eq!(p.newest(), Some(&echo("abc", 3)));
+		p.reconcile("abc", 3, 40.0);
+		assert_eq!(p.newest(), None);
+		// It answered: typing is expected again.
+		p.expect(|| echo("abc", 2), echo("abdc", 3), None);
+		assert_eq!(p.newest(), Some(&echo("abdc", 3)));
+	}
+
+	#[test]
+	fn typing_dropped_while_held_leaves_the_key_after_it_unconfirmed() {
+		let mut p = typed_abc();
+		p.hold(|| echo("", 0));
+		assert_eq!(p.heard(0.0), Some(HOLD_MS));
+		p.expire(HOLD_MS + 1.0);
+		assert_eq!(p.newest(), None);
+		assert!(p.unconfirmed(EXPECT_MS));
+		assert!(!p.unconfirmed(EXPECT_MS + 1.0));
+	}
+
+	#[test]
+	fn a_sent_text_is_unconfirmed_and_expects_nothing() {
+		let mut p = typed_abc();
+		p.forwarded(|| echo("", 0));
+		assert_eq!(p.newest(), None);
+		assert!(p.unconfirmed(10.0));
 	}
 
 	#[test]
