@@ -820,12 +820,12 @@ impl Win {
 		}
 	}
 
-	/// While the window is maximized or in full screen, where it restores to:
-	/// the content size it asks for unconstrained and its content's top-left
-	/// corner, as no server tells where it would put it.
+	/// While the window is maximized (not in full screen), where it restores
+	/// to: the content size it asks for unconstrained and its content's
+	/// top-left corner, as no server tells where it would put it.
 	pub fn restored_place(&self) -> Option<(DSize, DVec2)> {
 		let states = self.states.get();
-		(states.maximized || states.fullscreen).then(|| {
+		(states.maximized && !states.fullscreen).then(|| {
 			let frame = self.frame();
 			(self.wanted.get(), frame.origin())
 		})

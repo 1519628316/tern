@@ -422,9 +422,10 @@ impl Host {
 		self.view.take_backing_change()
 	}
 
-	/// Whether the window is entering or in full screen.
+	/// Whether the window is entering or in full screen, or will be once a
+	/// [`toggle_fullscreen`](Self::toggle_fullscreen) that waits ran.
 	pub fn is_fullscreen(&self) -> bool {
-		self.view.is_fullscreen()
+		self.view.wants_fullscreen()
 	}
 
 	/// Width the topbar must reserve at its leading edge for the native
@@ -494,9 +495,10 @@ impl Host {
 	}
 
 	/// Enters or leaves full screen (the green traffic light clicked) after
-	/// the current callback returns.
+	/// the current callback returns and any window's transition ended; a
+	/// second call before that takes it back.
 	pub fn toggle_fullscreen(&mut self) {
-		self.view.defer(Deferred::ToggleFullScreen);
+		self.view.toggle_fullscreen();
 	}
 
 	/// Re-centers the traffic lights in a topbar `height` points tall (apps

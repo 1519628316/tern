@@ -163,8 +163,8 @@ enum Reopen {
 /// ([`Session::take_open_place`](crate::session::Session::take_open_place)):
 /// a restart or relaunch reopens it on the display it was on, where that
 /// display still shows it, maximized again when it was; else it stays where
-/// the system opened it. One that was in full screen enters it again, on
-/// whichever display it opened.
+/// the system opened it. On macOS one that was in full screen enters it
+/// again, on whichever display it opened.
 #[cfg(all(native, not(windows)))]
 fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 	let place = app.session.take_open_place();
@@ -184,9 +184,6 @@ fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 	if !positioned {
 		if place.zoomed {
 			host.maximize();
-		}
-		if place.full {
-			host.toggle_fullscreen();
 		}
 		return;
 	}
@@ -210,7 +207,7 @@ fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 			}
 		}
 	}
-	#[cfg(any(target_os = "macos", target_os = "linux"))]
+	#[cfg(target_os = "macos")]
 	if place.full {
 		host.toggle_fullscreen();
 	}
@@ -252,7 +249,8 @@ fn keep_place(app: &mut Tern, host: &Host) {
 		#[expect(clippy::cast_possible_truncation, reason = "whole points on the desktop")]
 		WindowAnchor::ScreenPoints((at.x.round() as i32, at.y.round() as i32))
 	});
-	let full = host.is_fullscreen();
+	// Linux doesn't tell where a full-screen window restores to.
+	let full = cfg!(not(target_os = "linux")) && host.is_fullscreen();
 	let placed =
 		app.session
 			.set_window_place(DSize::from(size), at, Some(restored.is_some() && !full));

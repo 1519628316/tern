@@ -84,6 +84,37 @@ pub struct ViewConfig {
 	pub text_accessories: bool,
 }
 
+/// A window's full screen. macOS refuses the second of two transitions at
+/// once, as when a relaunch reopens several full-screen windows, so a toggle
+/// waits until no window is entering or leaving it.
+#[derive(Default)]
+struct FullScreen {
+	/// Entering or in full screen.
+	on:    Cell<bool>,
+	/// Entering or leaving it.
+	moves: Cell<bool>,
+	/// Asked to toggle, not started yet.
+	waits: Cell<bool>,
+}
+
+impl FullScreen {
+	/// Asks to toggle, or takes back a toggle that waits.
+	fn toggle(&self) {
+		self.waits.set(!self.waits.get());
+	}
+
+	/// Whether the window is in full screen once the toggle that waits ran.
+	const fn wanted(&self) -> bool {
+		self.on.get() != self.waits.get()
+	}
+
+	/// Whether to start the toggle that waits, given that a window is
+	/// `moving`; once.
+	fn starts(&self, moving: bool) -> bool {
+		!moving && self.waits.take()
+	}
+}
+
 /// The app together with the host handle it is called with.
 pub struct Client {
 	/// The application.
@@ -105,7 +136,8 @@ pub enum Deferred {
 	Zoom,
 	/// `zoom:` unless zoomed or in full screen.
 	Maximize,
-	/// `toggleFullScreen:`.
+	/// `toggleFullScreen:` if the toggle still waits and no window's
+	/// transition runs.
 	ToggleFullScreen,
 	/// Close the window (`close`, which skips `windowShouldClose:`).
 	Close,
@@ -348,12 +380,8 @@ pub struct ViewIvars {
 	typed: RefCell<String>,
 	/// Inside `viewWillStartLiveResize` / `viewDidEndLiveResize`.
 	live_resizing: Cell<bool>,
-	/// Entering or in full screen.
-	fullscreen: Cell<bool>,
-	/// The window is entering or leaving full screen.
-	fullscreen_moves: Cell<bool>,
-	/// Full screen is to toggle once no window's transition runs.
-	fullscreen_waits: Cell<bool>,
+	/// Whether the window is in full screen, moving or waiting to.
+	fullscreen: FullScreen,
 	/// The window's frame (screen coordinates) before `zoom:` last zoomed
 	/// it, until it zooms back.
 	unzoomed: Cell<Option<NSRect>>,
@@ -469,9 +497,7 @@ impl ViewIvars {
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			typed: RefCell::new(String::new()),
 			live_resizing: Cell::new(false),
-			fullscreen: Cell::new(false),
-			fullscreen_moves: Cell::new(false),
-			fullscreen_waits: Cell::new(false),
+			fullscreen: FullScreen::default(),
 			unzoomed: Cell::new(None),
 			windowed: Cell::new(NSRect::ZERO),
 			dark: Cell::new(false),
@@ -1433,7 +1459,7 @@ impl StencilView {
 			return;
 		}
 		if let Some(window) = self.window() {
-			let fullscreen = iv.fullscreen.get();
+			let fullscreen = iv.fullscreen.on.get();
 			let native = fullscreen || iv.decorations.get() == Decorations::Server;
 			window::show_traffic_lights(&window, native);
 			if native && !fullscreen {
@@ -1481,7 +1507,7 @@ impl StencilView {
 	pub(crate) fn traffic_lights_inset(&self) -> f64 {
 		let iv = self.ivars();
 		if !iv.config.chrome.is_switchable()
-			|| iv.fullscreen.get()
+			|| iv.fullscreen.on.get()
 			|| iv.decorations.get() == Decorations::Client
 		{
 			return 0.0;
@@ -1500,7 +1526,7 @@ impl StencilView {
 		let iv = self.ivars();
 		if iv.config.chrome.is_frameless() {
 			Decorations::Client
-		} else if iv.fullscreen.get() || iv.config.chrome == Chrome::System {
+		} else if iv.fullscreen.on.get() || iv.config.chrome == Chrome::System {
 			Decorations::Server
 		} else {
 			iv.decorations.get()
@@ -1523,7 +1549,7 @@ impl StencilView {
 	/// full-screen titlebar shows the native traffic lights even where the
 	/// app draws its own.
 	pub(crate) fn set_fullscreen(&self, on: bool) {
-		if self.ivars().fullscreen.replace(on) != on {
+		if self.ivars().fullscreen.on.replace(on) != on {
 			// Already in full screen when it failed to leave it.
 			if on
 				&& let Some(window) = self.window()
@@ -1536,35 +1562,30 @@ impl StencilView {
 		self.layout_traffic_lights();
 	}
 
-	/// Toggles full screen once no window is entering or leaving it: macOS
-	/// refuses the second of two transitions at once, as when a relaunch
-	/// reopens several full-screen windows.
-	fn toggle_fullscreen(&self) {
-		let moves = |view: &Retained<Self>| view.ivars().fullscreen_moves.get();
-		if window::open_views().iter().any(moves) {
-			let waits = &self.ivars().fullscreen_waits;
-			waits.set(!waits.get());
-		} else if let Some(window) = self.window() {
-			window.toggleFullScreen(None);
-		}
+	/// Toggles full screen after the current callback returns and any
+	/// window's transition ended; a second call before that takes it back.
+	pub(crate) fn toggle_fullscreen(&self) {
+		self.ivars().fullscreen.toggle();
+		self.defer(Deferred::ToggleFullScreen);
 	}
 
-	/// Notes that a full-screen transition began or ended; the next window
-	/// waiting for its own then starts.
+	/// Notes that a full-screen transition began or ended.
 	pub(crate) fn set_fullscreen_moves(&self, on: bool) {
-		self.ivars().fullscreen_moves.set(on);
-		if !on
-			&& let Some(next) = window::open_views()
-				.into_iter()
-				.find(|view| view.ivars().fullscreen_waits.take())
-		{
-			next.defer(Deferred::ToggleFullScreen);
+		self.ivars().fullscreen.moves.set(on);
+		if !on {
+			// macOS ignores a toggle of the window whose end it is telling.
+			DispatchQueue::main().post(start_waiting_fullscreen);
 		}
 	}
 
 	/// Entering or in full screen.
 	pub(crate) fn is_fullscreen(&self) -> bool {
-		self.ivars().fullscreen.get()
+		self.ivars().fullscreen.on.get()
+	}
+
+	/// Whether the window is in full screen once a toggle that waits ran.
+	pub(crate) fn wants_fullscreen(&self) -> bool {
+		self.ivars().fullscreen.wanted()
 	}
 
 	/// The frame (screen coordinates) the window had before full screen,
@@ -2669,7 +2690,16 @@ impl StencilView {
 					window.zoom(None);
 				}
 			},
-			Deferred::ToggleFullScreen => self.toggle_fullscreen(),
+			Deferred::ToggleFullScreen => {
+				let moving = window::open_views()
+					.iter()
+					.any(|view| view.ivars().fullscreen.moves.get());
+				if self.ivars().fullscreen.starts(moving)
+					&& let Some(window) = self.window()
+				{
+					window.toggleFullScreen(None);
+				}
+			},
 			Deferred::Close => {
 				if let Some(window) = self.window() {
 					window.close();
@@ -2970,6 +3000,16 @@ pub(super) fn ns_text(object: &AnyObject) -> String {
 	}
 }
 
+/// Starts the full-screen toggles that waited for a window's transition; its
+/// own then holds back those after the first.
+fn start_waiting_fullscreen() {
+	for view in window::open_views() {
+		if view.ivars().fullscreen.waits.get() {
+			view.defer(Deferred::ToggleFullScreen);
+		}
+	}
+}
+
 #[cfg(test)]
 mod tests {
 	use std::ptr::NonNull;
@@ -2983,6 +3023,24 @@ mod tests {
 	thread_local! {
 		static FRAME_PENDING: Cell<bool> = const { Cell::new(false) };
 		static DELIVERED_INTERVAL: Cell<Option<f64>> = const { Cell::new(None) };
+	}
+
+	/// A screen block asks for full screen while another window's transition
+	/// runs and ends before that does: its window must not enter afterwards.
+	#[test]
+	fn full_screen_taken_back_while_it_waits_never_starts() {
+		let window = FullScreen::default();
+		window.toggle();
+		assert!(!window.starts(true));
+		assert!(window.wanted(), "the block's end sees full screen to leave");
+		window.toggle();
+		assert!(!window.wanted());
+		assert!(!window.starts(false));
+
+		window.toggle();
+		assert!(!window.starts(true));
+		assert!(window.starts(false), "one still wanted starts");
+		assert!(!window.starts(false), "once");
 	}
 
 	#[test]
