@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A browser in picture in picture could ignore drags on its resize edges.
+
 ## 1.0.6
 
 ### Added
