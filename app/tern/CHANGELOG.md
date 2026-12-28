@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - **Password needed**: a system notification when a shell command stops to ask for a password and Tern is in the background. Off by default; what you type is never read (Settings › Agents › Notifications)
 
+### Fixed
+
+#### omp & agent chats
+
+- Clicking a web address in inline code copied it instead of opening it
+
 ## 1.0.6
 
 ### Added
