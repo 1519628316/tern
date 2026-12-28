@@ -5145,6 +5145,8 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		prompt: None,
 		wrote_at: Instant::now(),
 		last_input_at: Instant::now(),
+		typist: None,
+		completion: None,
 		window: window.to_owned(),
 		handles: HandleTracker::new(),
 		resume: Vec::new(),
@@ -5246,6 +5248,16 @@ fn only_the_typing_viewer_answers_a_shell_completion() {
 	input(&mut daemon, 1, pick(2, "alpha", ""));
 	input(&mut daemon, 1, b"next".to_vec());
 	assert_eq!(received(), b"\tnext");
+
+	// Input reaching an open widget interrupts it. An older end cannot
+	// cancel a later request, and a stale pick must not follow the key.
+	input(&mut daemon, 1, vec![b'\t']);
+	ask(&mut daemon, 7);
+	written(&mut daemon, 7, b"\x1b_cmp;end;2\x1b\\");
+	input(&mut daemon, 1, ack(7));
+	input(&mut daemon, 1, b"x".to_vec());
+	input(&mut daemon, 1, pick(7, "alpha", ""));
+	assert_eq!(received(), [vec![b'\t'], ack(7), vec![b'x']].concat());
 
 	// A widget waiting for a pick must be released if its owner leaves.
 	input(&mut daemon, 2, vec![b'\t']);

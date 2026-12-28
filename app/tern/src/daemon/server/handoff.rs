@@ -411,6 +411,8 @@ impl Daemon {
 				prompt: saved.prompt,
 				wrote_at: Instant::now(),
 				last_input_at: Instant::now(),
+				typist: None,
+				completion: None,
 				window: pane.window,
 				handles: HandleTracker { handle },
 				resume: saved.resume,

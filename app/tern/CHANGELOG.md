@@ -15,9 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-#### Windows
-
-- Tab completion in Git Bash could insert stray text into the command line and run it when you pressed Enter
+- Tab completion could insert stray text on the command line in Git Bash or when a phone and computer shared a terminal
 
 ## 1.0.6
 
