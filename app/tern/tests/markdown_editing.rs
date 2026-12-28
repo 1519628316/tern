@@ -7,6 +7,7 @@ use tern::view::Tern;
 
 #[test]
 fn rendered_editing_changes_live_without_locking_source() {
+	stencil_platform::set_app_identity(<Tern as stencil_window::App>::identity());
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("notes.md");
 	fs::write(&path, "First\n\n- [ ] Task\n").unwrap();
@@ -28,7 +29,8 @@ fn rendered_editing_changes_live_without_locking_source() {
 	};
 	let toggle = [
 		"prefs files",
-		"wait 100",
+		r#"prefs search "Edit rendered Markdown""#,
+		"wait 300",
 		r#"click "[aria-label='Edit rendered Markdown']""#,
 		"wait 100",
 		"prefs close",
@@ -45,7 +47,9 @@ fn rendered_editing_changes_live_without_locking_source() {
 	for line in [
 		"file goto 1:99",
 		r#"type "blocked""#,
-		"click .mde .task .cb",
+		r#"clipboard text "pasted""#,
+		"key Meta+v",
+		r#"click ".mde .task .cb""#,
 		"file mode source",
 		"file goto 1:99",
 		r#"type "B""#,
