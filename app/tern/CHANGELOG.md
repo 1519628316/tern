@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
-- **Select text in chats**: hold a word in a message on a phone to select it, with Copy, Copy Response, Quote, Ask Aside and more; hold beside the text for the message menu
+- **Select text in chats**: hold a word in a message on a phone to select it, with Copy, Select Paragraph and Select Message; ⋯ opens the message menu, now also with Quote, Ask Aside, Find and more for the selected text
 
 ## 1.0.5
 

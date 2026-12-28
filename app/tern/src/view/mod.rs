@@ -678,6 +678,8 @@ pub struct PhoneUi {
 	pub agent:       phone_agent::Pill,
 	/// The phone's edit menu over a terminal's touch selection.
 	pub term_select: term_select::State,
+	/// Its edit menu over text selected in a chat message.
+	pub chat_select: Option<chat_select::Over>,
 	/// The phone's running, exited and crashed terminal parts: the Stop
 	/// pill, the confirm sheet, the crash bar.
 	pub term_run:    term_run::TermRun,

@@ -40,7 +40,7 @@ fn phone_select_text_closes_on_the_first_outside_touch() {
 	pane.lift(at);
 	pane.sync();
 	pane.pass(600.0);
-	let row = all(&pane, ".sf-hold-row")[0];
+	let row = *all(&pane, ".sf-hold-row").last().expect("Select text…");
 	let at = pane.app.ui.rect(row).raw().center();
 	pane.tap_at(at);
 	pane.sync();

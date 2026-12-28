@@ -1,52 +1,45 @@
 //! Text a finger selected in a chat message on the phone, as the host's edit
 //! menu over it needs it ([`View::held`]).
 //!
-//! The menu copies the whole message, opens the hold menu
-//! ([`crate::hold`]) or a code block's page ([`crate::page`]) through the view.
+//! The menu's More opens the message's hold menu with the host's actions on
+//! the text ([`View::hold_selected`]).
 
-use std::borrow::Cow;
+use std::rc::Rc;
 
 use stencil_term::{
 	Document, Kind, Node, Surface,
 	surface::part::{self, Chat},
 };
 use stencil_ui::{Document as UiDocument, NodeId, TextPos};
+use tern_icons::Icon;
 
 use crate::{
-	Haptic,
-	hold::{self, CodeAt, Press},
-	kinds,
+	hold, kinds,
 	notes::{self, Of, Selected},
-	page::{self, Content},
 	props::Props,
-	view::{self, Output, View},
+	view::View,
 };
 
 /// The chat message a selection is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Held {
 	/// Its node id.
-	pub id:   String,
+	pub id: String,
 	/// Its element.
-	pub el:   NodeId,
-	/// Whether the user sent it.
-	pub user: bool,
-	/// How it copies whole; `None` while its turn still runs.
-	pub copy: Option<HeldCopy>,
+	pub el: NodeId,
 }
 
-/// How a [`Held`] message copies whole.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HeldCopy {
-	/// The program's own copy action `act` on node `id`.
-	Act {
-		/// The node.
-		id:  String,
-		/// Its action.
-		act: String,
-	},
-	/// This text, for a message whose program offers no action.
-	Text(String),
+/// What an [`Action`] does. The view is borrowed meanwhile: it defers.
+pub type Run = Rc<dyn Fn(&mut UiDocument)>;
+
+/// Something the host does with selected text, as a row of the hold menu.
+pub struct Action {
+	/// The row's icon.
+	pub icon:  Icon,
+	/// Its label.
+	pub label: String,
+	/// Run when it is tapped.
+	pub run:   Run,
 }
 
 /// The element of the message that `at` is in: the nearest prompt or reply.
@@ -54,32 +47,13 @@ pub fn message(ui: &UiDocument, at: NodeId) -> Option<NodeId> {
 	ui.closest(at, "[data-chat-part='prompt'],[data-chat-part='reply']")
 }
 
-/// The text message `id` of `surface` has so far, also while its turn runs.
-pub fn text(surface: &Surface, id: &str) -> Option<HeldCopy> {
-	let doc = surface.doc();
-	own_text(doc, doc.get(id)?)
-}
-
-/// The code block element that `at` is in.
-pub fn code(ui: &UiDocument, at: NodeId) -> Option<NodeId> {
-	ui.closest(at, ".sf-md .md .code")
-}
-
 impl View {
 	/// The message of `surface`, which this view draws, that `at` is in.
 	pub fn held(&self, ui: &UiDocument, surface: &Surface, at: NodeId) -> Option<Held> {
 		let el = message(ui, at)?;
 		let id = ui.attr(el, "data-id")?.text()?.into_owned();
-		let doc = surface.doc();
-		let node = doc.get(&id)?;
-		let user = part::chat(node) == Some(Chat::Prompt);
-		let copy = if surface.listens() || surface.is_hibernated() {
-			copying(doc, node, user, surface.speaks_omp())
-		} else {
-			// No program is left to run its copy action.
-			own_text(doc, node)
-		};
-		Some(Held { id, el, user, copy })
+		surface.doc().get(&id)?;
+		Some(Held { id, el })
 	}
 
 	/// The Markdown source of what the window's text selection covers of
@@ -125,113 +99,11 @@ impl View {
 		ends
 	}
 
-	/// Copies a message whole, as the hold menu's Copy row does.
-	pub fn copy_held(&mut self, ui: &mut UiDocument, copy: HeldCopy) {
-		let mut st = self.st.borrow_mut();
-		match copy {
-			HeldCopy::Act { id, act } => {
-				view::commit_composition(&st, ui);
-				view::queue_act(&mut st, &id, None, &act, stencil_ui::Modifiers::default());
-				st.out.push(Output::Haptic(Haptic::Light));
-			},
-			HeldCopy::Text(text) => st.out.push(Output::Copy { text, node: None }),
-		}
-		st.dirty = true;
+	/// Opens the hold menu of the message `at` is in on the next sync, with
+	/// `actions` on the text selected there first, lined up with its block.
+	pub fn hold_selected(&mut self, ui: &UiDocument, at: NodeId, actions: Vec<Action>) {
+		hold::hold_selected(&mut self.st.borrow_mut(), ui, at, actions);
 	}
-
-	/// Opens the hold menu of message `held` on the next sync, lined up with
-	/// the block `at` is in.
-	pub fn hold_message(&mut self, held: &Held, at: NodeId) {
-		let mut st = self.st.borrow_mut();
-		hold::ask(&mut st, Press { ids: vec![held.id.clone()], el: at, message: true });
-	}
-
-	/// Shows code block `code` ([`code`]) full screen.
-	pub fn open_code(&mut self, ui: &mut UiDocument, code: NodeId) {
-		let Some(CodeAt { lang, code: text, run }) = hold::code_in(ui, code) else {
-			return;
-		};
-		let content = Content::Code { title: String::new(), lang, text, href: None, run };
-		let rc = std::rc::Rc::downgrade(&self.st);
-		let mut st = self.st.borrow_mut();
-		page::open(&rc, &mut st, ui, content);
-		st.out.push(Output::Haptic(Haptic::Selection));
-		st.dirty = true;
-	}
-
-	/// The code of block `code` ([`code`]).
-	pub fn code_text(ui: &UiDocument, code: NodeId) -> Option<String> {
-		hold::code_in(ui, code).map(|c| c.code)
-	}
-}
-
-/// How message `node` copies whole. omp's action copies the one reply it is
-/// on; an agent chat's sits on its turn's last reply and copies the whole turn,
-/// so the replies before it use it too. A reply without an action copies its
-/// own text once its turn is over: another prompt follows, or nothing says it
-/// runs (the dock's working row, text still streaming in).
-fn copying(doc: &Document, node: &Node, user: bool, omp: bool) -> Option<HeldCopy> {
-	if let Some(copy) = copy_act(doc, node) {
-		return Some(copy);
-	}
-	if !user {
-		let main = doc.get("main")?;
-		let later = doc
-			.children(main)
-			.skip_while(|block| block.id() != node.id())
-			.skip(1);
-		let mut turn = None;
-		let mut over = false;
-		let mut live = streams(doc, node);
-		for block in later {
-			match part::chat(block) {
-				Some(Chat::Prompt) => over = true,
-				Some(Chat::Reply) => {
-					turn = copy_act(doc, block);
-					over = turn.is_some();
-					live |= streams(doc, block);
-				},
-				_ => {},
-			}
-			if over {
-				break;
-			}
-		}
-		if !over && (live || working(doc)) {
-			return None;
-		}
-		if !omp && turn.is_some() {
-			return turn;
-		}
-	}
-	own_text(doc, node)
-}
-
-/// Whether some of reply `node` still streams in: its text or a thought.
-fn streams(doc: &Document, node: &Node) -> bool {
-	let live = |n: &Node| Props(n.props()).flag("stream") || (view::is_thought(n) && part::live(n));
-	let mut found = live(node);
-	hold::walk(doc, node, &mut |n| {
-		found = found || live(n);
-		!found
-	});
-	found
-}
-
-/// Whether the dock shows the row saying a turn runs.
-fn working(doc: &Document) -> bool {
-	let Some(dock) = doc.get("dock") else {
-		return false;
-	};
-	let mut found = false;
-	hold::walk(doc, dock, &mut |n| {
-		if found || Props(n.props()).flag("hidden") {
-			return false;
-		}
-		found = part::chat(n) == Some(Chat::Working);
-		!found
-	});
-	found
 }
 
 /// Whether `node` is a `text` saying what message `message` says.
@@ -259,52 +131,4 @@ pub fn said(doc: &Document, node: &Node) -> bool {
 	};
 	node.kind() == Kind::Text
 		&& (says(node) || node.parent().and_then(|id| doc.get(id)).is_some_and(says))
-}
-
-/// The text of message `node`, itself Markdown or `text` or holding some,
-/// without its thoughts and tools.
-fn own_text<'d>(doc: &'d Document, node: &'d Node) -> Option<HeldCopy> {
-	let mut text: Vec<Cow<'d, str>> = Vec::new();
-	let mut take = |n: &'d Node| {
-		if view::is_thought(n) || n.kind() == Kind::Tool {
-			return false;
-		}
-		if n.kind() == Kind::Md {
-			text.push(Cow::Borrowed(n.text().trim()));
-			return false;
-		}
-		if says(node, n) {
-			text.push(Cow::Owned(view::copy_text(doc, n).trim().to_owned()));
-			return false;
-		}
-		true
-	};
-	if take(node) {
-		hold::walk(doc, node, &mut take);
-	}
-	text.retain(|t| !t.is_empty());
-	(!text.is_empty()).then(|| HeldCopy::Text(text.join("\n\n")))
-}
-
-/// The program's copy action on message `node`: the hold list's, else (an omp
-/// before it, an agent chat) its toolbar's.
-fn copy_act(doc: &Document, node: &Node) -> Option<HeldCopy> {
-	if let Some((id, act)) = hold::copy_entry(node) {
-		return Some(HeldCopy::Act { id, act });
-	}
-	let mut found = None;
-	hold::walk(doc, node, &mut |n| {
-		if found.is_some() || view::is_thought(n) {
-			return false;
-		}
-		let p = Props(n.props());
-		if matches!(p.str("role"), Some("omp.user.tool" | "omp.turn.copy"))
-			&& let Some(act) = p.obj("actions").and_then(|a| a.str("click"))
-			&& act.starts_with("copy")
-		{
-			found = Some(HeldCopy::Act { id: n.id().to_owned(), act: act.to_owned() });
-		}
-		true
-	});
-	found
 }

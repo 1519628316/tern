@@ -409,7 +409,8 @@ written; copied as HTML it is an `img` keeping its size.
 **Selecting.** The text selects like a page's: drag with a mouse, or hold a finger on a word on a touch screen and
 drag on to extend by words. When the finger lifts, Copy shows. This works on a phone held upright too. In an
 agent chat there, holding a word of a message selects it, with handles to drag, and shows the selection menu
-(Copy, Copy Response, Quote and more); holding beside the text opens the message menu.
+(Copy, Select Paragraph, Select Message). Its more button (⋯) opens the message menu, with Quote and more for the
+selected text; holding beside the text opens it too.
 
 **Build it:** `tern.ui.md(text, opts?)` (`opts`: `cwd`, `run`, `icons`, `head`, as below; see [UI Builders](../reference/ui.md#text-and-code)), or
 `tern.ui.node("md", { text = src, stream = true })`.

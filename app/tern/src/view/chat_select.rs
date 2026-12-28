@@ -2,14 +2,11 @@
 //!
 //! In the phone shell a finger held on a word of a message selects it with the
 //! document's drag handles, inside that message (`omp-chat-touch.css`); this
-//! module answers the document's [`TouchText`] moments with the terminal's
-//! edit menu ([`term_select`]) over the selected lines. Page one is `Copy ·
-//! Copy Response · Quote · ⋯ · ▸` (Copy Message on the user's own; once the
-//! reply is done, copying it as it reads when tapped), then `Ask Aside ·
-//! Paragraph · Message · Find · Share`. A link puts Open and Copy Link in
-//! Quote's place, a code block Copy Block and its page. What does not fit goes
-//! on to the next page from the right ([`paginate`]); Copy, Copy Response and
-//! ⋯, which opens the hold menu a press beside the text does, stay.
+//! module answers the document's [`TouchText`] moments with a pill in the
+//! shape of the terminal's edit menu ([`term_select`]) over the selected
+//! lines: `Copy · Select Paragraph · Select Message · ⋯`. What else there is
+//! to do is in the message's hold menu, which ⋯ opens ([`more`]) as a press
+//! beside the text does, with rows for the text selected ([`actions`]) first.
 //!
 //! The first tap beside the menu only drops the selection ([`press`]); with
 //! the menu scrolled out of sight it also acts on what it lands on. A pan
@@ -18,7 +15,7 @@
 //! until it is let go. It goes with its text: changed, removed, in another
 //! pane or its chat hidden or covered (by a subagent's, a page, a sheet, the
 //! drawer: [`covered`]). Selecting other text ends the menu and leaves that
-//! text selected ([`elsewhere`]). Another width lays the pages out again.
+//! text selected ([`elsewhere`]).
 //!
 //! A chat in a tmux pane drawn over its tmux client ([`super::tmux`]) has the
 //! menu too: "pane" here is a pane's id or such a mirror's, whose host pane
@@ -28,8 +25,11 @@
 //! keys. What types or searches brings it out of the sheet first
 //! ([`bring_out`]), and closing the sheet ends the selection ([`left`]).
 
+use std::{borrow::Cow, rc::Rc};
+
 use stencil_i18n::tr;
 use stencil_math::{Rect, Vec2};
+use stencil_platform::ShareData;
 use stencil_term::SurfaceId;
 use stencil_ui::{
 	Document, Event, EventKind, InlineStyle, Modifiers, NodeId, NodeKind, PointerButton, TextPos,
@@ -38,12 +38,11 @@ use stencil_ui::{
 use tern_icons::Icon;
 use tern_surface::{
 	notes::Selected,
-	select::{self, Held, HeldCopy},
+	select::{self, Action, Held},
 };
 
 use super::{
-	Tern,
-	term_select::{self, Menu},
+	Tern, term_select,
 	touch::{self, Haptic},
 };
 
@@ -54,30 +53,28 @@ const ROOM: f32 = 80.0;
 /// The message text a menu is over.
 #[derive(Clone, Debug)]
 pub struct Over {
+	/// The pane whose grid it is in.
+	pane:    u64,
 	/// `.tv-tsel` in the pane's grid, holding the menu.
-	pub(super) layer: NodeId,
+	layer:   NodeId,
 	/// `.tv-tsel-anchor`: the band of the selected lines the menu hangs from.
-	anchor:           NodeId,
+	anchor:  NodeId,
+	/// `.ts-menu`; removed while a handle of the selection is dragged.
+	menu:    NodeId,
 	/// The message.
-	held:             Held,
+	held:    Held,
 	/// The transcript it is an item of, which keeps it mounted at any distance
 	/// while the menu is there: a press clears the selection until its lift or
 	/// pan decides, and a redraw leaves its ends stale until [`restore`].
-	pub(super) main:  Option<NodeId>,
+	main:    Option<NodeId>,
 	/// The surface it is in.
-	surface:          SurfaceId,
-	/// Whether the pane's program had exited when `held` was read.
-	ended:            bool,
-	/// Width the menu's pages were laid out for (px).
-	room:             f32,
-	/// The selection's ends the menu was built for.
-	selection:        (TextPos, TextPos),
-	/// Its ends at the last layout: a finger still down extends it.
-	seen:             (TextPos, TextPos),
+	surface: SurfaceId,
+	/// The selection's ends at the last layout.
+	seen:    (TextPos, TextPos),
 	/// Where those are in the message.
-	span:             Span,
+	span:    Span,
 	/// Its lines as last measured.
-	lines:            Option<Lines>,
+	lines:   Option<Lines>,
 }
 
 /// A selection's lines, kept with what they were measured from: laying a long
@@ -312,11 +309,7 @@ fn touched(doc: &mut Document, root: NodeId, what: TouchText) -> bool {
 		},
 		TouchText::Grabbed => grabbed(app),
 		TouchText::Offered => {
-			let same = app.phone_ui.term_select.menu().is_some_and(|menu| {
-				app.ui.contains(menu.root)
-					&& menu.chat.as_ref().map(|over| over.selection) == ends(&app.ui)
-			});
-			if !same {
+			if !over(app).is_some_and(|over| app.ui.contains(over.menu)) {
 				show(app, id);
 			}
 		},
@@ -326,17 +319,11 @@ fn touched(doc: &mut Document, root: NodeId, what: TouchText) -> bool {
 
 /// A handle of the selection was taken: its pill goes until the finger lifts.
 fn grabbed(app: &mut Tern) {
-	let Some(pill) = app
-		.phone_ui
-		.term_select
-		.menu()
-		.filter(|menu| menu.chat.is_some())
-		.map(|menu| menu.root)
-	else {
+	let Some(menu) = over(app).map(|over| over.menu) else {
 		return;
 	};
-	if app.ui.contains(pill) {
-		app.ui.remove(pill);
+	if app.ui.contains(menu) {
+		app.ui.remove(menu);
 	}
 	// Taking it can have turned the selection around.
 	if let Some(now) = ends(&app.ui) {
@@ -346,27 +333,19 @@ fn grabbed(app: &mut Tern) {
 
 /// Notes the selection's ends `now`, for [`restore`].
 fn saw(app: &mut Tern, now: (TextPos, TextPos)) {
-	let Some((pane, over)) = app
-		.phone_ui
-		.term_select
-		.menu()
-		.and_then(|m| Some((m.pane, m.chat.as_ref()?)))
-	else {
+	let Some(over) = over(app).filter(|over| over.seen != now) else {
 		return;
 	};
-	if now == over.seen {
-		return;
-	}
-	let span = span(app, pane, over.surface, &over.held, now);
-	if let Some(over) = app.phone_ui.term_select.over_mut() {
+	let span = span(app, over.pane, over.surface, &over.held, now);
+	if let Some(over) = &mut app.phone_ui.chat_select {
 		over.seen = now;
 		over.span = span;
 	}
 }
 
-/// What the menu showing is over, when that is a chat message.
-fn over(app: &Tern) -> Option<&Over> {
-	app.phone_ui.term_select.menu()?.chat.as_ref()
+/// The message text the menu is over.
+const fn over(app: &Tern) -> Option<&Over> {
+	app.phone_ui.chat_select.as_ref()
 }
 
 /// Whether the menu shows over a chat message and nobody let go of its
@@ -382,9 +361,21 @@ fn ends(ui: &Document) -> Option<(TextPos, TextPos)> {
 		.then_some((s.anchor, s.focus))
 }
 
+/// Removes the menu.
+pub(super) fn close(app: &mut Tern) {
+	if let Some(over) = app.phone_ui.chat_select.take() {
+		if let Some(main) = over.main {
+			app.ui.pin_item(main, None);
+		}
+		if app.ui.contains(over.layer) {
+			app.ui.remove(over.layer);
+		}
+	}
+}
+
 /// Closes the menu and drops the selection.
 fn end(app: &mut Tern) {
-	term_select::close(app);
+	close(app);
 	drop_selection(&mut app.ui);
 }
 
@@ -408,8 +399,7 @@ fn bring_out(app: &mut Tern, pane: u64) {
 
 /// The peek sheet closed on pane `id`: the selection in it ends.
 pub(in crate::view) fn left(app: &mut Tern, id: u64) {
-	let menu = app.phone_ui.term_select.menu();
-	if menu.is_some_and(|m| m.chat.is_some() && host(app, m.pane) == id) {
+	if over(app).is_some_and(|over| host(app, over.pane) == id) {
 		end(app);
 	}
 }
@@ -487,12 +477,11 @@ fn span(app: &Tern, pane: u64, surface: SurfaceId, held: &Held, ends: (TextPos, 
 /// Selects again what the menu's selection had after its message was redrawn:
 /// what its Markdown source draws now, else the same text in the same place.
 fn restore(app: &mut Tern) -> Option<(TextPos, TextPos)> {
-	let menu = app.phone_ui.term_select.menu()?;
-	let over = menu.chat.as_ref()?;
+	let over = over(app)?;
 	let Span { ends: (a, b), text, source } = &over.span;
 	let (from, to) = app
 		.stage
-		.surfaces(menu.pane)
+		.surfaces(over.pane)
 		.and_then(|views| views.view(over.surface)?.drawn_from(&app.ui, source))
 		.or_else(|| same_text(&app.ui, over.held.el, *a.min(b), text))?;
 	// A drag goes on from the anchor.
@@ -545,33 +534,13 @@ fn held(app: &Tern, pane: u64, at: NodeId) -> Option<(SurfaceId, Held)> {
 	app.stage.surfaces(pane)?.held(&app.ui, term, at)
 }
 
-/// How message `el` of pane `pane` copies whole as it reads now: the text it
-/// has so far where the program went on with it.
-fn whole(app: &Tern, pane: u64, el: NodeId) -> Option<HeldCopy> {
-	let (surface, held) = held(app, pane, el)?;
-	held.copy.or_else(|| {
-		let surfaces = terminal(app, pane)?.screen().surfaces();
-		select::text(surfaces.get(surface)?, &held.id)
-	})
-}
-
-/// Whether pane `pane`'s program has exited.
-fn ended(app: &Tern, pane: u64) -> bool {
-	app.session.pane(pane).is_some_and(|p| p.ended.is_some())
-}
-
 /// Keeps the menu at its text after each layout; drops both once the text is
-/// gone or out of reach. A reply that finished gets its Copy Response.
+/// gone or out of reach.
 pub(in crate::view) fn follow(app: &mut Tern) {
-	let Some((pane, pill, over)) = app
-		.phone_ui
-		.term_select
-		.menu()
-		.and_then(|m| Some((m.pane, m.root, m.chat.as_ref()?)))
-	else {
+	let Some(over) = over(app) else {
 		return;
 	};
-	let (anchor, seen, room, el) = (over.anchor, over.seen, over.room, over.held.el);
+	let (pane, menu, seen) = (over.pane, over.menu, over.seen);
 	let now = ends(&app.ui);
 	if let Some((at, _)) = now
 		&& !app
@@ -580,7 +549,7 @@ pub(in crate::view) fn follow(app: &mut Tern) {
 			.any(|n| n == over.held.el)
 	{
 		// Other text was selected, which stays.
-		term_select::close(app);
+		close(app);
 		let body = app.ui.body();
 		app.ui.take_state::<Shown>(body);
 		return;
@@ -622,27 +591,16 @@ pub(in crate::view) fn follow(app: &mut Tern) {
 			end(app);
 			return;
 		};
-		if let Some(over) = app.phone_ui.term_select.over_mut()
-			&& over.selection == seen
-		{
-			over.selection = now;
-		}
 		saw(app, now);
 	}
-	if !app.ui.contains(pill) {
+	if !app.ui.contains(menu) {
 		// Let go while its text was being redrawn, nothing offered the menu.
 		if !app.ui.input().dragging_handle() {
 			show(app, pane);
 		}
 		return;
 	}
-	// None while the selected lines are out of sight.
-	let wide = app.ui.box_size(pill).w;
-	if (wide > 0.0 && wide != room) || copies_anew(app, pane) {
-		show(app, pane);
-		return;
-	}
-	place(app, pane, anchor, el);
+	place(app);
 }
 
 /// Whether something is over all of `area` (window px) of transcript `main`:
@@ -681,28 +639,15 @@ fn view(app: &Tern, pane: u64) -> Option<Rect> {
 	Some(view.intersect(&Rect::from_origin_size(Vec2::ZERO, ui.viewport)))
 }
 
-/// Whether the message under the menu copies whole another way than it
-/// offers: a turn that ends brings its copy; the program's own goes with it.
-fn copies_anew(app: &mut Tern, pane: u64) -> bool {
-	let ended = ended(app, pane);
-	let Some(over) = over(app) else {
-		return false;
+/// Puts the menu's band over the selected lines in sight: the menu goes above
+/// them, below where there is no room, else at the top of them.
+fn place(app: &mut Tern) {
+	let Some(over) = &mut app.phone_ui.chat_select else {
+		return;
 	};
-	if over.held.copy.is_some() && over.ended == ended {
-		return false;
-	}
-	let anew =
-		held(app, pane, over.seen.0.node).is_some_and(|(_, held)| held.copy != over.held.copy);
-	if let Some(over) = app.phone_ui.term_select.over_mut() {
-		over.ended = ended;
-	}
-	anew
-}
-
-/// Puts the menu's band over the selected lines of message `el` in sight: the
-/// menu goes above them, below where there is no room, else at the top of
-/// them.
-fn place(app: &mut Tern, pane: u64, anchor: NodeId, el: NodeId) {
+	let (pane, anchor) = (over.pane, over.anchor);
+	let lines =
+		ends(&app.ui).and_then(|ends| Lines::at(&mut over.lines, &app.ui, over.held.el, ends));
 	let Some((root, dock)) = app
 		.stage
 		.grid(&app.ui, pane)
@@ -710,13 +655,6 @@ fn place(app: &mut Tern, pane: u64, anchor: NodeId, el: NodeId) {
 	else {
 		return;
 	};
-	let mut unkept = None;
-	let last = app
-		.phone_ui
-		.term_select
-		.over_mut()
-		.map_or(&mut unkept, |over| &mut over.lines);
-	let lines = ends(&app.ui).and_then(|ends| Lines::at(last, &app.ui, el, ends));
 	let Some((lines, first)) = lines else {
 		app.ui.add_class(anchor, "gone");
 		return;
@@ -761,14 +699,14 @@ fn place(app: &mut Tern, pane: u64, anchor: NodeId, el: NodeId) {
 	);
 }
 
-/// Shows the menu's first page over the text selected in pane `pane`.
+/// Shows the menu over the text selected in pane `pane`.
 fn show(app: &mut Tern, pane: u64) {
 	term_select::close(app);
-	let Some(selection) = ends(&app.ui) else {
+	close(app);
+	let Some(seen) = ends(&app.ui) else {
 		return;
 	};
-	let (from, to) = (selection.0.node, selection.1.node);
-	let Some((surface, held)) = held(app, pane, from) else {
+	let Some((surface, held)) = held(app, pane, seen.0.node) else {
 		return;
 	};
 	let Some(root) = app
@@ -778,7 +716,7 @@ fn show(app: &mut Tern, pane: u64) {
 	else {
 		return;
 	};
-	let mut anchor = NodeId::default();
+	let (mut anchor, mut menu, mut page) = (NodeId::default(), NodeId::default(), NodeId::default());
 	// Presses on it leave the selection and the keys where they are.
 	let layer = ui!(retain &mut app.ui, root =>
 		<div class="tv-tsel chat on" data-preserve-focus=""
@@ -788,186 +726,124 @@ fn show(app: &mut Tern, pane: u64) {
 					ev.prevent();
 				}
 			}}>
-			<div ref={&mut anchor} class="tv-tsel-anchor"/>
+			<div ref={&mut anchor} class="tv-tsel-anchor">
+				<div ref={&mut menu} class="ts-menu">
+					<div class="ts-pill" role="menu" aria-label={tr!("phone.term_select.edit")}
+						on:pointerdown={|_, ev| ev.keep_focus()}>
+						<div ref={&mut page} class="ts-page"/>
+					</div>
+				</div>
+			</div>
 		</div>
 	);
-	let (menu, pill) = term_select::mount(&mut app.ui, anchor);
-	let page = term_select::add_page(&mut app.ui, pill);
-	let link = stencil_termview::link_at(&app.ui, from)
-		.filter(|url| stencil_termview::link_at(&app.ui, to).as_ref() == Some(url));
-	let code =
-		select::code(&app.ui, from).is_some_and(|code| select::code(&app.ui, to) == Some(code));
-	let items = Items {
-		first: first_items(app, pane, page, surface, &held),
-		lead:  if let Some(url) = link {
-			link_items(app, pane, page, url)
-		} else if code {
-			code_items(app, pane, page, surface)
-		} else {
-			Vec::new()
-		},
-		more:  more_item(app, pane, page, surface),
-		quote: quote_item(app, pane, page),
-		rest:  rest_items(app, pane, page, held.el),
-	};
-	let pages = paginate(app, menu, pill, page, items);
+	term_select::item(app, page, &tr!("phone.term_select.copy"), "ts-copy", move |app| {
+		if super::keys::copy(app, pane) {
+			touch::haptic(app, Haptic::Success);
+		}
+		end(app);
+	});
+	let label = tr!("phone.chat_select.select_paragraph");
+	term_select::item(app, page, &label, "ts-paragraph", |app| app.ui.select_paragraphs());
+	let message = held.el;
+	let label = tr!("phone.chat_select.select_message");
+	term_select::item(app, page, &label, "ts-message", move |app| app.ui.select_all_in(message));
+	term_select::item(app, page, &tr!("phone.term_select.more_actions"), "ts-more", more);
+	app.ui
+		.observe_size(menu, |ui, menu, _| term_select::fit(ui, menu));
 	let main = app.ui.closest(held.el, ".sf-main");
 	if let Some(main) = main {
 		let item = app.ui.item_index(main, held.el);
 		app.ui.pin_item(main, item);
 	}
-	let over = Over {
-		main,
-		layer,
-		anchor,
-		surface,
-		ended: ended(app, pane),
-		room: app.ui.box_size(menu).w,
-		selection,
-		seen: selection,
-		span: span(app, pane, surface, &held, selection),
-		lines: None,
-		held,
-	};
-	place(app, pane, anchor, over.held.el);
+	let span = span(app, pane, surface, &held, seen);
+	app.phone_ui.chat_select =
+		Some(Over { pane, layer, anchor, menu, held, main, surface, seen, span, lines: None });
+	place(app);
 	let body = app.ui.body();
 	app.ui.set_state(body, Shown { layer, anchor });
-	app.phone_ui
-		.term_select
-		.set(Menu { pane, root: menu, pages, page: 1, chat: Some(over) });
 }
 
-/// The menu's items as built.
-struct Items {
-	/// Copy and Copy Response: always page one's first.
-	first: Vec<NodeId>,
-	/// What the held link or code block adds, after them.
-	lead:  Vec<NodeId>,
-	/// ⋯: page one's last.
-	more:  NodeId,
-	/// Quote.
-	quote: Option<NodeId>,
-	/// What starts on page two.
-	rest:  Vec<NodeId>,
-}
-
-fn first_items(
-	app: &mut Tern,
-	pane: u64,
-	page: NodeId,
-	surface: SurfaceId,
-	message: &Held,
-) -> Vec<NodeId> {
-	let copy = tr!("phone.term_select.copy");
-	let mut out = vec![term_select::item(app, page, &copy, "ts-copy", None, move |app| {
-		if super::keys::copy(app, pane) {
-			touch::haptic(app, Haptic::Success);
-		}
-		end(app);
-	})];
-	if message.copy.is_some() {
-		let el = message.el;
-		let label = if message.user {
-			tr!("phone.chat_select.copy_message")
-		} else {
-			tr!("phone.chat_select.copy_response")
-		};
-		out.push(term_select::item(app, page, &label, "ts-whole", None, move |app| {
-			// Not as the menu found it: it can have gone on since.
-			let copy = whole(app, pane, el);
-			end(app);
-			let Tern { ui, stage, .. } = app;
-			if let Some(copy) = copy
-				&& let Some(view) = stage
-					.surfaces_only_mut(pane)
-					.and_then(|views| views.view_mut(surface))
-			{
-				view.copy_held(ui, copy);
-			}
-			app.render();
-		}));
-	}
-	out
-}
-
-fn link_items(app: &mut Tern, pane: u64, page: NodeId, url: String) -> Vec<NodeId> {
-	let to = url.clone();
-	let open =
-		term_select::item(app, page, &tr!("phone.chat_select.open"), "ts-open", None, move |app| {
-			end(app);
-			super::open_url(app, pane, &to, Modifiers::default());
-		});
-	let label = tr!("phone.chat_select.copy_link");
-	let copy = term_select::item(app, page, &label, "ts-link", None, move |app| {
-		copied(app, url.clone());
-	});
-	vec![open, copy]
-}
-
-fn code_items(app: &mut Tern, pane: u64, page: NodeId, surface: SurfaceId) -> Vec<NodeId> {
-	// As it is drawn when tapped: a reply streaming in redraws it.
-	let held = |app: &Tern| select::code(&app.ui, over(app)?.selection.0.node);
-	let label = tr!("phone.chat_select.copy_block");
-	let copy = term_select::item(app, page, &label, "ts-code", None, move |app| {
-		if let Some(text) = held(app).and_then(|c| tern_surface::View::code_text(&app.ui, c)) {
-			copied(app, text);
-		}
-	});
-	let label = tr!("phone.chat_select.full_screen");
-	let icon = Some(Icon::Expand);
-	let full = term_select::item(app, page, &label, "ts-full", icon, move |app| {
-		let code = held(app);
-		end(app);
-		let Tern { ui, stage, .. } = app;
-		if let Some(code) = code
-			&& let Some(view) = stage
-				.surfaces_only_mut(pane)
-				.and_then(|views| views.view_mut(surface))
-		{
-			view.open_code(ui, code);
-		}
-		app.render();
-	});
-	vec![copy, full]
-}
-
-/// Copies `text` and drops the selection.
-fn copied(app: &mut Tern, text: String) {
+/// ⋯: the message's hold menu, with what there is to do with the selected
+/// text first.
+fn more(app: &mut Tern) {
+	let Some((from, to)) = ends(&app.ui) else {
+		return;
+	};
+	let Some((pane, surface)) = over(app).map(|over| (over.pane, over.surface)) else {
+		return;
+	};
+	let actions = actions(app, pane, from.node, to.node);
 	end(app);
-	app.ui.copy(text);
-	touch::haptic(app, Haptic::Success);
+	let Tern { ui, stage, .. } = app;
+	if let Some(view) = stage
+		.surfaces_only_mut(pane)
+		.and_then(|views| views.view_mut(surface))
+	{
+		view.hold_selected(ui, from.node, actions);
+	}
+	app.render();
 }
 
-/// ⋯: the message's hold menu, lined up with the block the selection is in.
-fn more_item(app: &mut Tern, pane: u64, page: NodeId, surface: SurfaceId) -> NodeId {
-	let label = tr!("phone.term_select.more_actions");
-	term_select::item(app, page, &label, "ts-more", Some(Icon::More), move |app| {
-		let over = over(app).cloned();
-		end(app);
-		if let Some(over) = over
-			&& let Some(view) = app
-				.stage
-				.surfaces_only_mut(pane)
-				.and_then(|views| views.view_mut(surface))
-		{
-			view.hold_message(&over.held, over.selection.0.node);
-		}
-		app.render();
-	})
+/// A row of the hold menu that runs `run`.
+fn action(icon: Icon, label: Cow<'_, str>, run: impl Fn(&mut Tern) + 'static) -> Action {
+	let run = Rc::new(run);
+	Action {
+		icon,
+		label: label.into_owned(),
+		run: Rc::new(move |doc| {
+			let run = Rc::clone(&run);
+			super::defer(doc, move |app| run(app));
+		}),
+	}
 }
 
-fn quote_item(app: &mut Tern, pane: u64, page: NodeId) -> Option<NodeId> {
-	super::composer::reply_quote(app, pane)?;
-	let label = tr!("phone.term_select.quote");
-	Some(term_select::item(app, page, &label, "ts-quote", None, move |app| {
-		let quoted = super::composer::reply_quote(app, pane);
-		end(app);
-		if let Some(quoted) = quoted {
+/// What there is to do with the text selected in pane `pane` between nodes
+/// `from` and `to`, as it is now: the menu it is offered in ends the selection.
+fn actions(app: &Tern, pane: u64, from: NodeId, to: NodeId) -> Vec<Action> {
+	let mut out = Vec::new();
+	if let Some(quoted) = super::composer::reply_quote(app, pane) {
+		out.push(action(Icon::TextQuote, tr!("phone.term_select.quote"), move |app| {
 			bring_out(app, pane);
 			super::composer::reply(app, pane, &quoted);
 			type_in(app);
-		}
-	}))
+		}));
+	}
+	let text = super::read::selection(app, pane).unwrap_or_default();
+	if takes_aside(app, pane) {
+		let text = text.clone();
+		out.push(action(Icon::Message, tr!("phone.chat_select.ask_aside"), move |app| {
+			bring_out(app, pane);
+			ask_aside(app, pane, &text);
+		}));
+	}
+	if let Some(url) = stencil_termview::link_at(&app.ui, from)
+		.filter(|url| stencil_termview::link_at(&app.ui, to).as_ref() == Some(url))
+	{
+		let link = url.clone();
+		out.push(action(Icon::Open, tr!("phone.path_preview.open_link"), move |app| {
+			super::open_url(app, pane, &link, Modifiers::default());
+		}));
+		out.push(action(Icon::Copy, tr!("phone.path_preview.copy_link"), move |app| {
+			app.ui.copy(url.clone());
+		}));
+	}
+	// Find searches a running program's own pane only, no tmux pane's overlay.
+	if app.session.pane(pane).is_some_and(|p| p.ended.is_none()) {
+		let query = find_query(app, pane).unwrap_or_default();
+		out.push(action(Icon::Search, tr!("phone.term_actions.find"), move |app| {
+			bring_out(app, pane);
+			super::find::open(app);
+			super::find::set_query(app, &query);
+		}));
+	}
+	if term_select::SHARES {
+		let at = over(app).map_or_default(|over| app.ui.rect_now(over.menu).raw());
+		out.push(action(Icon::Share, tr!("phone.term_select.share"), move |app| {
+			let data = ShareData { text: Some(text.clone()), ..ShareData::default() };
+			app.system.share(data, at);
+		}));
+	}
+	out
 }
 
 /// What Find looks for: the first line selected in pane `pane`, as the node
@@ -981,55 +857,6 @@ fn find_query(app: &Tern, pane: u64) -> Option<String> {
 		.flat_map(|part| part.text.lines())
 		.find(|line| !line.trim().is_empty())
 		.map(str::to_owned)
-}
-
-fn rest_items(app: &mut Tern, pane: u64, page: NodeId, message: NodeId) -> Vec<NodeId> {
-	let mut out = Vec::new();
-	if takes_aside(app, pane) {
-		let label = tr!("phone.chat_select.ask_aside");
-		out.push(term_select::item(app, page, &label, "ts-aside", None, move |app| {
-			let text = super::read::selection(app, pane).unwrap_or_default();
-			end(app);
-			bring_out(app, pane);
-			ask_aside(app, pane, &text);
-		}));
-	}
-	let label = tr!("phone.chat_select.paragraph");
-	let paragraph = term_select::item(app, page, &label, "ts-paragraph", None, move |app| {
-		app.ui.select_paragraphs();
-		show(app, pane);
-	});
-	app.ui
-		.set_attr(paragraph, "aria-label", tr!("phone.chat_select.select_paragraph"));
-	let label = tr!("phone.chat_select.message");
-	let whole = term_select::item(app, page, &label, "ts-message", None, move |app| {
-		app.ui.select_all_in(message);
-		show(app, pane);
-	});
-	app.ui
-		.set_attr(whole, "aria-label", tr!("phone.chat_select.select_message"));
-	out.extend([paragraph, whole]);
-	// Find searches a running program's own pane only, no tmux pane's overlay.
-	if app.session.pane(pane).is_some_and(|p| p.ended.is_none()) {
-		let label = tr!("phone.term_actions.find");
-		out.push(term_select::item(app, page, &label, "ts-find", None, move |app| {
-			let query = find_query(app, pane).unwrap_or_default();
-			end(app);
-			bring_out(app, pane);
-			super::find::open(app);
-			super::find::set_query(app, &query);
-		}));
-	}
-	if term_select::SHARES {
-		let label = tr!("phone.chat_select.share");
-		out.push(term_select::item(app, page, &label, "ts-share", None, move |app| {
-			if let Some(text) = super::read::selection(app, pane) {
-				term_select::share(app, text);
-				app.ui.clear_selection();
-			}
-		}));
-	}
-	out
 }
 
 /// Whether pane `pane`'s program answers `/btw` (omp's) and its composer takes
@@ -1082,160 +909,9 @@ fn type_in(app: &mut Tern) {
 	app.render();
 }
 
-/// Lays `items`, all built in page `one`, out over pages no wider than the
-/// menu ([`plan`]), with the arrows between them. Returns the pages.
-fn paginate(app: &mut Tern, menu: NodeId, pill: NodeId, one: NodeId, items: Items) -> Vec<NodeId> {
-	let next = term_select::arrow(app, one, true, 2);
-	// Layout sizes: the pill's entrance scales what `rect` measures.
-	let room = app.ui.rect(menu).raw().w;
-	let ui = &app.ui;
-	let sized = |n: NodeId| (n, ui.box_size(n).w);
-	let Items { first, lead, more, quote, rest } = items;
-	let arrow = sized(next).1;
-	let more = sized(more);
-	let first: Vec<_> = first.into_iter().map(sized).collect();
-	let mut rest: Vec<_> = rest.into_iter().map(sized).collect();
-	let mut lead: Vec<_> = lead.into_iter().map(sized).collect();
-	if let Some(quote) = quote.map(sized) {
-		if lead.is_empty() {
-			lead.push(quote);
-		} else {
-			rest.insert(0, quote);
-		}
-	}
-	let fixed: f32 = first.iter().map(|i| i.1).sum::<f32>() + more.1 + arrow;
-	// A long translation or large text: the copies give way, in sight, as does
-	// an item that leaves the arrows beside it no room.
-	let copies = first.iter().filter(|_| fixed > room);
-	let wide = lead
-		.iter()
-		.chain(&rest)
-		.filter(|i| i.1 > room - 2.0 * arrow);
-	for &(n, _) in copies.chain(wide) {
-		app.ui.add_class(n, "ts-tight");
-	}
-	let plan = plan(room, arrow, first, lead, more, rest);
-	let last = plan.len();
-	let mut pages = Vec::with_capacity(last);
-	for (i, nodes) in plan.into_iter().enumerate() {
-		let page = if i == 0 {
-			one
-		} else {
-			let page = term_select::add_page(&mut app.ui, pill);
-			term_select::arrow(app, page, false, i);
-			app.ui.set_attr(page, "hidden", true);
-			page
-		};
-		for n in nodes {
-			app.ui.append(page, n);
-		}
-		if i == 0 {
-			app.ui.append(page, next);
-		} else if i + 1 < last {
-			term_select::arrow(app, page, true, i + 2);
-		}
-		pages.push(page);
-	}
-	pages
-}
-
-/// Which items each page shows, `room` px wide with arrows of `arrow` px, items
-/// given with their widths. Page one is `first`, what fits of `lead`, `more`
-/// and the arrow on; the rest of `lead` and `rest` fill the pages after it in
-/// order, at least one item each.
-fn plan<T: Copy>(
-	room: f32,
-	arrow: f32,
-	first: Vec<(T, f32)>,
-	lead: Vec<(T, f32)>,
-	more: (T, f32),
-	rest: Vec<(T, f32)>,
-) -> Vec<Vec<T>> {
-	let mut used = first.iter().map(|i| i.1).sum::<f32>() + more.1 + arrow;
-	let mut one: Vec<T> = first.into_iter().map(|i| i.0).collect();
-	let mut fits = 0;
-	for &(item, w) in &lead {
-		if used + w > room {
-			break;
-		}
-		used += w;
-		one.push(item);
-		fits += 1;
-	}
-	one.push(more.0);
-	let mut pages = vec![one];
-	let left: Vec<(T, f32)> = lead.into_iter().skip(fits).chain(rest).collect();
-	let mut left = left.as_slice();
-	while !left.is_empty() {
-		let whole = arrow + left.iter().map(|i| i.1).sum::<f32>();
-		let take = if whole <= room {
-			left.len()
-		} else {
-			let mut used = 2.0 * arrow;
-			left
-				.iter()
-				.take_while(|i| {
-					used += i.1;
-					used <= room
-				})
-				.count()
-				.clamp(1, left.len())
-		};
-		let (page, after) = left.split_at(take);
-		pages.push(page.iter().map(|i| i.0).collect());
-		left = after;
-	}
-	pages
-}
-
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	fn items(list: &[(&'static str, f32)]) -> Vec<(&'static str, f32)> {
-		list.to_vec()
-	}
-
-	#[test]
-	fn what_does_not_fit_moves_on_from_the_right_and_the_copies_stay_first() {
-		let pages = |room, scale: f32| {
-			let wide = |list: &[(&'static str, f32)]| -> Vec<(&'static str, f32)> {
-				list.iter().map(|&(l, w)| (l, w * scale)).collect()
-			};
-			plan(
-				room,
-				40.0,
-				wide(&[("copy", 50.0), ("whole", 120.0)]),
-				wide(&[("open", 50.0), ("link", 80.0)]),
-				("more", 40.0),
-				wide(&[("quote", 60.0), ("aside", 80.0), ("share", 60.0)]),
-			)
-		};
-		assert_eq!(pages(420.0, 1.0), [vec!["copy", "whole", "open", "link", "more"], vec![
-			"quote", "aside", "share"
-		]]);
-		assert_eq!(pages(374.0, 1.0), [vec!["copy", "whole", "open", "more"], vec![
-			"link", "quote", "aside", "share"
-		]]);
-		// Text twice as large: one more page, the copies still first.
-		assert_eq!(pages(374.0, 2.0), [
-			vec!["copy", "whole", "more"],
-			vec!["open", "link"],
-			vec!["quote", "aside"],
-			vec!["share"]
-		]);
-		assert_eq!(
-			plan(
-				100.0,
-				40.0,
-				items(&[("copy", 90.0)]),
-				Vec::new(),
-				("more", 40.0),
-				items(&[("wide", 300.0)])
-			),
-			[vec!["copy", "more"], vec!["wide"]]
-		);
-	}
 
 	#[test]
 	fn an_aside_keeps_the_typed_draft_and_caret_after_the_quote() {

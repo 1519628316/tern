@@ -219,8 +219,9 @@
 		/* the held text whole: it gives way to the head and menu (the card's max-height, hold.rs)
 		   and scrolls */
 		.sf-hold-lift {
-			flex: 0 1 auto;
-			min-height: 0;
+			flex: 0 9999 auto;
+			/* a line of it stays */
+			min-height: 42px;
 			overflow-y: auto;
 			overscroll-behavior: contain;
 			padding: 10px 16px;
@@ -257,11 +258,14 @@
 				font: 400 13px/19px var(--mono);
 			}
 		}
+		/* scrolls once the held text gave way and a selection's rows still do not fit */
 		.sf-hold-menu {
-			flex: none;
+			flex: 0 1 auto;
+			min-height: 0;
 			align-self: flex-end;
 			width: min(100%, 300px);
-			overflow: hidden;
+			overflow: hidden auto;
+			overscroll-behavior: contain;
 			border-radius: 14px;
 			background: var(--modal-fill);
 			backdrop-filter: var(--modal-filter);

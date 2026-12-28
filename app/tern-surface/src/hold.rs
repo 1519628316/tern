@@ -7,7 +7,8 @@
 //! buttons at rest. The press arrives as the engine's secondary press
 //! ([`press`]); the menu is built from the document on the next sync
 //! ([`sync`]). A finger held on a word of a message selects it instead, under
-//! the host's own menu ([`crate::select`]), whose More opens this one:
+//! the host's own menu ([`crate::select`]), whose More opens this one with the
+//! selection's rows ahead of the message's ([`hold_selected`]):
 //!
 //! - a prompt: the turn's actions omp lists for a long press (`actions.hold`:
 //!   Copy message, Edit & resend, Retry turn, Rewind to here…, Fork from here),
@@ -61,11 +62,12 @@ const MARGIN: f32 = 12.0;
 /// A long press waiting for the document.
 pub struct Press {
 	/// The ids of the nodes under the finger, innermost first.
-	pub ids:     Vec<String>,
+	ids:      Vec<String>,
 	/// The element it landed on.
-	pub el:      NodeId,
-	/// Whether it asks for the message in `ids`, not a code block `el` is in.
-	pub message: bool,
+	el:       NodeId,
+	/// The host's rows for the text selected there, which ask for the menu of
+	/// the message it is in.
+	selected: Option<Vec<Row>>,
 }
 
 /// The open menu.
@@ -95,6 +97,8 @@ enum Choice {
 	Toggle(String),
 	/// Shows the held text to select.
 	Select,
+	/// Runs the host's action.
+	Host(select::Run),
 }
 
 /// A row of the menu being built.
@@ -123,41 +127,45 @@ fn press(st: &mut State, ui: &UiDocument, ev: &mut Event) {
 	if !st.host.phone || ev.button != PointerButton::Secondary || st.chrome.hold.is_some() {
 		return;
 	}
-	let main = st.regions[0];
-	let mut ids = Vec::new();
-	for n in ui.inclusive_ancestors(ev.target) {
-		if n == main {
-			break;
-		}
-		if let Some(id) = ui.attr(n, "data-id").and_then(|v| v.text()) {
-			ids.push(id.into_owned());
-		}
-	}
+	let ids = ids(st, ui, ev.target);
 	if !holds(st, &ids) {
 		return;
 	}
 	ev.stop();
-	ask(st, Press { ids, el: ev.target, message: false });
+	st.chrome.press = Some(Press { ids, el: ev.target, selected: None });
+	st.dirty = true;
 }
 
-/// Has the next [`sync`] open the menu for the innermost node of `press` that
-/// has one.
-pub fn ask(st: &mut State, press: Press) {
-	st.chrome.press = Some(press);
+/// The ids of the nodes of `main` that `el` is in, innermost first.
+fn ids(st: &State, ui: &UiDocument, el: NodeId) -> Vec<String> {
+	ui.inclusive_ancestors(el)
+		.take_while(|&n| n != st.regions[0])
+		.filter_map(|n| Some(ui.attr(n, "data-id")?.text()?.into_owned()))
+		.collect()
+}
+
+/// Has the next [`sync`] open the menu of the message that `at` is in, for
+/// text selected there: `actions` and its code block's rows come first.
+pub fn hold_selected(st: &mut State, ui: &UiDocument, at: NodeId, actions: Vec<select::Action>) {
+	let rows = actions
+		.into_iter()
+		.map(|a| row(a.icon, &a.label, None, Choice::Host(a.run)))
+		.collect();
+	st.chrome.press = Some(Press { ids: ids(st, ui, at), el: at, selected: Some(rows) });
 	st.dirty = true;
 }
 
 /// Opens the menu a [`press`] asked for, now that the document is at hand.
 /// Returns whether the DOM changed.
 pub fn sync(cx: &mut Cx<'_>) -> bool {
-	let Some(press) = cx.st.chrome.press.take() else {
+	let Some(mut press) = cx.st.chrome.press.take() else {
 		return false;
 	};
 	if !cx.env.phone {
 		return false;
 	}
 	let doc = cx.doc();
-	let Some((target, lift, head, rows, foot)) = menu(cx, doc, &press) else {
+	let Some((target, lift, head, rows, foot)) = menu(cx, doc, &mut press) else {
 		return false;
 	};
 	let Some(el) = cx.st.nodes.get(&target).map(|m| m.el) else {
@@ -246,13 +254,12 @@ fn holds(st: &State, ids: &[String]) -> bool {
 	!ids.is_empty()
 }
 
-fn menu(cx: &Cx<'_>, doc: &Document, press: &Press) -> Option<Menu> {
+fn menu(cx: &Cx<'_>, doc: &Document, press: &mut Press) -> Option<Menu> {
 	for id in &press.ids {
 		let Some(node) = doc.get(id) else {
 			continue;
 		};
-		if !press.message
-			&& node.kind() == Kind::Md
+		if node.kind() == Kind::Md
 			&& let Some(m) = cx.st.nodes.get(id)
 			&& let Some(CodeAt { lang, code, run }) = code_at(cx.ui, press.el, m.el)
 		{
@@ -271,18 +278,25 @@ fn menu(cx: &Cx<'_>, doc: &Document, press: &Press) -> Option<Menu> {
 					}),
 				),
 			];
-			let lift = Lift::one(code, Some("mono"));
-			let head = (!lang.is_empty()).then_some(lang);
-			return Some((id.clone(), lift, head, rows, None));
+			let Some(selected) = &mut press.selected else {
+				let lift = Lift::one(code, Some("mono"));
+				let head = (!lang.is_empty()).then_some(lang);
+				return Some((id.clone(), lift, head, rows, None));
+			};
+			selected.extend(rows);
 		}
 		if node.kind() == Kind::Tool {
 			return Some(tool(cx, doc, node));
 		}
 		if let Some(chat @ (Chat::Prompt | Chat::Reply)) = part::chat(node) {
-			return Some(turn(cx, doc, node, chat == Chat::Prompt));
+			let mut menu = turn(cx, doc, node, chat == Chat::Prompt);
+			if let Some(selected) = press.selected.take() {
+				menu.3.splice(0..0, selected);
+			}
+			return Some(menu);
 		}
 		let rows = hold_rows(node);
-		if !rows.is_empty() {
+		if !rows.is_empty() && press.selected.is_none() {
 			let lift = Lift::one(view::copy_text(doc, node), None);
 			return Some((id.clone(), lift, None, rows, None));
 		}
@@ -312,24 +326,14 @@ fn hold_rows(node: &Node) -> Vec<Row> {
 		.collect()
 }
 
-/// The id and copy action of `node`'s `actions.hold` list.
-pub fn copy_entry(node: &Node) -> Option<(String, String)> {
-	hold_rows(node)
-		.into_iter()
-		.find_map(|row| match row.choice {
-			Choice::Act { id, act } if act.starts_with("copy") => Some((id, act)),
-			_ => None,
-		})
-}
-
 /// A code block of a markdown text, as kit draws it.
-pub struct CodeAt {
+struct CodeAt {
 	/// Its language, or empty.
-	pub lang: String,
+	lang: String,
 	/// Its code.
-	pub code: String,
+	code: String,
 	/// Its Run, when the chat can run it ([`kinds::run`]).
-	pub run:  Option<NodeId>,
+	run:  Option<NodeId>,
 }
 
 /// The code block (`div.code > div.code-head + pre`) that `el` is in,
@@ -340,11 +344,6 @@ fn code_at(ui: &UiDocument, el: NodeId, md: NodeId) -> Option<CodeAt> {
 		.inclusive_ancestors(el)
 		.take_while(|&n| n != md)
 		.find(|&n| ui.has_class(n, "code"))?;
-	code_in(ui, card)
-}
-
-/// What code block `card` (`div.code`) holds.
-pub fn code_in(ui: &UiDocument, card: NodeId) -> Option<CodeAt> {
 	let kids = ui.children(card);
 	let head = kids
 		.iter()
@@ -550,6 +549,32 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 		// Into the toolbars too: their icons are the rows (above).
 		true
 	});
+	if node.kind() == Kind::Md || select::says(node, node) {
+		texts.push(node);
+	}
+	// Without a copy action, or a program left to run it, its text copies.
+	let copy = rows
+		.iter()
+		.position(|r| matches!(&r.choice, Choice::Act { act, .. } if act.starts_with("copy")));
+	if copy.is_none() || !(cx.surface.listens() || cx.surface.is_hibernated()) {
+		let text = |n: &&Node| match n.kind() {
+			Kind::Md => n.text().trim().to_owned(),
+			_ => view::copy_text(doc, n).trim().to_owned(),
+		};
+		let mut parts: Vec<_> = texts.iter().map(text).collect();
+		parts.retain(|part| !part.is_empty());
+		let choice = Choice::Copy(parts.join("\n\n"));
+		if let Some(i) = copy {
+			rows[i].choice = choice;
+		} else if !parts.is_empty() {
+			let label = if user {
+				tr!("hold.copy_message")
+			} else {
+				tr!("hold.copy_reply")
+			};
+			rows.insert(0, row(Icon::Copy, &label, None, choice));
+		}
+	}
 	rows.push(row(Icon::AlignJustify, &tr!("hold.select_text"), None, Choice::Select));
 	let mut head = tr!("hold.turn_of", turn = n, total = of);
 	if let Some(time) = time {
@@ -557,9 +582,6 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 		head.push_str(time.trim());
 	}
 	let mut blocks = Vec::new();
-	if node.kind() == Kind::Md || select::says(node, node) {
-		texts.push(node);
-	}
 	for n in texts {
 		if n.kind() == Kind::Md {
 			let el = cx.st.nodes.get(n.id()).map(|m| m.el);
@@ -901,6 +923,10 @@ fn choose(st: &mut State, ui: &mut UiDocument, i: usize) {
 		Choice::Select => {
 			select(st, ui);
 			return;
+		},
+		Choice::Host(run) => {
+			run(ui);
+			st.out.push(Output::Haptic(Haptic::Selection));
 		},
 	}
 	close(st, ui);
