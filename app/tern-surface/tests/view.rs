@@ -18083,38 +18083,78 @@ fn review_row(pane: &Pane, path: &str) -> NodeId {
 		.expect("listed")
 }
 
-/// The review follows the Edits setting where side by side fits, and its own
-/// toggle wins over both.
+/// A pane on a finished run's edit, `width` px wide, its review open.
+fn edits_review(split_diffs: bool, width: f32) -> Pane {
+	edits_review_at(split_diffs, width, 1.0)
+}
+
+/// [`edits_review`] with the interface's font `zoom` times its design size.
+fn edits_review_at(split_diffs: bool, width: f32, zoom: f32) -> Pane {
+	let mut pane = Pane::new();
+	pane.ui_font *= zoom;
+	pane.app.ui.set_viewport(width, 800.0, 1.0);
+	pane.work = true;
+	pane.split_diffs = split_diffs;
+	pane.main(&[recorded_edit("a", "src/a.rs", "@@ -1 +1 @@\n-before\n+after"), answer("reply")]);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	open_review(&mut pane);
+	pane
+}
+
+fn open_review(pane: &mut Pane) {
+	let head = with_class(pane, "sf-work-head")[0];
+	let counter = pane.child(head, "sf-work-counter");
+	pane.click(counter);
+	settle_review(pane);
+}
+
+/// Whether the review draws side by side, as its toggle must say.
+fn review_split(pane: &Pane) -> bool {
+	let drawn = !all(pane, ".sf-wr-diff .sf-dr").is_empty();
+	let on = with_class(pane, "kd-lay-s")[0];
+	assert_eq!(pane.app.ui.has_class(on, "on"), drawn, "the toggle shows the layout drawn");
+	drawn
+}
+
 #[test]
-fn a_review_takes_the_edits_setting_until_its_layout_is_picked() {
-	let open = |split_diffs: bool, width: f32| {
-		let mut pane = Pane::new();
+fn a_review_opens_in_the_edits_setting_where_it_fits() {
+	assert!(!review_split(&edits_review(false, 1600.0)), "Inline");
+	assert!(review_split(&edits_review(true, 1600.0)), "Split");
+	assert!(!review_split(&edits_review(true, 700.0)), "Split without the width for it");
+}
+
+/// Its layout is the reader's from then on: neither a resize nor picking
+/// the layout it already has lets the setting change it before it closes.
+#[test]
+fn an_open_review_keeps_its_layout_until_it_closes() {
+	let resize = |pane: &mut Pane, width: f32| {
 		pane.app.ui.set_viewport(width, 800.0, 1.0);
-		pane.work = true;
-		pane.split_diffs = split_diffs;
-		pane.main(&[recorded_edit("a", "src/a.rs", "@@ -1 +1 @@\n-before\n+after"), answer("reply")]);
 		pane.sync();
-		pane.pass(FOLDED_MS);
-		let head = with_class(&pane, "sf-work-head")[0];
-		let counter = pane.child(head, "sf-work-counter");
-		pane.click(counter);
-		settle_review(&mut pane);
-		pane
+		settle_review(pane);
 	};
-	let split = |pane: &Pane| {
-		let drawn = !all(pane, ".sf-wr-diff .sf-dr").is_empty();
-		let on = with_class(pane, "kd-lay-s")[0];
-		assert_eq!(pane.app.ui.has_class(on, "on"), drawn, "the toggle shows the layout drawn");
-		drawn
-	};
-	assert!(!split(&open(false, 1600.0)), "Inline");
-	assert!(!split(&open(true, 700.0)), "Split without the width for it");
-	let mut pane = open(true, 1600.0);
-	assert!(split(&pane), "Split");
+	let mut pane = edits_review(true, 1600.0);
+	resize(&mut pane, 700.0);
+	assert!(review_split(&pane), "narrowed while open");
+
+	let mut pane = edits_review(true, 700.0);
 	let unified = with_class(&pane, "kd-lay-u")[0];
 	pane.click(unified);
 	settle_review(&mut pane);
-	assert!(!split(&pane), "the layout picked wins");
+	resize(&mut pane, 1600.0);
+	assert!(!review_split(&pane), "Inline picked while it was Inline");
+	pane.key(stencil_ui::Key::Escape);
+	settle_review(&mut pane);
+	open_review(&mut pane);
+	assert!(review_split(&pane), "reopened at that width");
+}
+
+/// The width side by side takes is in code columns, which the interface's
+/// font size leaves alone.
+#[test]
+fn a_larger_interface_font_does_not_split_a_review() {
+	assert!(!review_split(&edits_review_at(true, 840.0, 1.0)));
+	assert!(!review_split(&edits_review_at(true, 840.0, 2.0)));
 }
 
 #[test]

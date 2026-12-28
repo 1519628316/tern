@@ -138,10 +138,11 @@ pub(super) struct PatchPane {
 	follow:              Follow,
 	/// The scroll offset the last fit left.
 	fitted:              f32,
-	split:               bool,
-	/// The layout picked in the header; `None` follows the user's Edits
-	/// setting ([`crate::Env::split_diffs`]) where side by side fits.
-	picked:              Option<bool>,
+	/// Side by side or unified: what the header's toggle picked, else the
+	/// user's Edits setting ([`crate::Env::split_diffs`]) where side by side
+	/// fits as the review opens. It then stays, so a resize never moves the
+	/// reader. `None` until the first fit.
+	split:               Option<bool>,
 }
 
 fn button(ui: &mut Document, parent: NodeId, class: &str, icon: Icon, label: &str) -> NodeId {
@@ -209,8 +210,7 @@ impl PatchPane {
 			current: Spot { file: 0, hunk: 0 },
 			follow: Follow::Scroll,
 			fitted: 0.0,
-			split: false,
-			picked: None,
+			split: None,
 		};
 		for b in pane.layout {
 			available(ui, b, total > 0);
@@ -239,9 +239,10 @@ impl PatchPane {
 	}
 
 	fn show_layout(&self, ui: &mut Document) {
-		ui.toggle_class(self.surface, "sf-wr-split", self.split);
+		let split = self.split == Some(true);
+		ui.toggle_class(self.surface, "sf-wr-split", split);
 		for (i, b) in self.layout.into_iter().enumerate() {
-			let on = (i == 1) == self.split;
+			let on = (i == 1) == split;
 			ui.toggle_class(b, "on", on);
 			ui.set_attr(b, "aria-pressed", if on { "true" } else { "false" });
 		}
@@ -398,15 +399,14 @@ impl PatchPane {
 			}
 			part.diff = Some(diff);
 		}
-		let split = self.picked.unwrap_or_else(|| {
-			let wide = SPLIT_COLS * cx.st.css(cx.env.cell.w);
-			cx.env.split_diffs && cx.ui.client_size(self.viewport).w > wide
-		});
-		if self.split != split {
-			self.split = split;
+		let split = self.split.unwrap_or_else(|| {
+			// Both in window px: the interface zoom is in the cell already.
+			let fits = cx.ui.client_size(self.viewport).w > SPLIT_COLS * cx.env.cell.w;
+			let split = cx.env.split_diffs && fits;
+			self.split = Some(split);
 			self.show_layout(cx.ui);
-			self.follow = Follow::Due;
-		}
+			split
+		});
 		for diff in self.parts.iter_mut().filter_map(|p| p.diff.as_mut()) {
 			diff.fit(cx, split);
 		}
@@ -452,11 +452,10 @@ impl PatchPane {
 		let hit = |node: NodeId| ui.inclusive_ancestors(target).any(|n| n == node);
 		if let Some(i) = self.layout.iter().position(|&b| hit(b)) {
 			let split = i == 1;
-			if self.total > 0 {
-				self.picked = Some(split);
-				if self.split != split {
-					self.follow = Follow::Due;
-				}
+			if self.total > 0 && self.split != Some(split) {
+				self.split = Some(split);
+				self.show_layout(ui);
+				self.follow = Follow::Due;
 			}
 		} else if let Some(i) = self.nav.iter().position(|&b| hit(b)) {
 			self.step(ui, if i == 0 { -1 } else { 1 });
