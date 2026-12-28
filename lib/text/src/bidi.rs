@@ -241,4 +241,73 @@ mod tests {
 		assert_eq!(base_level("abc שלום", Direction::Auto), Some(Level::ltr()));
 		assert_eq!(base_level("مرحبا", Direction::Auto), Some(Level::rtl()));
 	}
+
+	#[test]
+	fn strong_and_base_level_trigger_on_right_to_left_characters() {
+		for c in ['a', '日'] {
+			assert_eq!(strong(c), Some(Direction::Ltr), "{c:?}");
+		}
+		for c in ['א', 'ا', 'پ'] {
+			assert_eq!(strong(c), Some(Direction::Rtl), "{c:?}");
+		}
+		for c in ['1', '١', '\u{064e}', '،', '\u{200d}'] {
+			assert_eq!(strong(c), None, "{c:?}");
+		}
+		assert_eq!(base_level("abc", Direction::Ltr), None);
+		assert_eq!(base_level("abc", Direction::Auto), None);
+		assert_eq!(base_level("abc", Direction::Rtl), Some(Level::rtl()));
+		assert_eq!(base_level("abc", Direction::LtrOverride), None);
+		assert_eq!(base_level("مرحبا", Direction::Ltr), Some(Level::ltr()));
+		assert_eq!(base_level("مرحبا", Direction::Auto), Some(Level::rtl()));
+		assert_eq!(base_level("abc שלום", Direction::Ltr), Some(Level::ltr()));
+		assert_eq!(base_level("١٢٣", Direction::Ltr), Some(Level::ltr()));
+		assert_eq!(base_level("١٢٣", Direction::Rtl), Some(Level::rtl()));
+		for text in ["\u{202b}x", "\u{202e}x", "\u{2067}x", "\u{2068}x"] {
+			assert_eq!(base_level(text, Direction::Ltr), Some(Level::ltr()), "{text:?}");
+		}
+		for text in ["\u{202a}x", "\u{202d}x", "\u{2066}x"] {
+			assert_eq!(base_level(text, Direction::Ltr), None, "{text:?}");
+		}
+	}
+
+	#[test]
+	fn visual_order_reverses_nested_levels() {
+		assert_eq!(order(&[0, 1, 1, 0]), [0, 2, 1, 3]);
+		assert_eq!(order(&[2, 2]), [0, 1]);
+		assert_eq!(order(&[1, 3, 1]), [2, 1, 0]);
+		assert_eq!(order(&[1, 1, 2, 2, 1]), [4, 2, 3, 1, 0]);
+		assert_eq!(order(&[]), [] as [u32; 0]);
+	}
+
+	#[test]
+	fn order_cells_keeps_numbers_and_empty_clusters() {
+		let starts = |text: &str| {
+			let mut starts: Vec<u32> = text.char_indices().map(|(at, _)| at as u32).collect();
+			starts.push(text.len() as u32);
+			starts
+		};
+		let order = order_cells("אב 1", &starts("אב 1"), true);
+		assert_eq!(order.levels, [1, 1, 1, 2]);
+		assert_eq!(order.visual, [3, 2, 1, 0]);
+		let order = order_cells("אב ١٢", &starts("אב ١٢"), true);
+		assert_eq!(order.visual, [3, 4, 2, 1, 0]);
+		// An empty first cluster takes the paragraph base level.
+		let order = order_cells("אב", &[0, 0, 4], true);
+		assert_eq!(order.levels, [1, 1]);
+		let order = order_cells("אב", &[0, 0, 4], false);
+		assert_eq!(order.levels, [0, 1]);
+		let empty = order_cells("", &[0], false);
+		assert!(empty.levels.is_empty());
+		assert!(empty.visual.is_empty());
+	}
+
+	#[test]
+	fn reset_handles_inner_and_repeated_white_space() {
+		use Reset::{Keep, Separator, White};
+		let classes = [White, Separator, White, Keep];
+		let mut levels = [2, 2, 2, 2];
+		reset(&mut levels, |i| classes[i], 1);
+		assert_eq!(levels, [1, 1, 2, 2]);
+		reset(&mut [], |_| Keep, 1);
+	}
 }

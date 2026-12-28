@@ -286,7 +286,7 @@ fn piece(run: &Run, cells: &[Cell<'_>], range: Range<usize>) -> Run {
 
 /// Whether cell `a` joins cell `b` after it in a cursive script (Unicode's
 /// `Joining_Type`): `a`'s last letter forward and `b`'s first one back.
-fn joins(a: &str, b: &str) -> bool {
+pub(crate) fn joins(a: &str, b: &str) -> bool {
 	use JoiningType as J;
 	let types = CodePointMapData::<J>::new();
 	// Marks lie on their letter; ZWNJ is no mark and parts the two.
@@ -299,32 +299,62 @@ fn joins(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use stencil_term::Screen;
+	use stencil_term::{Run, Screen};
 
 	use super::*;
 
-	/// What a row printed as `input` shows, column by column.
-	fn drawn(input: &str) -> String {
-		let mut screen = Screen::new(40, 1);
-		screen.feed(input.as_bytes());
-		let (runs, Some(bidi)) = reorder(screen.runs(0)) else {
-			return screen.runs(0).iter().map(|run| run.text.as_str()).collect();
-		};
-		let mut row = vec![String::from(" "); 40];
-		for (run, rtl) in runs.iter().zip(&bidi.rtl) {
+	/// A row's content up to its last cell, in the columns it shows at.
+	fn drawn_row(screen: &Screen, row: u16) -> String {
+		let runs = screen.runs(row);
+		let end = runs.iter().map(|run| run.col + run.cols).max().unwrap_or(0);
+		let (runs, bidi) = reorder(runs);
+		let mut cells = vec![String::from(" "); usize::from(end)];
+		for (at, run) in runs.iter().enumerate() {
+			let rtl = bidi.as_ref().is_some_and(|bidi| bidi.rtl[at]);
 			let mut starts = Vec::new();
 			cell_starts(run, &mut starts);
 			starts.push(run.text.len());
+			let count = starts.len().saturating_sub(1);
+			// Wide runs hold one character per pair of columns; sized blocks
+			// (OSC 66) keep their text as it is, and text that does not fit its
+			// cells stays on them one character at a time.
+			let step = if block(run) {
+				1
+			} else {
+				usize::from(char_cols(run).unwrap_or(1))
+			};
 			for (i, span) in starts.windows(2).enumerate() {
-				let at = if *rtl {
-					usize::from(run.cols) - 1 - i
-				} else {
-					i
+				let cell = if rtl { count - 1 - i } else { i };
+				let col = usize::from(run.col) + cell * step;
+				let Some(slot) = cells.get_mut(col) else {
+					continue;
 				};
-				row[usize::from(run.col) + at] = run.text[span[0]..span[1]].to_owned();
+				*slot = run.text[span[0]..span[1]].to_owned();
+				if step > 1 {
+					for slot in cells.iter_mut().skip(col + 1).take(step - 1) {
+						slot.clear();
+					}
+				}
 			}
 		}
-		row.concat().trim_end().to_owned()
+		cells.concat()
+	}
+
+	/// A row printed as `input`, trimmed at the end.
+	fn drawn(input: &str) -> String {
+		drawn_full(input).trim_end().to_owned()
+	}
+
+	/// A row printed as `input`, trailing blanks kept.
+	fn drawn_full(input: &str) -> String {
+		let mut screen = Screen::new(40, 1);
+		screen.feed(input.as_bytes());
+		drawn_row(&screen, 0)
+	}
+
+	/// Row `row` of `screen`, trimmed at the end.
+	fn drawn_of(screen: &Screen, row: u16) -> String {
+		drawn_row(screen, row).trim_end().to_owned()
 	}
 
 	#[test]
@@ -343,6 +373,12 @@ mod tests {
 			("  אב x", "  x בא"),
 			// A block of its own size (three columns) stays; the rest reorders.
 			("אב\x1b]66;w=3;ab\x07גד", "באab  דג"),
+			// A block wider than its text keeps its text at its own columns,
+			// even when its width is twice the text's cell count, and one
+			// narrower than its text stays within the row.
+			("אב\x1b]66;w=4;ab\x07גד", "באab   דג"),
+			("אב\x1b]66;w=2;ab\x07גד", "באab דג"),
+			("אב\x1b]66;w=1;ab\x07גד", "באabדג"),
 		] {
 			assert_eq!(drawn(input), shown, "{input}");
 		}
@@ -378,5 +414,306 @@ mod tests {
 		// Drawn `xy דגבא`: `גד x` leaves out the `y` between its parts.
 		assert_eq!(bidi.spans(2, 4), [(0, 1), (2, 3)]);
 		assert_eq!(bidi.spans(0, 7), [(0, 7)]);
+	}
+
+	#[test]
+	fn plain_rows_skip_bidi_reordering() {
+		for text in ["plain text", "日本語 123 🙂", "١٢٣", "123 — (1.2)"] {
+			let mut screen = Screen::new(40, 1);
+			screen.feed(text.as_bytes());
+			let runs = screen.runs(0);
+			let (shown, bidi) = reorder(runs.clone());
+			assert!(bidi.is_none(), "{text:?}");
+			assert_eq!(shown, runs, "{text:?}");
+		}
+		let (runs, bidi) = reorder(Vec::new());
+		assert!(runs.is_empty());
+		assert!(bidi.is_none());
+	}
+
+	#[test]
+	fn row_policy_reads_command_lines_and_prose() {
+		let first_rtl = |text: &str| {
+			text
+				.char_indices()
+				.find(|&(_, c)| is_rtl(c))
+				.expect("a right-to-left letter")
+				.0
+		};
+		for (text, rtl) in [
+			("אב", true),
+			("--- אב", true),
+			("123 אב", true),
+			("abcd שלום", false),
+			("abc שלום", true),
+			("API אבגדה", true),
+			("ls אבגדה", true),
+		] {
+			assert_eq!(reads_rtl(text, first_rtl(text)), rtl, "{text:?}");
+		}
+		for (input, shown) in [
+			("אב", "בא"),
+			("שלום src/main.rs", "src/main.rs םולש"),
+			("123 אב", "בא 123"),
+			("abcd שלום", "abcd םולש"),
+			("abc שלום", "םולש abc"),
+		] {
+			assert_eq!(drawn(input), shown, "{input}");
+		}
+		for c in ['$', '%', '#', '>', '❯', '➜', '›', 'λ', '"', '\'', '='] {
+			let input = format!("{c} ls אבגדה");
+			assert!(!reads_rtl(&input, first_rtl(&input)), "{c:?}");
+			assert_eq!(drawn(&input), format!("{c} ls הדגבא"), "{c:?}");
+		}
+	}
+
+	#[test]
+	fn fixed_cells_split_and_stay_in_columns() {
+		for (input, shown) in [
+			("אב│גד", "בא│דג"),
+			("אב│x│גד.", "בא│x│.דג"),
+			("אב█גד", "בא█דג"),
+			("אב▒גד", "בא▒דג"),
+			("אב▚גד", "בא▚דג"),
+		] {
+			assert_eq!(drawn(input), shown, "{input}");
+		}
+		// An OSC 66 block at the left edge keeps its columns; the text after
+		// it reorders in the columns left.
+		let input = "\x1b]66;w=3;ab\x07אב";
+		let mut screen = Screen::new(20, 1);
+		screen.feed(input.as_bytes());
+		let (runs, bidi) = reorder(screen.runs(0));
+		let bidi = bidi.expect("right to left");
+		let block = runs
+			.iter()
+			.find(|run| run.multicell.is_some())
+			.expect("block");
+		assert_eq!((block.col, block.cols), (0, 3));
+		let text = runs
+			.iter()
+			.find(|run| run.multicell.is_none())
+			.expect("text");
+		assert_eq!(text.col, 3);
+		assert!(bidi.reads_rtl(&runs, 3));
+		assert!(drawn(input).starts_with("ab") && drawn(input).ends_with("בא"));
+		// The same block at the right edge stays past the reordered text.
+		let input = "אב\x1b]66;w=3;ab\x07";
+		let mut screen = Screen::new(20, 1);
+		screen.feed(input.as_bytes());
+		let (runs, bidi) = reorder(screen.runs(0));
+		let bidi = bidi.expect("right to left");
+		let block = runs
+			.iter()
+			.find(|run| run.multicell.is_some())
+			.expect("block");
+		assert_eq!((block.col, block.cols), (2, 3));
+		let text = runs
+			.iter()
+			.find(|run| run.multicell.is_none())
+			.expect("text");
+		assert_eq!(text.col, 0);
+		assert!(bidi.reads_rtl(&runs, 0));
+		assert_eq!(drawn(input), "באab");
+	}
+
+	#[test]
+	fn blank_and_gap_cells_keep_their_columns() {
+		assert_eq!(drawn_full("  אב x  "), "  x בא  ");
+		assert_eq!(drawn("\x1b[31mא\x1b[0m \x1b[32mב\x1b[0m"), "ב א");
+		for input in ["   ", ""] {
+			let mut screen = Screen::new(10, 1);
+			screen.feed(input.as_bytes());
+			let runs = screen.runs(0);
+			let (shown, bidi) = reorder(runs.clone());
+			assert!(bidi.is_none(), "{input:?}");
+			assert_eq!(shown, runs, "{input:?}");
+		}
+		assert_eq!(drawn_full("אב  "), "בא  ");
+		assert_eq!(drawn("אב  "), "בא");
+	}
+
+	#[test]
+	fn wide_and_combining_cells_keep_their_place() {
+		assert_eq!(drawn("אב 日本"), "日本 בא");
+		let mut screen = Screen::new(20, 1);
+		screen.feed("אב 日本".as_bytes());
+		let bidi = reorder(screen.runs(0)).1.expect("right to left");
+		for col in 0..7 {
+			assert_eq!(bidi.logical(bidi.shown(col)), col, "logical {col}");
+		}
+		assert_eq!(bidi.shown(7), 7);
+		assert_eq!(bidi.shown(20), 20);
+		assert_eq!(bidi.spans(0, 2), [(5, 2)]);
+		assert_eq!(bidi.spans(2, 1), [(4, 1)]);
+		assert_eq!(bidi.spans(3, 4), [(0, 4)]);
+		assert_eq!(drawn("א\u{05b0}ב"), "בא\u{05b0}");
+		assert_eq!(drawn("م\u{064e}ر"), "رم\u{064e}");
+	}
+
+	#[test]
+	fn joining_rules_and_lam_alef() {
+		for (a, b) in [("ب", "ب"), ("ب", "ا"), ("ـ", "ب"), ("ب", "\u{064e}ب")] {
+			assert!(joins(a, b), "{a:?} {b:?}");
+		}
+		for (a, b) in
+			[("ا", "ب"), ("ب", "؟"), ("ب", "1"), ("a", "ب"), ("ب", "\u{200c}"), ("ب\u{200c}", "ب")]
+		{
+			assert!(!joins(a, b), "{a:?} {b:?}");
+		}
+		for le in ['ا', 'آ', 'أ', 'إ'] {
+			for (input, pieces) in [(format!("ل{le}"), 1), (format!("ل\x1b[31m{le}"), 2)] {
+				let mut screen = Screen::new(10, 1);
+				screen.feed(input.as_bytes());
+				let (runs, Some(_)) = reorder(screen.runs(0)) else {
+					panic!("{input:?}: right to left");
+				};
+				assert_eq!(runs.len(), pieces, "{input:?}");
+				assert_eq!(runs.iter().map(|run| run.cols).sum::<u16>(), 2, "{input:?}");
+				let mut ordered: Vec<&Run> = runs.iter().collect();
+				ordered.sort_by_key(|run| run.col);
+				// Read from the right edge leftward, as the row reads.
+				let reading: String = ordered.iter().rev().map(|run| run.text.as_str()).collect();
+				assert_eq!(reading.replace('\u{200d}', ""), format!("ل{le}"), "{input:?}");
+				assert!(reading.contains('\u{200d}'), "{input:?}");
+			}
+		}
+		let mut screen = Screen::new(10, 1);
+		screen.feed("ب\u{200d}ب".as_bytes());
+		let (runs, Some(_)) = reorder(screen.runs(0)) else {
+			panic!("right to left");
+		};
+		assert_eq!(runs.iter().map(|run| run.cols).sum::<u16>(), 2);
+		let shown = drawn("ب\u{200d}ب");
+		assert!(shown.contains('\u{200d}'), "{shown:?}");
+		assert_eq!(shown.matches('ب').count(), 2, "{shown:?}");
+	}
+
+	#[test]
+	fn spans_cover_drawn_pieces_for_any_range() {
+		let mut screen = Screen::new(20, 1);
+		screen.feed("  אב 日本 │ x".as_bytes());
+		let (drawn, Some(bidi)) = reorder(screen.runs(0)) else {
+			panic!("right to left");
+		};
+		let end = 13;
+		assert_eq!(drawn.last().map(|run| run.col + run.cols), Some(end));
+		for col in 0..end {
+			assert_eq!(bidi.logical(bidi.shown(col)), col, "logical {col}");
+			assert!(bidi.shown(col) < end, "shown {col}");
+		}
+		assert_eq!(bidi.shown(end), end);
+		assert_eq!(bidi.shown(20), 20);
+		assert!(bidi.spans(0, 0).is_empty());
+		assert!(bidi.spans(5, 0).is_empty());
+		assert_eq!(bidi.spans(0, end), [(0, end)]);
+		assert_eq!(bidi.spans(0, 5), [(0, 2), (6, 3)]);
+		assert_eq!(bidi.spans(1, 2), [(1, 1), (8, 1)]);
+		assert_eq!(bidi.spans(2, 3), [(6, 3)]);
+		assert_eq!(bidi.spans(2, 4), [(2, 1), (6, 3)]);
+		assert_eq!(bidi.spans(3, 4), [(2, 2), (6, 2)]);
+		assert_eq!(bidi.spans(4, 2), [(2, 1), (6, 1)]);
+		assert_eq!(bidi.spans(5, 4), [(2, 4)]);
+		assert_eq!(bidi.spans(6, 2), [(3, 2)]);
+		assert_eq!(bidi.spans(7, 2), [(4, 2)]);
+		assert_eq!(bidi.spans(8, 2), [(5, 1), (9, 1)]);
+		assert_eq!(bidi.spans(8, 7), [(5, 1), (9, 6)]);
+		assert_eq!(bidi.spans(9, 4), [(9, 4)]);
+		assert_eq!(bidi.spans(end, 3), [(13, 3)]);
+		assert_eq!(bidi.spans(20, 2), [(20, 2)]);
+		for col in 0..end {
+			for cols in 0..=end - col {
+				let spans = bidi.spans(col, cols);
+				let label = format!("spans({col}, {cols})");
+				assert!(
+					spans
+						.iter()
+						.all(|&(start, count)| count > 0 && start + count <= end),
+					"{label}: within the row: {spans:?}"
+				);
+				assert!(
+					spans
+						.windows(2)
+						.all(|pair| pair[0].0 + pair[0].1 < pair[1].0),
+					"{label}: sorted and disjoint: {spans:?}"
+				);
+				// Every distinct drawn column of the range is covered once.
+				let mut expect: Vec<u16> = (col..col + cols).map(|c| bidi.shown(c)).collect();
+				expect.sort_unstable();
+				expect.dedup();
+				let total: u16 = spans.iter().map(|&(_, count)| count).sum();
+				assert_eq!(total, expect.len() as u16, "{label}: {spans:?}");
+				let mut covered: Vec<u16> = spans
+					.iter()
+					.flat_map(|&(start, count)| start..start + count)
+					.collect();
+				covered.sort_unstable();
+				assert_eq!(covered, expect, "{label}: {spans:?}");
+			}
+		}
+		for (col, rtl) in [
+			(0, false),
+			(2, false),
+			(5, false),
+			(6, true),
+			(7, true),
+			(8, true),
+			(9, false),
+			(10, false),
+			(11, false),
+			(12, false),
+			(13, false),
+			(20, false),
+		] {
+			assert_eq!(bidi.reads_rtl(&drawn, col), rtl, "column {col}");
+		}
+	}
+
+	#[test]
+	fn rows_order_independently_and_wrapped_rows_per_row() {
+		let mut screen = Screen::new(8, 3);
+		screen.feed("אב\r\nגד\r\n".as_bytes());
+		assert_eq!(drawn_of(&screen, 0), "בא");
+		assert_eq!(drawn_of(&screen, 1), "דג");
+		assert_eq!(drawn_of(&screen, 2), "");
+
+		let mut screen = Screen::new(5, 3);
+		screen.feed("אבגדהוז".as_bytes());
+		assert_eq!(drawn_of(&screen, 0), "הדגבא");
+		assert_eq!(drawn_of(&screen, 1), "זו");
+
+		let mut screen = Screen::new(20, 3);
+		screen.feed("$ ls אבגדה\r\nשלום\r\n".as_bytes());
+		assert_eq!(drawn_of(&screen, 0), "$ ls הדגבא");
+		assert_eq!(drawn_of(&screen, 1), "םולש");
+		assert_eq!(drawn_of(&screen, 2), "");
+	}
+
+	#[test]
+	fn long_and_empty_rows() {
+		let mut screen = Screen::new(1200, 1);
+		screen.feed("אב".repeat(200).as_bytes());
+		assert_eq!(drawn_of(&screen, 0), "בא".repeat(200));
+		let (_, Some(bidi)) = reorder(screen.runs(0)) else {
+			panic!("right to left");
+		};
+		assert_eq!(bidi.spans(0, 400), [(0, 400)]);
+		for col in [0, 1, 399, 400] {
+			assert_eq!(bidi.logical(bidi.shown(col)), col, "logical {col}");
+		}
+		assert_eq!(bidi.shown(0), 399);
+		assert_eq!(bidi.shown(399), 0);
+		assert_eq!(bidi.logical(0), 399);
+		assert_eq!(bidi.logical(399), 0);
+
+		for input in ["", "   ", "\r\n\r\n"] {
+			let mut screen = Screen::new(10, 2);
+			screen.feed(input.as_bytes());
+			let runs = screen.runs(0);
+			let (shown, bidi) = reorder(runs.clone());
+			assert!(bidi.is_none(), "{input:?}");
+			assert_eq!(shown, runs, "{input:?}");
+			let _ = drawn_of(&screen, 0);
+		}
 	}
 }

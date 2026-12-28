@@ -724,15 +724,17 @@ impl Row {
 	/// backgrounds) over `plates`; false when both are unchanged.
 	pub fn set_shaped(&mut self, runs: Vec<Run>, plates: Plates) -> bool {
 		let moved = self.plates != plates;
+		let force = self.plates.strips.is_empty() != plates.strips.is_empty();
 		self.plates = plates;
-		self.set_runs(runs) | moved
+		self.set_runs_with(runs, force) | moved
 	}
 
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
 	pub fn set(&mut self, runs: Vec<Run>) -> bool {
 		let moved = !self.plates.strips.is_empty();
+		let force = moved;
 		self.plates = Plates::default();
-		self.set_runs(runs) | moved
+		self.set_runs_with(runs, force) | moved
 	}
 
 	/// The runs in logical order, as they were set.
@@ -784,15 +786,17 @@ impl Row {
 		&self.plates
 	}
 
-	/// [`Row::set`] keeping the plates.
-	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
+	/// [`Row::set`] keeping the plates; `force` re-decides what it shows even
+	/// when its logical runs are unchanged (plates appeared or went away).
+	fn set_runs_with(&mut self, mut runs: Vec<Run>, force: bool) -> bool {
 		self.source = None;
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
 				blank_placeholders(run);
 			}
 		}
-		if self.logical_runs() == Some(&runs) {
+		let same = self.logical_runs() == Some(runs.as_slice());
+		if same && !force {
 			return false;
 		}
 		// A shaped bar's blocks stay under its text.
@@ -1125,7 +1129,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 				.iter()
 				.enumerate()
 				.map(|(i, look)| {
-					let whole = Whole::new(runs, i);
+					let whole = Whole::new(runs, i, bidi);
 					let style = run_style(look.attrs, whole.run.multicell);
 					let item = InlineItem::Text { text: whole.run.text.clone(), style, span: 0 };
 					let mut para = para.clone();
@@ -1458,7 +1462,7 @@ struct Whole<'a> {
 
 impl<'a> Whole<'a> {
 	/// Run `i` of a row's `runs`.
-	fn new(runs: &'a [Run], i: usize) -> Self {
+	fn new(runs: &'a [Run], i: usize, bidi: Option<&Bidi>) -> Self {
 		let run = &runs[i];
 		let end = run.col + run.cols;
 		let (mut from, mut to) = (run.col, end);
@@ -1501,6 +1505,115 @@ impl<'a> Whole<'a> {
 				after = u16::from(blank && alike(to));
 			}
 		}
+		// A right-to-left run split from its block (a change of color, a
+		// selection, a mark) shapes with the whole block: its letters keep
+		// their joined forms and the font's positioning, and it draws its own
+		// cells.
+		let rtl = bidi.is_some_and(|bidi| bidi.rtl.get(i).copied().unwrap_or(false));
+		if rtl
+			&& run.multicell.is_none()
+			&& let Some(width) = char_cols(run)
+		{
+			let same = |j: usize| {
+				bidi.is_some_and(|bidi| bidi.rtl.get(j).copied().unwrap_or(false))
+					&& char_cols(&runs[j]) == Some(width)
+			};
+			let block =
+				|start: usize, stop: usize| runs[stop - 1].col + runs[stop - 1].cols - runs[start].col;
+			let mut start = i;
+			let mut stop = i + 1;
+			while start > 0
+				&& same(start - 1)
+				&& runs[start - 1].multicell.is_none()
+				&& runs[start - 1].col + runs[start - 1].cols == runs[start].col
+				&& block(start - 1, stop) <= LONGEST
+			{
+				start -= 1;
+			}
+			while stop < runs.len()
+				&& same(stop)
+				&& runs[stop].multicell.is_none()
+				&& runs[stop - 1].col + runs[stop - 1].cols == runs[stop].col
+				&& block(start, stop + 1) <= LONGEST
+			{
+				stop += 1;
+			}
+			if stop - start > 1 {
+				let mut text = String::new();
+				let mut clusters = Vec::new();
+				let mut own = 0..0;
+				let mut prev_lam = false;
+				let mut starts = Vec::new();
+				let mut edge = Vec::new();
+				let rtl_at =
+					|j: usize| bidi.is_some_and(|bidi| bidi.rtl.get(j).copied().unwrap_or(false));
+				// `piece` puts a ZWJ on each side of a cut between cells that
+				// join. Drop only that joiner where the block merges its two
+				// sides back together; a program's own ZWJ stays.
+				let right_joined = stop < runs.len()
+					&& rtl_at(stop)
+					&& runs[stop].col == runs[stop - 1].col + runs[stop - 1].cols
+					&& bidi::joins(
+						edge_cell(&runs[stop], &mut edge, false),
+						edge_cell(&runs[stop - 1], &mut edge, true),
+					);
+				let left_joined = start > 0
+					&& rtl_at(start - 1)
+					&& runs[start - 1].col + runs[start - 1].cols == runs[start].col
+					&& bidi::joins(
+						edge_cell(&runs[start], &mut edge, false),
+						edge_cell(&runs[start - 1], &mut edge, true),
+					);
+				let mut prev_last = None;
+				for j in (start..stop).rev() {
+					let cur = &runs[j];
+					cell_starts(cur, &mut starts);
+					let count = starts.len();
+					if j == i {
+						own.start = text.len();
+					}
+					let first_piece = edge_cell(cur, &mut edge, true);
+					let last_piece = edge_cell(cur, &mut edge, false);
+					let first_joined = if j + 1 < stop {
+						prev_last.is_some_and(|prev| bidi::joins(prev, first_piece))
+					} else {
+						right_joined
+					};
+					let last_joined = if j > start {
+						bidi::joins(last_piece, edge_cell(&runs[j - 1], &mut edge, true))
+					} else {
+						left_joined
+					};
+					for (k, &from) in starts.iter().enumerate() {
+						let to = starts.get(k + 1).copied().unwrap_or(cur.text.len());
+						let mut cell = &cur.text[from..to];
+						if k == 0 && first_joined {
+							cell = cell.strip_prefix('\u{200d}').unwrap_or(cell);
+						}
+						if k + 1 == count && last_joined {
+							cell = cell.strip_suffix('\u{200d}').unwrap_or(cell);
+						}
+						if prev_lam
+							&& cell.starts_with(['ا', 'آ', 'أ', 'إ'])
+							&& !text.ends_with('\u{200d}')
+						{
+							text.push('\u{200d}');
+						}
+						clusters.push(u32::try_from(text.len()).unwrap_or(u32::MAX));
+						text.push_str(cell);
+						prev_lam = cell.starts_with('ل');
+					}
+					prev_last = Some(last_piece);
+					if j == i {
+						own.end = text.len();
+					}
+				}
+				let col = runs[start].col;
+				let stop_col = runs[stop - 1].col + runs[stop - 1].cols;
+				let run = Run { text, clusters, col, cols: stop_col - col, ..run.clone() };
+				return Self { run: Cow::Owned(run), own, after };
+			}
+		}
 		if (from, to) == (run.col, end) {
 			return Self { run: Cow::Borrowed(run), own: 0..run.text.len(), after };
 		}
@@ -1519,6 +1632,16 @@ impl<'a> Whole<'a> {
 		}
 		let run = Run { text, clusters, col: from, cols: to - from, ..run.clone() };
 		Self { run: Cow::Owned(run), own, after }
+	}
+}
+
+/// The text of the first or last character cell of `run`.
+fn edge_cell<'a>(run: &'a Run, starts: &mut Vec<usize>, first: bool) -> &'a str {
+	cell_starts(run, starts);
+	if first {
+		&run.text[..starts.get(1).copied().unwrap_or(run.text.len())]
+	} else {
+		&run.text[starts.last().copied().unwrap_or(0)..]
 	}
 }
 
@@ -1996,7 +2119,7 @@ mod tests {
 
 	/// The first of a row's `runs` as it draws on cells `m`.
 	fn drawn(fonts: &mut FontSystem, runs: &[Run], m: Metrics) -> Shaped {
-		let whole = Whole::new(runs, 0);
+		let whole = Whole::new(runs, 0, None);
 		let para = set(fonts, &whole.run.text, 1000.0);
 		let mut shaped = Shaped::new(whole, false, para, fonts, m, 1.0, &mut Vec::new());
 		let snapping = text::TextSnap::default();
@@ -2103,7 +2226,7 @@ mod tests {
 			}
 			let runs = screen.runs(0);
 			assert_eq!(runs.len(), usize::from(letters));
-			let cols = |i| Whole::new(&runs, i).run.cols;
+			let cols = |i| Whole::new(&runs, i, None).run.cols;
 			(0..runs.len()).map(cols).max().unwrap_or(0)
 		};
 		assert_eq!(shaped(20), 20);
@@ -2461,7 +2584,7 @@ mod tests {
 				italic,
 				..TextStyle::default()
 			};
-			let whole = Whole::new(&runs, 0);
+			let whole = Whole::new(&runs, 0, None);
 			let item = InlineItem::Text { text: whole.run.text.clone(), style, span: 0 };
 			let para = text::layout(fonts, &[item], None, &ParagraphStyle {
 				white_space: WhiteSpace::Pre,
@@ -2533,5 +2656,178 @@ mod tests {
 				.collect::<Vec<_>>(),
 			[(0, "L"), (3, "R")]
 		);
+	}
+
+	/// A shaped bar's plates table with one strip.
+	fn one_strip() -> Plates {
+		shape::Plates {
+			strips: vec![shape::Strip {
+				col:      0,
+				cols:     1,
+				mirrored: false,
+				blocks:   Vec::new(),
+			}],
+			..shape::Plates::default()
+		}
+	}
+
+	#[test]
+	fn whole_merges_runs_only_of_the_same_width() {
+		for input in ["א🙂ב", "\x1b[31mא\x1b[32m🙂\x1b[33mב"] {
+			let mut screen = stencil_term::Screen::new(10, 1);
+			screen.feed(input.as_bytes());
+			let (runs, bidi) = bidi::reorder(screen.runs(0));
+			let bidi = bidi.expect("a right-to-left row");
+			assert!(runs.iter().any(|run| run.cols == 2), "{input}: a wide run");
+			for i in 0..runs.len() {
+				let whole = Whole::new(&runs, i, Some(&bidi));
+				assert!(
+					char_cols(&whole.run).is_some(),
+					"{input}: run {i} merged across widths: {:?}",
+					whole.run
+				);
+				assert_eq!(whole.run.cols, runs[i].cols, "{input}: run {i} merged across widths");
+				assert_eq!(whole.run.text, runs[i].text, "{input}: run {i}");
+			}
+		}
+	}
+
+	#[test]
+	fn whole_merges_at_most_a_longest_block() {
+		let mut screen = stencil_term::Screen::new(80, 1);
+		for color in 0..80 {
+			screen.feed(format!("\x1b[38;5;{}mא", 16 + color % 200).as_bytes());
+		}
+		let (runs, bidi) = bidi::reorder(screen.runs(0));
+		let bidi = bidi.expect("a right-to-left row");
+		assert_eq!(runs.len(), 80);
+		for i in 0..runs.len() {
+			let whole = Whole::new(&runs, i, Some(&bidi));
+			assert!(whole.run.cols <= LONGEST, "run {i} merged {} columns", whole.run.cols);
+			assert_eq!(
+				whole.run.text.chars().count(),
+				usize::from(whole.run.cols),
+				"run {i} holds one letter per column"
+			);
+		}
+	}
+
+	#[test]
+	fn clearing_the_plates_with_set_shaped_reorders_the_row() {
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("אב".as_bytes());
+		let runs = screen.runs(0);
+		let mut row = Row::default();
+		assert!(row.set_shaped(runs.clone(), one_strip()));
+		assert!(row.bidi.is_none(), "a shaped bar keeps logical order");
+		assert_eq!(row.shown(0), 0);
+		// The same runs with the plates gone: the row reorders though the
+		// runs did not change.
+		assert!(row.set_shaped(runs.clone(), Plates::default()));
+		assert!(row.plates().strips.is_empty());
+		assert_eq!(row.logical_runs(), Some(runs.as_slice()));
+		assert_eq!(row.shown(0), 1);
+		assert_eq!(row.shown(1), 0);
+		assert!(row.reads_rtl(0));
+	}
+
+	#[test]
+	fn force_redecides_bidi_after_blanking_placeholders() {
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("אב\u{10eeee}".as_bytes());
+		let raw = screen.runs(0);
+		assert!(raw.iter().any(|run| run.text.contains(PLACEHOLDER_CHAR)));
+		// Plates appearing drop the reordering, though the runs match the
+		// row's once the placeholders are blanked.
+		let mut row = Row::default();
+		assert!(row.set(raw.clone()));
+		assert!(row.bidi.is_some());
+		assert_eq!(row.shown(0), 1);
+		assert!(row.set_shaped(raw.clone(), one_strip()));
+		assert!(row.bidi.is_none(), "a shaped bar keeps logical order");
+		assert_eq!(row.shown(0), 0);
+		// And plates clearing bring it back, again on runs holding their
+		// placeholders.
+		assert!(row.set(raw));
+		assert!(row.bidi.is_some());
+		assert_eq!(row.shown(0), 1);
+	}
+
+	#[test]
+	fn whole_keeps_a_programs_zwj_at_an_unjoined_boundary() {
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("\x1b[31mب\u{200d}\x1b[32m؟".as_bytes());
+		let (runs, bidi) = bidi::reorder(screen.runs(0));
+		let bidi = bidi.expect("a right-to-left row");
+		assert_eq!(runs.len(), 2);
+		for i in 0..runs.len() {
+			let whole = Whole::new(&runs, i, Some(&bidi));
+			assert_eq!(whole.run.text, "ب\u{200d}؟", "run {i}");
+			assert!(char_cols(&whole.run).is_some(), "run {i}");
+		}
+	}
+
+	#[test]
+	fn whole_drops_synthetic_zwj_between_joined_runs() {
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("\x1b[31mب\x1b[32mب".as_bytes());
+		let (runs, bidi) = bidi::reorder(screen.runs(0));
+		let bidi = bidi.expect("a right-to-left row");
+		assert_eq!(runs.len(), 2);
+		for i in 0..runs.len() {
+			let whole = Whole::new(&runs, i, Some(&bidi));
+			assert_eq!(whole.run.text, "بب", "run {i}");
+			assert_eq!(whole.run.text.matches('\u{200d}').count(), 0, "run {i}");
+			assert!(char_cols(&whole.run).is_some(), "run {i}");
+		}
+		// A program's own ZWJ beside the synthetic joiner stays once.
+		let mut screen = stencil_term::Screen::new(10, 1);
+		screen.feed("\x1b[31mب\u{200d}\x1b[32mب".as_bytes());
+		let (runs, bidi) = bidi::reorder(screen.runs(0));
+		let bidi = bidi.expect("a right-to-left row");
+		for i in 0..runs.len() {
+			let whole = Whole::new(&runs, i, Some(&bidi));
+			assert_eq!(whole.run.text, "ب\u{200d}ب", "run {i}");
+			assert_eq!(whole.run.text.matches('\u{200d}').count(), 1, "run {i}");
+			assert!(char_cols(&whole.run).is_some(), "run {i}");
+		}
+	}
+
+	#[test]
+	fn whole_merges_colored_lam_alef_with_one_joiner() {
+		for le in ['ا', 'آ', 'أ', 'إ'] {
+			let mut screen = stencil_term::Screen::new(10, 1);
+			screen.feed(format!("ل\x1b[31m{le}").as_bytes());
+			let (runs, bidi) = bidi::reorder(screen.runs(0));
+			let bidi = bidi.expect("a right-to-left row");
+			assert_eq!(runs.len(), 2);
+			for i in 0..runs.len() {
+				let whole = Whole::new(&runs, i, Some(&bidi));
+				assert_eq!(whole.run.text, format!("ل\u{200d}{le}"), "run {i}");
+				assert!(char_cols(&whole.run).is_some(), "run {i}");
+			}
+		}
+	}
+
+	#[test]
+	fn whole_cut_strips_synthetic_joiners_at_its_edges() {
+		let mut screen = stencil_term::Screen::new(80, 1);
+		for color in 0..80 {
+			screen.feed(format!("\x1b[38;5;{}mب", 16 + color % 200).as_bytes());
+		}
+		let (runs, bidi) = bidi::reorder(screen.runs(0));
+		let bidi = bidi.expect("a right-to-left row");
+		assert_eq!(runs.len(), 80);
+		for i in 0..runs.len() {
+			let whole = Whole::new(&runs, i, Some(&bidi));
+			assert!(whole.run.cols <= LONGEST);
+			assert_eq!(
+				whole.run.text.chars().count(),
+				usize::from(whole.run.cols),
+				"run {i} holds one letter per column"
+			);
+			assert_eq!(whole.run.text.matches('\u{200d}').count(), 0, "run {i}");
+			assert!(char_cols(&whole.run).is_some(), "run {i}");
+		}
 	}
 }

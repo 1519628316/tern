@@ -897,6 +897,16 @@ impl Grid {
 		Some(ui.map_box_rect(self.drawn.rows_el, rect).raw())
 	}
 
+	/// The viewport rectangle of the cells' box (`.tv-rows`).
+	pub fn rows_rect(&self, ui: &Document) -> gfx::Rect {
+		ui.rect_now(self.drawn.rows_el).raw()
+	}
+
+	/// The logical column drawn at column `col` of visible row `row`.
+	pub fn logical_at(&self, ui: &Document, row: u16, col: u16) -> u16 {
+		self.logical_col(ui, i64::from(row) - self.drawn.offset, col)
+	}
+
 	/// The last layout's viewport rectangle of `cols` cells from visible
 	/// (`row`, `col`), once the cell is measured.
 	pub fn cell_rect(&self, ui: &Document, row: u16, col: u16, cols: u16) -> Option<gfx::Rect> {

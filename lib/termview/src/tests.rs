@@ -2016,6 +2016,45 @@ impl Strip {
 		self.row_shapes(1.0, inverse)
 	}
 
+	/// The drawn column logical column `col` of painted row `row` is at.
+	fn shown(&self, row: usize, col: u16) -> u16 {
+		let cells = self
+			.doc
+			.painted::<Cells>(self.grid.drawn.rows_el)
+			.expect("cells");
+		cells.frame.rows[row].shown(col)
+	}
+
+	/// The drawn column spans logical `cols` from `col` cover on row `row`.
+	fn spans(&self, row: usize, col: u16, cols: u16) -> Vec<(u16, u16)> {
+		let cells = self
+			.doc
+			.painted::<Cells>(self.grid.drawn.rows_el)
+			.expect("cells");
+		cells.frame.rows[row].spans(col, cols)
+	}
+
+	/// The drawn column of each pixel in [`Strip::shapes`], row-major.
+	fn shape_columns(&self) -> Vec<u16> {
+		let scale = self.doc.scale;
+		let edge = |col: u16| (Self::PAD + f32::from(col) * Self::CELL.w) * scale;
+		let below = |rows: f32| ((Self::PAD + rows * Self::CELL.h) * scale) as u32;
+		let (left, right) = (edge(0) as u32, edge(Self::COLS) as u32);
+		let (top, bottom) = (below(1.0), below(2.0));
+		let mut columns = Vec::new();
+		for _ in top + 4..bottom - 4 {
+			for x in left..right {
+				let at = x as f32 + 0.5;
+				let col = (at - edge(0)) / (Self::CELL.w * scale);
+				let col = u16::try_from(col.floor().max(0.0) as u32)
+					.unwrap_or(Self::COLS - 1)
+					.min(Self::COLS - 1);
+				columns.push(col);
+			}
+		}
+		columns
+	}
+
 	fn row_shapes(&mut self, row: f32, inverse: std::ops::Range<u16>) -> Vec<Option<bool>> {
 		self.grid.draw(&mut self.doc, &mut self.term);
 		self.doc.update(0.0);
@@ -2185,6 +2224,149 @@ fn a_covering_cursor_shows_the_ink_of_the_word_under_it() {
 			strip.compose("");
 		}
 	}
+}
+
+#[test]
+fn a_right_to_left_word_draws_alike_however_it_is_split() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for word in ["שלום", "مرحبا", "سلام", "پژوهش", "لا", "م\u{064e}ر"] {
+		let cols = strip.print(word);
+		let plain = strip.shapes(0..0);
+		assert!(plain.contains(&Some(true)), "{word}: drawn");
+		// Every letter in a color of its own.
+		strip.print(word);
+		strip.feed("\r");
+		for (blue, c) in (200..).zip(word.chars()) {
+			strip.feed(&format!("\x1b[38;2;230;230;{blue}m{c}"));
+		}
+		assert!(!differ(&plain, &strip.shapes(0..0)), "{word}: colored");
+		// A selection dragged across it.
+		for to in 0..cols {
+			strip.print(word);
+			strip.term.screen_mut().select((1, 0), (1, to));
+			assert!(!differ(&plain, &strip.shapes(0..0)), "{word}: selected to {to}");
+		}
+	}
+}
+
+#[test]
+fn a_mixed_direction_row_draws_alike_however_it_is_split() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for row in ["אב xy", "שלום src", "مرحبا 123", "אב│גד"] {
+		let cols = strip.print(row);
+		let plain = strip.shapes(0..0);
+		assert!(plain.contains(&Some(true)), "{row}: drawn");
+		strip.print(row);
+		strip.feed("\r");
+		for (blue, c) in (200..).zip(row.chars()) {
+			strip.feed(&format!("\x1b[38;2;230;230;{blue}m{c}"));
+		}
+		assert!(!differ(&plain, &strip.shapes(0..0)), "{row}: colored");
+		for to in 0..cols {
+			strip.print(row);
+			strip.term.screen_mut().select((1, 0), (1, to));
+			assert!(!differ(&plain, &strip.shapes(0..0)), "{row}: selected to {to}");
+		}
+	}
+}
+
+#[test]
+fn a_right_to_left_cursor_and_find_draw_in_drawn_columns() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	for word in ["שלום", "مرحبا", "سلام", "م\u{064e}ر"] {
+		let cols = strip.print(word);
+		let plain = strip.shapes(0..0);
+		assert!(plain.contains(&Some(true)), "{word}: drawn");
+		let shown: Vec<u16> = (0..cols).map(|col| strip.shown(1, col)).collect();
+		for logical in 0..cols {
+			let drawn = shown[usize::from(logical)];
+			strip.print(word);
+			strip.feed(&format!("\x1b[{}G\x1b[?25h", logical + 1));
+			let shapes = strip.shapes(drawn..drawn + 1);
+			assert!(!differ(&plain, &shapes), "{word}: cursor on logical {logical}, drawn at {drawn}");
+		}
+	}
+	// A find across right-to-left and left-to-right cells: logical columns
+	// 0..4 of `אב xy` (`אב x`) draw in columns 0..1 and 2..5.
+	strip.print("אב xy");
+	strip.find(0..0);
+	let plain = strip.shapes(0..0);
+	let columns = strip.shape_columns();
+	assert_eq!(columns.len(), plain.len());
+	// Mark the same range first and render it with no hit: ink that changes
+	// when the hit is set comes from the hit plate alone, not the mark.
+	strip
+		.term
+		.screen_mut()
+		.set_marker(stencil_term::Marker::text("אב x", 1).ok());
+	let marked = strip.shapes(0..0);
+	assert_ne!(marked, plain, "the mark shows over the range");
+	strip
+		.grid
+		.set_hit(&mut strip.doc, &mut strip.term, Some((1, 0, 4)));
+	let hit = strip.shapes(0..0);
+	let spans = strip.spans(1, 0, 4);
+	assert_eq!(spans, [(0, 1), (2, 3)]);
+	let inside = |col: u16| {
+		spans
+			.iter()
+			.any(|&(from, n)| (from..from + n).contains(&col))
+	};
+	let mut changed_in = vec![false; spans.len()];
+	for (i, &col) in columns.iter().enumerate() {
+		let changed = hit[i] != marked[i];
+		if !inside(col) {
+			assert!(!changed, "hit ink outside the drawn spans at column {col}");
+			continue;
+		}
+		for (at, &(from, n)) in spans.iter().enumerate() {
+			if (from..from + n).contains(&col) && changed {
+				changed_in[at] = true;
+			}
+		}
+	}
+	assert!(
+		changed_in.iter().all(|&changed| changed),
+		"the current hit plate shows in every drawn piece: {changed_in:?}"
+	);
+}
+
+#[test]
+fn a_link_underline_on_a_right_to_left_row_draws_its_drawn_pieces() {
+	let Some(mut strip) = Strip::new(2.0) else {
+		return;
+	};
+	strip.print("אב xy");
+	let plain = strip.shapes(0..0);
+	let columns = strip.shape_columns();
+	assert_eq!(columns.len(), plain.len());
+	let spans = strip.spans(1, 0, 2);
+	assert_eq!(spans, [(3, 2)], "the Hebrew word draws at columns 3 and 4");
+	strip.grid.set_links(&mut strip.doc, &[(1, 0, 2)]);
+	let linked = strip.shapes(0..0);
+	let inside = |col: u16| {
+		spans
+			.iter()
+			.any(|&(from, n)| (from..from + n).contains(&col))
+	};
+	let mut changed_cols = Vec::new();
+	for (i, &col) in columns.iter().enumerate() {
+		let changed = linked[i] != plain[i];
+		if !inside(col) {
+			assert!(!changed, "underline ink outside the drawn span at column {col}");
+		} else if changed && !changed_cols.contains(&col) {
+			changed_cols.push(col);
+		}
+	}
+	changed_cols.sort_unstable();
+	let drawn: Vec<u16> = spans.iter().flat_map(|&(from, n)| from..from + n).collect();
+	assert_eq!(changed_cols, drawn, "underline ink under every drawn column");
 }
 
 #[test]
@@ -2362,11 +2544,16 @@ fn command_blocks_keep_the_toolbar_of_a_command_whose_prompt_is_above_the_view()
 
 /// A drawn grid showing what `output` prints, its touch selection on.
 fn drawn_grid(output: &str) -> (Document, GridHandle, Rc<RefCell<Terminal>>) {
+	drawn_grid_on(output, 1.0)
+}
+
+/// [`drawn_grid`] at device scale `scale` device pixels per px.
+fn drawn_grid_on(output: &str, scale: f32) -> (Document, GridHandle, Rc<RefCell<Terminal>>) {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
 	doc.add_compiled(&SHEET);
-	doc.set_viewport(800.0, 600.0, 1.0);
+	doc.set_viewport(800.0, 600.0, scale);
 	let body = doc.body();
 	let mut screen = stencil_term::Screen::new(80, 24);
 	screen.feed(output.as_bytes());
@@ -2381,6 +2568,439 @@ fn drawn_grid(output: &str) -> (Document, GridHandle, Rc<RefCell<Terminal>>) {
 	});
 	doc.update(0.0);
 	(doc, handle, term)
+}
+
+#[test]
+fn a_composition_and_its_caret_on_a_mixed_direction_row_follow_the_drawn_column() {
+	// Drawn `xy בא`, the cursor on `ב`, drawn at column 3.
+	let (mut doc, handle, term) = drawn_grid("אב xy\x1b[2G");
+	let caret = |grid: &Grid| {
+		let caret = grid.cursor.caret.as_ref().expect("a caret");
+		(caret.at, caret.field)
+	};
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert_eq!(row.shown(1), 3, "the letter draws at column 3");
+		assert_eq!(caret(grid), (Some((0, 3)), Some((0, 3))));
+		assert!(
+			matches!(grid.cursor.covered, paint::Covered::Word { col: 3, .. }),
+			"the letter as its row draws it"
+		);
+	});
+	let input = handle.get(&doc).unwrap().input();
+	doc.focus(input);
+	doc.handle_input(stencil_ui::InputEvent::Preedit { text: String::from("xy"), cursor: None });
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.draw(doc, &mut term.borrow_mut());
+		assert_eq!(caret(grid), (Some((0, 5)), Some((0, 5))), "after `xy`");
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let own = cells.frame.composed.expect("a composition");
+		let runs = cells.frame.rows[own].runs.as_deref().expect("its runs");
+		assert_eq!((runs[0].text.as_str(), runs[0].col), ("xy", 3));
+	});
+}
+
+#[test]
+fn a_covering_cursor_on_a_right_to_left_row_marks_its_drawn_word() {
+	let (mut doc, handle, _term) = drawn_grid("אב xy\x1b[2G");
+	handle.with_grid(&mut doc, |grid, doc| {
+		let caret = grid.cursor.caret.as_ref().expect("a caret");
+		assert_eq!(caret.at, Some((0, 3)));
+		assert_eq!(caret.ch, "ב");
+		assert_eq!(caret.cols, 1);
+		assert!(
+			matches!(grid.cursor.covered, paint::Covered::Word { row: 0, col: 3, .. }),
+			"the word at the drawn cell"
+		);
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert!(row.in_word(3));
+		assert_eq!(row.logical(3), 1);
+	});
+	// The same over a word whose letters a color change splits runs.
+	let (mut doc, handle, _term) = drawn_grid("\x1b[31mאב\x1b[32mגד\x1b[0m\x1b[3G");
+	handle.with_grid(&mut doc, |grid, doc| {
+		let caret = grid.cursor.caret.as_ref().expect("a caret");
+		assert_eq!(caret.at, Some((0, 1)));
+		assert_eq!(caret.ch, "ג");
+		assert!(
+			matches!(grid.cursor.covered, paint::Covered::Word { row: 0, col: 1, .. }),
+			"the split word at the drawn cell"
+		);
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert!(row.in_word(1));
+		assert_eq!(row.logical(1), 2);
+		assert_eq!(row.runs.as_ref().map(Vec::len), Some(2), "two colored runs");
+	});
+}
+
+#[test]
+fn grid_selection_find_and_links_follow_drawn_columns() {
+	let (mut doc, handle, term) = drawn_grid("  אב xy");
+	// Drawn `  xy בא`: the Hebrew word moves to columns 5 and 6.
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert_eq!(row.spans(2, 2), [(5, 2)]);
+	});
+	term.borrow_mut().screen_mut().select((0, 2), (0, 3));
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("אב"));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		let runs = row.runs.as_deref().expect("runs");
+		let selected: Vec<(u16, u16)> = runs
+			.iter()
+			.filter(|run| run.selected)
+			.map(|run| (run.col, run.cols))
+			.collect();
+		assert_eq!(selected, [(5, 2)], "selected runs at their drawn columns");
+		assert!(
+			runs
+				.iter()
+				.filter(|run| run.selected)
+				.all(|run| run.col >= 5),
+			"no selected run over logical columns 2..4"
+		);
+	});
+	term.borrow_mut().screen_mut().clear_selection();
+	term
+		.borrow_mut()
+		.screen_mut()
+		.set_marker(stencil_term::Marker::text("אב", 1).ok());
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		let runs = row.runs.as_deref().expect("runs");
+		let marked: Vec<(u16, u16)> = runs
+			.iter()
+			.filter(|run| run.mark == 1)
+			.map(|run| (run.col, run.cols))
+			.collect();
+		assert_eq!(marked, row.spans(2, 2));
+		assert_eq!(marked, [(5, 2)]);
+	});
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_hit(doc, &mut term.borrow_mut(), Some((0, 2, 2)));
+	});
+	handle.with_grid(&mut doc, |grid, doc| {
+		let rect = grid.hit_rect(doc).expect("a hit rect");
+		let cell = grid.cell_rect(doc, 0, 2, 2).expect("a cell rect");
+		let origin = doc.rect(grid.drawn.rows_el).raw();
+		let m = grid.sizing.metrics.expect("metrics");
+		assert!((rect.x - cell.x).abs() < 0.01 && (rect.w - cell.w).abs() < 0.01);
+		assert!((rect.x - (origin.x + 5.0 * m.w)).abs() < 0.01, "{rect:?}");
+		assert!((rect.w - 2.0 * m.w).abs() < 0.01, "{rect:?}");
+		assert!((rect.y - origin.y).abs() < 0.01, "the slot row: {rect:?}");
+		assert!((rect.h - m.h).abs() < 0.01, "{rect:?}");
+	});
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_links(doc, &[(0, 2, 2)]);
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		assert_eq!(cells.frame.links, [(0, 2, 2)]);
+	});
+}
+
+#[test]
+fn a_mixed_row_pointer_and_cell_rects_map_both_ways() {
+	// Drawn `  xy בא`: each drawn column reads the logical column here, and
+	// each logical column draws there.
+	const DRAWN_TO_LOGICAL: [u16; 7] = [0, 1, 5, 6, 4, 3, 2];
+	const LOGICAL_TO_DRAWN: [u16; 7] = [0, 1, 6, 5, 4, 2, 3];
+	for scale in [1.0, 2.0] {
+		let (mut doc, handle, term) = drawn_grid_on("  אב xy", scale);
+		handle.with_grid(&mut doc, |grid, doc| {
+			let origin = doc.rect(grid.drawn.rows_el).raw();
+			let m = grid.sizing.metrics.expect("metrics");
+			{
+				let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+				let row = &cells.frame.rows[0];
+				let logicals: Vec<u16> = (0..7).map(|col| row.logical(col)).collect();
+				let showns: Vec<u16> = (0..7).map(|col| row.shown(col)).collect();
+				assert_eq!(logicals, DRAWN_TO_LOGICAL, "scale {scale} drawn to logical");
+				assert_eq!(showns, LOGICAL_TO_DRAWN, "scale {scale} logical to drawn");
+				for col in 0..7u16 {
+					assert_eq!(row.shown(row.logical(col)), col, "scale {scale} round trip");
+					assert_eq!(row.logical(row.shown(col)), col, "scale {scale} round trip");
+				}
+			}
+			for drawn in 0..7u16 {
+				let x = origin.x + (f32::from(drawn) + 0.5) * m.w;
+				let y = origin.y + 0.5 * m.h;
+				let expected = DRAWN_TO_LOGICAL[usize::from(drawn)];
+				assert_eq!(
+					grid.range_at(doc, &term.borrow(), x, y).map(|(at, _)| at),
+					Some((0, expected)),
+					"scale {scale} drawn column {drawn}"
+				);
+				assert_eq!(
+					grid.cell_at(doc, &term.borrow(), x, y).map(|(at, _)| at),
+					Some((0, expected)),
+					"scale {scale} drawn column {drawn}"
+				);
+			}
+			for logical in 0..7u16 {
+				let shown = LOGICAL_TO_DRAWN[usize::from(logical)];
+				let rect = grid.cell_rect(doc, 0, logical, 1).expect("a cell rect");
+				let center = origin.x + (f32::from(shown) + 0.5) * m.w;
+				assert!(
+					(rect.center().x - center).abs() < 0.01,
+					"scale {scale} logical column {logical} drawn at {shown}: {rect:?}"
+				);
+			}
+		});
+	}
+	// Drawn `日本 בא`: columns 0..7 read logical 3,4 (日), 5,6 (本), 2 (space),
+	// 1 (ב), 0 (א).
+	const WIDE_DRAWN_TO_LOGICAL: [u16; 7] = [3, 4, 5, 6, 2, 1, 0];
+	const WIDE_LOGICAL_TO_DRAWN: [u16; 7] = [6, 5, 4, 0, 1, 2, 3];
+	let (mut doc, handle, term) = drawn_grid("אב 日本");
+	handle.with_grid(&mut doc, |grid, doc| {
+		let origin = doc.rect(grid.drawn.rows_el).raw();
+		let m = grid.sizing.metrics.expect("metrics");
+		{
+			let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+			let row = &cells.frame.rows[0];
+			assert_eq!(row.spans(3, 2), [(0, 2)], "日 spans its drawn columns");
+			assert_eq!(row.spans(5, 2), [(2, 2)], "本 spans its drawn columns");
+			let logicals: Vec<u16> = (0..7).map(|col| row.logical(col)).collect();
+			let showns: Vec<u16> = (0..7).map(|col| row.shown(col)).collect();
+			assert_eq!(logicals, WIDE_DRAWN_TO_LOGICAL, "wide drawn to logical");
+			assert_eq!(showns, WIDE_LOGICAL_TO_DRAWN, "wide logical to drawn");
+			for col in 0..7u16 {
+				assert_eq!(row.shown(row.logical(col)), col, "wide round trip");
+				assert_eq!(row.logical(row.shown(col)), col, "wide round trip");
+			}
+		}
+		for drawn in 0..7u16 {
+			let x = origin.x + (f32::from(drawn) + 0.5) * m.w;
+			let y = origin.y + 0.5 * m.h;
+			let expected = WIDE_DRAWN_TO_LOGICAL[usize::from(drawn)];
+			assert_eq!(
+				grid.range_at(doc, &term.borrow(), x, y).map(|(at, _)| at),
+				Some((0, expected)),
+				"wide drawn column {drawn}"
+			);
+			assert_eq!(
+				grid.cell_at(doc, &term.borrow(), x, y).map(|(at, _)| at),
+				Some((0, expected)),
+				"wide drawn column {drawn}"
+			);
+		}
+		for logical in 0..7u16 {
+			let shown = WIDE_LOGICAL_TO_DRAWN[usize::from(logical)];
+			let rect = grid.cell_rect(doc, 0, logical, 1).expect("a cell rect");
+			assert!(
+				(rect.x - (origin.x + f32::from(shown) * m.w)).abs() < 0.01,
+				"logical {logical} drawn at {shown}: {rect:?}"
+			);
+			assert!(
+				(rect.w - m.w).abs() < 0.01,
+				"logical {logical} is one drawn column wide: {rect:?}"
+			);
+		}
+	});
+}
+
+#[test]
+fn mouse_reports_logical_columns_on_a_right_to_left_row() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed("אב xy".as_bytes());
+	screen.feed(b"\x1b[?1000h\x1b[?1006h");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	doc.update(0.0);
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	doc.update(0.0);
+	let click = |doc: &mut Document, root: NodeId, at: Vec2, shift: bool| {
+		let mut down = Event::new(EventKind::PointerDown, root);
+		down.button = PointerButton::Primary;
+		down.clicks = 1;
+		down.mods.shift = shift;
+		down.x = at.x;
+		down.y = at.y;
+		pointerdown(doc, root, &mut down);
+		let up = Event::new(EventKind::PointerUp, root);
+		pointerup(doc, root, &up);
+	};
+	let at = |doc: &mut Document, handle: GridHandle, logical: u16| -> Vec2 {
+		handle
+			.with_grid(doc, |grid, doc| grid.cell_rect(doc, 0, logical, 1).unwrap().center())
+			.unwrap()
+	};
+	for (logical, bytes) in [(0u16, b"\x1b[<0;1;1M".as_slice()), (4u16, b"\x1b[<0;5;1M".as_slice())]
+	{
+		sent.lock().clear();
+		let center = at(&mut doc, handle, logical);
+		click(&mut doc, root, center, false);
+		assert!(
+			sent.lock().starts_with(bytes),
+			"logical {logical}: {:?}",
+			String::from_utf8_lossy(&sent.lock())
+		);
+	}
+	// ⇧+click stays a local selection: the program sees no mouse report.
+	sent.lock().clear();
+	term.borrow_mut().screen_mut().select((0, 0), (0, 0));
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	let center = at(&mut doc, handle, 4);
+	click(&mut doc, root, center, true);
+	assert!(sent.lock().is_empty(), "no mouse report with shift");
+	assert_eq!(
+		term.borrow().screen().selection_text().as_deref(),
+		Some("אב xy"),
+		"the local selection follows logical columns"
+	);
+}
+
+#[test]
+fn touch_handles_sit_at_drawn_edges_for_a_partial_selection() {
+	// Drawn `הדג בא ab`: a word spans drawn columns 0 to 2.
+	let (mut doc, handle, term) = drawn_grid("ab אב גדה");
+	let word = handle
+		.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, 0, 7, 1).unwrap().center())
+		.unwrap();
+	touchsel::hold(&mut doc, handle.root(), word.x, word.y);
+	doc.update(0.0);
+	assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("גדה"));
+	// Select a sub-range of the word: logical columns 6 and 7 (`גד`).
+	term.borrow_mut().screen_mut().select((0, 6), (0, 7));
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	doc.update(0.0);
+	assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("גד"));
+	let (start, end, shown_start, shown_end) = handle
+		.with_grid(&mut doc, |grid, doc| {
+			let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+			let row = &cells.frame.rows[0];
+			let start = grid.shown_cell(doc, 0, 6);
+			let end = grid.shown_cell(doc, 0, 7);
+			assert_eq!(start.0, row.shown(6));
+			assert_eq!(end.0, row.shown(7));
+			(start, end, row.shown(6), row.shown(7))
+		})
+		.unwrap();
+	assert!(start.1 && end.1, "both cells read right to left");
+	let w = handle
+		.with_grid(&mut doc, |grid, _| grid.sizing.metrics.expect("metrics").w)
+		.unwrap();
+	let mut middle = |selector: &str| {
+		let node = doc.query_all(selector).expect("a selector")[0];
+		doc.rect(node).raw().center().x
+	};
+	let left = middle(".tv-tsel");
+	let start_edge = f32::from(shown_start + u16::from(start.1)) * w;
+	let end_edge = f32::from(shown_end + u16::from(!end.1)) * w;
+	assert!(
+		(middle(".tv-handle.start") - left - start_edge).abs() < 0.01,
+		"at the right edge of the first drawn cell"
+	);
+	assert!(
+		(middle(".tv-handle.end") - left - end_edge).abs() < 0.01,
+		"at the left edge of the last drawn cell"
+	);
+}
+
+#[test]
+fn row_bidi_cache_updates_when_a_row_changes_or_clears() {
+	let (mut doc, handle, term) = drawn_grid("אב");
+	let texts =
+		|runs: &[stencil_term::Run]| runs.iter().map(|run| run.text.as_str()).collect::<String>();
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert_eq!(texts(row.logical_runs().unwrap_or_default()), "אב");
+		assert_eq!(row.shown(0), 1);
+		assert_eq!(row.shown(1), 0);
+		assert_eq!(row.logical(0), 1);
+		assert!(row.reads_rtl(0));
+	});
+	term.borrow_mut().screen_mut().feed(b"\r\x1b[2Kplain");
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert_eq!(texts(row.runs.as_deref().unwrap_or_default()), "plain");
+		assert_eq!(row.logical_runs(), row.runs.as_deref());
+		assert_eq!(row.shown(0), 0);
+		assert_eq!(row.shown(1), 1);
+		assert_eq!(row.logical(0), 0);
+		assert!(!row.reads_rtl(0));
+	});
+	term
+		.borrow_mut()
+		.screen_mut()
+		.feed("\r\x1b[2Kשלום".as_bytes());
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		assert_eq!(texts(row.logical_runs().unwrap_or_default()), "שלום");
+		assert_eq!(row.shown(0), 3);
+		assert_eq!(row.shown(3), 0);
+		assert_eq!(row.logical(0), 3);
+		assert!(row.reads_rtl(0));
+	});
+	term.borrow_mut().screen_mut().feed(b"\x1b[2J");
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let row = &cells.frame.rows[0];
+		let runs = row.runs.as_deref().expect("set to the empty row");
+		assert!(runs.is_empty(), "no stale runs");
+		assert_eq!(row.logical_runs(), Some(runs));
+		assert_eq!(row.shown(0), 0);
+		assert_eq!(row.shown(2), 2);
+		assert!(!row.reads_rtl(0));
+	});
+}
+
+#[test]
+fn prompt_bar_rows_do_not_reorder() {
+	let mut screen = stencil_term::Screen::new(10, 1);
+	screen.feed("אב".as_bytes());
+	let runs = screen.runs(0);
+	let plates = shape::Plates {
+		strips: vec![shape::Strip {
+			col:      0,
+			cols:     1,
+			mirrored: false,
+			blocks:   Vec::new(),
+		}],
+		..shape::Plates::default()
+	};
+	let mut row = paint::Row::default();
+	assert!(row.set_shaped(runs.clone(), plates.clone()));
+	assert_eq!(row.runs.as_deref(), Some(runs.as_slice()));
+	assert_eq!(row.logical_runs(), Some(runs.as_slice()));
+	for col in 0..4 {
+		assert_eq!(row.shown(col), col, "column {col}");
+	}
+	assert_eq!(row.plates(), &plates);
+	assert!(!row.reads_rtl(0));
+	// Clearing the plates makes it an ordinary row again: it reorders.
+	assert!(row.set(runs.clone()));
+	assert!(row.plates().strips.is_empty());
+	assert_eq!(row.logical_runs(), Some(runs.as_slice()));
+	assert_eq!(row.shown(0), 1);
+	assert_eq!(row.shown(1), 0);
+	assert!(row.reads_rtl(0));
 }
 
 #[test]

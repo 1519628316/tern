@@ -919,8 +919,8 @@ fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 	if first.w <= 0.0 || first.h <= 0.0 || rows == 0 {
 		return None;
 	}
-	let col = ((x - first.x) / first.w).floor();
-	if col < 0.0 || col >= f32::from(cols) {
+	let drawn = ((x - grid.rows_rect(ui).x) / first.w).floor();
+	if drawn < 0.0 || drawn >= f32::from(cols) {
 		return None;
 	}
 	let on = |ui: &mut Document, row: u16| {
@@ -947,7 +947,13 @@ fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 		}
 		(on(ui, lo)? == (true, true)).then_some(lo)?
 	};
-	Some((row, col as u16))
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_sign_loss,
+		reason = "clamped to 0..cols, a u16"
+	)]
+	let drawn = drawn as u16;
+	Some((row, grid.logical_at(ui, row, drawn)))
 }
 
 impl Row {
