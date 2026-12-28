@@ -2490,4 +2490,46 @@ mod tests {
 		assert!(!current, "it runs the program as installed");
 		assert!(aside, "its program was set aside, but it runs {exe:?}");
 	}
+
+	#[cfg(unix)]
+	#[test]
+	fn rejects_control_chars_in_state_dir_and_escapes_systemd_and_toml_inputs() {
+		for bad in ["/tmp/a\nExecStartPre=/bin/id", "/tmp/a\rb", "/tmp/a\0b"] {
+			assert!(
+				parse(&[String::from("--state-dir"), String::from(bad)]).is_err(),
+				"state-dir with control char must be rejected: {bad:?}"
+			);
+		}
+
+		let injected_env = [(
+			String::from("HTTPS_PROXY"),
+			String::from("http://p\nExecStartPre=/bin/id"),
+		)];
+		let service = Service {
+			exe: Path::new("/opt/tern"),
+			state: Path::new("/tmp/a\nExecStartPre=/bin/id"),
+			pass: true,
+			allow: &[],
+			env: &injected_env,
+			user: None,
+		};
+		let text = unit(UNIT, &service, &[
+			String::from("--state-dir"),
+			String::from("/tmp/a\nExecStartPre=/bin/id"),
+		]);
+		assert!(
+			!text.lines().any(|l| l.starts_with("ExecStartPre=")),
+			"injected directive leaked into systemd unit:\n{text}"
+		);
+		assert_eq!(systemd_quote("a\nb\rc", false), "\"a\\nb\\rc\"");
+
+		let injected_user = "alice\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"*\"\nusers = [\"*\"]\n#";
+		let rendered = rule(injected_user, true);
+		let (policy, _) = access::parse(&rendered).expect("rendered rule must remain valid TOML");
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:k", "root", Privilege::Root),
+			"injected [[allow]] rule escalated access:\n{rendered}"
+		);
+		assert_eq!(toml_string("a\nb\rc\td\0"), "\"a\\nb\\rc\\td\\u0000\"");
+	}
 }
