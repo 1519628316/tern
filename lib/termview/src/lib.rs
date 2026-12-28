@@ -1065,6 +1065,9 @@ struct Cursor {
 	/// draws wider than its cell, shrunk as the cells shrink it
 	/// ([`paint::cell_fit`]); `None` keeps the grid's.
 	font:          Option<f32>,
+	/// The fill and ink the program gave it ([`look::cursor_tones`]), set on
+	/// its element and its effects over the theme's.
+	tones:         [Option<look::Tone>; 2],
 	/// `.tv-fx`: the cursor's trails and pulses, under the cursor
 	/// ([`Effects`]).
 	fx:            NodeId,
