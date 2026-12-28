@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- `tern remote install` could write injected directives into systemd unit files or `access.toml` when `--state-dir`, proxy environment variables, or `SUDO_USER` contained control characters
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
