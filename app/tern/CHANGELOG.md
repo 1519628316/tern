@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Two open windows could try updating the same remote host and keep showing an update failure after it had updated successfully
+
 ## 1.0.6
 
 ### Added
