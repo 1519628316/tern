@@ -123,16 +123,18 @@ impl Prompt {
 			return false;
 		};
 		let screen = term.screen();
-		if (mark.screen, mark.version) == (term.screen_id(), screen.version()) {
+		if mark.screen == term.screen_id() {
+			if mark.printed != screen.printed() {
+				return true;
+			}
+			// Only reflow changes the baseline a new link will be compared to.
+			if mark.size != (screen.cols(), screen.rows()) {
+				*mark = Mark::of(term);
+			}
 			return false;
 		}
 		let now = Mark::of(term);
-		let passed = if mark.screen == now.screen {
-			mark.printed != now.printed
-		} else {
-			(&mark.text, mark.cursor) != (&now.text, now.cursor)
-		};
-		// A resize moves the text a new link's screen is compared to.
+		let passed = (&mark.text, mark.cursor) != (&now.text, now.cursor);
 		*mark = now;
 		passed
 	}
@@ -142,8 +144,8 @@ impl Prompt {
 struct Mark {
 	/// The screen ([`Terminal::screen_id`]).
 	screen:  u64,
-	/// Its state as last compared ([`stencil_term::Screen::version`]).
-	version: u64,
+	/// Its size when the text was taken.
+	size:    (u16, u16),
 	/// What was printed on it by then ([`stencil_term::Screen::printed`]).
 	printed: u64,
 	/// The text it showed and the cursor's cell: what tells the prompt on the
@@ -153,12 +155,19 @@ struct Mark {
 	cursor:  (i64, u16),
 }
 
+#[cfg(test)]
+thread_local! {
+	static CAPTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Mark {
 	fn of(term: &Terminal) -> Self {
+		#[cfg(test)]
+		CAPTURES.set(CAPTURES.get() + 1);
 		let screen = term.screen();
 		Self {
 			screen:  term.screen_id(),
-			version: screen.version(),
+			size:    (screen.cols(), screen.rows()),
 			printed: screen.printed(),
 			text:    screen.capture(CaptureFormat::Text, Capture::default()),
 			cursor:  screen.cursor_cell_range(),
@@ -1107,6 +1116,27 @@ mod tests {
 			away.print(next);
 			assert!(away.shown().is_empty(), "answered on another device: {next:?}");
 		}
+	}
+
+	#[test]
+	fn selecting_text_at_a_prompt_does_not_replay_the_block() {
+		let mut away = Away::new(true);
+		away.run("make%20install");
+		away.wait(10.0);
+		away.print("Password: ");
+		away.hide(true);
+		away.wait(2.0);
+		assert_eq!(away.shown().len(), 1);
+		let captures = CAPTURES.get();
+		away.app.stage.reclaim_terms(&mut away.app.session);
+		let pane = away.app.session.pane_mut(away.pane).expect("the pane");
+		let screen = pane.term.as_mut().expect("its terminal").screen_mut();
+		assert!(screen.capturing().is_some());
+		let version = screen.version();
+		screen.select((0, 0), (0, 3));
+		assert_ne!(screen.version(), version);
+		away.wait(1.0);
+		assert_eq!(CAPTURES.get(), captures);
 	}
 
 	#[test]
