@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
+
 ## 1.0.6
 
 ### Added
