@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Clicking into a web page while editing its address sends typing to the page instead of the address bar
+
 ## 1.0.8
 
 ### Breaking Changes
