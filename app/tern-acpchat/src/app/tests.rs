@@ -994,8 +994,13 @@ impl Chat {
 	/// opened as `s1`. A `quota/status` request stays pending.
 	fn opened(init: Value) -> Self {
 		let mut chat = Self::opening();
-		chat.app.answer(
-			&mut chat.ui,
+		chat.open_first(init);
+		chat
+	}
+
+	fn open_first(&mut self, init: Value) {
+		self.app.answer(
+			&mut self.ui,
 			Request {
 				what:   Pending::Initialize,
 				method: acp::AGENT_METHOD_NAMES.initialize,
@@ -1003,9 +1008,8 @@ impl Chat {
 			},
 			Ok(init),
 		);
-		assert_eq!(chat.sent(1), ["session/new"]);
-		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
-		chat
+		assert_eq!(self.sent(1), ["session/new"]);
+		self.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
 	}
 
 	/// A chat connected to its scripted agent, before `initialize` answered
@@ -2282,6 +2286,25 @@ fn claude_resume_opens_the_current_folders_sessions() {
 	assert_eq!(sent[0]["method"], "session/list");
 	assert_eq!(sent[0]["params"]["cwd"], json!(chat.app.launch.cwd));
 	assert!(chat.app.overlays.contains(SESSIONS));
+}
+
+#[test]
+fn claude_resume_loads_a_locally_indexed_session() {
+	let mut chat = Chat::opening();
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat.open_first(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.submit("/new", Delivery::Interrupt);
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+
+	let commands = chat.app.all_commands();
+	assert!(commands.iter().any(|(name, _)| name == "resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(json!({})));
+	assert_eq!(chat.sent(3), ["session/new", "session/new", "session/load"]);
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
 }
 
 #[test]
