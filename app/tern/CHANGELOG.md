@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Plugin styles could stay out of date on long lists after a class or attribute changed
+
 ## 1.0.6
 
 ### Added

@@ -542,6 +542,63 @@ fn ancestor_change_before_scope_pseudo_invalidates_scoped_subjects() {
 }
 
 #[test]
+fn scope_change_restyles_many_rows_even_when_their_selector_starts_outside() {
+	// The plain rule shares its `.outer .row` lookup with the scoped one.
+	let mut doc = doc_with(
+		".on .outer .row { margin-right:7px }
+		@scope (.on) {
+			:scope.card { .row { margin-left:3px } }
+			.outer .row { margin-top:5px }
+		}",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "outer");
+	let card = el(&mut doc, outer, Tag::Div, "card");
+	let rows: Vec<_> = (0..33)
+		.map(|_| el(&mut doc, card, Tag::Div, "row"))
+		.collect();
+	restyle(&mut doc);
+	for on in [true, false] {
+		doc.toggle_class(card, "on", on);
+		restyle(&mut doc);
+		for &row in &rows {
+			let style = &doc.node(row).style.computed;
+			assert_eq!(px(style, Property::MarginLeft), if on { 3.0 } else { 0.0 });
+			assert_eq!(px(style, Property::MarginTop), if on { 5.0 } else { 0.0 });
+		}
+	}
+}
+
+#[test]
+fn a_class_change_skips_rows_only_the_changed_card_holds() {
+	for (css, scoped) in [
+		(".card.on .card .row { margin-left:1px }", false),
+		("@scope (.card.on .card) { .row { margin-left:1px } }", true),
+	] {
+		let mut doc = doc_with(css);
+		let body = doc.body();
+		let outer = el(&mut doc, body, Tag::Div, "card");
+		for _ in 0..40 {
+			el(&mut doc, outer, Tag::Div, "row");
+		}
+		let inner = el(&mut doc, outer, Tag::Div, "card");
+		let row = el(&mut doc, inner, Tag::Div, "row");
+		// The nested card itself becomes or stops being a scope root.
+		let expected = if scoped {
+			vec![outer, inner, row]
+		} else {
+			vec![outer, row]
+		};
+		for on in [true, false] {
+			let restyled = restyled_by(&mut doc, |doc| doc.toggle_class(outer, "on", on));
+			assert_eq!(restyled, expected, "{css}: only the nested card's row can change");
+			let style = &doc.node(row).style.computed;
+			assert_eq!(px(style, Property::MarginLeft), if on { 1.0 } else { 0.0 });
+		}
+	}
+}
+
+#[test]
 fn saturated_descendant_keys_keep_scope_matching_and_other_keys_precise() {
 	let mut doc = doc_with(
 		".gate *, [data-mode] *, #panel * { padding-right:1px }
