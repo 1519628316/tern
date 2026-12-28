@@ -4927,8 +4927,13 @@ pub fn fit(app: &mut Tern) {
 			continue;
 		}
 		// A size under a sliding keyboard lasts one frame. Terminals and their
-		// programs take the one it lands at.
-		let sizing = if sliding && pane.term.is_some() {
+		// programs take the one it lands at. One without its pane's columns yet,
+		// shown for the first time, takes a size at once: until it has one it
+		// draws nothing, or as wide as on another device.
+		let sizing = if sliding
+			&& pane.term.is_some()
+			&& handle.get(ui).is_some_and(|grid| grid.fits_columns(term))
+		{
 			Sizing::Covered
 		} else if held || pane.term.is_none() {
 			Sizing::Fixed

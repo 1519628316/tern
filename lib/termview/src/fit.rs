@@ -38,6 +38,17 @@ impl Grid {
 		}
 	}
 
+	/// Whether `term` has the columns that fit the element: not before the
+	/// first [`Grid::fit`], nor while it has the size it took elsewhere (with
+	/// a cell from [`Grid::adopt_cell`]).
+	pub fn fits_columns(&self, term: &Terminal) -> bool {
+		let (Some(m), Some(gfx::Size { w, h })) = (self.sizing.metrics, self.sizing.size) else {
+			return false;
+		};
+		grid_size(w - self.sizing.aside, h, m, self.options.padding)
+			.is_some_and(|(cols, _)| cols == term.screen().cols())
+	}
+
 	/// Takes `cell` (measured by another grid with the same font and
 	/// options) when this grid has none yet, so a grid that was never laid
 	/// out (a hidden tab's) can [`Grid::draw`] for its mirrors.

@@ -2813,6 +2813,19 @@ struct Slide {
 impl Slide {
 	/// `drawn`: what the program wrote so far.
 	fn new(size: [f32; 2], drawn: &[u8]) -> Self {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(size[0], size[1], 1.0);
+		let (id, told) = Self::program(&mut app, drawn);
+		let mut slide = Self { app, id, told, now: 0.0 };
+		slide.rest();
+		slide
+	}
+
+	/// Runs a program that wrote `drawn` in the focused pane, its terminal as
+	/// large as another device left it: the pane, and the rows it is told.
+	fn program(app: &mut Tern, drawn: &[u8]) -> (u64, flume::Receiver<u16>) {
 		struct Program(flume::Sender<u16>);
 		impl stencil_term::Link for Program {
 			fn write(&mut self, _: &[u8]) {}
@@ -2830,10 +2843,6 @@ impl Slide {
 			fn clear(&mut self) {}
 		}
 
-		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
-		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
-		app.session.set_wake(stencil_thread::Wake::Noop);
-		app.ui.set_viewport(size[0], size[1], 1.0);
 		let id = app.session.focus_id().unwrap();
 		let mut screen = stencil_term::Screen::new(80, 24);
 		screen.feed(drawn);
@@ -2841,9 +2850,7 @@ impl Slide {
 		let inbox = stencil_term::Inbox::new();
 		let term = stencil_term::Terminal::remote(screen, Program(tx), &inbox);
 		app.session.pane_mut(id).unwrap().term = Some(term);
-		let mut slide = Self { app, id, told, now: 0.0 };
-		slide.rest();
-		slide
+		(id, told)
 	}
 
 	fn frame(&mut self, ms: f64) -> u16 {
@@ -2971,6 +2978,44 @@ fn a_program_hears_of_one_size_as_the_phones_title_bar_slims() {
 		let (rows, told) = slide.through([440.0, 519.0, 600.0, full]);
 		assert_eq!((rows[4], told), (tall, vec![tall]));
 		assert_eq!((slide.rest(), slide.height()), (tall, height));
+	}
+}
+
+/// A terminal first shown as the keyboard slides has no size to keep. Its grid
+/// has no cell yet, or one from when the corner card showed it, with the
+/// terminal still as large as another device left it. It takes the window's
+/// size in its first frame, and then the one the keyboard lands at.
+#[test]
+fn a_terminal_first_shown_as_the_keyboard_slides_takes_a_size_at_once() {
+	let phone = |height: f32| {
+		let mut slide = Slide::new([390.0, height], b"");
+		crate::view::phone::Script::Phone(None)
+			.run(&mut slide.app)
+			.unwrap();
+		slide.app.session.new_tab();
+		(slide.id, slide.told) = Slide::program(&mut slide.app, b"");
+		slide
+	};
+	let [first, last] = [700.0, 540.0].map(|height| phone(height).rest());
+	for watched in [false, true] {
+		let mut slide = phone(800.0);
+		slide.app.session.select_tab(0);
+		slide.rest();
+		if watched {
+			crate::view::phone_watch::watch(&mut slide.app, slide.id);
+			slide.rest();
+		}
+		let cell = slide
+			.app
+			.stage
+			.grid(&slide.app.ui, slide.id)
+			.unwrap()
+			.cell();
+		assert_eq!(cell.is_some(), watched, "the grid's cell before it shows");
+		slide.app.session.select_tab(1);
+		let (rows, told) = slide.through([700.0, 650.0, 600.0, 540.0]);
+		assert_eq!(rows, [first, first, first, first, last], "watched before: {watched}");
+		assert_eq!(told, [first, last], "watched before: {watched}");
 	}
 }
 
