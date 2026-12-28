@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Copilot and Antigravity chats lost startup flags such as `--sandbox` when Tern reopened them
+
 ## 1.0.6
 
 ### Added

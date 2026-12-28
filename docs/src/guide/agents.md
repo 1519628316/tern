@@ -61,6 +61,14 @@ interface. Settings › Agents › Custom agents adds any command that
 speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
 Tern's chat more tools.
 
+When Tern reopens a Copilot chat after a restart, Copilot gets the flags it
+was started with again, such as `--sandbox` and `--deny-tool`. MCP servers
+given as JSON to `--additional-mcp-config` are not saved, as they can hold
+credentials, and neither are the permissions given alongside them
+(`--allow-tool`, `--yolo`): Copilot asks again. Put the servers in a file
+(`--additional-mcp-config @mcp.json`) to keep both. A chat whose flags are
+too long to save doesn't reopen by itself.
+
 After one of these agents was updated, the next new chat with it opens with
 a **What's New** card: the release notes since the version you last used,
 folded by kind. Type `/changelog` to see the notes of the installed version

@@ -617,20 +617,24 @@ impl App {
 		}
 		self.launch.cwd = place.cwd;
 		self.launch.add_dirs = place.add_dirs;
-		if let Some(id) = &self.session.id
-			&& let Some(token) = &self.resume_token
-			&& let Some(seq) = osc::resume(
-				self.launch.exe.as_deref(),
-				&self.launch.agent.id,
-				&id.0,
-				&self.launch.cwd,
-				token,
-			) {
-			ui.raw(&seq);
+		if let Some(id) = &self.session.id {
+			self.report_session(ui, id);
 		}
 	}
 
-	/// A session exists: the user variable, its modes and options, the
+	/// Tells the daemon how to reopen the chat on session `id`.
+	fn report_session(&self, ui: &mut Ui, id: &acp::SessionId) {
+		ui.raw(&osc::reopen(
+			self.launch.exe.as_deref(),
+			&self.launch.agent.id,
+			&id.0,
+			&self.launch.cwd,
+			&self.launch.forward.resume,
+			self.resume_token.as_deref(),
+		));
+	}
+
+	/// A session exists: how to reopen it, its modes and options, the
 	/// launch's `--model`/`--mode`/`--prompt`, then the queue.
 	pub(super) fn adopt(
 		&mut self,
@@ -640,7 +644,6 @@ impl App {
 		config: Option<Vec<acp::SessionConfigOption>>,
 		default_model: Option<&str>,
 	) {
-		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
 		// A load already reset the transcript before its replay. A new
 		// session or a resume keeps the scrollback, not its agent routes.
 		let replayed = self.session.opening.as_ref() == Some(&id)
@@ -674,19 +677,7 @@ impl App {
 		if let Some(config) = config {
 			self.transcript.session.config = config;
 		}
-		if let Some(token) = &self.resume_token {
-			if let Some(seq) = osc::resume(
-				self.launch.exe.as_deref(),
-				&self.launch.agent.id,
-				&id.0,
-				&self.launch.cwd,
-				token,
-			) {
-				ui.raw(&seq);
-			} else if let Some(clear) = osc::resume_clear(token) {
-				ui.raw(&clear);
-			}
-		}
+		self.report_session(ui, &id);
 		self.session.id = Some(id);
 		self.sign_in.signed_out = false;
 		self.index_session(None);

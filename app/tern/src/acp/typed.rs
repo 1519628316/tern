@@ -20,9 +20,31 @@ use stencil_acp::{
 	Dirs,
 	catalog::{BUILTINS, Launch},
 };
-use tern_acpchat::{Exit, Offer};
+use tern_acpchat::{Exit, Forward, Offer, Start};
 
+use super::Chat;
 use crate::settings::Settings;
+
+/// The agent and chat of the daemon's `tern acp FLAGS… --resume
+/// AGENT:SESSION`; `None` without flags, or with any the chat didn't report
+/// ([`Forward::resume`]): a prompt, another session, a credential.
+pub(super) fn reopened(args: &[String]) -> Option<(String, Chat)> {
+	let [flags @ .., option, target] = args else {
+		return None;
+	};
+	if flags.is_empty() || option != "--resume" {
+		return None;
+	}
+	let (agent, session) = target
+		.split_once(':')
+		.filter(|(_, session)| !session.is_empty())?;
+	let kept = Chat {
+		forward: Forward { args: flags.to_vec(), resume: flags.to_vec(), ..Forward::default() },
+		..Chat::default()
+	};
+	(grammar::chat(agent, flags)? == kept)
+		.then(|| (agent.to_owned(), Chat { start: Start::Resume(session.to_owned()), ..kept }))
+}
 
 /// Runs typed `cli` with `args`: its chat, or the CLI itself.
 pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
