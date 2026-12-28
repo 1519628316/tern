@@ -17,12 +17,14 @@
 //!     says so.
 //!   - Carly’s schedule follows the notifications, with a shortcut to each
 //!     task’s history. Watches still offer Stop, undoable.
-//!   - **Carly lives at its foot** ([`super::carly`] docks there): her pill
-//!     asks about the listed entries, or the pane you came from. A long press
-//!     on the bell or on `+` (or summoning her) opens the sheet with her field
-//!     focused. Asked, her answer is a page in the sheet (steps, reply, Stop in
-//!     her pill while she works; her shell code cards offer Run in the pane she
-//!     was asked about); Chat opens her whole conversation as a tab.
+//!   - **Carly lives at its foot** ([`super::carly`] docks there), but where
+//!     she is not offered: there the sheet has no foot and the list runs to its
+//!     end. Her pill asks about the listed entries, or the pane you came from.
+//!     A long press on the bell or on `+` (or summoning her) opens the sheet
+//!     with her field focused. Asked, her answer is a page in the sheet (steps,
+//!     reply, Stop in her pill while she works; her shell code cards offer Run
+//!     in the pane she was asked about); Chat opens her whole conversation as a
+//!     tab.
 //! - **Done in sight**: an agent finishing its turn in the pane you are looking
 //!   at gets no banner and no entry; the top bar's tab icon draws a check, one
 //!   glint runs along the bar's hairline and a success haptic plays (the
@@ -149,6 +151,8 @@ struct Sheet {
 	swipe:  Option<Swipe>,
 	/// The row left open on its actions, and how far.
 	opened: Option<(u64, f32)>,
+	/// Carly is docked at the foot: she was offered when the sheet opened.
+	docked: bool,
 	/// The Carly root's place before it docked here.
 	home:   Option<NodeId>,
 }
@@ -236,7 +240,7 @@ pub const fn is_open(app: &Tern) -> bool {
 
 /// Whether Carly is docked at the Attention sheet's foot.
 pub const fn holds_carly(app: &Tern) -> bool {
-	is_open(app)
+	matches!(&app.phone_ui.attention.sheet, Some(sheet) if sheet.docked)
 }
 
 /// Opens the Attention sheet (phone shell only).
@@ -249,7 +253,9 @@ pub fn open(app: &mut Tern, ask: bool) {
 		return;
 	}
 	super::banners::stow(app);
-	if is_open(app) {
+	// Open since before the window came from or went to the demo computer, it
+	// opens anew, with Carly or without.
+	if is_open(app) && holds_carly(app) == carly::offered(app) {
 		sync_sheet(app);
 	} else {
 		phone_sheet::open(
@@ -298,9 +304,9 @@ pub fn hold(app: &mut Tern) {
 }
 
 /// Fills the sheet: Clear before the title, Chat and ⋯ before Done, the list,
-/// and Carly docked at the foot.
+/// and Carly, where she is offered, docked at the foot.
 fn build(app: &mut Tern, parts: phone_sheet::Parts) {
-	let offered = carly::offered(app);
+	let docked = carly::offered(app);
 	let ui = &mut app.ui;
 	ui.on_action(parts.root, |doc, action: &AttentionAction| {
 		let action = *action;
@@ -337,14 +343,17 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 	ui.insert_before(parts.start, clear, first);
 	ui.insert_before(parts.end, chat, Some(parts.done));
 	ui.insert_before(parts.end, more, Some(parts.done));
-	let dock = ui!(retain ui, parts.foot => <div class="at-dock"/>);
-	ui.set_attr(chat, "hidden", !offered);
-	ui.set_attr(dock, "hidden", !offered);
-	// Carly docks at the foot; she goes back where she was once it closes.
-	let carly = carly::root(app);
-	let home = app.ui.parent(carly);
-	app.ui.append(dock, carly);
-	app.ui.add_class(carly, "at-in");
+	ui.set_attr(chat, "hidden", !docked);
+	// Carly docks at the foot; she goes back where she was once it closes. The
+	// sheet hides a foot with nothing in it.
+	let mut home = None;
+	if docked {
+		let dock = ui!(retain ui, parts.foot => <div class="at-dock"/>);
+		let carly = carly::root(app);
+		home = app.ui.parent(carly);
+		app.ui.append(dock, carly);
+		app.ui.add_class(carly, "at-in");
+	}
 	app.phone_ui.attention.sheet = Some(Sheet {
 		root: parts.root,
 		page: parts.page,
@@ -354,28 +363,31 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 		turns: carly::turns(app),
 		swipe: None,
 		opened: None,
+		docked,
 		home,
 	});
-	if offered {
+	if docked {
 		carly::reveal(app);
 	}
 }
 
-/// The sheet closed: Carly goes back where she was, and closes.
+/// The sheet closed: Carly, docked in it, goes back where she was, and closes.
 fn closed(app: &mut Tern) {
 	let Some(sheet) = app.phone_ui.attention.sheet.take() else {
 		return;
 	};
 	app.carly.aside = None;
-	let carly = carly::root(app);
-	app.ui.remove_class(carly, "at-in");
-	if let Some(home) = sheet.home.filter(|&h| app.ui.contains(h)) {
-		app.ui.append(home, carly);
-	} else {
-		let body = app.ui.body();
-		app.ui.append(body, carly);
+	if sheet.docked {
+		let carly = carly::root(app);
+		app.ui.remove_class(carly, "at-in");
+		if let Some(home) = sheet.home.filter(|&h| app.ui.contains(h)) {
+			app.ui.append(home, carly);
+		} else {
+			let body = app.ui.body();
+			app.ui.append(body, carly);
+		}
+		carly::close(app);
 	}
-	carly::close(app);
 	app.render();
 }
 
@@ -385,7 +397,7 @@ fn closed(app: &mut Tern) {
 pub(super) fn asked(app: &mut Tern) {
 	let turns = carly::turns(app);
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-		let push = turns > sheet.turns && !sheet.carly;
+		let push = sheet.docked && turns > sheet.turns && !sheet.carly;
 		sheet.turns = turns;
 		if push {
 			push_carly(app);

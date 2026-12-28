@@ -277,6 +277,55 @@ fn a_tap_on_carlys_dock_never_opens_the_row_behind_it() {
 	}
 }
 
+/// The demo computer offers no Carly: the sheet has no dock to hide rows, and
+/// no page for an answer of hers.
+#[test]
+fn without_carly_the_list_runs_to_the_sheets_end() {
+	for (w, h, _) in PHONES {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = boot(&dir, w, h);
+		for line in ["phone demo", "click .tr-skip", "wait 400"] {
+			run(&mut session, line);
+		}
+		fill(&mut session);
+		open(&mut session);
+		assert_eq!(sheet(&mut session).0, "large", "{w}: a busy list opens at full height");
+		assert_list_to_the_end(&mut session, w, h, &format!("{w} large"));
+		to_medium(&mut session, w, h);
+		assert_list_to_the_end(&mut session, w, h, &format!("{w} medium"));
+
+		// A scheduled task of hers ends meanwhile.
+		run(&mut session, r#"carly task run 1 "All green""#);
+		run(&mut session, "alert bell");
+		run(&mut session, "wait 900");
+		assert_eq!(sheet(&mut session).1, 1, "{w}: her page opened without her");
+
+		// Off the demo computer, the bell brings her back.
+		let app = session.app();
+		app.session.switch_host(tern::session::hosts::LOCAL);
+		app.render();
+		run(&mut session, "inbox");
+		run(&mut session, "wait 900");
+		let [_, top, _, bottom] = edges(&mut session, ".at-sheet .cy-pill");
+		assert!(bottom > top && bottom <= h, "{w}: her field shows from {top} to {bottom}");
+	}
+}
+
+/// No foot shows, and the list takes the touches in the last of the sheet,
+/// where the dock would be.
+fn assert_list_to_the_end(session: &mut Session<Tern>, w: f32, h: f32, at: &str) {
+	let ui = &session.app().ui;
+	assert!(!ui.visible(one(ui, ".at-sheet .ps-foot")), "{at}: an empty foot shows");
+	let list = one(ui, ".at-sheet .at-list");
+	for up in (12..48).step_by(4) {
+		let hit = ui.hit_test(w / 2.0, h - up as f32);
+		assert!(
+			hit.is_some_and(|hit| ui.inclusive_ancestors(hit).any(|node| node == list)),
+			"{at}: the list ends more than {up} px over the sheet's end"
+		);
+	}
+}
+
 #[test]
 fn a_new_notification_keeps_the_sheets_height_and_place() {
 	for (w, h, _) in PHONES {

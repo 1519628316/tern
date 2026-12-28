@@ -953,9 +953,6 @@
 			}
 		}
 		.at-dock {
-			&[hidden] {
-				display: none;
-			}
 			flex: 1;
 			min-width: 0;
 			display: flex;
