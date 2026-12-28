@@ -898,6 +898,9 @@ pub fn apply(app: &mut Tern) {
 	app.ui.take_state::<MenuMotion>(menu);
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-phone", on);
+	if on {
+		super::chat_select::entered(&mut app.ui);
+	}
 	// The panes join the window card, under its top bar, or go back to their
 	// place in `<body>` (before the ambient band).
 	let panel = app.regions.panel;

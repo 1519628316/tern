@@ -1359,6 +1359,33 @@ fn ask_aside_edits_the_draft_and_sends_nothing() {
 	assert_eq!(chat.selected(), "");
 }
 
+/// The draft's pasted texts and pictures stay in it: the edit ends ahead of
+/// them.
+#[test]
+fn ask_aside_leaves_what_was_pasted_in_the_draft() {
+	for (draft, to) in [("see [Paste #1] please", 0), ("/btw see [Paste #1]", 5)] {
+		let mut chat = Chat::at(2);
+		let from = draft.find('[').expect("a chip");
+		let chip = json!({"from": from, "to": from + "[Paste #1]".len()});
+		chat.frame(
+			&json!([["set", "k.line/input", {"text": draft, "cursor": draft.len(),
+				"attachments": [chip]}]]),
+			3,
+		);
+		let at = chat.word("r2", "merge");
+		chat.hold(at);
+		chat.tap(".ts-page:not([hidden]) .ts-arrow.next");
+		chat.tap(".ts-aside");
+		let events = chat.events();
+		let edit = events.iter().rfind(|e| e["ev"] == "edit").expect("an edit");
+		assert_eq!(
+			(&edit["from"], &edit["to"], &edit["text"]),
+			(&json!(0), &json!(to), &json!("/btw > merge\n\n")),
+			"{draft}: {edit}"
+		);
+	}
+}
+
 /// Agent chats copy a turn whole from any of its replies, an omp from before
 /// the long-press list copies through its toolbar, and only omp is asked
 /// aside.
@@ -1737,6 +1764,17 @@ fn a_finished_last_reply_without_a_copy_action_copies_its_text() {
 	chat.tap(".ts-whole");
 	assert_eq!(chat.copied().as_deref(), Some("Found nothing so far"));
 
+	// The program goes on with the reply under the menu.
+	let mut chat = Chat::of("agent.session", &main);
+	let at = chat.word("a", "nothing");
+	chat.hold(at);
+	assert_eq!(chat.pages()[0][..2], ["Copy", "Copy Response"]);
+	chat.frame(&json!([["set", "a.t", {"stream": true}]]), 2);
+	chat.append("a.t", " so far", 3);
+	assert_eq!(chat.selected(), "nothing");
+	chat.tap(".ts-whole");
+	assert_eq!(chat.copied().as_deref(), Some("Found nothing so far"));
+
 	let mut chat = Chat::of("agent.session", &main);
 	chat.frame(
 		&json!([["add", "dock", "s:1", null, {"id": "dock", "k": "col", "c": [
@@ -1796,4 +1834,70 @@ fn a_message_of_plain_text_selects_and_copies() {
 	let at = chat.word("a", "Interrupted");
 	chat.hold(at);
 	assert_eq!((chat.selected(), chat.count(".sf-hold")), (String::new(), 1));
+}
+
+/// A selection across a tool in a reply copies none of its output, drawn or
+/// out of sight, as it highlights none.
+#[test]
+fn copying_across_a_tool_leaves_its_output_out() {
+	let output: Vec<_> = (0..300).map(|i| format!("output {i}")).collect();
+	let main = json!([
+		{"id": "p", "k": "text", "p": {"text": "Please check", "chatPart": "prompt"}},
+		{"id": "r", "k": "col", "p": {"chatPart": "reply"}, "c": [
+			{"id": "r.a", "k": "md", "p": {"text": "Before it"}},
+			{"id": "r.t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done"}, "c": [
+				{"id": "r.c", "k": "code", "p": {"text": output.join("\n")}},
+			]},
+			{"id": "r.b", "k": "md", "p": {"text": "After it"}},
+		]},
+	]);
+	let mut chat = Chat::of("agent.session", &main);
+	let ui = &chat.session.app().ui;
+	let lines = ui
+		.query_all("[data-id='r.c'] .sf-code-lines")
+		.expect("selector")[0];
+	assert!((1..300).contains(&ui.wanted_items(lines).len()), "only some lines are drawn");
+	let at = chat.word("r.b", "After");
+	chat.hold(at);
+	assert_eq!(chat.selected(), "After");
+	chat.choose(".ts-message");
+	chat.run("wait 100");
+	assert_eq!(chat.selected(), "Before it\n\nAfter it");
+	chat.choose(".ts-copy");
+	assert_eq!(chat.copied().as_deref(), Some("Before it\n\nAfter it"));
+}
+
+/// Turned into the phone shell, a selection inside one message stays and one
+/// across several ends: the shell selects inside one message only.
+#[test]
+fn turning_into_the_phone_shell_keeps_a_selection_in_one_message() {
+	let reply = |id: &str, text: &str| {
+		json!({"id": id, "k": "col", "p": {"chatPart": "reply"}, "c": [
+			{"id": format!("{id}.t"), "k": "md", "p": {"text": text}},
+		]})
+	};
+	let main = json!([reply("a", "First answer"), reply("b", "Second answer")]);
+	for (to, wide, narrow) in
+		[("a", "First answer", "First answer"), ("b", "First answer\n\nSecond answer", "")]
+	{
+		let mut chat = Chat::of("agent.session", &main);
+		chat.run("size 844 390 3");
+		chat.run("wait 700");
+		let ui = &mut chat.session.app().ui;
+		let [from, to] = ["a", to].map(|id| {
+			let mut at = ui
+				.query_all(&format!("[data-id='{id}.t']"))
+				.expect("selector")[0];
+			while let Some(&child) = ui.children(at).first() {
+				at = child;
+			}
+			at
+		});
+		let ends = (TextPos::new(ui, from, 0), TextPos::new(ui, to, ui.text_content(to).len()));
+		ui.select_text(ends.0, ends.1);
+		assert_eq!(chat.selected(), wide);
+		chat.run("size 390 844 3");
+		chat.run("wait 700");
+		assert_eq!(chat.selected(), narrow);
+	}
 }

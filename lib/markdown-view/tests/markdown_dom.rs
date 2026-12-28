@@ -914,36 +914,6 @@ fn selected_split_diff_lines_copy_each_side_as_a_line() {
 	);
 }
 
-/// A drag from the paragraph before a diff to the one after it copies the
-/// layout drawn at that width alone. Side by side, a context line is drawn,
-/// and so copied, on each side.
-#[test]
-fn a_selection_across_a_diff_copies_only_the_layout_drawn() {
-	let src = "Before.\n\n```diff a.rs\n@@ -1,2 +1,2 @@\n a();\n-old();\n+new();\n```\n\nAfter.";
-	for (width, context) in [(400.0, 1), (1200.0, 2)] {
-		let (mut doc, md) = mount_driver(src);
-		let errors = doc.add_sheet("select.css", ".md{user-select:text}");
-		assert!(errors.is_empty(), "{errors:?}");
-		doc.set_viewport(width, 600.0, 1.0);
-		doc.update(0.0);
-		let paragraphs = doc.query_all_in(md, "p").expect("selector");
-		let (first, last) = (doc.rect(paragraphs[0]).raw(), doc.rect(paragraphs[1]).raw());
-		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
-		let (x, y) = (first.x + 1.0, first.y + first.h / 2.0);
-		doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
-		let (x, y) = (last.x + last.w - 1.0, last.y + last.h / 2.0);
-		doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
-		doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
-		let copied = selection_text(&doc);
-		for (line, times) in
-			[("Before.", 1), ("a();", context), ("old();", 1), ("new();", 1), ("After.", 1)]
-		{
-			let count = copied.lines().filter(|l| *l == line).count();
-			assert_eq!(count, times, "{line} at {width}px in {copied:?}");
-		}
-	}
-}
-
 #[test]
 fn diff_layout_toggles_only_the_file_under_its_header() {
 	let src = "```diff a.rs\n-a\n+b\n```\n\n```diff b.rs\n-c\n+d\n```";
@@ -1989,4 +1959,77 @@ fn code_blocks_highlight_in_the_background() {
 			.all(|&(_, l)| elements(doc, l).is_empty()),
 		"an unknown language stays plain"
 	);
+}
+
+/// How far right of the document's left edge its leftmost glyph starts.
+fn leftmost_glyph(src: &str) -> f32 {
+	let (mut doc, md) = mount(src);
+	doc.glyph_info(md)
+		.iter()
+		.map(|glyph| glyph.position.x)
+		.reduce(f32::min)
+		.expect("a drawn glyph")
+}
+
+/// Numbers of several digits start no further left than a single digit does,
+/// so they stay inside whatever box holds the list.
+#[test]
+fn wide_list_numbers_stay_inside_the_list() {
+	let list = |first: usize, last: usize| {
+		(first..=last).fold(String::new(), |mut src, n| {
+			let _ = writeln!(src, "{n}. item");
+			src
+		})
+	};
+	let single = leftmost_glyph(&list(1, 9));
+	for (first, last) in [(1, 10), (98, 100), (9999, 10000)] {
+		let wide = leftmost_glyph(&list(first, last));
+		assert!(wide >= single - 0.5, "{last} starts at {wide}, a single digit at {single}");
+	}
+}
+
+/// A list hangs its markers on the side its source prose reads from: code
+/// blocks with their headers, inline code and commit chips do not decide.
+#[test]
+fn list_direction_comes_from_its_prose() {
+	let rtl = |src: &str| {
+		let (doc, md) = mount(src);
+		!with_class(&doc, md, "rtl").is_empty()
+	};
+	assert!(rtl("- שלום abc"));
+	assert!(rtl("- `f474651040` שלום."));
+	assert!(rtl("1. ```sh\n   ls\n   ```\n\n   שלום."));
+	assert!(rtl("- src/a.rs:4 שלום"));
+	assert!(!rtl("- abc שלום"));
+	assert!(!rtl("- `שלום` 12"));
+}
+
+#[test]
+fn a_right_to_left_marker_does_not_reverse_a_fenced_command() {
+	let (mut doc, md) = mount("1. שלום\n\n   ```text\n   --help\n   ```");
+	let item = with_class(&doc, md, "li-t")[0];
+	let li = doc.parent(item).unwrap();
+	let marker = doc.children(li)[0];
+	let pre = doc.query_all(".md pre").unwrap()[0];
+	let line = doc.rect(item).raw();
+	assert!(doc.rect(marker).raw().x >= line.right() - 1.0, "number on the right");
+	let code = doc.glyph_info(pre);
+	assert!(code.first().expect("command").position.x < line.w / 2.0);
+	assert!(code.iter().map(|g| g.source.start).is_sorted(), "dashes before help");
+}
+
+/// Inline code keeps its own order inside a right-to-left list.
+#[test]
+fn inline_code_reads_left_to_right_in_a_right_to_left_list() {
+	let (mut doc, md) = mount("- הריצו `--help` עכשיו");
+	doc.add_sheet("markdown.css", stencil_markdown_view::SHEET.css);
+	doc.update(0.0);
+	let list = with_class(&doc, md, "rtl")[0];
+	let glyphs = doc.glyph_info(list);
+	let code: Vec<usize> = glyphs
+		.iter()
+		.filter(|g| doc.text_content(g.node) == "--help")
+		.map(|g| g.source.start)
+		.collect();
+	assert_eq!(code, [0, 1, 2, 3, 4, 5], "source bytes in visual order");
 }

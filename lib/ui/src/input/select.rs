@@ -300,6 +300,13 @@ fn element_at(doc: &Document, pos: gfx::Vec2) -> NodeId {
 		.unwrap_or_else(|| doc.root())
 }
 
+/// The element under viewport point `pos` when `block` holds it, else
+/// `block`.
+fn hit_within(doc: &Document, block: NodeId, pos: gfx::Vec2) -> NodeId {
+	let hit = element_at(doc, pos);
+	if within(doc, block, hit) { hit } else { block }
+}
+
 /// Whether `node` is `root` or lies inside it.
 fn within(doc: &Document, root: NodeId, node: NodeId) -> bool {
 	doc.inclusive_ancestors(node).any(|n| n == root)
@@ -858,15 +865,6 @@ fn ordered(doc: &Document, a: TextPos, b: TextPos) -> (TextPos, TextPos) {
 
 /// Visits nodes in tree order from `from` through `to` (inclusive).
 fn walk(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId)) {
-	walk_pruned(doc, from, to, |node| {
-		visit(node);
-		true
-	});
-}
-
-/// [`walk`], leaving out the subtrees of the nodes `visit` returns `false`
-/// for; it ends at one holding `to`.
-fn walk_pruned(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(NodeId) -> bool) {
 	let mut stack: SmallVec<[(NodeId, usize); 32]> = SmallVec::new();
 	let mut child = from;
 	while let Some(parent) = doc.node(child).parent {
@@ -881,11 +879,11 @@ fn walk_pruned(doc: &Document, from: NodeId, to: NodeId, mut visit: impl FnMut(N
 	stack.reverse();
 	let mut node = from;
 	loop {
-		let enter = visit(node);
-		if node == to || (!enter && within(doc, node, to)) {
+		visit(node);
+		if node == to {
 			return;
 		}
-		if enter && let Some(&first) = doc.children(node).first() {
+		if let Some(&first) = doc.children(node).first() {
 			stack.push((node, 0));
 			node = first;
 			continue;
@@ -1028,18 +1026,6 @@ impl Bounds {
 		(self.start, self.end)
 	}
 
-	/// Where copying starts its walk: the start's outermost undisplayed
-	/// ancestor that does not hold the end too, else the start itself. A
-	/// selection wholly inside something undisplayed (a tab out of sight)
-	/// copies as if it were displayed.
-	fn shown_start(&self, doc: &Document) -> NodeId {
-		self
-			.start_chain
-			.iter()
-			.find(|&n| undisplayed(doc, n) && !self.end_chain.contains(n))
-			.unwrap_or(self.start.node)
-	}
-
 	/// Orders `node` against the chosen endpoint without allocating a chain or
 	/// scanning siblings after the divergence level's table is built.
 	fn order(&self, doc: &Document, node: NodeId, end: Which) -> Placement {
@@ -1145,18 +1131,15 @@ impl Bounds {
 	}
 }
 
-/// Whether `node` is an element that is `display: none`.
-fn undisplayed(doc: &Document, node: NodeId) -> bool {
-	!doc.node(node).is_text() && !shown(doc, node)
-}
-
-/// Whether `node` is not `display: none`.
+/// Whether neither `node` nor any ancestor has `display: none`.
 fn shown(doc: &Document, node: NodeId) -> bool {
-	!doc
-		.node(node)
-		.style
-		.computed
-		.is(Property::Display, Keyword::None)
+	doc.inclusive_ancestors(node).all(|n| {
+		!doc
+			.node(n)
+			.style
+			.computed
+			.is(Property::Display, Keyword::None)
+	})
 }
 
 /// Whether element `node` copies its source ([`Document::set_copy_source`]).
@@ -1258,7 +1241,7 @@ fn crossed_row(doc: &Document, bounds: &Bounds, node: NodeId) -> bool {
 		&& !bounds.end_chain.contains(node)
 		&& serializer(doc).is_some_and(|s| s.one_line(doc, node))
 		&& selectable(doc, node)
-		&& doc.inclusive_ancestors(node).all(|n| shown(doc, n))
+		&& shown(doc, node)
 }
 
 /// The document's selection serializer, if it has one.
@@ -1347,7 +1330,9 @@ fn line_break(doc: &Document, from: NodeId, to: NodeId) -> &'static str {
 /// (`last`, the last DOM node, or the piece the next one sees through
 /// `after`) when the inserted text is spaced or [`line_break`] enters a
 /// spaced element from `c` down to that piece. Missing texts are skipped
-/// (the app supplies them on its next pass). Whether anything was appended.
+/// (the app supplies them on its next pass), and so are all of them in a
+/// container that is not [`selectable`], as the text of its mounted items
+/// is. Whether anything was appended.
 fn append_stored(
 	doc: &Document,
 	c: NodeId,
@@ -1356,6 +1341,9 @@ fn append_stored(
 	out: &mut String,
 	after: &mut Option<(NodeId, bool)>,
 ) -> bool {
+	if range.is_empty() || !shown(doc, c) || !selectable(doc, c) {
+		return false;
+	}
 	let mut any = false;
 	for index in range {
 		let Some((spaced, text)) = doc.virtuals.get(&c).and_then(|v| v.stored_text(index)) else {
@@ -1406,8 +1394,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 	// next DOM piece with it.
 	let mut after: Option<(NodeId, bool)> = None;
 	let any_copied = doc.virtuals.values().any(|v| v.copied());
-	walk_pruned(doc, bounds.shown_start(doc), bounds.end.node, |node| {
-		let hidden = undisplayed(doc, node);
+	walk(doc, bounds.start.node, bounds.end.node, |node| {
 		// Leave the copied containers this node is not inside: emit the
 		// covered items they still owe after the last one the walk visited.
 		if !copies.is_empty() {
@@ -1424,7 +1411,7 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		// Enter the copied containers this node lies in, so items they hold
 		// that the walk never reaches still copy.
 		if any_copied {
-			for c in doc.inclusive_ancestors(node).skip(usize::from(hidden)) {
+			for c in doc.inclusive_ancestors(node) {
 				if copies.iter().any(|&(cc, ..)| cc == c) {
 					continue;
 				}
@@ -1466,34 +1453,28 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		}
 		if let Some(element) = replaced {
 			if doc.ancestors(node).any(|a| a == element) {
-				return !hidden;
+				return;
 			}
 			replaced = None;
 		}
 		let region = if !source {
 			None
 		} else if std::mem::take(&mut first) {
-			bounds
-				.start_chain
-				.iter()
-				.take_while(|&n| !hidden || n != node)
-				.find(|&n| copies_source(doc, n))
+			bounds.start_chain.iter().find(|&n| copies_source(doc, n))
 		} else {
-			Some(node).filter(|&n| !hidden && copies_source(doc, n))
+			Some(node).filter(|&n| copies_source(doc, n))
 		};
 		let source = region.and_then(|r| Some((r, source_piece(doc, &bounds, r)?)));
 		let (node, piece) = if let Some((region, source)) = source {
 			replaced = Some(region);
 			(region, Cow::Owned(source))
-		} else if hidden {
-			return false;
 		} else if crossed_row(doc, &bounds, node) {
 			// Its line starts here, so a row without text of its own (a
 			// blank diff line) still copies as a line.
 			(node, Cow::Borrowed(""))
 		} else {
 			let Some(piece) = copied_piece(doc, &bounds, node) else {
-				return true;
+				return;
 			};
 			if !doc.node(node).is_text() {
 				replaced = Some(node);
@@ -1555,7 +1536,6 @@ pub(super) fn text(doc: &Document, source: bool) -> String {
 		last = Some(node);
 		after_marker = in_marker(doc, node);
 		out.push_str(&piece);
-		!hidden
 	});
 	for (c, covered, next) in copies {
 		append_stored(doc, c, next..covered.end, last, &mut out, &mut after);
@@ -1729,13 +1709,25 @@ impl Document {
 		position_near(self, element_at(self, pos), pos)
 	}
 
+	/// Extends the document text selection drag in progress
+	/// ([`super::InputState::selecting_text`]) to viewport point `pos` inside
+	/// `block`, or to the text of `block` nearest to it when something else is
+	/// there: for a view that scrolls `block` itself under a drag held past its
+	/// edge, as [`super::autoscroll`] does for scroll containers. Reads the last
+	/// layout; nothing without a drag.
+	pub fn drag_selection_in(&mut self, block: NodeId, pos: gfx::Vec2) {
+		let Some(Drag::Text { unit, origin }) = self.input.drag else {
+			return;
+		};
+		let element = hit_within(self, block, pos);
+		drag(self, element, unit, origin, pos);
+	}
+
 	/// Like [`Self::text_position_at`] for keyboard motion in a text block.
 	/// Keep hits on nested inline boxes, but if the block is covered or
 	/// clipped, search its own lines instead of the document under the point.
 	pub fn text_position_in(&self, block: NodeId, pos: gfx::Vec2) -> Option<TextPos> {
-		let hit = element_at(self, pos);
-		let element = if within(self, block, hit) { hit } else { block };
-		position_near(self, element, pos)
+		position_near(self, hit_within(self, block, pos), pos)
 	}
 
 	/// The caret at `at` as a zero-width viewport rect (CSS px, through

@@ -16,7 +16,14 @@
 		}
 		.sf-main:where(.sf-chat-reader, .sf-chat-spine, .sf-chat-console),
 		.sf-main:where(.sf-chat-reader, .sf-chat-spine, .sf-chat-console)
-			:where(:not(:is([data-chat-part='prompt'], [data-chat-part='reply']) :is(.sf-md, .sf-md *), .sf-md:is([data-chat-part='prompt'], [data-chat-part='reply']), .sf-said, .sf-said *)),
+			:where(
+				:not(
+					:is([data-chat-part='prompt'], [data-chat-part='reply']) :is(.sf-md, .sf-md *),
+					.sf-md:is([data-chat-part='prompt'], [data-chat-part='reply']),
+					.sf-said,
+					.sf-said *
+				)
+			),
 		.sf-main:where(.sf-chat-reader, .sf-chat-spine, .sf-chat-console)
 			:is([data-chat-part='thought'], .sf-tool, .sf-block)
 			:where(*),

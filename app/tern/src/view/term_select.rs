@@ -255,6 +255,9 @@ fn show(app: &mut Tern, id: u64) {
 		},
 	);
 	app.ui.set_attr(two, "hidden", true);
+	// Told before the menu first paints, once its place over the selection
+	// is known.
+	app.ui.observe_size(root, |ui, root, _| fit(ui, root));
 	app.phone_ui.term_select.set(Menu {
 		pane: id,
 		root,
@@ -297,6 +300,29 @@ pub(super) fn share(app: &mut Tern, text: String) {
 	close(app);
 	app.system
 		.share(ShareData { text: Some(text), ..ShareData::default() }, at);
+}
+
+/// How far a page's labels step down for room: two lines, 13px, 12px.
+const STEPS: [&str; 3] = ["1", "2", "3"];
+
+/// Sizes menu `root`'s shown page to the terminal: its labels in one line at
+/// full size where they fit, else the first of [`STEPS`] that holds them
+/// within a row's height, else the last.
+fn fit(ui: &mut Document, root: NodeId) {
+	let Some(&pill) = ui.children(root).first() else {
+		return;
+	};
+	ui.remove_attr(root, "data-step");
+	ui.rect(root);
+	let row = ui.box_size(root).h;
+	for step in STEPS {
+		let size = ui.box_size(pill);
+		if ui.scroll_size(pill).w <= ui.client_size(pill).w + 0.5 && size.h <= row + 0.5 {
+			return;
+		}
+		ui.set_attr(root, "data-step", step);
+		ui.rect(root);
+	}
 }
 
 /// Whether the system can share text here (`System::share` does nothing
@@ -366,5 +392,9 @@ fn page(app: &mut Tern, to: usize) {
 		} else {
 			ui.set_attr(p, "hidden", true);
 		}
+	}
+	// A chat's pages hold only what fits the menu's width.
+	if menu.chat.is_none() {
+		fit(ui, menu.root);
 	}
 }

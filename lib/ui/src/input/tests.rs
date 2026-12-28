@@ -1897,6 +1897,34 @@ fn a_key_the_ime_passes_back_after_committing_reaches_handlers() {
 	assert_eq!(app.log, ["input", "input"], "after its release the key is gone");
 }
 
+#[test]
+fn handlers_tell_a_held_keys_repeats_from_a_press_through_the_ime_too() {
+	let (mut app, area) = textarea_app("");
+	app.ui
+		.on(area, EventKind::KeyDown, |doc: &mut Document, event: &mut Event| {
+			push_log(doc, if event.repeat { "repeat" } else { "press" });
+			event.prevent();
+		});
+	let enter = |repeat| InputEvent::KeyDown {
+		key: Key::Enter,
+		mods: Modifiers::default(),
+		repeat,
+		physical: Physical::default(),
+	};
+	send(&mut app, enter(false), None);
+	send(&mut app, enter(true), None);
+	assert_eq!(app.log, ["press", "repeat"]);
+	for (repeat, heard) in [(false, "press"), (true, "repeat")] {
+		send(&mut app, InputEvent::Preedit { text: "녀".into(), cursor: None }, None);
+		app.log.clear();
+		send(&mut app, enter(repeat), None);
+		assert!(app.log.is_empty(), "the IME has it first");
+		send(&mut app, InputEvent::Preedit { text: String::new(), cursor: None }, None);
+		command(&mut app, EditCommand::InsertNewline);
+		assert_eq!(app.log, [heard]);
+	}
+}
+
 /// While a native view has the keyboard, the app's handlers see its chords
 /// first: one they prevent stays the app's, any other goes on to the view, ⌘C
 /// too (it copies the page's selection, not one left in the document).
@@ -2119,6 +2147,33 @@ fn a_press_outside_dismisses_a_popup_before_any_handler_can_keep_it() {
 }
 
 #[test]
+fn a_menu_with_a_submenu_can_rearm_for_the_next_outside_press() {
+	use crate::top_layer::{InputTrap, LayerTier};
+	let mut app = app();
+	let body = app.ui.body();
+	let menu = el(&mut app, body, Tag::Div);
+	let submenu = el(&mut app, menu, Tag::Div);
+	app.ui
+		.show_top_layer(menu, LayerTier::Menu, InputTrap::None);
+	app.ui.set_layer_light_dismiss(menu, None);
+	app.ui
+		.show_top_layer(submenu, LayerTier::Menu, InputTrap::None);
+	let log = app.log.clone();
+	app.ui.on_layer_dismiss(menu, move |doc| {
+		log.push("dismiss");
+		if log.len() == 1 {
+			doc.set_layer_light_dismiss(menu, None);
+		} else {
+			doc.remove(menu);
+		}
+	});
+	send(&mut app, down(1), Some(body));
+	assert_eq!(app.log, ["dismiss"]);
+	send(&mut app, down(1), Some(body));
+	assert!(!app.ui.contains(menu));
+}
+
+#[test]
 fn input_inside_a_lower_popup_dismisses_only_those_above_it() {
 	let mut app = app();
 	let body = app.ui.body();
@@ -2301,6 +2356,18 @@ fn textarea_set_value_normalizes_and_fires_nothing() {
 	app.ui.update(16.0);
 	assert!(app.log.is_empty(), "script values fire no Input");
 	assert_eq!(caret_line(&app, area), 1, "the caret follows the value onto its second line");
+}
+
+#[test]
+fn textarea_deletes_within_the_current_line_at_zero_line_height() {
+	let (mut app, area) = textarea_app("width:300px;height:100px;line-height:0");
+	app.ui.set_input_value(area, "abc\ndef");
+	app.ui.update(16.0);
+	command(&mut app, EditCommand::MoveDocStart { extend: false });
+	command(&mut app, EditCommand::DeleteToLineStart);
+	assert_eq!(app.ui.input_value(area), "abc\ndef");
+	command(&mut app, EditCommand::DeleteToLineEnd);
+	assert_eq!(app.ui.input_value(area), "\ndef");
 }
 
 #[test]
@@ -4062,7 +4129,8 @@ fn an_element_copying_its_source_copies_it_as_a_block() {
 	let body = app.ui.body();
 	let before = el(&mut app, body, Tag::P);
 	app.ui.append_text(before, "intro");
-	let region = el(&mut app, body, Tag::Div);
+	let wrapper = el(&mut app, body, Tag::Div);
+	let region = el(&mut app, wrapper, Tag::Div);
 	let one = el(&mut app, region, Tag::P);
 	app.ui.append_text(one, "one");
 	let two = el(&mut app, region, Tag::P);
@@ -4079,6 +4147,86 @@ fn an_element_copying_its_source_copies_it_as_a_block() {
 	assert_eq!(selection_source(&app.ui), "[0..out]\n\noutro");
 	select_between(&mut app, before, two);
 	assert_eq!(selection_source(&app.ui), "intro\n\n[out..3]");
+
+	app.ui.set_style(wrapper, "display:none");
+	app.ui.update(0.0);
+	select_between(&mut app, before, after);
+	assert_eq!(selection_text(&app.ui), "intro\noutro");
+	assert_eq!(selection_source(&app.ui), "intro\noutro");
+}
+
+#[test]
+fn copying_across_a_collapsed_list_skips_its_stored_rows() {
+	let mut app = app();
+	let body = app.ui.body();
+	let before = el(&mut app, body, Tag::P);
+	app.ui.append_text(before, "intro");
+	let wrapper = el(&mut app, body, Tag::Div);
+	let rows = el(&mut app, wrapper, Tag::Div);
+	app.ui
+		.set_uniform_items(rows, crate::ItemSelection::Stored, 1, 24.0);
+	let after = el(&mut app, body, Tag::P);
+	app.ui.append_text(after, "outro");
+	app.ui.update(0.0);
+	select_between(&mut app, before, after);
+	app.ui.update(0.0);
+	app.ui.set_item_text(rows, 0, Rc::from("cached"), false);
+	assert_eq!(selection_text(&app.ui), "intro\ncached\noutro");
+
+	app.ui.set_style(wrapper, "display:none");
+	app.ui.update(0.0);
+	assert_eq!(selection_text(&app.ui), "intro\noutro");
+	assert_eq!(selection_source(&app.ui), "intro\noutro");
+}
+
+/// The stored text of a list's unmounted rows copies where its mounted rows'
+/// text does: only while the nearest `user-select` around them allows it.
+#[test]
+fn stored_rows_copy_only_from_a_selectable_list() {
+	for (outer, list, copied) in [
+		("", "", true),
+		("", "user-select:none", false),
+		("user-select:none", "", false),
+		("user-select:none", "user-select:text", true),
+		("user-select:text", "user-select:none", false),
+	] {
+		let mut app = app();
+		let body = app.ui.body();
+		let before = el(&mut app, body, Tag::P);
+		app.ui.append_text(before, "intro");
+		let wrapper = el(&mut app, body, Tag::Div);
+		app.ui.set_style(wrapper, outer);
+		let rows = el(&mut app, wrapper, Tag::Div);
+		app.ui.set_style(rows, list);
+		app.ui
+			.set_uniform_items(rows, crate::ItemSelection::Stored, 300, 24.0);
+		let mounted: Vec<_> = (0..2)
+			.map(|i| {
+				let row = el(&mut app, rows, Tag::Div);
+				app.ui.append_text(row, &format!("row {i}"));
+				row
+			})
+			.collect();
+		app.ui.set_mounted_items(rows, 0, &mounted);
+		let after = el(&mut app, body, Tag::P);
+		app.ui.append_text(after, "outro");
+		app.ui.update(0.0);
+		select_between(&mut app, before, after);
+		app.ui.update(0.0);
+		let missing = app.ui.missing_item_texts(rows);
+		assert!(missing.contains(&299), "{missing:?}");
+		for i in missing {
+			app.ui
+				.set_item_text(rows, i, Rc::from(format!("row {i}")), false);
+		}
+		let expected = if copied {
+			let rows: Vec<_> = (0..300).map(|i| format!("row {i}")).collect();
+			format!("intro\n{}\noutro", rows.join("\n"))
+		} else {
+			"intro\noutro".to_owned()
+		};
+		assert_eq!(selection_text(&app.ui), expected, "{outer:?} around {list:?}");
+	}
 }
 
 /// A selection covering a typeset formula (an `svg` with no text) copies
@@ -4197,39 +4345,6 @@ fn selecting_the_whole_leaves_out_undisplayed_ends() {
 	app.ui.select_all_in(message);
 	assert_eq!(selection_text(&app.ui), "one\ntwo");
 	assert_eq!(super::handles::ends_shown(&app.ui), [true, true]);
-}
-
-/// A selection copies nothing of what is not displayed inside it, at any
-/// depth and at its ends too; one wholly in something hidden (a tab out of
-/// sight) still copies.
-#[test]
-fn undisplayed_text_inside_a_selection_is_not_copied() {
-	let mut app = app();
-	let body = app.ui.body();
-	let pane = el(&mut app, body, Tag::Div);
-	let mut blocks = Vec::new();
-	let mut texts = Vec::new();
-	for text in ["one", "two", "three"] {
-		let block = el(&mut app, pane, Tag::Div);
-		let inner = el(&mut app, block, Tag::Div);
-		let p = el(&mut app, inner, Tag::P);
-		app.ui.append_text(p, text);
-		blocks.push(block);
-		texts.push(p);
-	}
-	let after = el(&mut app, body, Tag::P);
-	app.ui.append_text(after, "outside");
-	app.ui.update(0.0);
-	select_between(&mut app, texts[0], texts[2]);
-	for (hidden, copied) in [(0, "two\nthree"), (1, "one\nthree"), (2, "one\ntwo")] {
-		app.ui.set_style(blocks[hidden], "display:none");
-		app.ui.update(0.0);
-		assert_eq!(selection_text(&app.ui), copied);
-		app.ui.set_style(blocks[hidden], "");
-	}
-	app.ui.set_style(pane, "display:none");
-	app.ui.update(0.0);
-	assert_eq!(selection_text(&app.ui), "one\ntwo\nthree");
 }
 
 /// An element's marks copy around all of its text, wherever the selection
@@ -6385,6 +6500,34 @@ fn a_handle_held_near_a_scroller_edge_autoscrolls_it() {
 	assert_eq!(app.ui.node(p).scroll[1], y, "in the middle it stops");
 	send(&mut app, touch_up(2, 40.0, 100.0), Some(p));
 	assert!(selection_text(&app.ui).starts_with("line 0\n"), "the start stayed");
+}
+
+/// A draft can keep the text being composed when focus leaves; other
+/// fields must not submit an unconfirmed candidate on blur.
+#[test]
+fn only_an_opted_in_field_commits_its_composition_on_blur() {
+	let (mut app, first) = field_app();
+	app.ui.set_attr(first, "data-commit-on-blur", true);
+	let body = app.ui.body();
+	let second = el(&mut app, body, Tag::Input);
+	send(&mut app, InputEvent::Preedit { text: "10.0.0.4".into(), cursor: None }, Some(first));
+	assert_eq!(app.ui.input_value(first), "", "shown as preedit before the commit");
+	app.ui.focus(second);
+	assert_eq!(app.ui.input_value(first), "10.0.0.4", "the field keeps what was composed");
+	assert!(app.ui.node(first).input().preedit().is_none());
+	app.ui.dispatch_pending();
+	assert_eq!(app.log, ["input"], "the commit is an edit");
+	let mut requests = Vec::new();
+	app.ui.drain_host_requests(&mut requests);
+	assert!(
+		requests.contains(&crate::HostRequest::EndComposition),
+		"the host drops its own composition: {requests:?}"
+	);
+
+	send(&mut app, InputEvent::Preedit { text: "ni".into(), cursor: None }, Some(second));
+	app.ui.focus(first);
+	assert_eq!(app.ui.input_value(second), "", "unconfirmed text is not an edit by default");
+	assert!(app.ui.node(second).input().preedit().is_none());
 }
 
 /// Where selections show handles (Android), a finger held in a text field

@@ -54,6 +54,12 @@ pub fn message(ui: &UiDocument, at: NodeId) -> Option<NodeId> {
 	ui.closest(at, "[data-chat-part='prompt'],[data-chat-part='reply']")
 }
 
+/// The text message `id` of `surface` has so far, also while its turn runs.
+pub fn text(surface: &Surface, id: &str) -> Option<HeldCopy> {
+	let doc = surface.doc();
+	own_text(doc, doc.get(id)?)
+}
+
 /// The code block element that `at` is in.
 pub fn code(ui: &UiDocument, at: NodeId) -> Option<NodeId> {
 	ui.closest(at, ".sf-md .md .code")

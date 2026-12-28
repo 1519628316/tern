@@ -5,11 +5,11 @@
 //! module answers the document's [`TouchText`] moments with the terminal's
 //! edit menu ([`term_select`]) over the selected lines. Page one is `Copy ·
 //! Copy Response · Quote · ⋯ · ▸` (Copy Message on the user's own; once the
-//! reply is done), then `Ask Aside · Paragraph · Message · Find · Share`. A
-//! link puts Open and Copy Link in Quote's place, a code block Copy Block and
-//! its page. What does not fit goes on to the next page from the right
-//! ([`paginate`]); Copy, Copy Response and ⋯, which opens the hold menu a
-//! press beside the text does, stay.
+//! reply is done, copying it as it reads when tapped), then `Ask Aside ·
+//! Paragraph · Message · Find · Share`. A link puts Open and Copy Link in
+//! Quote's place, a code block Copy Block and its page. What does not fit goes
+//! on to the next page from the right ([`paginate`]); Copy, Copy Response and
+//! ⋯, which opens the hold menu a press beside the text does, stay.
 //!
 //! The first tap beside the menu only drops the selection ([`press`]); with
 //! the menu scrolled out of sight it also acts on what it lands on. A pan
@@ -38,7 +38,7 @@ use stencil_ui::{
 use tern_icons::Icon;
 use tern_surface::{
 	notes::Selected,
-	select::{self, Held},
+	select::{self, Held, HeldCopy},
 };
 
 use super::{
@@ -76,6 +76,73 @@ pub struct Over {
 	seen:             (TextPos, TextPos),
 	/// Where those are in the message.
 	span:             Span,
+	/// Its lines as last measured.
+	lines:            Option<Lines>,
+}
+
+/// A selection's lines, kept with what they were measured from: laying a long
+/// one out again for every layout of the window takes milliseconds.
+#[derive(Clone, Copy, Debug)]
+struct Lines {
+	/// The selection's ends.
+	ends:   (TextPos, TextPos),
+	/// The message's layout and text revisions.
+	drawn:  (u64, u64),
+	/// The message's size and the carets at the ends, from its corner: they
+	/// move under it with a scroller or an animation inside it, which no
+	/// revision counts.
+	within: [Option<Rect>; 3],
+	/// All the lines, from the message's corner.
+	area:   Rect,
+	/// Height of the first one.
+	first:  f32,
+}
+
+impl Lines {
+	/// The lines between `ends` in message `el` and the first one's height,
+	/// `last` while they stand as it has them; `None` when none is drawn.
+	fn at(
+		last: &mut Option<Self>,
+		ui: &Document,
+		el: NodeId,
+		ends: (TextPos, TextPos),
+	) -> Option<(Rect, f32)> {
+		let message = ui.rect_now(el).raw();
+		let moved = |r: Rect, by: f32| {
+			Rect::new(by.mul_add(message.x, r.x), by.mul_add(message.y, r.y), r.w, r.h)
+		};
+		let drawn = (ui.layout_revision(el), ui.text_revision(el));
+		let within = [Some(message), ui.caret_rect(ends.0), ui.caret_rect(ends.1)]
+			.map(|r| r.map(|r| moved(r, -1.0)));
+		if let Some(last) = last
+			&& last.ends == ends
+			&& last.drawn == drawn
+			&& last.within.iter().zip(&within).all(|(a, b)| near(*a, *b))
+		{
+			return Some((moved(last.area, 1.0), last.first));
+		}
+		let mut rects = input::selection_rects(ui);
+		// Only text is highlighted: a formula at an end is past those.
+		let beside = [ends.0, ends.1]
+			.into_iter()
+			.filter(|at| ui.atom_text(at.node).is_some());
+		rects.extend(beside.filter_map(|at| ui.caret_rect(at)));
+		let area = rects.iter().copied().reduce(|a, b| a.union(&b))?;
+		let first = rects[0].h;
+		*last = Some(Self { ends, drawn, within, area: moved(area, -1.0), first });
+		Some((area, first))
+	}
+}
+
+/// Whether two rects are the same but for the rounding of a scroll offset.
+fn near(a: Option<Rect>, b: Option<Rect>) -> bool {
+	let still = |a: f32, b: f32| (a - b).abs() < 0.05;
+	match (a, b) {
+		(Some(a), Some(b)) => {
+			still(a.x, b.x) && still(a.y, b.y) && still(a.w, b.w) && still(a.h, b.h)
+		},
+		(a, b) => a.is_none() && b.is_none(),
+	}
 }
 
 /// Where a selection is in its message, to find it again once redrawn.
@@ -347,6 +414,21 @@ pub(in crate::view) fn left(app: &mut Tern, id: u64) {
 	}
 }
 
+/// The window took the phone shell, where a selection stays inside one chat
+/// message: one made across several in the wider layout ends.
+pub(in crate::view) fn entered(ui: &mut Document) {
+	const CHAT: &str = ".sf-main:is(.sf-chat-reader,.sf-chat-spine,.sf-chat-console)";
+	let across = ui.input().selection().is_some_and(|s| {
+		let [from, to] = [s.anchor.node, s.focus.node];
+		let message = select::message(ui, from);
+		[from, to].iter().any(|&n| ui.closest(n, CHAT).is_some())
+			&& (message.is_none() || message != select::message(ui, to))
+	});
+	if across {
+		ui.clear_selection();
+	}
+}
+
 /// The text nodes under `root` in order, and the formulas among them as the
 /// text they copy ([`Document::atom_text`]).
 fn texts(ui: &Document, root: NodeId) -> Vec<(NodeId, &str)> {
@@ -463,6 +545,16 @@ fn held(app: &Tern, pane: u64, at: NodeId) -> Option<(SurfaceId, Held)> {
 	app.stage.surfaces(pane)?.held(&app.ui, term, at)
 }
 
+/// How message `el` of pane `pane` copies whole as it reads now: the text it
+/// has so far where the program went on with it.
+fn whole(app: &Tern, pane: u64, el: NodeId) -> Option<HeldCopy> {
+	let (surface, held) = held(app, pane, el)?;
+	held.copy.or_else(|| {
+		let surfaces = terminal(app, pane)?.screen().surfaces();
+		select::text(surfaces.get(surface)?, &held.id)
+	})
+}
+
 /// Whether pane `pane`'s program has exited.
 fn ended(app: &Tern, pane: u64) -> bool {
 	app.session.pane(pane).is_some_and(|p| p.ended.is_some())
@@ -479,7 +571,7 @@ pub(in crate::view) fn follow(app: &mut Tern) {
 	else {
 		return;
 	};
-	let (anchor, seen, room) = (over.anchor, over.seen, over.room);
+	let (anchor, seen, room, el) = (over.anchor, over.seen, over.room, over.held.el);
 	let now = ends(&app.ui);
 	if let Some((at, _)) = now
 		&& !app
@@ -550,7 +642,7 @@ pub(in crate::view) fn follow(app: &mut Tern) {
 		show(app, pane);
 		return;
 	}
-	place(app, pane, anchor);
+	place(app, pane, anchor, el);
 }
 
 /// Whether something is over all of `area` (window px) of transcript `main`:
@@ -607,9 +699,10 @@ fn copies_anew(app: &mut Tern, pane: u64) -> bool {
 	anew
 }
 
-/// Puts the menu's band over the selected lines in sight: the menu goes above
-/// them, below where there is no room, else at the top of them.
-fn place(app: &mut Tern, pane: u64, anchor: NodeId) {
+/// Puts the menu's band over the selected lines of message `el` in sight: the
+/// menu goes above them, below where there is no room, else at the top of
+/// them.
+fn place(app: &mut Tern, pane: u64, anchor: NodeId, el: NodeId) {
 	let Some((root, dock)) = app
 		.stage
 		.grid(&app.ui, pane)
@@ -617,15 +710,14 @@ fn place(app: &mut Tern, pane: u64, anchor: NodeId) {
 	else {
 		return;
 	};
-	let mut rects = input::selection_rects(&app.ui);
-	// Only text is highlighted: a formula at an end is past those.
-	if let Some((a, b)) = ends(&app.ui) {
-		let beside = [a, b]
-			.into_iter()
-			.filter(|at| app.ui.atom_text(at.node).is_some());
-		rects.extend(beside.filter_map(|at| app.ui.caret_rect(at)));
-	}
-	let Some(lines) = rects.iter().copied().reduce(|a, b| a.union(&b)) else {
+	let mut unkept = None;
+	let last = app
+		.phone_ui
+		.term_select
+		.over_mut()
+		.map_or(&mut unkept, |over| &mut over.lines);
+	let lines = ends(&app.ui).and_then(|ends| Lines::at(last, &app.ui, el, ends));
+	let Some((lines, first)) = lines else {
 		app.ui.add_class(anchor, "gone");
 		return;
 	};
@@ -658,7 +750,7 @@ fn place(app: &mut Tern, pane: u64, anchor: NodeId) {
 	ui.toggle_class(anchor, "inside", !above && !below);
 	if !above && !below && lines.y >= view.y {
 		// Under the first line, clear of the start's handle.
-		top = (top + rects[0].h).min(bottom);
+		top = (top + first).min(bottom);
 	}
 	let zoom = ui.zoom_of(root).at_least(0.01).factor();
 	ui.set_style(
@@ -734,9 +826,10 @@ fn show(app: &mut Tern, pane: u64) {
 		selection,
 		seen: selection,
 		span: span(app, pane, surface, &held, selection),
+		lines: None,
 		held,
 	};
-	place(app, pane, anchor);
+	place(app, pane, anchor, over.held.el);
 	let body = app.ui.body();
 	app.ui.set_state(body, Shown { layer, anchor });
 	app.phone_ui
@@ -772,24 +865,24 @@ fn first_items(
 		}
 		end(app);
 	})];
-	if let Some(copy) = message.copy.clone() {
+	if message.copy.is_some() {
+		let el = message.el;
 		let label = if message.user {
 			tr!("phone.chat_select.copy_message")
 		} else {
 			tr!("phone.chat_select.copy_response")
 		};
 		out.push(term_select::item(app, page, &label, "ts-whole", None, move |app| {
-			// As it reads now: it can have gone on under the menu.
-			let now = over(app)
-				.and_then(|over| held(app, pane, over.seen.0.node))
-				.and_then(|(_, held)| held.copy);
+			// Not as the menu found it: it can have gone on since.
+			let copy = whole(app, pane, el);
 			end(app);
 			let Tern { ui, stage, .. } = app;
-			if let Some(view) = stage
-				.surfaces_only_mut(pane)
-				.and_then(|views| views.view_mut(surface))
+			if let Some(copy) = copy
+				&& let Some(view) = stage
+					.surfaces_only_mut(pane)
+					.and_then(|views| views.view_mut(surface))
 			{
-				view.copy_held(ui, now.unwrap_or_else(|| copy.clone()));
+				view.copy_held(ui, copy);
 			}
 			app.render();
 		}));
@@ -955,12 +1048,12 @@ fn ask_aside(app: &mut Tern, pane: u64, text: &str) {
 	let Some(draft) = super::draft::draft(app, pane) else {
 		return;
 	};
-	let (text, cursor) = aside(&draft.text, draft.cursor, &super::composer::quote(text));
+	let (text, kept, cursor) = aside(&draft.text, draft.cursor, &super::composer::quote(text));
 	let Tern { ui, session, stage, .. } = app;
 	let told = session
 		.term_or_mirror_mut(pane)
 		.zip(stage.surfaces_only_mut(pane))
-		.is_some_and(|(term, views)| views.redraft(ui, term, &draft.node, &text, cursor));
+		.is_some_and(|(term, views)| views.redraft(ui, term, &draft.node, &text, kept, cursor));
 	if told {
 		let wake = app.session.settings.hibernate.wake_on_type;
 		super::composer::keep_draft(app, pane, wake);
@@ -969,8 +1062,9 @@ fn ask_aside(app: &mut Tern, pane: u64, text: &str) {
 }
 
 /// Draft `typed` with its caret at byte `cursor` as a `/btw` question under
-/// `quoted`; one that is a `/btw` already takes the quote after the command.
-fn aside(typed: &str, cursor: usize, quoted: &str) -> (String, usize) {
+/// `quoted`, how many bytes at its end are the draft's own, and its caret. One
+/// that is a `/btw` already takes the quote after the command.
+fn aside(typed: &str, cursor: usize, quoted: &str) -> (String, usize, usize) {
 	let question = typed
 		.strip_prefix("/btw")
 		.filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
@@ -978,7 +1072,7 @@ fn aside(typed: &str, cursor: usize, quoted: &str) -> (String, usize) {
 	let kept = cursor.saturating_sub(typed.len() - question.len());
 	let text = format!("/btw {quoted}{question}");
 	let cursor = text.len() - question.len() + kept;
-	(text, cursor)
+	(text, question.len(), cursor)
 }
 
 /// Unfolds the composer over the keyboard.
@@ -1147,7 +1241,7 @@ mod tests {
 	fn an_aside_keeps_the_typed_draft_and_caret_after_the_quote() {
 		let quoted = super::super::composer::quote("one\ntwo");
 		let at = |typed: &str, cursor| {
-			let (text, cursor) = aside(typed, cursor, &quoted);
+			let (text, _, cursor) = aside(typed, cursor, &quoted);
 			(text[..cursor].to_owned(), text[cursor..].to_owned())
 		};
 		let head = "/btw > one\n> two\n\n";
@@ -1156,5 +1250,80 @@ mod tests {
 		assert_eq!(at("/btw why", 8), (format!("{head}why"), String::new()));
 		assert_eq!(at("/btw why", 2), (head.to_owned(), String::from("why")));
 		assert_eq!(at("/btwx", 5), (format!("{head}/btwx"), String::new()));
+	}
+
+	/// A layout that leaves the selection as it was measures none of it again,
+	/// scrolled or not; one that moves it does.
+	#[test]
+	fn a_selection_is_measured_again_only_once_it_moved() {
+		use std::{cell::Cell, rc::Rc};
+
+		use stencil_ui::{Tag, input::PaintedText};
+
+		/// Text drawn over all of its element; counts how often it is measured.
+		struct Block(NodeId, Rc<Cell<u32>>);
+		impl PaintedText for Block {
+			fn end(&self) -> usize {
+				9
+			}
+
+			fn offset_at(&self, _: &Document, _: Vec2) -> usize {
+				0
+			}
+
+			fn word(&self, at: usize) -> (usize, usize) {
+				(at, at)
+			}
+
+			fn line(&self, _: usize) -> (usize, usize) {
+				(0, 9)
+			}
+
+			fn text(&self, _: usize, _: usize) -> String {
+				String::new()
+			}
+
+			fn rects(&self, doc: &Document) -> Vec<Rect> {
+				self.1.set(self.1.get() + 1);
+				vec![doc.rect_now(self.0).raw()]
+			}
+
+			fn show(&self, _: &mut Document, _: Option<(usize, usize)>) {}
+		}
+
+		let mut ui = Document::new();
+		ui.set_viewport(400.0, 300.0, 1.0);
+		let body = ui.body();
+		let mut div = |parent: NodeId, style: &str| {
+			let el = ui.create(Tag::Div);
+			ui.set_style(el, style);
+			ui.append(parent, el);
+			el
+		};
+		let list = div(body, "height:200px; overflow:auto");
+		let el = div(list, "");
+		let block = div(el, "height:900px");
+		let beside = div(list, "height:40px");
+		let count = Rc::new(Cell::new(0));
+		ui.set_painted_text(block, Some(Rc::new(Block(block, Rc::clone(&count)))));
+		ui.update(0.0);
+		let ends = |ui: &Document, to| (TextPos::new(ui, block, 0), TextPos::new(ui, block, to));
+		let mut last = None;
+		let mut measure = |ui: &mut Document, to| {
+			let (anchor, focus) = ends(ui, to);
+			ui.select_text(anchor, focus);
+			ui.update(0.0);
+			let (area, _) = Lines::at(&mut last, ui, el, ends(ui, to)).expect("drawn");
+			assert_eq!(area, ui.rect_now(block).raw(), "where the text is");
+			count.get()
+		};
+		assert_eq!(measure(&mut ui, 5), 1);
+		ui.set_style(beside, "height:90px");
+		assert_eq!(measure(&mut ui, 5), 1, "a layout beside it");
+		ui.set_scroll(list, 0.0, 120.0);
+		assert_eq!(measure(&mut ui, 5), 1, "scrolled");
+		assert_eq!(measure(&mut ui, 7), 2, "another end");
+		ui.set_style(block, "height:700px");
+		assert_eq!(measure(&mut ui, 7), 3, "laid out anew");
 	}
 }
