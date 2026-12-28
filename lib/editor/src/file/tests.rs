@@ -39,6 +39,27 @@ fn mode_control_follows_kind_and_mode() {
 }
 
 #[test]
+fn focusing_locked_markdown_does_not_begin_editing() {
+	let mut ui = UiDocument::new();
+	let body = ui.body();
+	let mut meta =
+		stencil_code::FileMeta::new("doc.md", Kind::Markdown, 4, Default::default(), false);
+	meta.read_only = Some("locked".into());
+	let doc = Document::new(Rope::from("Read"), meta, &Wake::Noop);
+	let source = Rc::new(std::cell::RefCell::new(doc));
+	let file = FileHandle::mount(&mut ui, body, Kind::Markdown, Mode::Rendered, false, source);
+	file
+		.with(&mut ui, |ui, view, doc| {
+			view.set_touch(ui, true);
+			view.show(ui, doc.as_deref());
+			view.focus(ui);
+			assert!(view.contains_focus(ui));
+			assert!(!view.editing(ui));
+		})
+		.expect("mounted file");
+}
+
+#[test]
 fn data_kinds_offer_their_views() {
 	// The structured view leads; Source stays one click away; hex steps
 	// the control aside.

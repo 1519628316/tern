@@ -1203,6 +1203,7 @@ fn reading_markdown_keeps_find_but_only_offers_edit_in_source() {
 	std::fs::write(&path, "# Notes\n\nText\n").unwrap();
 	let mut session = narrow(&dir);
 	session.app().session.settings.files.markdown_editing = false;
+	run(&mut session, "file autosave off");
 	run(&mut session, &format!("file open {:?}", path.to_str().unwrap()));
 	run(&mut session, "file wait");
 	run(&mut session, "wait 400");
@@ -1211,6 +1212,16 @@ fn reading_markdown_keeps_find_but_only_offers_edit_in_source() {
 	run(&mut session, "file mode source");
 	run(&mut session, "wait 400");
 	assert_in_reach(&mut session, ".ed-ph-edit");
+	tap(&mut session, ".ed-ph-edit");
+	run(&mut session, "type Change");
+	tap(&mut session, ".fp-done");
+	run(&mut session, "file mode rendered");
+	run(&mut session, "wait 400");
+	assert_in_reach(&mut session, ".ed-ph-save");
+	tap(&mut session, ".ed-ph-save");
+	run(&mut session, "file wait saved");
+	assert!(std::fs::read_to_string(&path).unwrap().contains("Change"));
+	run(&mut session, "expect-node .ed-ph-edit[hidden]");
 }
 
 #[test]

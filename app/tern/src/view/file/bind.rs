@@ -11,7 +11,6 @@ pub(in crate::view) fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs
 		line_height: f32::from(files.line_height) / 100.0,
 		line_numbers: files.line_numbers,
 		font_ligatures: files.font_ligatures,
-		markdown_editing: files.markdown_editing,
 		math_input: files.math_input(),
 		..stencil_editor::Prefs::default()
 	}
@@ -160,6 +159,8 @@ impl Reaction for FilePane {
 			cursor: settings.cursor.style(settings.cursor.editors),
 			ime: settings.editor_ime,
 			vim_mode: settings.files.vim_mode,
+			// A new note opens rendered, ready to type in.
+			markdown_editing: settings.files.markdown_editing || block.is_note(),
 			..text_prefs(&settings.files)
 		};
 		let table = if block.kind == Kind::Data {

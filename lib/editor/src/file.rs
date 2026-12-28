@@ -1962,12 +1962,8 @@ impl FileView {
 			self.touch.on && ready && text && status.is_none_or(|s| s.read_only.is_none()) && !editing;
 		ui.toggle_class(self.root, "editing", editing);
 		// The Markdown key strip rides the keyboard while it is in the text.
-		if let Some(md) = self.views.markdown
-			&& let Some(keys) = md.keys(ui)
-			&& let Some(ed) = md.view(ui)
-		{
-			let typing = editing && self.mode == Mode::Rendered && ed.editable();
-			ui.set_attr(keys, "hidden", !typing);
+		if let Some(keys) = self.views.markdown.and_then(|md| md.keys(ui)) {
+			ui.set_attr(keys, "hidden", !editing || self.mode != Mode::Rendered);
 		}
 		let save = writable && status.is_some_and(|s| s.dirty && !s.auto_save);
 		let edit = writable && !save && (self.mode != Mode::Rendered || self.markdown_editing());

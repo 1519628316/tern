@@ -848,17 +848,17 @@ impl FileView {
 			.is_some_and(|f| f == self.root || ui.ancestors(f).any(|a| a == self.root))
 	}
 
-	/// Whether the keyboard is in the text: the code view or the rendered
-	/// Markdown editor has focus (a phone is editing).
+	/// Whether the keyboard is in the text. A rendered Markdown view can
+	/// have focus for selection and copy without accepting edits.
 	pub fn editing(&self, ui: &UiDocument) -> bool {
 		let Some(f) = ui.focused() else {
 			return false;
 		};
 		let text = match self.mode {
-			Mode::Rendered if self.kind == Kind::Markup || !self.markdown_editing() => None,
-			Mode::Rendered => self
+			Mode::Rendered if self.kind != Kind::Markup => self
 				.views
 				.markdown
+				.filter(|md| md.view(ui).is_some_and(|ed| ed.editable()))
 				.map(crate::markdown::MarkdownHandle::root),
 			Mode::Text | Mode::Source => self.views.code.map(stencil_code::CodeHandle::root),
 			_ => None,
