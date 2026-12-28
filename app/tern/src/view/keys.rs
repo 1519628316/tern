@@ -1152,6 +1152,9 @@ pub(super) struct KeyContext {
 	/// The extra keys hold modifiers for the next character
 	/// ([`super::extrakeys::text`]).
 	extra_held:     bool,
+	/// Space accepts the composer's suggestion
+	/// ([`super::extrakeys::suggests`]).
+	suggests:       bool,
 	/// What each pane's grid asks of the app.
 	panes:          stencil_hash::HashMap<u64, PaneKeys>,
 }
@@ -1185,6 +1188,11 @@ impl KeyContext {
 	/// Whether the extra keys hold modifiers for the next character.
 	pub(super) const fn extra_held(&self) -> bool {
 		self.extra_held
+	}
+
+	/// Whether Space accepts the composer's suggestion.
+	pub(super) const fn suggests(&self) -> bool {
+		self.suggests
 	}
 
 	/// Whether typed text goes to the focused composer.
@@ -1316,6 +1324,7 @@ pub(super) fn publish(app: &mut Tern) {
 		prefs: prefs::has_focus(app),
 		ended: !prefs::has_focus(app) && app.session.focused().is_some_and(|p| !p.alive()),
 		extra_held: super::extrakeys::holds_mods(app),
+		suggests: super::extrakeys::suggests(app),
 		panes,
 		keymap,
 	};

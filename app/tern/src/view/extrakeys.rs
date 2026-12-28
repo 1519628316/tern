@@ -33,6 +33,9 @@
 //!   a phone breaks a line; the shell's `^L clear` leaves, so `←` keeps its
 //!   face and goes with Control ([`CHAT_CHORDS`]).
 //!
+//! - In an empty composer showing a suggestion (omp's guess at the next
+//!   message), the keyboard's Space accepts it as `→` does ([`space`]).
+//!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
 //!   over the built-ins, named by their keycaps (`⌃B %`, on PCs `Ctrl+B %`): a
@@ -607,6 +610,33 @@ pub fn text(app: &mut Tern, text: &str) -> bool {
 	true
 }
 
+/// Whether Space accepts a suggestion: the row shows over a chat whose
+/// composer is empty but for one ([`tern_surface::View::suggests`]).
+pub(super) fn suggests(app: &Tern) -> bool {
+	let extra = &app.phone_ui.softkeys.extra;
+	extra.shown
+		&& extra.look.chat
+		&& app.session.focused().is_some_and(|pane| {
+			pane
+				.term
+				.as_ref()
+				.zip(app.stage.surfaces(pane.id))
+				.and_then(|(term, views)| views.live(term))
+				.is_some_and(tern_surface::View::suggests)
+		})
+}
+
+/// Space typed on the software keyboard while [`suggests`] held: accepts the
+/// suggestion as `→` does, or types when it is gone by now.
+pub fn space(app: &mut Tern) {
+	let key = if suggests(app) {
+		Key::Right
+	} else {
+		Key::Space
+	};
+	press(app, key, Held::default());
+}
+
 /// Presses and releases `key` in the focused pane's input as a cap of the
 /// row does.
 ///
@@ -1103,6 +1133,68 @@ mod tests {
 			(Some(Key::PageDown), false),
 			(Some(Key::End), true),
 		]);
+	}
+
+	/// The software keyboard's Space accepts the suggestion an empty composer
+	/// shows, as `→`; over a draft, with no suggestion, or without the key row
+	/// (a computer) it types.
+	#[test]
+	#[cfg(native)]
+	fn space_accepts_a_suggestion_only_in_an_empty_composer_on_a_phone() {
+		use std::path::PathBuf;
+
+		use crate::{
+			session::{Session, tests::heard_pane},
+			settings::Settings,
+		};
+
+		let typed = |on_phone: bool, draft: &str, ghost: &str| {
+			let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+			app.ui.set_viewport(390.0, 844.0, 1.0);
+			if on_phone {
+				phone::Script::Phone(None).run(&mut app).expect("phone");
+			}
+			let id = app.session.focus_id().expect("a pane");
+			let (_inbox, written) = heard_pane(&mut app.session, id);
+			let frame = json!({"sf": "s1", "s": 1, "ops": [
+				["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+					{"id": "composer", "k": "col", "p": {"composerPart": "composer"}, "c": [
+						{"id": "ed", "k": "editor", "p": {"text": draft, "cursor": draft.len(), "ghost": ghost}},
+					]},
+				]}],
+				["focus", "ed"],
+			]});
+			let hello = r#"{"q":"hello","v":[1],"app":"omp","features":["edit","send"]}"#;
+			let open = r#"{"id":"s1","mode":"inline","chat":true}"#;
+			let bytes =
+				format!("\x1b_tsp;q;{hello}\x1b\\\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\");
+			let term = app.session.pane_mut(id).expect("the pane").term.as_mut();
+			term
+				.expect("its terminal")
+				.screen_mut()
+				.feed(bytes.as_bytes());
+			app.render();
+			let input = app.stage.grid(&app.ui, id).expect("its grid").input();
+			app.ui.focus(input);
+			if on_phone {
+				super::super::softkeys::resume(&mut app, true);
+			}
+			app.render();
+			app.drain_deferred();
+			assert_eq!(app.phone_ui.softkeys.extra.shown, on_phone);
+			super::super::keys::publish(&mut app);
+			written.lock().clear();
+			app.stage.lend_terms(&mut app.session);
+			app.ui.handle_input(InputEvent::Text(" ".into()));
+			app.stage.reclaim_terms(&mut app.session);
+			app.drain_deferred();
+			let sent = std::mem::take(&mut *written.lock());
+			String::from_utf8(sent).expect("text")
+		};
+		assert_eq!(typed(true, "", "open a PR"), "\x1b[C", "accepted");
+		assert_eq!(typed(true, "open", " a PR"), " ", "a draft takes the space");
+		assert_eq!(typed(true, "", ""), " ", "nothing to accept");
+		assert_eq!(typed(false, "", "open a PR"), " ", "a computer's Space types");
 	}
 
 	/// The character a key types where no shortcut takes it: none under

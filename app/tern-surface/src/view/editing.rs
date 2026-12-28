@@ -393,6 +393,17 @@ impl View {
 			})
 	}
 
+	/// Whether the focused editor is empty and shows its program's suggestion
+	/// ([`kinds::editor::suggests`]).
+	pub fn suggests(&self) -> bool {
+		let st = self.st.borrow();
+		st.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get(id))
+			.is_some_and(|m| m.kind == Kind::Editor && kinds::editor::suggests(m))
+	}
+
 	/// Whether a plain Return in the focused editor keeps the view where it
 	/// is (`part::stays`): its composer's sends are answered elsewhere, such
 	/// as follow-ups to a side question's note.

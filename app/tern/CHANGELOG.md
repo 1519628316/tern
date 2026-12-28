@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### iOS & Android
+
+- In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
+
 ## 1.0.6
 
 ### Added

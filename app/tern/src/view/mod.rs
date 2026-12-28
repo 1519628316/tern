@@ -1699,7 +1699,8 @@ fn grid_holds(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
 
 /// `TermPolicy::take_text`: text typed or committed into the grid that is
 /// not the program's: dropped while a chat's web page has the keyboard,
-/// one character the extra keys hold modifiers for, or the composer's.
+/// one character the extra keys hold modifiers for, a Space accepting the
+/// composer's suggestion on a phone, or the composer's.
 fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 	let Some(ctx) = keys::KeyContext::current(doc) else {
 		return false;
@@ -1714,6 +1715,10 @@ fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 		defer(doc, move |app| {
 			extrakeys::text(app, &text);
 		});
+		return true;
+	}
+	if text == " " && ctx.suggests() {
+		defer(doc, extrakeys::space);
 		return true;
 	}
 	if ctx.composer_inserts() {

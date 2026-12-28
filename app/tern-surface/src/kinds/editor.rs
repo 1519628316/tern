@@ -1592,6 +1592,18 @@ pub fn is_blank(ui: &Document, m: &Mounted) -> bool {
 	})
 }
 
+/// Whether editor `m` draws a suggestion in an empty field: no text of the
+/// program's or typed ahead of it, no composition, and the program's ghost.
+/// Never in a field edited modally or not at all.
+pub fn suggests(m: &Mounted) -> bool {
+	m.get::<Ed>()
+		.filter(|ed| !ed.modal)
+		.and_then(|ed| ed.drawn.as_ref())
+		.is_some_and(|d| {
+			d.text.is_empty() && d.ahead.is_empty() && d.preedit.is_none() && !d.ghost.is_empty()
+		})
+}
+
 /// Whether editor `m` keeps `op` from its program ([`Ahead`]): text typed
 /// while its `typeahead` prop is set (no line breaks or other control
 /// characters, which go as a paste), and ⌫ while it holds kept text.
