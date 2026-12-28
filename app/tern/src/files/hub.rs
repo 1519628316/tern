@@ -1161,11 +1161,14 @@ impl Outside {
 /// A window's copy of a buffer.
 struct Replica {
 	/// Its id: the origin of its changes.
-	id:   u64,
-	/// The connection showing it (`None` while it is away).
-	conn: Option<u64>,
+	id:     u64,
+	/// The connection that opened it.
+	opener: u64,
+	/// The connection showing it (`None` until its text is there, and while
+	/// it is away).
+	conn:   Option<u64>,
 	/// The last sequence number applied.
-	seq:  u64,
+	seq:    u64,
 }
 
 /// A logged change.
@@ -1534,6 +1537,15 @@ impl Entry {
 		self.replicas.iter().any(|r| r.conn.is_some())
 	}
 
+	/// When it expires: [`LINGER`] after the last window left it, unless it
+	/// has unsaved text or is on its way to a window.
+	fn expires_at(&self) -> Option<Instant> {
+		self
+			.idle_since
+			.filter(|_| self.is_clean() && self.attaching == 0)
+			.map(|at| at + LINGER)
+	}
+
 	/// Applies and logs the sequenced edit, keeping the language server in
 	/// step regardless of which editor, disk watcher or bulk replace made it.
 	fn apply(
@@ -1799,12 +1811,11 @@ impl State {
 			.files
 			.values()
 			.flat_map(|e| {
-				let linger = e.idle_since.filter(|_| e.is_clean()).map(|at| at + LINGER);
 				[
 					e.settled_at(),
 					e.journal_at.filter(|_| !e.journaling),
 					e.save_at.filter(|_| !e.saving),
-					linger,
+					e.expires_at(),
 				]
 			})
 			.flatten()
@@ -1852,8 +1863,7 @@ impl State {
 				e.loading.is_none()
 					&& !e.saving
 					&& !e.journaling
-					&& e.is_clean()
-					&& e.idle_since.is_some_and(|at| at + LINGER <= now)
+					&& e.expires_at().is_some_and(|at| at <= now)
 			})
 			.map(|(&h, _)| h)
 			.collect();
@@ -2772,7 +2782,7 @@ impl State {
 			let entry = self.files.get_mut(&handle).expect("paths name open files");
 			entry
 				.replicas
-				.push(Replica { id: replica, conn: None, seq: 0 });
+				.push(Replica { id: replica, opener: conn, conn: None, seq: 0 });
 			entry.idle_since = None;
 			// Reopened (Undo) before its deletion ran: it stays.
 			entry.delete = false;
@@ -2794,9 +2804,12 @@ impl State {
 			// A new file: an empty buffer that matches the missing file.
 			let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
 			entry.read_only = !creatable(&path);
-			entry
-				.replicas
-				.push(Replica { id: replica, conn: Some(conn), seq: 0 });
+			entry.replicas.push(Replica {
+				id:     replica,
+				opener: conn,
+				conn:   Some(conn),
+				seq:    0,
+			});
 			let meta = entry.meta(access);
 			self.files.insert(handle, entry);
 			self.send(conn, Reply::Meta { id, handle, replica, meta, version: 0, size: 0 });
@@ -2816,7 +2829,7 @@ impl State {
 		entry.loading = Some(vec![Waiter { conn, id, replica, opener: true }]);
 		entry
 			.replicas
-			.push(Replica { id: replica, conn: Some(conn), seq: 0 });
+			.push(Replica { id: replica, opener: conn, conn: Some(conn), seq: 0 });
 		let public = entry.public();
 		self.files.insert(handle, entry);
 		let Some(sink) = self.conns.get(&conn).map(|c| c.sink.clone()) else {
@@ -3038,6 +3051,8 @@ impl State {
 		} else {
 			return;
 		}
+		// The last window showing it may have closed it meanwhile.
+		entry.idle_since = None;
 		let entry = &self.files[&handle];
 		for logged in entry.log.iter().filter(|l| l.version > version) {
 			self.send(conn, edited(handle, logged));
@@ -4011,12 +4026,27 @@ impl State {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;
 		};
+		// Closed before its text came: the oldest such copy goes, as the window
+		// may have asked for the file again since. It was not asked about unsaved
+		// text, so the buffer lingers.
+		let opening = |r: &Replica| r.conn.is_none() && r.opener == conn;
+		let early = if entry.replica_of(conn).is_some() {
+			None
+		} else {
+			entry.replicas.iter().position(opening)
+		};
+		if let Some(at) = early {
+			entry.replicas.remove(at);
+		}
 		entry.replicas.retain(|r| r.conn != Some(conn));
 		if let Some(waiters) = &mut entry.loading {
 			waiters.retain(|w| w.conn != conn);
 		}
 		// A note in conflict stays, in both texts, for the next window.
-		let last = entry.replicas.is_empty() && entry.loading.is_none() && !entry.disputed();
+		let last = early.is_none()
+			&& entry.replicas.is_empty()
+			&& entry.loading.is_none()
+			&& !entry.disputed();
 		if last && !entry.save_next.is_empty() {
 			// Asked before it closed: dropped once those are done.
 			entry.closing = true;
@@ -4753,7 +4783,7 @@ mod tests {
 		entry.unsaid = true;
 		entry
 			.replicas
-			.push(Replica { id: 7, conn: Some(1), seq: 0 });
+			.push(Replica { id: 7, opener: 1, conn: Some(1), seq: 0 });
 		state.files.insert(42, entry);
 		state.paths.insert(path.clone(), 42);
 		state.renames.push_back(Rename {
@@ -4967,5 +4997,106 @@ mod tests {
 			resolve(&missing, false).expect_err("missing").kind(),
 			std::io::ErrorKind::NotFound
 		);
+	}
+
+	/// The buffer the tests of idle buffers open.
+	const SHOWN: u64 = 42;
+
+	/// A hub's state with windows 1 and 2, what its workers report, and the
+	/// path of the clean buffer [`SHOWN`], which no window shows yet.
+	fn unshown() -> (State, flume::Receiver<Msg>, PathBuf) {
+		let (tx, told) = flume::unbounded();
+		let mut state = State::new(tx, Pool::start(1).unwrap(), None, None, Notes::new(None));
+		for conn in [1, 2] {
+			state.handle(Msg::Join(conn, Access::Edit, Sink::Values(Arc::new(|_| {}))));
+		}
+		let path = PathBuf::from("/gone/shown.txt");
+		let mut entry = Entry::new(path.clone(), Rope::new(), TextMeta::default());
+		entry.disk = Some(at(1));
+		entry.clean = Some(0);
+		state.files.insert(SHOWN, entry);
+		state.paths.insert(path.clone(), SHOWN);
+		(state, told, path)
+	}
+
+	/// The text a window asked for has arrived there.
+	fn arrives(state: &mut State, told: &flume::Receiver<Msg>) {
+		let msg = told
+			.recv_timeout(std::time::Duration::from_secs(10))
+			.expect("the text went out");
+		assert!(matches!(msg, Msg::Attached { .. }));
+		state.handle(msg);
+	}
+
+	/// Whether the hub still has [`SHOWN`] once an idle buffer's time is up.
+	fn outlasts_linger(state: &mut State) -> bool {
+		let entry = state.files.get_mut(&SHOWN).expect("not dropped at once");
+		if let Some(at) = &mut entry.idle_since {
+			*at -= super::LINGER;
+		}
+		state.timers();
+		state.files.contains_key(&SHOWN)
+	}
+
+	/// Window 1 closes the file while its text is on the way to window 2,
+	/// which then shows it.
+	#[test]
+	fn a_buffer_opened_as_another_window_closes_it_is_not_idle() {
+		let (mut state, told, path) = unshown();
+		state.resolved(1, 1, Ok((path.clone(), true)), None, None);
+		arrives(&mut state, &told);
+		state.resolved(2, 2, Ok((path, true)), None, None);
+		state.request(1, Request::Close { handle: SHOWN });
+		arrives(&mut state, &told);
+		assert!(outlasts_linger(&mut state), "dropped under the window showing it");
+	}
+
+	/// However long its text takes to get there.
+	#[test]
+	fn a_buffer_on_its_way_to_a_window_is_not_idle() {
+		let (mut state, told, path) = unshown();
+		state.resolved(1, 1, Ok((path.clone(), true)), None, None);
+		arrives(&mut state, &told);
+		state.resolved(2, 2, Ok((path, true)), None, None);
+		state.request(1, Request::Close { handle: SHOWN });
+		assert!(outlasts_linger(&mut state), "dropped under the window opening it");
+	}
+
+	/// A window that closed the file before its text came and opened it again
+	/// keeps the second copy.
+	#[test]
+	fn closing_a_file_still_opening_leaves_the_copy_asked_for_since() {
+		let (mut state, told, path) = unshown();
+		for id in [1, 2] {
+			state.resolved(1, id, Ok((path.clone(), true)), None, None);
+		}
+		let second = state.files[&SHOWN].replicas[1].id;
+		state.request(1, Request::Close { handle: SHOWN });
+		for _ in 0..2 {
+			arrives(&mut state, &told);
+		}
+		let left: Vec<_> = state.files[&SHOWN]
+			.replicas
+			.iter()
+			.map(|r| (r.id, r.conn))
+			.collect();
+		assert_eq!(left, [(second, Some(1))]);
+	}
+
+	/// A window that closes the file before its text came does not hold it.
+	/// Unsaved text, which it was not asked about, stays.
+	#[test]
+	fn a_buffer_closed_while_still_opening_is_idle() {
+		for clean in [true, false] {
+			let (mut state, told, path) = unshown();
+			if !clean {
+				state.files.get_mut(&SHOWN).unwrap().clean = None;
+			}
+			state.resolved(2, 2, Ok((path, true)), None, None);
+			state.request(2, Request::Close { handle: SHOWN });
+			arrives(&mut state, &told);
+			assert!(!state.files[&SHOWN].shown(), "clean: {clean}");
+			assert_eq!(outlasts_linger(&mut state), !clean, "clean: {clean}");
+		}
 	}
 }

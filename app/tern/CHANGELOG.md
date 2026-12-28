@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- A file opened in one window just as another closed it could stop updating two minutes later, and what you typed there was no longer saved
+
 ## 1.0.6
 
 ### Added
