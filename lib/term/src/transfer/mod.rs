@@ -822,14 +822,21 @@ fn set_mode(path: &Path, mode: u32, symlink: bool) -> io::Result<()> {
 /// Sets the modification and access time of a path from nanoseconds since the
 /// epoch, optionally on a symlink itself.
 fn set_times(path: &Path, nanos: i64, symlink: bool) -> io::Result<()> {
+	#[cfg(not(unix))]
+	if symlink {
+		return Ok(());
+	}
+	let since = Duration::from_nanos(nanos.unsigned_abs());
+	let time = if nanos < 0 {
+		std::time::UNIX_EPOCH.checked_sub(since)
+	} else {
+		std::time::UNIX_EPOCH.checked_add(since)
+	};
+	let Some(time) = time else {
+		return Err(io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range"));
+	};
 	#[cfg(unix)]
 	{
-		let since = Duration::from_nanos(nanos.unsigned_abs());
-		let time = if nanos < 0 {
-			std::time::UNIX_EPOCH - since
-		} else {
-			std::time::UNIX_EPOCH + since
-		};
 		let times = std::fs::FileTimes::new()
 			.set_accessed(time)
 			.set_modified(time);
@@ -841,18 +848,6 @@ fn set_times(path: &Path, nanos: i64, symlink: bool) -> io::Result<()> {
 	}
 	#[cfg(not(unix))]
 	{
-		if symlink {
-			return Ok(());
-		}
-		let since = Duration::from_nanos(nanos.unsigned_abs());
-		let time = if nanos < 0 {
-			std::time::UNIX_EPOCH.checked_sub(since)
-		} else {
-			std::time::UNIX_EPOCH.checked_add(since)
-		};
-		let Some(time) = time else {
-			return Err(io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range"));
-		};
 		let file = OpenOptions::new().write(true).open(path)?;
 		file.set_times(std::fs::FileTimes::new().set_modified(time))
 	}
@@ -2900,14 +2895,17 @@ mod tests {
 		let expected = std::time::UNIX_EPOCH - Duration::from_nanos(mtime.unsigned_abs());
 		let probe = dir.join("probe");
 		std::fs::write(&probe, []).unwrap();
-		let probe_set = std::fs::File::options()
+		let times = std::fs::FileTimes::new().set_modified(expected);
+		#[cfg(unix)]
+		let times = times.set_accessed(expected);
+		let probe_write = std::fs::File::options()
 			.write(true)
 			.open(&probe)
-			.and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(expected)));
-		let expected_mtime = std::fs::metadata(&probe)
+			.and_then(|file| file.set_times(times));
+		let probe_mtime = std::fs::metadata(&probe)
 			.ok()
 			.and_then(|meta| meta.modified().ok());
-		let supports_pre_epoch = probe_set.is_ok() && expected_mtime.is_some();
+		let expects_ok = probe_write.is_ok();
 		let actions = step(&mut t, &[
 			("ac", "file"),
 			("id", "s1"),
@@ -2919,16 +2917,16 @@ mod tests {
 		let data = b"pre-epoch";
 		let actions = send_file_data(&mut t, "s1", "f1", data);
 		assert_eq!(std::fs::read(&dest).unwrap(), data);
-		if supports_pre_epoch {
+		if expects_ok {
 			assert_eq!(one_status(&actions), "OK");
 		} else {
 			assert_ne!(one_status(&actions), "OK");
 		}
 		let actions = step(&mut t, &[("ac", "finish"), ("id", "s1")]);
 		assert_eq!(dones(&actions), vec![("s1".to_owned(), true)]);
-		if supports_pre_epoch {
+		if expects_ok && let Some(probe_mtime) = probe_mtime {
 			let meta = std::fs::metadata(&dest).unwrap();
-			assert_eq!(meta.modified().unwrap(), expected_mtime.unwrap());
+			assert_eq!(meta.modified().unwrap(), probe_mtime);
 		}
 	}
 
