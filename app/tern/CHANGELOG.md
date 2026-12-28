@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Running an external formatter could briefly open a console window
+
 ## 1.0.6
 
 ### Added
