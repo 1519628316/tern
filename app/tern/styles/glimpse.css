@@ -132,7 +132,7 @@
 		.tn-gl {
 			display: grid;
 		}
-		.tn-gl-foot {
+		&:not(.terminal-glimpse) .tn-gl-foot {
 			display: flex;
 		}
 	}

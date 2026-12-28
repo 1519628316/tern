@@ -327,6 +327,22 @@ fn adopting_keeps_session_keys_and_keys_older_sessions() {
 	assert!(published.spaces.iter().all(|x| !x.key.is_empty()));
 }
 
+#[test]
+fn a_terminal_glimpse_restores_hidden_with_the_same_shell() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let owner = s.focus_id().expect("the tab's block");
+	s.toggle_terminal_glimpse();
+	let terminal = s.focus_id().expect("a terminal Glimpse has focus");
+	let saved = s.structure(LOCAL);
+	s.adopt(LOCAL, saved, Adopt::Show(Show::Saved));
+	assert_eq!(s.focus_id(), Some(owner), "the original block has focus on restore");
+	assert!(s.glimpse().is_none(), "the Glimpse is not presented on restore");
+	s.toggle_terminal_glimpse();
+	assert_eq!(s.glimpse().expect("the shell comes back").pane, terminal);
+	assert_eq!(s.focus_id(), Some(terminal));
+}
+
 /// A safe start (#113): a saved structure one of whose panes panics as
 /// it restores brings the others back; the bad one leaves its split, a
 /// tab of it alone closes, and a toast names it.

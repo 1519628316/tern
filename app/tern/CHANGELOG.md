@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Terminal Glimpse**: open a shell over the current tab from the palette or a shortcut, and hide it without stopping it.
+
 ## 1.0.6
 
 ### Added

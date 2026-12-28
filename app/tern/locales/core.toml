@@ -1539,6 +1539,9 @@ vi = "Khối shell mới"
 zh-Hans = "新建 Shell 块"
 zh-Hant = "新增 Shell 區塊"
 
+[core.commands.toggle_terminal_glimpse]
+en = "Toggle terminal Glimpse"
+
 [core.commands.new_agent_block]
 en = "New agent block"
 ar = "كتلة وكيل جديدة"

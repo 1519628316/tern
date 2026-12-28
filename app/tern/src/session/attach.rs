@@ -675,34 +675,37 @@ pub struct SavedSpace {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedTab {
 	/// Id.
-	pub(crate) id:     u64,
+	pub(crate) id:               u64,
 	/// Its session.
-	pub(crate) space:  u64,
+	pub(crate) space:            u64,
 	/// The name the user gave it.
-	pub(crate) name:   Option<String>,
+	pub(crate) name:             Option<String>,
 	/// Its color label.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) color:  Option<TabColor>,
+	pub(crate) color:            Option<TabColor>,
 	/// Its resource ceilings ([`Tab::limits`]; older structures have none).
 	#[serde(default, skip_serializing_if = "Limits::is_none")]
-	pub(crate) limits: Limits,
+	pub(crate) limits:           Limits,
 	/// The split tree.
-	pub(crate) root:   Node,
+	pub(crate) root:             Node,
 	/// The focused pane.
-	pub(crate) focus:  u64,
+	pub(crate) focus:            u64,
 	/// Zoomed on the focused pane.
-	pub(crate) zoomed: bool,
+	pub(crate) zoomed:           bool,
 	/// Its pictures in picture.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub(crate) pips:   Vec<crate::layout::Pip>,
+	pub(crate) pips:             Vec<crate::layout::Pip>,
 	/// What lies on its Workplane's plane ([`Tab::sheets`]; older
 	/// structures have none, and a window from before them finds those
 	/// blocks in no tab and floats them).
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
-	pub(crate) sheets: Vec<crate::layout::Sheet>,
+	pub(crate) sheets:           Vec<crate::layout::Sheet>,
+	/// The tab's shell, restored hidden as a terminal Glimpse.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) terminal_glimpse: Option<u64>,
 	/// The Files root pinned to it (a folder on its host).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) files:  Option<PathBuf>,
+	pub(crate) files:            Option<PathBuf>,
 }
 
 /// A saved [`Pane`].
@@ -2167,6 +2170,7 @@ impl Session {
 						zoomed: t.zoomed,
 						pips,
 						sheets,
+						terminal_glimpse: t.terminal_glimpse.map(native),
 						files: self
 							.files
 							.pins
@@ -2312,6 +2316,12 @@ impl Session {
 		};
 		let tag = |id: u64| tagged(host, id);
 		let shown = self.tab().map(|t| t.id);
+		let terminal = self
+			.glimpse()
+			.filter(|g| {
+				mode == Adopt::Update && host_of(g.pane) == host && self.is_terminal_glimpse(g.pane)
+			})
+			.map(|g| g.pane);
 		let config = profile::config(self.looks.theme, self.looks.scrollback, self.host_lenses(host));
 		// This machine's daemon started its shells in the Shell setting's;
 		// a remote host's daemon picks its own.
@@ -2438,6 +2448,7 @@ impl Session {
 				pips,
 				sheets,
 				glimpse: None,
+				terminal_glimpse: t.terminal_glimpse.map(tag),
 			}
 		}));
 		let closed = self.drop_missing_leaves(host);
@@ -2512,7 +2523,15 @@ impl Session {
 					.push(crate::plugins::Event::SessionEnded { session: id, name, shown: id == was });
 			}
 		}
-		self.touch();
+		if let Some(terminal) = terminal
+			&& self
+				.tab()
+				.is_some_and(|t| t.terminal_glimpse == Some(terminal))
+		{
+			self.open_glimpse(terminal);
+		} else {
+			self.touch();
+		}
 	}
 
 	/// Takes the leaves naming panes this window doesn't have (skipped as

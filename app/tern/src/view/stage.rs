@@ -2997,6 +2997,7 @@ fn sync(app: &mut Tern, change: Change) {
 			}
 		}
 		ui.toggle_class(view.root, "glimpse", glimpsed);
+		ui.toggle_class(view.root, "terminal-glimpse", glimpsed && session.is_terminal_glimpse(me));
 		ui.toggle_class(view.root, "summoned", summoned);
 		ui.toggle_class(view.root, "sheet", lying.is_some_and(|p| !p.tile));
 		ui.toggle_class(view.root, "tile", lying.is_some_and(|p| p.tile));

@@ -858,6 +858,8 @@ fn applies_at(
 		},
 		// Only in the quick terminal, on a terminal.
 		Action::Run(Command::KeepQuick) => Command::KeepQuick.available(app),
+		// This acts on the Glimpse itself, not the stage behind it.
+		Action::Run(Command::ToggleTerminalGlimpse) => Command::ToggleTerminalGlimpse.available(app),
 		// A terminal's own text: a field or editor keeps its select all.
 		Action::Run(Command::SelectAll) => grid,
 		// Where a composer holds a draft, or in the draft editor (back to

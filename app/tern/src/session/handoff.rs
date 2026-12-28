@@ -41,21 +41,23 @@ pub struct Handoff {
 /// its panes.
 struct Shape {
 	/// Its id, which stays (ids are the daemon's, unique across windows).
-	id:     u64,
+	id:               u64,
 	/// The name the user gave it.
-	name:   Option<String>,
+	name:             Option<String>,
 	/// Its color label.
-	color:  Option<TabColor>,
+	color:            Option<TabColor>,
 	/// Its resource ceilings.
-	limits: Limits,
+	limits:           Limits,
 	/// Its split tree.
-	root:   Node,
+	root:             Node,
 	/// Its focused pane.
-	focus:  u64,
+	focus:            u64,
 	/// The focused pane fills it.
-	zoomed: bool,
+	zoomed:           bool,
 	/// Its pictures in picture.
-	pips:   Vec<Pip>,
+	pips:             Vec<Pip>,
+	/// Its terminal Glimpse, hidden in the receiving window.
+	terminal_glimpse: Option<u64>,
 }
 
 impl Session {
@@ -88,7 +90,11 @@ impl Session {
 		};
 		let blocks = t.blocks();
 		t.glimpse.is_none()
-			&& blocks.iter().all(|&id| self.can_hand_off(id))
+			&& blocks
+				.iter()
+				.copied()
+				.chain(t.terminal_glimpse)
+				.all(|id| self.can_hand_off(id))
 			&& !self
 				.nav
 				.covers
@@ -121,7 +127,9 @@ impl Session {
 				Some(at) => {
 					let tab = &self.tabs[at];
 					let lone = tab.root == Node::Leaf(pane);
-					let leaf = tab.pip(pane).is_none() && tab.glimpse.is_none_or(|g| g.pane != pane);
+					let leaf = tab.pip(pane).is_none()
+						&& tab.glimpse.is_none_or(|g| g.pane != pane)
+						&& tab.terminal_glimpse != Some(pane);
 					if lone {
 						if !self.hand_over_pips(at, pane, pip::OVER_MOVED) {
 							self.remove_tab(at);
@@ -159,13 +167,15 @@ impl Session {
 		}
 		let at = self.tab_index(tab)?;
 		tracing::debug!(id = tab, "tab released to another window");
+		let terminal_glimpse = self.tabs[at].terminal_glimpse.take();
 		let Tab { id, name, color, limits, root, focus, zoomed, pips, .. } = self.remove_tab(at);
-		let shape = Shape { id, name, color, limits, root, focus, zoomed, pips };
+		let shape = Shape { id, name, color, limits, root, focus, zoomed, pips, terminal_glimpse };
 		let panes = shape
 			.root
 			.leaves()
 			.into_iter()
 			.chain(shape.pips.iter().map(|p| p.pane))
+			.chain(shape.terminal_glimpse)
 			.filter_map(|pane| self.let_go_pane(pane))
 			.collect();
 		self.released();
@@ -275,8 +285,18 @@ impl Session {
 			self.push_pane(pane);
 		}
 		let tab = match tab {
-			Some(Shape { id, name, color, limits, root, focus, zoomed, pips }) => {
-				Tab { pips, name, color, limits, root, focus, zoomed, ..Tab::alone(id, space, focus) }
+			Some(Shape { id, name, color, limits, root, focus, zoomed, pips, terminal_glimpse }) => {
+				Tab {
+					pips,
+					name,
+					color,
+					limits,
+					root,
+					focus,
+					zoomed,
+					terminal_glimpse,
+					..Tab::alone(id, space, focus)
+				}
 			},
 			None => Tab {
 				id: self.id_on(hosts::LOCAL),
@@ -290,6 +310,7 @@ impl Session {
 				pips: Vec::new(),
 				sheets: Vec::new(),
 				glimpse: None,
+				terminal_glimpse: None,
 			},
 		};
 		let (id, focus) = (tab.id, tab.focus);

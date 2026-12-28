@@ -194,6 +194,7 @@ impl Session {
 			pips,
 			sheets,
 			glimpse: None,
+			terminal_glimpse: None,
 		});
 		self
 			.plugin

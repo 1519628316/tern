@@ -367,16 +367,23 @@ pub(super) fn blocks(app: &Tern, target: Target) -> Vec<u64> {
 	let s = &app.session;
 	match target {
 		Target::Pane(id) | Target::PaneThenWindow(id) => vec![id],
-		Target::Tab(id) => s.tab_by_id(id).map_or_default(|t| t.blocks()),
+		Target::Tab(id) => s.tab_by_id(id).map_or_default(blocks_in_tab),
 		Target::Space(id) => s
 			.tabs
 			.iter()
 			.filter(|t| t.space == id)
-			.flat_map(|t| t.blocks())
+			.flat_map(blocks_in_tab)
 			.collect(),
 		// Parked blocks too: no tab holds those.
 		Target::Window => s.panes.iter().map(|p| p.id).collect(),
 	}
+}
+
+/// Closing the whole tab also ends its shell, even while the Glimpse is hidden.
+fn blocks_in_tab(tab: &crate::session::Tab) -> Vec<u64> {
+	let mut blocks = tab.blocks();
+	blocks.extend(tab.terminal_glimpse);
+	blocks
 }
 
 #[cfg(test)]
