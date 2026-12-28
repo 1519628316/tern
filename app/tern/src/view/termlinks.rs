@@ -103,6 +103,8 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	// or swipes turned off, so [`Interrupts`] leaves it to this. A swipe holds
 	// the click until its end tells which it was. `Began` holds nothing: one
 	// nobody claims has no end, and a claimed one reports `Changed` with it.
+	// A discrete swipe is only an `Ended`, claimed or not: whoever acts on it
+	// claims it, except the tab peek, which interrupts by itself.
 	app.ui.on_capture(body, EventKind::Swipe, |doc, ev| {
 		if ev.swipe_kind != SwipeKind::Fingers {
 			return;
@@ -113,7 +115,11 @@ pub(in crate::view) fn install(app: &mut Tern) {
 					open.swiping = true;
 				}
 			}),
-			ScrollPhase::Ended => super::defer_tracked(doc, interrupt),
+			ScrollPhase::Ended => super::defer_tracked(doc, |app| {
+				if app.ui.input().swipe_claimed() {
+					interrupt(app);
+				}
+			}),
 			// After what the swipe moved settled: the tab peek may stay open.
 			ScrollPhase::Canceled => super::defer_tracked(doc, |app| {
 				super::defer_tracked(&mut app.ui, |app| {

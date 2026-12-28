@@ -9,7 +9,7 @@ use std::{
 #[cfg(all(desktop, unix))]
 use stencil_math::Vec2;
 #[cfg(all(desktop, unix))]
-use stencil_platform::{Event, ScrollPhase};
+use stencil_platform::{Event, ScrollPhase, SwipeDirection};
 #[cfg(all(desktop, unix))]
 use stencil_ui::{Key, Modifiers, Pointer, PointerButton};
 
@@ -2499,6 +2499,22 @@ fn swiping(app: &mut Tern) {
 	fingers(app, 300.0, ScrollPhase::Changed);
 }
 
+/// A discrete three-finger swipe `direction` over the window's page, whose
+/// history goes back or not.
+#[cfg(all(desktop, unix))]
+fn swipe_page(app: &mut Tern, direction: SwipeDirection, back: bool) {
+	let (_, page) = browser_page(app);
+	let history = |app: &mut Tern, back| {
+		let event = stencil_webview::WebEvent::History { back, forward: false };
+		assert!(stencil_webview::deliver(&mut app.ui, page, event));
+		app.drain_deferred();
+	};
+	history(app, back);
+	let pos = app.ui.rect(page).raw().center();
+	send(app, Event::Swipe { pos, direction });
+	history(app, false);
+}
+
 /// Two fingers scrolling: a third touch is a palm, not a swipe.
 #[cfg(all(desktop, unix))]
 fn scrolled(app: &mut Tern) {
@@ -2556,7 +2572,7 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 	type Then = fn(&mut Tern, Vec2);
 	/// How a swipe the answer came during ends.
 	type End = fn(&mut Tern);
-	let cases: [(&str, Then, bool); 22] = [
+	let cases: [(&str, Then, bool); 26] = [
 		("nothing", |_, _| {}, true),
 		(
 			"a double click",
@@ -2616,10 +2632,30 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 		(
 			"a discrete swipe",
 			|app, pos| {
-				let direction = stencil_platform::SwipeDirection::Down;
-				send(app, Event::Swipe { pos, direction });
+				send(app, Event::Swipe { pos, direction: SwipeDirection::Down });
+				crate::view::peek::show(app, crate::view::peek::Level::Closed);
 			},
 			false,
+		),
+		(
+			"a discrete swipe with no peek to close",
+			|app, pos| send(app, Event::Swipe { pos, direction: SwipeDirection::Up }),
+			true,
+		),
+		(
+			"a discrete swipe with no other tab",
+			|app, pos| send(app, Event::Swipe { pos, direction: SwipeDirection::Left }),
+			true,
+		),
+		(
+			"a discrete swipe taking a page back",
+			|app, _| swipe_page(app, SwipeDirection::Left, true),
+			false,
+		),
+		(
+			"a discrete swipe over a page with no history",
+			|app, _| swipe_page(app, SwipeDirection::Left, false),
+			true,
 		),
 		(
 			"three fingers swiping",
@@ -2773,4 +2809,17 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 		crate::view::peek::show(&mut app, crate::view::peek::Level::Closed);
 		send(&mut app, moved(at, NONE));
 	}
+
+	// With another tab to go to, a discrete swipe sideways does something.
+	let tab = app.session.nav.active;
+	app.session.new_tab();
+	let other = app.session.nav.active;
+	app.session.select_tab(tab);
+	let what = "a discrete swipe to another tab";
+	let pos = press_path(&mut app, pane, what);
+	send(&mut app, up(pos, LINK));
+	send(&mut app, Event::Swipe { pos, direction: SwipeDirection::Left });
+	assert_eq!(app.session.nav.active, other, "{what}: it shows");
+	until(&mut app, "the host's answer", |app| !crate::view::termlinks::pending(app));
+	assert_eq!(block_of(&app, &file), None, "{what}");
 }

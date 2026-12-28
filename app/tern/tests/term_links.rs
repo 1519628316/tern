@@ -239,7 +239,7 @@ fn a_click_gives_way_to_what_comes_without_a_press_or_key() {
 	let cases = [
 		("a menu's Settings", vec![Event::Menu(String::from("settings"))]),
 		("a drop", vec![Event::Drop { pos, data: text, op: DropOp::Copy }]),
-		("a swipe", vec![Event::Swipe { pos, direction: SwipeDirection::Up }]),
+		("a swipe", vec![Event::Swipe { pos, direction: SwipeDirection::Down }]),
 		("three fingers swiping", fingers(0.0, 300.0).into()),
 		("three fingers still swiping", claimed(300.0).into()),
 		("three fingers leaving the tab peek open", [&claimed(100.0)[..], &[LIFT]].concat()),
@@ -271,7 +271,7 @@ fn a_click_gives_way_to_what_comes_without_a_press_or_key() {
 #[test]
 fn a_click_outlasts_fingers_that_make_no_swipe() {
 	let pos = FINGERS;
-	let discrete = || Event::Swipe { pos, direction: SwipeDirection::Up };
+	let discrete = |direction| Event::Swipe { pos, direction };
 	let scroll = |dy, phase| Event::Scroll {
 		pos,
 		dx: 0.0,
@@ -299,12 +299,14 @@ fn a_click_outlasts_fingers_that_make_no_swipe() {
 		("a palm moving before a scroll", palm_first, true),
 		("a swipe lifted short", [&claimed(26.0)[..], &[LIFT]].concat(), true),
 		("a swipe with nowhere to go", fingers(0.0, -300.0).into(), true),
+		("a discrete swipe with no peek to close", vec![discrete(SwipeDirection::Up)], true),
+		("a discrete swipe with no other tab", vec![discrete(SwipeDirection::Left)], true),
 		("a palm moving during a scroll", scrolling(fingers(0.0, 300.0).into()), true),
-		("a discrete swipe during a scroll", scrolling(vec![discrete()]), true),
+		("a discrete swipe during a scroll", scrolling(vec![discrete(SwipeDirection::Down)]), true),
 		("a short move", fingers(0.0, -10.0).into(), true),
 		("a diagonal move", fingers(-200.0, -200.0).into(), true),
 		("three fingers with swipes off", fingers(0.0, 300.0).into(), false),
-		("a discrete swipe with swipes off", vec![discrete()], false),
+		("a discrete swipe with swipes off", vec![discrete(SwipeDirection::Down)], false),
 	];
 	let mut dropped = Vec::new();
 	for (what, events, swipes) in cases {

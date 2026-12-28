@@ -1205,6 +1205,8 @@ pub struct InputState {
 	swipe: swipe::Track,
 	/// The navigation swipe three fingers on the trackpad are making.
 	fingers: swipe::Fingers,
+	/// A handler claimed the last [`SwipeKind::Fingers`] swipe to end `Ended`.
+	swipe_claimed: bool,
 	/// Two fingers scroll on the trackpad: a phased precise scroll gesture
 	/// moved and has not ended (three touches meanwhile are no swipe).
 	two_fingers: bool,
@@ -1349,6 +1351,14 @@ impl InputState {
 	/// pointer left the window).
 	pub const fn pointer(&self) -> Option<gfx::Vec2> {
 		self.pointer
+	}
+
+	/// Whether a handler claimed the last [`SwipeKind::Fingers`] swipe to end
+	/// `Ended`: its `Began`, or a discrete one's lone `Ended`. For what hears
+	/// that end before the handlers do ([`Document::on_capture`]) and acts
+	/// once the input is handled.
+	pub const fn swipe_claimed(&self) -> bool {
+		self.swipe_claimed
 	}
 
 	/// The scroll container whose overlay scrollbar the pointer is over or
