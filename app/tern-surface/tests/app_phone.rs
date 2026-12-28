@@ -9,7 +9,7 @@ use tern_surface::{Chat, view::DESIGN_FONT};
 use crate::support::{Pane, apc};
 
 /// The git view with a long diff and 40 changed files, drawn in a pane of
-/// `w` by `h` on a touch client marked `class` (space-separated).
+/// `w` by `h` on a client marked `class` (space-separated; none on a desktop).
 fn git_view(class: &str, narrow: bool, w: f32, h: f32) -> Pane {
 	git_view_in(class, narrow, w, h, DESIGN_FONT)
 }
@@ -23,18 +23,19 @@ fn git_view_in(class: &str, narrow: bool, w: f32, h: f32, font: f32) -> Pane {
 	let ui = &mut pane.app.ui;
 	ui.set_viewport(w, h, 1.0);
 	// The cover a full-screen surface fills, `h` high and 10px off the sides,
-	// and the touch size, both of which Tern's own sheets set. The region zooms
-	// by the text size.
+	// the touch size, and no key hints under a finger, all of which Tern's own
+	// sheets set. The region zooms by the text size.
 	ui.add_sheet(
 		"screen.css",
 		&format!(
 			":root{{--tp-ctl:44px}}.tv-cover{{position:absolute;top:0;left:10px;right:10px;height:\
-			 {h}px;display:flex;flex-direction:column;overflow:clip}}"
+			 {h}px;display:flex;flex-direction:column;overflow:clip}}.tn-phone \
+			 .kbds,.tn-touch:not(.tn-desk) .kbds{{display:none}}"
 		),
 	);
 	ui.add_class(host, "tv-cover");
 	let root = ui.root();
-	for name in class.split(' ') {
+	for name in class.split_whitespace() {
 		ui.add_class(root, name);
 	}
 	pane
@@ -188,18 +189,20 @@ fn scrolls_by_wheel_and_finger(pane: &mut Pane, case: &str, id: &str) {
 
 #[test]
 fn git_on_touch_gives_the_diff_and_the_files_room_to_scroll() {
-	// (class, omp's narrow layout, width, height, the least list height)
+	// (class, omp's narrow layout, width, height, the least height of each)
 	for (class, narrow, w, h, least) in [
 		("tn-phone", true, 393.0, 740.0, 120.0),
 		("tn-phone", true, 320.0, 460.0, 120.0),
 		// The keyboard is up.
 		("tn-phone", true, 393.0, 400.0, 120.0),
-		("tn-touch", true, 820.0, 1100.0, 300.0),
+		("tn-touch", true, 820.0, 1100.0, 200.0),
 		// A phone on its side is wide enough for omp's two columns.
 		("tn-phone", false, 852.0, 330.0, 120.0),
+		// A narrow pane on a desktop has the same stacked layout.
+		("", true, 700.0, 820.0, 120.0),
 	] {
 		let mut pane = git_view(class, narrow, w, h);
-		let case = format!("{class} {w}x{h}");
+		let case = format!("{class:?} {w}x{h}");
 		for id in ["changes", "diff"] {
 			let [_, top, _, bottom] = edges(&mut pane, id);
 			assert!(bottom - top >= least, "{case}: {id} is {} high", bottom - top);
@@ -209,6 +212,26 @@ fn git_on_touch_gives_the_diff_and_the_files_room_to_scroll() {
 		assert!(list[3] <= commit[1], "{case}: files end at {}, commit at {}", list[3], commit[1]);
 		scrolls_by_wheel_and_finger(&mut pane, &case, "changes");
 		scrolls_by_wheel_and_finger(&mut pane, &case, "diff");
+	}
+}
+
+/// Stacked, the diff gets about two thirds of the height it shares with the
+/// files, and both keep 120px where the page is too low for that.
+#[test]
+fn git_on_touch_gives_the_diff_two_thirds_of_the_shared_height() {
+	for (class, w, h, share) in [
+		("tn-phone", 393.0, 740.0, 0.58..0.75),
+		("tn-touch", 820.0, 1100.0, 0.62..0.75),
+		("tn-phone", 320.0, 460.0, 0.49..0.75),
+	] {
+		let mut pane = git_view(class, true, w, h);
+		let [diff, list] = ["diff", "changes"].map(|id| {
+			let [_, top, _, bottom] = edges(&mut pane, id);
+			bottom - top
+		});
+		let case = format!("{w}x{h}: the diff is {diff} high, the files {list}");
+		assert!(diff >= 120.0 && list >= 120.0, "{case}");
+		assert!(share.contains(&(diff / (diff + list))), "{case}");
 	}
 }
 
@@ -335,7 +358,7 @@ fn git_on_a_large_android_screen_keeps_the_desktops_control_sizes() {
 #[test]
 fn git_on_touch_shares_the_height_with_a_clean_trees_files() {
 	for (narrow, w, h, least) in
-		[(true, 393.0, 740.0, 150.0), (true, 820.0, 1100.0, 300.0), (false, 1180.0, 820.0, 300.0)]
+		[(true, 393.0, 740.0, 150.0), (true, 820.0, 1100.0, 200.0), (false, 1180.0, 820.0, 300.0)]
 	{
 		// A few files, and more than omp's lists mount as nodes.
 		for count in [40, 900] {
@@ -610,30 +633,78 @@ fn shows_in_bar(pane: &mut Pane, id: &str) -> bool {
 	inside
 }
 
-/// The bar is one line in omp's order, or two with the view choice first on
-/// the second, up to the width where it switches, and a long name keeps its
-/// badge on both.
+/// At any width, and with buttons omp may add, nothing in the bar overlaps.
+/// It is one line in omp's order, or it wraps with the way out at the end of
+/// the first line and the view choice and Stage below. A long name keeps its
+/// badge from 1000px on.
 #[test]
-fn git_on_touch_reorders_the_bar_only_where_it_wraps() {
-	// The last width of two lines and the first of one, 5px apart.
-	for (class, two, one) in [("tn-touch", 1175.0, 1180.0), ("tn-touch tn-desk", 1145.0, 1150.0)] {
-		for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
-			let mut pane = git_view(class, false, 1000.0, 820.0);
-			pane.chat = chat;
-			let path = "app/tern-surface/styles/omp-phone-panels.css";
-			frame(&mut pane, 2, &json!([["set", "path", {"spans": spans(path)}]]));
-			for (w, wraps) in [(1000.0, true), (two, true), (one, false), (1400.0, false)] {
+fn git_on_touch_keeps_the_bar_in_order_and_the_way_out_on_top_at_any_width() {
+	let path = "app/tern-surface/styles/omp-phone-panels.css";
+	for (class, narrow, from, to) in [
+		("tn-phone", true, 320, 1000),
+		("tn-touch", false, 700, 1400),
+		("tn-touch tn-desk", false, 700, 1400),
+	] {
+		for added in [0, 1, 3] {
+			let mut pane = git_view(class, narrow, 1000.0, 820.0);
+			let mut ops = vec![json!(["set", "path", {"spans": spans(path)}])];
+			let mut order = vec!["where", "prev", "next", "look"];
+			if !narrow {
+				order.extend(["whitespace", "wrap"]);
+			}
+			order.push("stage");
+			for &id in &["extra-1", "extra-2", "extra-3"][..added] {
+				let button = json!({"id": id, "k": "icon", "p":
+					{"role": "omp.app.ibtn", "name": "eye", "actions": {"click": id}}});
+				ops.push(json!(["add", id, "tools", "help", button]));
+				order.push(id);
+			}
+			order.extend(["help", "close"]);
+			frame(&mut pane, 2, &Value::from(ops));
+			let sweep = (from..=to)
+				.step_by(40)
+				.chain([393, 700, 852].into_iter().filter(|&w| w >= from));
+			for (w, chat) in sweep.flat_map(|w: u16| {
+				[Chat::Reader, Chat::Spine, Chat::Console].map(|chat| (f32::from(w), chat))
+			}) {
+				pane.chat = chat;
 				pane.app.ui.set_viewport(w, 820.0, 1.0);
 				pane.sync();
-				let [steps, look, stage, close] =
-					["steps", "look", "stage", "close"].map(|id| edges(&mut pane, id));
-				let case = format!("{class} {chat:?} {w}");
-				assert!(shows_in_bar(&mut pane, "badge"), "{case}: no badge");
-				if wraps {
-					assert!(close[1] < look[1] && stage[1] < look[3], "{case}: not two lines");
+				let case = format!("{class} {chat:?} {w}, narrow {narrow}, added {added}");
+				let bar = edges(&mut pane, "bar");
+				let boxes: Vec<_> = order.iter().map(|&id| (id, edges(&mut pane, id))).collect();
+				let at = |id: &str| boxes.iter().find(|(name, _)| *name == id).unwrap().1;
+				for (i, &(id, a)) in boxes.iter().enumerate() {
+					let inside = a[0] >= bar[0] - 0.5 && a[2] <= bar[2] + 0.5;
+					assert!(inside, "{case}: {id} {a:?} leaves {bar:?}");
+					for &(other, b) in &boxes[i + 1..] {
+						let apart = a[2] <= b[0] + 0.5
+							|| b[2] <= a[0] + 0.5
+							|| a[3] <= b[1] + 0.5
+							|| b[3] <= a[1] + 0.5;
+						assert!(apart, "{case}: {id} {a:?} covers {other} {b:?}");
+					}
+				}
+				let [file, look, stage, close] = ["where", "look", "stage", "close"].map(at);
+				assert!((close[2] - bar[2]).abs() < 0.5, "{case}: {close:?} ends {bar:?}");
+				let first = boxes.iter().map(|(_, a)| a[1]).fold(f32::MAX, f32::min);
+				assert!(close[1] < first + 12.0, "{case}: {close:?} under the first line, {file:?}");
+				if look[1] < close[3] {
+					// Several more buttons may take a second line, but not the
+					// way out.
+					let ordered = boxes[..boxes.len() - 1].windows(2).all(|pair| {
+						let [(_, a), (_, b)] = pair else {
+							unreachable!()
+						};
+						a[2] <= b[0] + 0.5 || added > 1 && b[1] >= a[3]
+					});
+					assert!(ordered, "{case}: one line, reordered: {boxes:?}");
+					assert!(added > 1 || bar[3] - bar[1] <= 44.5, "{case}: one line, {bar:?}");
 				} else {
-					assert!(look[1] < steps[3], "{case}: not one line");
-					assert!(look[2] < stage[0] && stage[2] < close[0], "{case}: one line, reordered");
+					assert!(stage[1] >= close[3], "{case}: {stage:?} beside {close:?}");
+				}
+				if !narrow && added == 0 && w >= 1000.0 {
+					assert!(shows_in_bar(&mut pane, "badge"), "{case}: no badge");
 				}
 			}
 		}

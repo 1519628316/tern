@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- In narrow panes, omp's `/git` view had no room for the changed files
+
 #### iOS & Android
 
 - The changed files in omp's `/git` view were hidden behind the commit box and could not be scrolled, and its toolbar buttons overlapped
