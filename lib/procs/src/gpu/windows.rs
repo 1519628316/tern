@@ -268,9 +268,7 @@ mod tests {
 	use super::*;
 
 	fn named_item(name: *mut u16) -> PDH_FMT_COUNTERVALUE_ITEM_W {
-		let mut item = PDH_FMT_COUNTERVALUE_ITEM_W::default();
-		item.szName = name;
-		item
+		PDH_FMT_COUNTERVALUE_ITEM_W { szName: name, ..Default::default() }
 	}
 
 	#[test]
@@ -357,7 +355,7 @@ mod tests {
 	#[test]
 	fn an_oversized_item_count_is_not_read() {
 		let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
-		let allocated = 8 * size_of::<u64>();
+		let allocated = size_of::<[u64; 8]>();
 		for (reported, count) in
 			[(1, 1), ((allocated * 2) as u32, ((allocated * 2) / item_size) as u32)]
 		{
