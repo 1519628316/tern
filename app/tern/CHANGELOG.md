@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### Windows
+
+- Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
+
 ## 1.0.6
 
 ### Added
