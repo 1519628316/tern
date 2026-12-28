@@ -37,10 +37,11 @@ use stencil_i18n::tr;
 use stencil_term::{Capture, CaptureFormat, Terminal};
 use stencil_ui::{NodeId, TimerId, gfx::Rect};
 use stencil_window::system::Notification;
+use tern_lens::command::notice_name;
 use web_time::Instant;
 
 use super::{Tern, notices, reactive::defer_tracked, services::Capability};
-use crate::session::{Pane, Session, notice_name};
+use crate::session::{Pane, Session};
 
 /// How long a prompt rests before it is told of.
 const STEADY: Duration = Duration::from_secs(2);
