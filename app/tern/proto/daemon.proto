@@ -649,7 +649,7 @@ message Request {
     // `tern_plugins::replica::UiEvent` (postcard): key, name, value,
     // target, modifiers, button, clicks, coordinates, field selection.
     bytes event = 4;
-    // Level 103: stable across reconnects. Sequence zero asks for no receipt.
+    // Level 104: stable across reconnects. Sequence zero asks for no receipt.
     uint64 writer = 5;
     uint64 sequence = 6;
   }
@@ -1695,7 +1695,7 @@ message Reply {
     string catalog = 2;
     string plugin = 3;
   }
-  // Level 103: a tracked input reached its live service or was refused.
+  // Level 104: a tracked input reached its live service or was refused.
   message PluginUiAck {
     uint64 sequence = 1;
     bool accepted = 2;

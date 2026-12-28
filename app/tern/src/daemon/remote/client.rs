@@ -3051,7 +3051,7 @@ mod tests {
 			retry,
 			tunnels: Arc::default(),
 		}));
-		state.welcomed(1, wire::PLUGIN_UI_ACK_LEVEL, None);
+		state.welcomed(1, wire::VERSION, None);
 		let mut requests = Requests::new(rx, queued);
 		requests.connected(&state);
 		let client = Client::from_shared(Arc::clone(&state));
@@ -3119,7 +3119,8 @@ mod tests {
 		assert!(client.updates().contains(&Update::InputLost));
 		client.plugin_ui_input(1, input("no receipt"));
 		requests.next(&weak).await.unwrap();
-		state.welcomed(2, wire::PLUGIN_UI_ACK_LEVEL - 1, None);
+		// Level 103 shipped surface chunks, but never sends plugin receipts.
+		state.welcomed(2, 103, None);
 		requests.connected(&state);
 		assert!(client.updates().contains(&Update::InputLost));
 		client.plugin_ui_input(1, input("legacy"));
