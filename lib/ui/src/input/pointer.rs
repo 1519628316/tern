@@ -18,6 +18,9 @@ use crate::{
 	gfx::Vec2,
 };
 
+/// Completion of a custom mouse drag, given the release hit inside its owner.
+pub(super) type MouseRelease = Box<dyn FnOnce(&mut Document, NodeId)>;
+
 /// Details of one pointer event.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PointerInput {
@@ -132,14 +135,13 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 		doc.input.pointer = Some(p.pos);
 		hover(doc, hit, &p)
 	};
-	// An earlier press of this button whose release never came (a native
-	// loop or another window took it) ends canceled before this one starts.
-	let lost = doc
-		.input
-		.press
-		.is_some_and(|press| press.pointer.id == p.pointer.id && press.button == p.button);
-	if lost {
-		ran |= cancel(doc, p.pointer.id);
+	// Cancel a release lost to another window or a native loop. A tracked
+	// release also ends if a different press replaces it in this lane.
+	if let Some(old) = doc.input.press.filter(|press| {
+		doc.input.mouse_release.is_some()
+			|| (press.pointer.id == p.pointer.id && press.button == p.button)
+	}) {
+		ran |= cancel(doc, old.pointer.id);
 	}
 	let target = hit.unwrap_or_else(|| doc.root());
 	doc.input.press = Some(Press {
@@ -197,7 +199,7 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 	{
 		press.claimed = true;
 	}
-	if primary && !down.is_prevented() && doc.contains(target) {
+	if primary && !down.is_prevented() && doc.input.mouse_release.is_none() && doc.contains(target) {
 		ran |= default_down(doc, &down, &p);
 	}
 	if !touch {
@@ -488,11 +490,20 @@ pub(super) fn up(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput) -
 		.press
 		.filter(|press| press.button == p.button && press.pointer.id == p.pointer.id);
 	let target = capture.or(hit).unwrap_or_else(|| doc.root());
-	if press.is_some() {
+	if let Some(press) = press {
 		doc.input.press = None;
 		doc.input.drag = None;
-	}
-	if let Some(press) = press {
+		if let Some(release) = doc.input.mouse_release.take() {
+			if p.pos != press.origin
+				&& let Some(hit) = hit
+				&& doc.inclusive_ancestors(hit).any(|n| n == press.capture)
+			{
+				release(doc, hit);
+				crate::component::deliver_actions(doc);
+			}
+			update_cursor(doc, p.pos);
+			return true;
+		}
 		p.pointer.activating = press.pointer.activating;
 	}
 	let primary = p.button == PointerButton::Primary;
@@ -535,6 +546,7 @@ pub(super) fn cancel(doc: &mut Document, id: u32) -> bool {
 		return false;
 	};
 	doc.input.press = None;
+	doc.input.mouse_release = None;
 	if let Some(Drag::Thumb { .. }) = doc.input.drag.take() {
 		scrollbar::hold(doc, None);
 	}
@@ -643,9 +655,9 @@ pub(super) fn raw(doc: &mut Document, kind: EventKind, target: NodeId, p: Pointe
 	};
 	// A raw contact has implicit capture of its own. Its handlers cannot
 	// capture, deny the click of, or start a drag from an unrelated press.
-	let saved = (doc.input.press.take(), doc.input.drag.take());
+	let saved = (doc.input.press.take(), doc.input.drag.take(), doc.input.mouse_release.take());
 	let ran = dispatch(doc, &mut event(kind, target, &p));
-	(doc.input.press, doc.input.drag) = saved;
+	(doc.input.press, doc.input.drag, doc.input.mouse_release) = saved;
 	ran
 }
 
@@ -781,6 +793,26 @@ pub(super) fn update_cursor(doc: &mut Document, pos: Vec2) {
 }
 
 impl Document {
+	/// Hands the held primary or secondary mouse press to a new layer.
+	/// Cancels its old target and replaces its release and click with `choose`
+	/// only if the pointer releases away from the press point inside `owner`.
+	pub fn track_mouse_release(
+		&mut self,
+		owner: NodeId,
+		choose: impl FnOnce(&mut Document, NodeId) + 'static,
+	) {
+		let Some(press) = self.input.press.filter(|p| {
+			p.pointer.kind == PointerType::Mouse
+				&& matches!(p.button, PointerButton::Primary | PointerButton::Secondary)
+		}) else {
+			return;
+		};
+		cancel(self, press.pointer.id);
+		self.input.press =
+			Some(Press { capture: owner, explicit: true, no_click: true, lost: false, ..press });
+		self.input.mouse_release = Some(Box::new(choose));
+	}
+
 	/// Routes pointer moves and the release to `node` until the button is
 	/// released, and takes the cursor from it (DOM `setPointerCapture`).
 	/// Without it, the press target captures implicitly. No-op when no button

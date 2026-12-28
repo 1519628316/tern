@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Open a context menu with the mouse, drag to an item, and release to choose it without a second click.
+
 ## 1.0.6
 
 ### Added
