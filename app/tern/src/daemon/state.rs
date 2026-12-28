@@ -940,7 +940,7 @@ pub(super) fn plan_resume(
 	{
 		return None;
 	}
-	let argv = console_argv(&record.argv);
+	let argv = own_argv(&record.argv);
 	// Working directory priority: explicit `cwd` key (must exist or do not
 	// resume!), else OS process cwd at acceptance (if it still exists), else
 	// the pane's start directory (never untrusted OSC 7).
@@ -992,27 +992,17 @@ pub(super) fn stand_in(pane: &PaneState) -> &str {
 	if bare { "" } else { &pane.program }
 }
 
-/// `argv` as a console runs it: a `tern.exe` program becomes the `tern.com`
-/// console launcher beside it ([`crate::exe`]) when there is one. Windows
-/// shells neither wait for the GUI-subsystem `tern.exe` nor hand it their
-/// console, so a `tern acp` resumed as it ends at once or fights the shell
-/// for the console; the chats of earlier builds reported it.
-fn console_argv(argv: &[String]) -> Cow<'_, [String]> {
-	let launcher = argv
-		.first()
-		.map(Path::new)
-		.filter(|exe| {
-			exe.file_name()
-				.is_some_and(|name| name.eq_ignore_ascii_case("tern.exe"))
-		})
-		.map(|exe| exe.with_file_name("tern.com"))
-		.filter(|launcher| launcher.is_file())
-		.and_then(|launcher| launcher.into_os_string().into_string().ok());
-	let Some(launcher) = launcher else {
+/// `argv` with this Tern's own program ([`crate::exe`]) in a `tern acp`
+/// command. A chat reports the path of the Tern it ran in: after an update
+/// that installs to a new path that is the previous version, or gone; on
+/// Windows, the chats of earlier builds reported `tern.exe`, which shells
+/// neither wait for nor hand their console.
+fn own_argv(argv: &[String]) -> Cow<'_, [String]> {
+	let Some(exe) = crate::exe().filter(|_| runs_acp(argv)) else {
 		return Cow::Borrowed(argv);
 	};
 	let mut argv = argv.to_vec();
-	argv[0] = launcher;
+	exe.clone_into(&mut argv[0]);
 	Cow::Owned(argv)
 }
 
@@ -2573,21 +2563,11 @@ mod tests {
 	}
 
 	#[test]
-	fn a_powershell_agent_pane_resumes_its_chat_through_the_console_launcher() {
-		let dir = tempfile::tempdir().expect("tmp");
-		for exe in ["tern.exe", "tern.com"] {
-			std::fs::write(dir.path().join(exe), b"").expect("writes");
-		}
-		let exe = |name: &str| dir.path().join(name).to_str().expect("UTF-8").to_owned();
-		let mut p = saved(1, &Screen::new(80, 24));
-		p.program = String::from("pwsh.exe");
-		p.args = words(&["-NoLogo", "-c", "tern acp agy"]);
-		p.saved_at_ms = Some(10_000);
-		p.acp_session = Some(String::from("agy:abc"));
-		// What a chat of an earlier build reported: the GUI-subsystem binary.
-		p.resume = vec![ResumeRecord {
+	fn a_chat_resumes_in_this_tern_not_the_one_it_reported() {
+		let exe = crate::exe().expect("this program");
+		let record = |program: &str| ResumeRecord {
 			pid:           7,
-			argv:          vec![exe("tern.exe"), "acp".into(), "--resume".into(), "agy:abc".into()],
+			argv:          words(&[program, "acp", "--resume", "agy:abc"]),
 			cwd:           None,
 			process_cwd:   None,
 			first_process: false,
@@ -2595,12 +2575,17 @@ mod tests {
 			user:          String::from("uid:501"),
 			started:       Some(1),
 			exited_at_ms:  None,
-		}];
-		// PowerShell stays the pane's program and waits on the launcher.
+		};
+		let mut p = saved(1, &Screen::new(80, 24));
+		p.saved_at_ms = Some(10_000);
+		p.acp_session = Some(String::from("agy:abc"));
+		p.resume = vec![record("/opt/tern-1.0.5/tern")];
+
+		p.program = String::from("pwsh.exe");
+		p.args = words(&["-NoLogo", "-c", "tern acp agy"]);
 		let command = format!(
-			"& (Get-Command -CommandType Application -TotalCount 1 -Name '{}') 'acp' '--resume' \
-			 'agy:abc'",
-			exe("tern.com")
+			"& (Get-Command -CommandType Application -TotalCount 1 -Name '{exe}') 'acp' '--resume' \
+			 'agy:abc'"
 		);
 		assert_eq!(
 			plan_resume(&p, "uid:501", false),
@@ -2610,21 +2595,19 @@ mod tests {
 				cwd:     p.cwd.clone(),
 			})
 		);
-		// An interactive PowerShell gets the launcher in its resume file.
-		p.args = words(&["-NoLogo"]);
-		assert_eq!(
-			plan_resume(&p, "uid:501", false),
+
+		p.program = String::from("bash");
+		p.args = words(&["-l"]);
+		let resumed = |program: &str| {
 			Some(ResumePlan::ShellFile {
-				argv: vec![exe("tern.com"), "acp".into(), "--resume".into(), "agy:abc".into()],
+				argv: words(&[program, "acp", "--resume", "agy:abc"]),
 				cwd:  p.cwd.clone(),
 			})
-		);
-		// Without a launcher beside it, the record runs as reported.
-		std::fs::remove_file(dir.path().join("tern.com")).expect("removes");
-		let Some(ResumePlan::ShellFile { argv, .. }) = plan_resume(&p, "uid:501", false) else {
-			panic!("a resume file");
 		};
-		assert_eq!(argv[0], exe("tern.exe"));
+		assert_eq!(plan_resume(&p, "uid:501", false), resumed(exe));
+		// Another program that takes the same arguments stays itself.
+		let other = PaneState { resume: vec![record("/opt/bin/other")], ..p.clone() };
+		assert_eq!(plan_resume(&other, "uid:501", false), resumed("/opt/bin/other"));
 	}
 
 	#[test]

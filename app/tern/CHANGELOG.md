@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- After an update, agent chats could reopen in the previous version of Tern, or not at all, when each version installs to its own folder (such as with Nix)
+
 ## 1.0.6
 
 ### Added

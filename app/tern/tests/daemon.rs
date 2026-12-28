@@ -1192,6 +1192,58 @@ exec sleep 30
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// An update that installs to a new path leaves a chat's reported program
+/// behind: the previous version, or nothing once that is removed.
+#[test]
+fn a_chat_resumes_in_the_running_tern_when_the_one_it_reported_is_gone() {
+	let dir = std::env::temp_dir().join(format!("tern-moved-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&dir);
+	std::fs::create_dir_all(&dir).expect("dir");
+	let (gone, started) = (dir.join("old/tern"), dir.join("started"));
+	let settings = serde_json::json!({ "agents": { "custom": [{
+		"id": "marker",
+		"name": "Marker",
+		"command": "/bin/sh",
+		"args": ["-c", "echo up > \"$0\"; exec sleep 30", started],
+		"env": {},
+	}] } });
+	std::fs::write(dir.join("settings.json"), settings.to_string()).expect("settings");
+	let reporter = dir.join("reporter");
+	let script = r#"#!/bin/sh
+b64() { printf %s "$1" | base64 | tr -d '\n'; }
+argv="$(b64 "$1"),$(b64 acp),$(b64 --resume),$(b64 marker:abc)"
+body="pid=$$:time=$(date +%s):argv=$argv"
+mac=$(printf '%s:%s' "$body" "$OSC7577_TOKEN" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-64)
+printf '\033]7577;%s:mac=%s\033\\' "$body" "$mac"
+echo reported
+exec sleep 30
+"#;
+	std::fs::write(&reporter, script).expect("reporter");
+	std::fs::set_permissions(&reporter, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+	let config = dir.to_str().expect("UTF-8");
+	let env = [("SHELL", "/bin/sh"), ("TERN_CONFIG_DIR", config)];
+	let mut d = daemon_with("moved", &env);
+	let (client, welcome) = connect(&d.socket);
+	let chat = welcome.ids + 1;
+	let _chat = client.spawn(
+		pane(chat, reporter.to_str().expect("UTF-8"), &[gone.to_str().expect("UTF-8")]),
+		Config::default(),
+	);
+	capture_until(&client, chat, "the chat's report", |t| t.contains("reported"));
+	client.publish(format!(r#"{{"panes":[{{"id":{chat}}}]}}"#));
+	let state = d.state();
+	eventually("the state file", || state.exists().then_some(()));
+	let _ = d.child.kill();
+	let _ = d.child.wait();
+	d.child = start(&d.socket, &env);
+
+	let _ = connect(&d.socket);
+	eventually("the resumed chat's agent", || started.exists().then_some(()));
+	drop(d);
+	let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_omp_that_understands_restore_is_relaunched_with_it_after_a_crash() {
 	let mut d = daemon_with("restore", &[("SHELL", "/bin/sh")]);
