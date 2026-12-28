@@ -34,6 +34,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("sessions", "commands.sessions"),
 	("new", "commands.new"),
 	("fork", "commands.fork"),
+	("btw", "commands.btw"),
 	("rewind", "commands.rewind"),
 	("agents", "commands.agents"),
 	("copy", "commands.copy"),
@@ -149,6 +150,7 @@ impl App {
 				);
 			},
 			"fork" => self.fork(),
+			"btw" if self.antigravity() => self.ask_aside(arg),
 			"rewind" => self.open_rewind(),
 			"log" => {
 				let (messages, log_view) = match (&self.agent.client, &self.agent.last_run) {
@@ -213,11 +215,13 @@ impl App {
 		let fork = self.agent.can_fork() && self.launch.fork.is_some();
 		let logout = self.agent.can_logout();
 		let news = self.has_news();
+		let btw = self.antigravity() && self.agent.can_fork();
 		COMMANDS
 			.iter()
 			.filter(|(name, _)| match *name {
 				"sessions" => list,
 				"fork" => fork,
+				"btw" => btw,
 				"logout" => logout,
 				"changelog" => news,
 				_ => true,
@@ -240,17 +244,17 @@ impl App {
 
 	/// The agent's commands a typed `/name` reaches: those named like one of
 	/// the chat's own run the chat's, except `/changelog`
-	/// ([`App::has_news`]).
+	/// ([`App::has_news`]) and, but for Antigravity, `/btw`.
 	fn agent_commands(&self) -> Vec<(String, String)> {
 		self
 			.transcript
 			.session
 			.commands
 			.iter()
-			.filter(|c| {
-				!COMMANDS
-					.iter()
-					.any(|(name, _)| *name == c.name && *name != "changelog")
+			.filter(|c| match c.name.as_str() {
+				"changelog" => true,
+				"btw" => !self.antigravity(),
+				theirs => !COMMANDS.iter().any(|(name, _)| *name == theirs),
 			})
 			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()

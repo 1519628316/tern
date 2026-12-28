@@ -102,9 +102,9 @@ use stencil_filetype::FileType;
 use stencil_image::Format;
 
 use crate::model::{
-	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, PlanBody,
-	PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User, assistant_only,
-	meta_name, meta_parent,
+	Aside, Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice,
+	PlanBody, PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User,
+	assistant_only, meta_name, meta_parent,
 };
 
 mod plans;
@@ -562,10 +562,12 @@ impl Transcript {
 	/// Tern may still seat the composer in the middle of the pane, and the
 	/// first such entry moves it down.
 	pub fn opening(&self) -> bool {
-		!self
-			.items
-			.iter()
-			.any(|item| matches!(item.entry, Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_))))
+		!self.items.iter().any(|item| {
+			matches!(
+				item.entry,
+				Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_)) | Entry::Aside(_)
+			)
+		})
 	}
 
 	/// Places `entry` after the welcome card (first without one), unless the
@@ -593,6 +595,31 @@ impl Transcript {
 			}
 		}
 		self.push(Entry::News(Some(notes)));
+	}
+
+	/// Appends the note of side question `question`; its entry id.
+	pub fn push_aside(&mut self, question: String) -> u64 {
+		let index = self.push(Entry::Aside(Box::new(Aside::new(question))));
+		self.items[index].id
+	}
+
+	/// The side question whose note has entry id `id`.
+	pub fn aside(&self, id: u64) -> Option<&Aside> {
+		self.items.iter().rev().find_map(|item| match &item.entry {
+			Entry::Aside(aside) if item.id == id => Some(&**aside),
+			_ => None,
+		})
+	}
+
+	/// Changes the side question whose note has entry id `id`, if it is still
+	/// here.
+	pub fn with_aside(&mut self, id: u64, f: impl FnOnce(&mut Aside)) {
+		if let Some(item) = self.items.iter_mut().rev().find(|item| item.id == id)
+			&& let Entry::Aside(aside) = &mut item.entry
+		{
+			f(aside);
+			item.rev += 1;
+		}
 	}
 
 	/// Changes entry `index` in place (a setup card's progress).

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### omp & agent chats
+
+- **`/btw` in Antigravity chats**: ask a side question and read the answer in a note, without touching the running turn or the chat
+
 ## 1.0.6
 
 ### Added

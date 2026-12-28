@@ -120,6 +120,11 @@ impl Index {
 		})
 	}
 
+	/// Whether session `id` is indexed.
+	pub fn holds(&self, id: &str) -> bool {
+		self.records.iter().any(|r| r.id == id)
+	}
+
 	/// The indexed sessions, newest first: those in `cwd` when given, else
 	/// all.
 	pub fn sessions(&self, cwd: Option<&Path>) -> Vec<acp::SessionInfo> {

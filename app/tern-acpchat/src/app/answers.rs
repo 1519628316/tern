@@ -14,7 +14,7 @@ use super::{
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
-	model::{CardAction, Tone},
+	model::{AsideStatus, CardAction, Tone},
 	osc,
 	overlay::Feed,
 	overlays::{auth, picker},
@@ -181,8 +181,8 @@ impl App {
 				Err(err) => self.malformed("session/fork", &err),
 			},
 			Pending::Newest => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
-				Ok(r) => match r
-					.sessions
+				Ok(r) => match self
+					.without_asides(r.sessions)
 					.into_iter()
 					.max_by(|a, b| a.updated_at.cmp(&b.updated_at))
 				{
@@ -195,9 +195,12 @@ impl App {
 				},
 			},
 			Pending::Sessions => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
-				Ok(r) => self
-					.overlays
-					.feed(picker::SESSIONS, Feed::Sessions { list: r.sessions, next: r.next_cursor }),
+				Ok(r) => {
+					let list = self.without_asides(r.sessions);
+					self
+						.overlays
+						.feed(picker::SESSIONS, Feed::Sessions { list, next: r.next_cursor });
+				},
 				Err(err) => self
 					.overlays
 					.feed(picker::SESSIONS, Feed::Failed(err.to_string())),
@@ -239,6 +242,7 @@ impl App {
 				self.overlays.feed(picker::SESSIONS, Feed::Deleted(id));
 			},
 			Pending::Close => {},
+			Pending::Aside { note, step } => self.aside_answered(note, step, result),
 			Pending::Logout => {
 				// Not every agent reports the change (`_auth/status_update`).
 				self.drop_quota();
@@ -372,6 +376,7 @@ impl App {
 			Pending::QuotaStatus => {
 				tracing::debug!(code = err.code, message = %err.message, "quota/status failed");
 			},
+			Pending::Aside { note, step } => self.aside_refused(note, step, err),
 			Pending::Logout => {
 				self.transcript.notice(
 					Tone::Error,
@@ -400,6 +405,7 @@ impl App {
 				);
 			},
 			Pending::Newest => self.new_session(),
+			Pending::Aside { note, .. } => self.end_aside(note, AsideStatus::Stopped),
 			Pending::Sessions => self.overlays.feed(
 				picker::SESSIONS,
 				Feed::Failed(stencil_i18n::tr!("app_answers.cancelled").into_owned()),

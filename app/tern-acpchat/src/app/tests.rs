@@ -38,6 +38,7 @@ use crate::{
 	view::dock::{self, Delivery, Dock},
 };
 
+mod btw;
 mod news;
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).

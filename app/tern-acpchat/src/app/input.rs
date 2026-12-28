@@ -257,6 +257,9 @@ impl App {
 					self.abandon(opening);
 					return;
 				}
+				if self.prompts.turn.is_none() && !draft && self.stop_asides() {
+					return;
+				}
 				match escape(self.prompts.turn.is_some(), draft, armed) {
 					Escape::Stop => self.cancel_turn(ui),
 					Escape::Arm => {
@@ -302,6 +305,8 @@ impl App {
 			self.draft.composer.set("", None);
 		} else if self.prompts.turn.is_some() {
 			self.cancel_turn(ui);
+		} else if self.stop_asides() {
+			// Stopped; the next press arms the exit.
 		} else if self.leave.armed.is_some_and(|at| at.elapsed() < EXIT_ARM) {
 			self.leave.exit = Some(Exit::Quit(0));
 		} else {
@@ -338,6 +343,7 @@ impl App {
 			},
 			Msg::Transcript(view::Action::Edit(index)) => self.rewind(index),
 			Msg::Transcript(view::Action::Card(action)) => self.card(action),
+			Msg::Transcript(view::Action::Aside(note, action)) => self.aside_action(ui, note, action),
 			Msg::Dock(action) => self.dock(ui, action),
 			Msg::Overlay(key, action) if key == completion::KEY => {
 				self
