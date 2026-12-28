@@ -63,7 +63,7 @@ use stencil_platform::ShareData;
 #[cfg(native)]
 use stencil_thread::{Qos, Wake};
 use stencil_ui::{
-	Document, Event, EventKind, NodeId, ScrollPhase, Sheet,
+	Document, DragData, DropOp, Event, EventKind, NodeId, ScrollPhase, Sheet,
 	css::{Property as P, Transform},
 	sheet, ui,
 };
@@ -554,6 +554,20 @@ enum CapsuleAction {
 	Overview,
 }
 
+/// Prefer the link a mail client supplies over its display text. A plain
+/// text drop must itself be a web address, never a search or a command.
+fn dropped_link(data: &DragData) -> Option<url::Url> {
+	let text = data.urls.first().or(data.text.as_ref())?.trim();
+	let (_, rest) = text.split_once(':')?;
+	if !is_web(text)
+		|| rest.strip_prefix("//")?.starts_with(['/', '\\'])
+		|| text.chars().any(|c| c.is_whitespace() || c.is_control())
+	{
+		return None;
+	}
+	url::Url::parse(text).ok()
+}
+
 /// Mounts browser block `id`'s view showing `tabs` into its pane body.
 fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 	let view = BrowserView::mount(ui, body, tabs.clone());
@@ -561,6 +575,26 @@ fn mount(ui: &mut Document, body: NodeId, id: u64, tabs: &Tabs) -> Browser {
 	#[cfg(target_os = "macos")]
 	super::webext::dress(ui, view);
 	receive(ui, view, id);
+	ui.on(view.root(), EventKind::DragOver, |_, ev| {
+		if ev.kinds.files == 0 && (ev.kinds.urls || ev.kinds.text) {
+			let op = [DropOp::Copy, DropOp::Link]
+				.into_iter()
+				.find(|&op| ev.allowed.contains(op));
+			ev.set_drop_operation(op);
+		}
+	});
+	ui.on(view.root(), EventKind::Drop, move |doc, ev| {
+		if ev.kinds.files == 0
+			&& let Some(url) = ev.data.as_ref().and_then(dropped_link)
+		{
+			ev.stop();
+			super::defer(doc, move |app| {
+				app.ui.blur();
+				app.session.focus(id);
+				load(app, id, url.as_str());
+			});
+		}
+	});
 	ui.on_action::<CapsuleAction>(view.root(), move |doc, action| {
 		let action = *action;
 		super::defer(doc, move |app| match action {
@@ -1325,6 +1359,75 @@ impl Script {
 mod tests {
 	use super::*;
 	use crate::{session::Session, settings::Settings};
+
+	#[test]
+	fn dropping_a_link_navigates_the_shown_tab_of_the_target_block() {
+		use stencil_ui::{DragOps, InputEvent, Modifiers};
+
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let id = app
+			.session
+			.new_browser("https://first.example/", Where::Tab);
+		app.session.edit_tabs(id, TabEdit::New);
+		let other = app
+			.session
+			.new_browser("https://other.example/", Where::Beside);
+		app.render();
+		app.ui.update(1000.0);
+		let view = web(&app, id).expect("the target block");
+		let page = view.page(&app.ui).expect("its blank tab");
+		let drop_on = |app: &mut Tern, node, data: DragData, allowed, op| {
+			let pos = app.ui.rect(node).raw().center();
+			let (x, y) = (pos.x, pos.y);
+			let kinds = data.kinds();
+			let mods = Modifiers::default();
+			app.ui
+				.handle_input(InputEvent::DragEnter { x, y, kinds, allowed, mods });
+			assert_eq!(app.ui.input().drop_operation(), Some(op));
+			app.ui.handle_input(InputEvent::Drop { x, y, data, op });
+			app.drain_deferred();
+		};
+		let url = "https://example.com/mail?a=1&b=2#section";
+		let link = DragData {
+			urls: vec![url.to_owned()],
+			text: Some(String::from("Read this message")),
+			..DragData::default()
+		};
+		drop_on(&mut app, page, link, DragOps::COPY, DropOp::Copy);
+		assert_eq!(app.session.focus_id(), Some(id));
+		assert_eq!(url_of(&app, id), url);
+		assert_eq!(url_of(&app, other), "https://other.example/");
+		assert_eq!(app.ui.web_slot(page).unwrap().url, url);
+
+		app.ui.focus(view.field());
+		app.ui.set_input_value(view.field(), "unfinished");
+		let text =
+			DragData { text: Some(String::from(" http://localhost:8080/ ")), ..Default::default() };
+		drop_on(&mut app, view.field(), text, DragOps::LINK, DropOp::Link);
+		assert_eq!(app.ui.input_value(view.field()), "http://localhost:8080/");
+		assert_ne!(app.ui.focused(), Some(view.field()));
+		run(&mut app, BrowserKey::PrevTab);
+		assert_eq!(url_of(&app, id), "https://first.example/");
+	}
+
+	#[test]
+	fn dropped_text_is_never_a_search_or_an_executable_address() {
+		for text in [
+			"message subject",
+			"javascript:alert(1)",
+			"data:text/html,hello",
+			"file:///tmp/message",
+			"mailto:user@example.com",
+			"https://",
+			"https://example.com/ and more",
+			"https://example.com/\nhttps://other.example/",
+		] {
+			let data = DragData { text: Some(text.to_owned()), ..Default::default() };
+			assert_eq!(dropped_link(&data), None, "{text}");
+		}
+	}
 
 	#[test]
 	fn the_font_size_keys_zoom_the_focused_browser_page() {

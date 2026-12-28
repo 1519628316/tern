@@ -76,8 +76,8 @@ use objc2::{
 	sel,
 };
 use objc2_app_kit::{
-	NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSModalResponse,
-	NSModalResponseOK, NSResponder, NSView,
+	NSApplication, NSDragOperation, NSDraggingInfo, NSEvent, NSEventModifierFlags, NSEventType,
+	NSImage, NSModalResponse, NSModalResponseOK, NSResponder, NSView,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_foundation::{
@@ -283,8 +283,58 @@ define_class!(
 	#[ivars = Target]
 	pub struct WebView;
 
-	// SAFETY: the method signatures match `NSResponder`'s.
+	// SAFETY: the method signatures match `NSResponder` and `NSDraggingDestination`.
 	impl WebView {
+		// WebKit initially answers Copy while the page decides asynchronously.
+		// Offer the app a fallback even for a drop before the first update.
+		#[unsafe(method(draggingEntered:))]
+		fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+			// SAFETY: forwarding the same selector to WKWebView.
+			let initial = unsafe { msg_send![super(self), draggingEntered: info] };
+			if let Some(view) = self.ivars().view() {
+				let op = view.drag_updated(info, true);
+				if op != NSDragOperation::None {
+					return op;
+				}
+			}
+			initial
+		}
+
+		#[unsafe(method(draggingUpdated:))]
+		fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+			// SAFETY: forwarding the same selector to WKWebView.
+			let page = unsafe { msg_send![super(self), draggingUpdated: info] };
+			if let Some(view) = self.ivars().view() {
+				if page == NSDragOperation::None {
+					return view.drag_updated(info, true);
+				}
+				// A page drop target or editable field takes precedence.
+				view.drag_left();
+			}
+			page
+		}
+
+		#[unsafe(method(draggingExited:))]
+		fn dragging_exited(&self, info: Option<&ProtocolObject<dyn NSDraggingInfo>>) {
+			if let Some(view) = self.ivars().view() {
+				view.drag_left();
+			}
+			// SAFETY: forwarding the same selector to WKWebView.
+			let () = unsafe { msg_send![super(self), draggingExited: info] };
+		}
+
+		#[unsafe(method(performDragOperation:))]
+		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+			if let Some(view) = self.ivars().view().filter(|v| v.accepts_drop()) {
+				// SAFETY: end WebKit's drag with its original info before navigating.
+				let () = unsafe { msg_send![super(self), draggingExited: info] };
+				view.perform_drop(info)
+			} else {
+				// SAFETY: forwarding the same selector to WKWebView.
+				unsafe { msg_send![super(self), performDragOperation: info] }
+			}
+		}
+
 		#[unsafe(method(becomeFirstResponder))]
 		fn become_first_responder(&self) -> bool {
 			// SAFETY: forwarding the same selector to WKWebView.

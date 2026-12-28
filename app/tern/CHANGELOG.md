@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
+- Drag a link from another app onto a browser block to open it in the current tab
 
 ### Changed
 
