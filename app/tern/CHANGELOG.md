@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Canceling Add remote host while it was still connecting to a saved host removed that host from your saved hosts
+- An address given up in Add remote host could, by answering late, connect the next address to the wrong machine
+- Setting up another machine over SSH in Add remote host took a host that was reconnecting, and its tabs, out of the window
+
 ## 1.0.6
 
 ### Added

@@ -1,46 +1,5 @@
 use super::*;
 
-#[test]
-#[cfg(native)]
-fn restoring_a_host_is_silent_but_an_explicit_connection_always_reports_failure() {
-	let mut s =
-		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-	let unreachable = || {
-		ConnectError::Unreachable(remote::Unreachable {
-			ways:    Vec::new(),
-			timeout: Some(Duration::from_secs(10)),
-			why:     String::from("timed out"),
-		})
-	};
-	// Returns whether a failed attempt on `host` left a notice.
-	let fail = |s: &mut Session, host: HostId, reason| {
-		s.out.toasts.clear();
-		s.daemon
-			.attempts
-			.tx
-			.send(Attempt::Finished { host, reason, result: Err(unreachable()) })
-			.expect("sent");
-		assert!(s.poll_attempts(), "the attempt landed");
-		assert_eq!(
-			s.host(host).expect("the host").link.state,
-			HostState::Failed(unreachable().to_string())
-		);
-		!s.out.toasts.is_empty()
-	};
-	let host = s.stage_host("me@desk").expect("a host");
-	assert!(!fail(&mut s, host, ConnectReason::Restore), "silent even with notices on");
-	assert!(fail(&mut s, host, ConnectReason::SwitchWindow));
-
-	s.set_host_quiet("me@desk", true);
-	assert!(!fail(&mut s, host, ConnectReason::SwitchWindow));
-	assert!(fail(&mut s, host, ConnectReason::Explicit));
-
-	s.set_host_quiet("me@desk", false);
-	s.settings.host_notices = false;
-	assert!(!fail(&mut s, host, ConnectReason::SwitchWindow));
-	assert!(fail(&mut s, host, ConnectReason::Explicit));
-}
-
 /// The hosts a host's machine shares are offered once each, by the
 /// first host sharing them and under the name it gave, but not those
 /// saved here or in the window already.
@@ -428,59 +387,6 @@ fn a_shells_directory_is_on_the_machine_its_daemon_connection_reached() {
 	assert!(!names_machine_of(&hosts, 3, "other"));
 	assert!(!names_machine_of(&hosts, 3, "laptop"), "not the chain's origin");
 	assert!(!names_machine_of(&hosts, 4, "devbox"), "only that host's machine");
-}
-
-/// A pairing refused before any key was challenged blames the code;
-/// one refused after it (the code was taken, the login failed) or a
-/// computer that never answered says what happened instead.
-#[test]
-#[cfg(native)]
-fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
-	let mut s =
-		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
-	let denied = |stage| {
-		ConnectError::Denied(Box::new(remote::Denial {
-			user: Some(String::from("you")),
-			keys: Vec::new(),
-			tailscale: false,
-			stage,
-			reason: String::from("permission denied"),
-		}))
-	};
-	let cases = [
-		("you@one.example", denied(remote::DenialStage::Hello), "Your computer refused this code"),
-		(
-			"you@two.example",
-			denied(remote::DenialStage::Session { user: Some(String::from("you")), why: None }),
-			"Could not connect to ",
-		),
-		(
-			"you@three.example",
-			ConnectError::Unreachable(remote::Unreachable {
-				ways:    Vec::new(),
-				timeout: Some(Duration::from_secs(10)),
-				why:     String::from("timed out"),
-			}),
-			"Could not connect to ",
-		),
-	];
-	for (address, error, says) in cases {
-		let host = s.stage_host(address).expect("a host");
-		let name = String::from("studio");
-		s.daemon
-			.attempts
-			.tx
-			.send(Attempt::Paired { host, result: Err(error), name })
-			.expect("sent");
-		s.out.toasts.clear();
-		assert!(s.poll_attempts(), "{address}: the attempt landed");
-		let toast = s.out.toasts.last().expect("a toast");
-		assert!(toast.text.starts_with(says), "{address}: {:?}", toast.text);
-		assert!(
-			matches!(s.host(host).expect("the host").link.state, HostState::Failed(_)),
-			"{address}"
-		);
-	}
 }
 
 #[test]

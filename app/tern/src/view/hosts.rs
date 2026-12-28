@@ -176,6 +176,17 @@ struct Dialog {
 	card:     NodeId,
 	host:     NodeId,
 	pending:  Option<HostId>,
+	/// Whether `pending` is this dialog's to give up when it connects to
+	/// another address: the dialog put it in the window, or its setup saved it.
+	#[cfg(native)]
+	ours:     bool,
+	/// The host a finished setup saved that was not saved before.
+	#[cfg(desktop)]
+	added:    Option<HostId>,
+	/// The host the dialog failed to connect to and sets up instead: setup
+	/// may save the machine under another spec, which then replaces it.
+	#[cfg(desktop)]
+	replaces: Option<crate::daemon::remote::HostSpec>,
 	error:    Option<String>,
 	found:    Vec<Peer>,
 	ssh:      Vec<String>,
@@ -1607,6 +1618,15 @@ fn open_titled(app: &mut Tern, address: &str, title: &str) {
 	}
 	let d = &mut app.hosts.dialog;
 	d.pending = None;
+	#[cfg(native)]
+	{
+		d.ours = false;
+	}
+	#[cfg(desktop)]
+	{
+		d.added = None;
+		d.replaces = None;
+	}
 	d.error = None;
 	if let Some(sheet) = &mut d.sheet {
 		sheet.trusting = None;
@@ -1933,7 +1953,8 @@ fn commit_fields(app: &mut Tern) {
 	}
 }
 
-/// Connect: adds the host (or retries the one waiting).
+/// Connect: adds the host (or retries the one waiting). Another one the dialog
+/// waited on is given up, unless the window had it before.
 fn submit(app: &mut Tern) {
 	app.hosts.dialog.error = None;
 	let address = address(app);
@@ -1942,9 +1963,21 @@ fn submit(app: &mut Tern) {
 		return;
 	}
 	#[cfg(native)]
-	match app.session.add_host(&address) {
-		Ok(id) => app.hosts.dialog.pending = Some(id),
-		Err(error) => show_error(app, &error),
+	{
+		let shown = app.session.hosts().len();
+		match app.session.add_host(&address) {
+			Ok(id) if app.hosts.dialog.pending == Some(id) => {},
+			Ok(id) => {
+				let ours = app.session.hosts().len() > shown;
+				if app.hosts.dialog.ours {
+					drop_pending(app);
+				}
+				let d = &mut app.hosts.dialog;
+				d.pending = Some(id);
+				d.ours = ours;
+			},
+			Err(error) => show_error(app, &error),
+		}
 	}
 	#[cfg(wasm)]
 	show_error(app, &tr!("stage.hosts.a_browser_tab_reaches_only_the_machine"));
@@ -2042,8 +2075,34 @@ fn trust(app: &mut Tern) {
 	app.render();
 }
 
-/// Cancel: a host still waiting on its key is dropped, a setup running
-/// stops.
+/// Drops the host the dialog waits on, unless it connected. One saved before
+/// stays saved; one only this dialog's setup saved is forgotten.
+#[cfg(native)]
+fn drop_pending(app: &mut Tern) {
+	let d = &mut app.hosts.dialog;
+	#[cfg(desktop)]
+	let added = d.added.take();
+	let Some(id) = d.pending.take() else {
+		return;
+	};
+	if app
+		.session
+		.host(id)
+		.is_none_or(|h| h.link.state == HostState::Connected)
+	{
+		return;
+	}
+	#[cfg(desktop)]
+	if added == Some(id) {
+		app.session.disconnect_host(id);
+		return;
+	}
+	// Connecting saves a host only once it attached: a new one leaves nothing.
+	app.session.detach_host(id);
+}
+
+/// Cancel: a host not connected yet is dropped ([`drop_pending`]), a setup
+/// running stops.
 fn cancel_dialog(app: &mut Tern) {
 	#[cfg(desktop)]
 	setup::cancel(app);
@@ -2052,14 +2111,7 @@ fn cancel_dialog(app: &mut Tern) {
 	#[cfg(native)]
 	{
 		d.discover.take();
-		if let Some(id) = d.pending.take()
-			&& app
-				.session
-				.host(id)
-				.is_some_and(|h| h.link.state != HostState::Connected)
-		{
-			app.session.disconnect_host(id);
-		}
+		drop_pending(app);
 	}
 	close_shown(app);
 	app.render();
@@ -2086,13 +2138,17 @@ fn dialog_key(doc: &mut Document, ev: &mut Event) {
 	}
 }
 
-fn dialog_enter(app: &mut Tern) {
-	let verifying = app
-		.hosts
+/// Whether the host the dialog waits on has a key to verify.
+fn verifying(app: &Tern) -> bool {
+	app.hosts
 		.dialog
 		.pending
 		.and_then(|id| app.session.host(id))
-		.is_some_and(|h| matches!(h.link.state, HostState::Verify(_)));
+		.is_some_and(|h| matches!(h.link.state, HostState::Verify(_)))
+}
+
+fn dialog_enter(app: &mut Tern) {
+	let verifying = verifying(app);
 	#[cfg(desktop)]
 	if !verifying && setup::showing(app) {
 		setup::enter(app);
@@ -2222,6 +2278,15 @@ fn sync_dialog(app: &mut Tern) {
 	}
 	let pending = app.hosts.dialog.pending;
 	let host = pending.and_then(|id| app.session.host(id));
+	if host.is_none() {
+		// It left the window: the next host in its slot is not the one the
+		// dialog waited on.
+		app.hosts.dialog.pending = None;
+		#[cfg(desktop)]
+		{
+			app.hosts.dialog.added = None;
+		}
+	}
 	if let Some(host) = host
 		&& host.link.state == HostState::Connected
 	{
