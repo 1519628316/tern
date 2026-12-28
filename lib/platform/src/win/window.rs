@@ -2544,8 +2544,9 @@ impl Shared {
 		let work = work_area(at);
 		let at = grip::confine(at, work);
 		// SAFETY: plain queries of this window.
-		let (zoomed, dpi) = unsafe { (IsZoomed(hwnd) != 0, GetDpiForWindow(hwnd)) };
-		if self.is_fullscreen() || zoomed != grip.zoomed {
+		let (zoomed, minimized, dpi) =
+			unsafe { (IsZoomed(hwnd) != 0, IsIconic(hwnd) != 0, GetDpiForWindow(hwnd)) };
+		if self.is_fullscreen() || minimized || zoomed != grip.zoomed {
 			// A shortcut made it so while it was held: it stays.
 			return;
 		}
