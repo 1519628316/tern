@@ -57,6 +57,8 @@ const TYPING: &str = "input,textarea,[contenteditable],[role=textbox],[role=sear
 const FIELD: &str = "input,textarea,[contenteditable],[role=textbox],[role=searchbox],.sf-types";
 /// Controls: a press acts on them.
 const CONTROL: &str = "button,a,[role=button],.sf-act";
+/// A note open to edit. Its text (`.md`) is narrower and often shorter.
+const NOTE: &str = ".mde.editable";
 /// A pane's surface content over or under its cells: a covering view, a
 /// chat's dock, overlays.
 const SURFACE: &str = ".tv-cover,.tv-dock,.tv-layer";
@@ -327,8 +329,17 @@ fn types(doc: &Document, target: NodeId) -> bool {
 /// on-screen keyboard: where a press [`types`], but not on a control there (a
 /// chat's model, folder and context meter, in its composer), which acts
 /// without typing. In the room around a composer's text and controls, the
-/// nearer of them is what the finger meant.
+/// nearer of them is what the finger meant. Around a note's text a press lands
+/// on the line there, but left of it selects a block.
 fn asks(doc: &Document, target: NodeId, at: Vec2) -> bool {
+	if let Some(note) = doc.closest(target, NOTE) {
+		return doc.closest(target, "button,.md").is_none()
+			&& doc
+				.query_all_in(note, ".md")
+				.unwrap_or_default()
+				.first()
+				.is_some_and(|&text| at.x >= doc.rect_now(text).raw().x);
+	}
 	if !types(doc, target) {
 		return false;
 	}
@@ -1020,10 +1031,57 @@ mod tests {
 		assert!(!tapped(&mut app, track), "a terminal's scrollbar");
 	}
 
+	/// Around a note's text a finger lands on a line and types: beside one, or
+	/// under the last. Left of the text it selects a block, on a to-do's box it
+	/// ticks that, and a note open to read takes no text.
+	#[test]
+	fn a_desktop_tap_around_a_notes_text_types() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let body = app.ui.body();
+		let ui = &mut app.ui;
+		let mut note = NodeId::default();
+		let mut text = NodeId::default();
+		let mut todo = NodeId::default();
+		let mut add = NodeId::default();
+		let mut reading = NodeId::default();
+		ui!(retain ui, body =>
+			<div>
+				<div ref={&mut note} class="mde editable" style="position:fixed;left:20px;top:100px;width:400px;height:200px;z-index:999">
+					<div ref={&mut text} class="md" style="position:absolute;left:100px;top:0;width:200px;height:40px">
+						<span ref={&mut todo} role="checkbox" style="position:absolute;left:0;top:0;width:20px;height:20px"/>
+					</div>
+					<button ref={&mut add} style="position:absolute;left:320px;top:0;width:20px;height:20px">"+"</button>
+				</div>
+				<div ref={&mut reading} class="mde" style="position:fixed;left:20px;top:400px;width:400px;height:200px;z-index:999">
+					<div class="md" style="position:absolute;left:100px;top:0;width:200px;height:40px"/>
+				</div>
+			</div>
+		);
+		app.ui
+			.set_edit_context(text, Some(EditContext { multiline: true, read_only: false }));
+		app.render();
+		app.ui.update(1000.0);
+
+		assert!(tapped(&mut app, text), "its text");
+		assert!(tapped(&mut app, note), "under the last line");
+		assert!(tapped_at(&mut app, Vec2::new(380.0, 120.0)), "right of a line");
+		assert!(!tapped_at(&mut app, Vec2::new(60.0, 120.0)), "left of one");
+		assert!(!tapped(&mut app, todo), "a to-do's box");
+		assert!(!tapped(&mut app, add), "a button beside the text");
+		assert!(!tapped(&mut app, reading), "a note open to read");
+	}
+
 	/// Whether a finger's tap on the middle of `node` is told to the host.
 	fn tapped(app: &mut Tern, node: NodeId) -> bool {
-		let Vec2 { x, y } = app.ui.rect(node).raw().center();
-		assert_eq!(app.ui.hit_test(x, y), Some(node), "the tap lands on it");
+		let at = app.ui.rect(node).raw().center();
+		assert_eq!(app.ui.hit_test(at.x, at.y), Some(node), "the tap lands on it");
+		tapped_at(app, at)
+	}
+
+	/// Whether a finger's tap at `at` is told to the host.
+	fn tapped_at(app: &mut Tern, at: Vec2) -> bool {
+		let Vec2 { x, y } = at;
 		let (kind, button) = (PointerType::Touch, PointerButton::Primary);
 		let pointer = Pointer { kind, id: 1, pressure: 0.5, primary: true, ..Pointer::MOUSE };
 		let mods = Modifiers::default();
