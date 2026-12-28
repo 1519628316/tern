@@ -241,26 +241,28 @@ __tern_cmp_candidates() {
 # wait for input, empty for as long as it takes. Other input is kept in
 # `__tern_cmp_typed`; with `$2` set it also ends the wait (status 2). Status 1
 # is a timeout.
+# Read from readline's input throughout. Reopening /dev/tty for each byte
+# on Git Bash can leave the rest of a reply for readline to insert as keys.
 __tern_cmp_recv() {
 	local c body
 	local -a wait=()
 	[[ -n $1 ]] && wait=(-t "$1")
 	while :; do
-		IFS= builtin read -rsn1 -d '' "${wait[@]}" c </dev/tty || return 1
+		IFS= builtin read -rsn1 -d '' "${wait[@]}" c || return 1
 		if [[ $c != $'\e' ]]; then
 			__tern_cmp_typed+=$c
 			[[ -n $2 ]] && return 2
 			continue
 		fi
-		if ! IFS= builtin read -rsn1 -d '' -t 1 c </dev/tty || [[ $c != _ ]]; then
+		if ! IFS= builtin read -rsn1 -d '' -t 1 c || [[ $c != _ ]]; then
 			__tern_cmp_typed+=$'\e'$c
 			[[ -n $2 ]] && return 2
 			continue
 		fi
 		body=''
-		while IFS= builtin read -rsn1 -d '' -t 1 c </dev/tty; do
+		while IFS= builtin read -rsn1 -d '' -t 1 c; do
 			if [[ $c == $'\e' ]]; then
-				IFS= builtin read -rsn1 -d '' -t 1 c </dev/tty
+				IFS= builtin read -rsn1 -d '' -t 1 c
 				break
 			fi
 			body+=$c

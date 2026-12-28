@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Tab completion in Git Bash could insert stray text into the command line and run it when you pressed Enter
+
 ## 1.0.6
 
 ### Added
