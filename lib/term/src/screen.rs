@@ -502,6 +502,11 @@ struct ScrollState {
 	history:             scrollback::Scrollback,
 	/// Older cold scrollback pages deferred across interactive resize drags.
 	deferred_history:    Option<DeferredHistory>,
+	/// How many rows of text a lost program's screen showed
+	/// ([`Screen::program_lost`]): a resize keeps as many in sight, as far as
+	/// they fit and no marker of hidden output comes before them, for nothing
+	/// will print there. `None` while it has a program.
+	lost_rows:           Option<usize>,
 	/// Lines ever pushed into `history` (the absolute number of grid row 0).
 	pushed:              u64,
 	/// Times the scrollback's absolute numbering changed under its lines
@@ -831,6 +836,7 @@ impl Screen {
 				main_stash:          None,
 				history:             scrollback::Scrollback::new(),
 				deferred_history:    None,
+				lost_rows:           None,
 				pushed:              0,
 				renumbered:          0,
 				renumberings:        VecDeque::new(),

@@ -995,3 +995,16 @@ $a = [char]7
 	assert!(b.covered_rows() >= 3, "expected covered_rows >= 3, got {}", b.covered_rows());
 	assert_eq!(native(s), ["alpha", "beta", "gamma"]);
 }
+
+/// A lost command's block shows what it had printed, an unfinished line too,
+/// and stops running.
+#[test]
+fn a_lost_commands_block_keeps_its_output() {
+	let (mut s, _) = lensed(20, 6, 100);
+	s.feed(run("ls").as_bytes());
+	s.feed(b"a.txt\r\nhalf");
+	s.program_lost();
+	assert!(s.shell.lens.is_none());
+	assert_eq!(native(&s), ["a.txt", "half"]);
+	assert_eq!((prop(&s, "state"), prop(&s, "exit")), (json!("done"), Value::Null));
+}

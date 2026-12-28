@@ -7,6 +7,37 @@ use parking_lot::RwLock;
 
 use super::*;
 
+/// The far end of a lost host's text ([`Pane::keep_text`]).
+struct Nowhere;
+
+impl stencil_term::Link for Nowhere {
+	fn write(&mut self, _bytes: &[u8]) {}
+
+	/// As a link that never comes back: the views keep the drafts typed while
+	/// it was lost and drop clicks.
+	fn holds_input(&self) -> bool {
+		true
+	}
+
+	fn resize(&mut self, _cols: u16, _rows: u16, _width: u16, _height: u16) {}
+
+	fn paste(&mut self, _text: &str, _flavors: Vec<(String, Vec<u8>)>) {}
+
+	fn exit_status(&mut self) -> Option<i32> {
+		None
+	}
+
+	fn clear(&mut self) {}
+}
+
+/// Text that waited for the wake of a lost program
+/// ([`Pane::take_lost_draft`]).
+pub(super) struct LostDraft {
+	text:     String,
+	/// The surface and the composer in it that it was typed in.
+	composer: Option<(stencil_term::SurfaceId, String)>,
+}
+
 /// A command the shell reported started (OSC 133;C).
 #[derive(Clone, Debug)]
 pub struct Running {
@@ -183,7 +214,8 @@ pub struct Pane {
 	/// Its agent and the prompt handed to it ([`AgentTurn`]).
 	pub agent:                AgentTurn,
 	/// The exited program's screen, its surfaces closed (kept to draw the
-	/// transcript it left without its live parts).
+	/// transcript it left without its live parts), or that of one whose host
+	/// was lost ([`Pane::keep_text`]).
 	pub ended:                Option<Terminal>,
 	/// What it shows.
 	pub body:                 Body,
@@ -250,8 +282,15 @@ pub struct Pane {
 	/// Input whose original chat cannot safely be identified, never sent to a
 	/// program.
 	pub(crate) unsent:        Option<String>,
-	/// Show the recovered draft when its pane next has focus.
+	/// Show the recovered draft when its pane next has focus
+	/// ([`Self::unsent_due`]).
 	pub(crate) show_unsent:   bool,
+	/// It was lost with its program: nothing says that the chat did not
+	/// reopen.
+	pub(crate) unsent_lost:   bool,
+	/// The surface and the composer in it that show it in the text kept last
+	/// ([`Self::keep_text`]).
+	pub(crate) unsent_shown:  Option<(stencil_term::SurfaceId, String)>,
 	/// The outstanding Find generation and its reply, if delivered.
 	pub(crate) cold_search:   Option<ColdSearch>,
 	/// The notes plugins set on its text, which its surface views draw.
@@ -405,6 +444,14 @@ impl WakeQueue {
 			.items
 			.iter()
 			.any(|i| matches!(i, WakeInput::Draft { .. } | WakeInput::Move(_)))
+	}
+
+	/// The composer its last draft was typed in.
+	fn composer(&self) -> Option<String> {
+		self.0.read().items.iter().rev().find_map(|i| match i {
+			WakeInput::Draft { node, .. } => Some(node.clone()),
+			_ => None,
+		})
 	}
 
 	// Once a key goes to the program we cannot predict its effect on the draft.
@@ -609,9 +656,16 @@ impl Pane {
 	/// Keep orphaned text in the pane's local draft editor. Neither a shell
 	/// nor a later, unrelated chat inherits its queued Returns.
 	pub(super) fn recover_wake_input(&mut self) {
-		let Some(queue) = self.wake_input.take() else {
-			return;
-		};
+		if let Some(text) = self.take_wake_text() {
+			self.keep_unsent(text);
+			self.show_unsent = true;
+			self.unsent_lost = false;
+		}
+	}
+
+	/// Ends the wait of input for a wake; its text, if any.
+	fn take_wake_text(&mut self) -> Option<String> {
+		let queue = self.wake_input.take()?;
 		if let Some(term) = &mut self.term {
 			term.defer_input(None);
 		}
@@ -619,10 +673,66 @@ impl Pane {
 		if canceled {
 			self.wake_error = Some(stencil_i18n::tr!("stage.pane.wake_input_canceled").into_owned());
 		}
-		if let Some(text) = text.filter(|text| !text.is_empty()) {
-			self.keep_unsent(text);
-			self.show_unsent = true;
-		}
+		text.filter(|text| !text.is_empty())
+	}
+
+	/// Takes the input waiting for the wake of a program that is lost: no
+	/// later one may hear its Returns and clicks. Its text goes to
+	/// [`Self::keep_lost_draft`] once the pane's own is kept.
+	pub(super) fn take_lost_draft(&mut self) -> Option<LostDraft> {
+		let node = self.wake_input.as_ref()?.composer();
+		let text = self.take_wake_text();
+		// The loss is told already, and no wake failed.
+		self.wake_error = None;
+		let surface = self
+			.term
+			.as_ref()
+			.and_then(|t| t.screen().surfaces().active_inline_id());
+		Some(LostDraft { text: text?, composer: surface.zip(node) })
+	}
+
+	/// Keeps `draft` as an unsent one, which the kept text
+	/// ([`Self::keep_text`]) shows in the composer it was typed in, when that
+	/// is there.
+	pub(super) fn keep_lost_draft(&mut self, draft: LostDraft) {
+		let LostDraft { text, composer } = draft;
+		self.keep_unsent(text);
+		self.show_unsent = true;
+		self.unsent_lost = true;
+		self.unsent_shown = composer;
+		self.refresh_unsent_in_text();
+	}
+
+	/// Has the kept text's composer that shows the unsent draft show it as it
+	/// is now, empty once there is none.
+	pub(crate) fn refresh_unsent_in_text(&mut self) {
+		let text = self.unsent.as_deref().unwrap_or_default();
+		self.unsent_shown =
+			self
+				.unsent_shown
+				.take()
+				.zip(self.ended.as_mut())
+				.and_then(|((key, node), term)| {
+					let surfaces = term.screen().surfaces();
+					let field = surfaces.get(key)?.doc().get(&node)?;
+					// One never sent shows there already, with its attachments.
+					if field.text() != text {
+						let cursor = text.encode_utf16().count();
+						term.screen_mut().keep_lost_draft(key, &node, text, cursor);
+					}
+					Some((key, node))
+				});
+	}
+
+	/// Whether the kept text is there and shows the recovered draft.
+	pub(crate) fn unsent_in_text(&self) -> bool {
+		self.unsent_shown.is_some() && self.keeps_text()
+	}
+
+	/// Whether the recovered draft is due to be shown: not while the text that
+	/// stays of its program shows it.
+	pub(crate) fn unsent_due(&self) -> bool {
+		self.show_unsent && !self.unsent_in_text()
 	}
 
 	/// Retain an unsent draft without overwriting an earlier recovery.
@@ -1245,6 +1355,8 @@ impl Pane {
 			wake_input: None,
 			unsent: None,
 			show_unsent: false,
+			unsent_lost: false,
+			unsent_shown: None,
 			cold_search: None,
 			notes: PaneNotes::default(),
 			git_annotations: git::annotations::Annotations::default(),
@@ -1441,6 +1553,15 @@ impl Pane {
 			.term
 			.as_ref()
 			.is_some_and(|term| term.with_screen_summary(|s| s.outline))
+	}
+
+	/// Whether its terminal is the outline of a chat or another surface
+	/// ([`Self::outlined`]): the cells are a shell's screen, but none of what
+	/// the program shows.
+	pub fn unloaded(&self) -> bool {
+		self.term.as_ref().is_some_and(|term| {
+			term.with_screen_summary(|s| s.outline && (s.live || s.chat_doc.is_some()))
+		})
 	}
 
 	/// Whether its live surface is a chat session
@@ -1869,6 +1990,75 @@ impl Pane {
 			args.extend(profile::command_args(program, command));
 		}
 		args
+	}
+
+	/// The terminal to scroll, search and select in: its program's, or a
+	/// lost host's text ([`Self::keep_text`]), not the last screen of a
+	/// program that exited.
+	pub fn navigable(&self) -> Option<&Terminal> {
+		let kept = || {
+			self
+				.ended
+				.as_ref()
+				.filter(|t| t.screen().local_navigation())
+		};
+		self.term.as_ref().or_else(kept)
+	}
+
+	/// [`Self::navigable`], to change.
+	pub fn navigable_mut(&mut self) -> Option<&mut Terminal> {
+		let kept = self
+			.ended
+			.as_mut()
+			.filter(|t| t.screen().local_navigation());
+		self.term.as_mut().or(kept)
+	}
+
+	/// Keeps the screen of a program whose host was lost to be read: it
+	/// says nothing of what the program does now, its clocks stop at `clock`,
+	/// and input goes nowhere.
+	pub(super) fn keep_text(&mut self, clock: SurfaceClock) {
+		let Some(mut lost) = self.term.take() else {
+			return;
+		};
+		// Out of the terminal, whose worker may parse on what is left of the
+		// output.
+		let mut screen = std::mem::replace(lost.screen_mut(), stencil_term::Screen::new(1, 1));
+		screen.set_surface_clock(clock.now_ms());
+		screen.program_exited();
+		screen.program_lost();
+		let mut term = Terminal::remote(screen, Nowhere, &stencil_term::Inbox::new());
+		term.set_local_navigation(true);
+		self.ended = Some(term);
+		self.unsent_shown = None;
+	}
+
+	/// Whether it shows the text of a lost host's program
+	/// ([`Self::keep_text`]), not the last screen of one that exited.
+	pub fn keeps_text(&self) -> bool {
+		self
+			.ended
+			.as_ref()
+			.is_some_and(|t| t.screen().local_navigation())
+	}
+
+	/// Takes the terminal its grid scrolls and selects in
+	/// ([`Self::navigable`]). [`Self::give_back`] returns it.
+	pub(crate) fn lend(&mut self) -> Option<Terminal> {
+		self
+			.term
+			.take()
+			.or_else(|| self.ended.take_if(|t| t.screen().local_navigation()))
+	}
+
+	/// Returns what [`Self::lend`] took.
+	pub(crate) fn give_back(&mut self, term: Terminal) {
+		// Awake, only a lost host's text navigates locally.
+		if !self.hibernated && term.screen().local_navigation() {
+			self.ended = Some(term);
+		} else {
+			self.term = Some(term);
+		}
 	}
 
 	/// Whether a program runs (or is about to start) in the pane.

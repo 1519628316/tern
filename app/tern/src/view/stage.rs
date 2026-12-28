@@ -257,6 +257,9 @@ const EDGE_EPS: f32 = 0.001;
 const MIN_COLS: f32 = 12.0;
 /// Rows every split pane keeps at least below its header ([`floor`]).
 const MIN_ROWS: f32 = 3.0;
+/// The most padding above and below a lost host's text (px), so a row of it
+/// fits under the card in a pane of [`MIN_ROWS`].
+const KEPT_PAD_Y: f32 = 2.0;
 
 /// What the stage laid out last: the tab and its panes' and dividers'
 /// places (fractions of the stage).
@@ -794,8 +797,12 @@ impl PaneView {
 		pane: &mut Pane,
 		me: &super::surface::PaneCx<'_>,
 		cx: &super::surface::Cx,
-		style: GridStyle,
+		mut style: GridStyle,
 	) {
+		// A lost host's text shares a pane of any height with its card.
+		if pane.keeps_text() && !style.touch {
+			style.options.padding.y = style.options.padding.y.min(KEPT_PAD_Y);
+		}
 		grid.set_options(ui, style.options);
 		// The phone's touch controls over the cells (term_blocks.rs).
 		grid.set_touch(ui, style.touch);
@@ -1084,9 +1091,9 @@ impl Stage {
 		}
 	}
 
-	/// Moves each grid pane's live `Terminal`, and its tmux pane mirrors',
-	/// into their shared [`TermSlot`]s so document-level `Grid` input/callback
-	/// handlers can borrow them.
+	/// Moves each grid pane's `Terminal` ([`Pane::lend`]), and its tmux pane
+	/// mirrors', into their shared [`TermSlot`]s so document-level `Grid`
+	/// input/callback handlers can borrow them.
 	pub(super) fn lend_terms(&self, session: &mut Session) {
 		for view in &self.panes {
 			let Some(pane) = session.pane_mut(view.id) else {
@@ -1094,7 +1101,7 @@ impl Stage {
 			};
 			if let Some(slot) = view.body.term_slot()
 				&& slot.borrow().is_none()
-				&& let Some(term) = pane.term.take()
+				&& let Some(term) = pane.lend()
 			{
 				*slot.borrow_mut() = Some(term);
 			}
@@ -1112,7 +1119,7 @@ impl Stage {
 			if let Some(slot) = view.body.term_slot()
 				&& let Some(term) = slot.borrow_mut().take()
 			{
-				pane.term = Some(term);
+				pane.give_back(term);
 			}
 			view.tmux.reclaim_terms(pane);
 		}
@@ -2170,7 +2177,7 @@ fn head_press(app: &mut Tern, id: u64, ev: &mut Event) {
 		let selected = app
 			.session
 			.pane(id)
-			.and_then(|p| p.term.as_ref())
+			.and_then(Pane::navigable)
 			.and_then(|t| t.screen().selection_text())
 			.is_some_and(|t| !t.is_empty());
 		ev.stop();
@@ -2872,6 +2879,14 @@ fn sync(app: &mut Tern, change: Change) {
 		// A pane on its way out of sight (zooming in) shows until the
 		// motion ends.
 		let me = view.id;
+		// In sight or not: its host may be back before it shows again.
+		if let Some(pane) = session.pane_mut(me).filter(|p| p.keeps_text()) {
+			let shown = pane.unsent_shown.take();
+			if let Some(term) = pane.navigable_mut() {
+				view.surfaces.drop_input(term, shown.as_ref(), ui.now);
+			}
+			pane.unsent_shown = shown;
+		}
 		let summoned = front == Some(me);
 		let session_pip = session.is_pip(me);
 		let floating = !summoned && (session_pip || pip.shows(me));
@@ -2942,7 +2957,7 @@ fn sync(app: &mut Tern, change: Change) {
 				if let Some(term) = pane.term.as_mut() {
 					super::surface::hide(&mut view.surfaces, term, ui.now);
 				}
-				super::tmux::hide(&mut view.tmux, pane, ui.now);
+				super::tmux::hide(ui, &mut view.tmux, pane);
 			}
 			continue;
 		};
@@ -4536,32 +4551,33 @@ fn card_host(doc: &mut Document, inner: NodeId) -> NodeId {
 }
 
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
-/// names it). On the phone shell (`phone`) the scrollback stays at full
+/// names it). A pane that keeps its text did not fail to start: the reason is
+/// its card's title. On the phone shell (`phone`) the scrollback stays at full
 /// contrast and the card is the exit line and recover bar instead
 /// ([`super::term_run::exit_card`]).
 fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: bool) {
 	let ended = pane.error.is_some() || pane.exited.is_some();
 	ui.toggle_class(view.root, "ended", ended);
+	ui.toggle_class(view.root, "kept", pane.keeps_text());
 	ui.toggle_class(view.root, "ta-exited", phone && ended);
 	let id = view.id;
 	let host = card_host(ui, view.inner);
 	let desktop = if phone {
 		None
 	} else if let Some(error) = &pane.error {
-		Some((
-			if pane.plugin.is_some() {
-				tr!("stage.stage.could_not_start_block")
-			} else {
-				tr!("stage.stage.could_not_start_shell")
-			},
-			error.as_str(),
-			tr!("stage.stage.retry"),
-		))
+		let (title, detail) = if pane.keeps_text() {
+			(std::borrow::Cow::Borrowed(error.as_str()), None)
+		} else if pane.plugin.is_some() {
+			(tr!("stage.stage.could_not_start_block"), Some(error.as_str()))
+		} else {
+			(tr!("stage.stage.could_not_start_shell"), Some(error.as_str()))
+		};
+		Some((title, detail, tr!("stage.stage.retry")))
 	} else {
 		pane.exited.map(|status| {
 			(
 				std::borrow::Cow::Owned(tr!("stage.stage.shell_exited_with_code", status = status)),
-				place.label.as_str(),
+				Some(place.label.as_str()),
 				tr!("stage.stage.restart"),
 			)
 		})
@@ -4579,7 +4595,9 @@ fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, pho
 				<div class="tn-card" role="alert">
 					<span class="tn-card-ic"><i:warn/></span>
 					<div class="tn-card-t">{title}</div>
-					<div class="tn-card-s">{detail}</div>
+					if let Some(detail) = detail {
+						<div class="tn-card-s">{detail}</div>
+					}
 					<div class="tn-card-row">
 						<button class="btn sm" on:click={move |doc, _| super::defer(doc, move |app| {
 							app.session.retry(id);
@@ -4646,10 +4664,7 @@ fn wait_of(session: &Session, id: u64) -> Option<Wait> {
 	let pane = session
 		.pane(id)
 		.filter(|p| p.body.is_program() && p.alive())?;
-	// An outline's cells are a shell's screen, but no chat's.
-	let screen = pane.term.as_ref().is_none_or(|term| {
-		term.with_screen_summary(|s| s.outline && (s.live || s.chat_doc.is_some()))
-	});
+	let screen = pane.term.is_none() || pane.unloaded();
 	let link = matches!(host.link.state, HostState::Stalled | HostState::Reconnecting { .. });
 	(screen || link).then(|| Wait { host: host.name.clone(), screen, link })
 }
@@ -4931,10 +4946,12 @@ pub fn fit(app: &mut Tern) {
 		{
 			continue;
 		}
-		let sizing = if held || pane.term.is_none() {
+		let sizing = if held {
 			Sizing::Fixed
-		} else if pane.hibernated {
+		} else if pane.hibernated || (pane.term.is_none() && pane.keeps_text()) {
 			Sizing::Local
+		} else if pane.term.is_none() {
+			Sizing::Fixed
 		} else {
 			Sizing::Live
 		};
@@ -5059,7 +5076,8 @@ pub fn fit(app: &mut Tern) {
 /// resize. A sleeping pane rewraps here alone
 /// ([`stencil_termview::Resize::apply_local`]), its program none the
 /// wiser, and its daemon keeps the size for the wake
-/// ([`Session::resize_hibernated`]).
+/// ([`Session::resize_hibernated`]). So does a lost host's text, which no
+/// daemon hears of.
 fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned, bool)]) {
 	use stencil_thread::Qos;
 	let mut asleep = Vec::new();
@@ -5072,7 +5090,8 @@ fn resize(session: &mut Session, plans: &[(u64, super::surface::Planned, bool)])
 			if pane.hibernated {
 				asleep.push(pane.id);
 			}
-			Some((pane.term.as_mut()?, resize, pane.hibernated))
+			let local = pane.hibernated || pane.term.is_none();
+			Some((pane.navigable_mut()?, resize, local))
 		})
 		.collect();
 	let _span =
@@ -5212,7 +5231,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				// This window's own PTYs (headless runs) say nothing when a prompt
 				// starts; the daemon's panes wake the window ([`super::secure`]).
 				grid.set_password_input(doc, password);
-				let term = session.pane_mut(view.id).and_then(|p| p.term.as_mut());
+				let term = session.pane_mut(view.id).and_then(Pane::navigable_mut);
 				more |= grid.tick(doc, term, window);
 				if let Some(pane) = session.pane_mut(view.id) {
 					let focused = typed == Some(view.id);
@@ -5225,8 +5244,7 @@ pub fn tick(app: &mut Tern) -> bool {
 			let surface_active = redraw
 				|| session.pane(view.id).is_some_and(|pane| {
 					pane
-						.term
-						.as_ref()
+						.navigable()
 						.is_some_and(|t| !view.surfaces.is_empty() || !t.screen().surfaces().is_empty())
 				});
 			if !surface_active {
@@ -5258,7 +5276,7 @@ pub fn tick(app: &mut Tern) -> bool {
 				if let Some(style) = style {
 					view.sync_grid(doc, grid, pane, &me, &shown, style);
 				}
-				if active && let Some(term) = pane.term.as_mut() {
+				if active && let Some(term) = pane.navigable_mut() {
 					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
 					view.bind_grid(doc, grid, Some(term));
 				}

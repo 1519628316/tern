@@ -198,6 +198,33 @@ impl View {
 			|| st.out.iter().any(Output::is_input)
 	}
 
+	/// Takes the drafts and kept typing the editors hold from a view whose
+	/// program is lost for good: each one's node id, text and caret (UTF-16).
+	/// A secret field's goes, as the field's own text does.
+	pub fn take_drafts(&mut self) -> Vec<(String, String, usize)> {
+		let mut st = self.st.borrow_mut();
+		let mut fields = Vec::new();
+		for kind in [Kind::Editor, Kind::Input] {
+			fields.extend(
+				st.nodes
+					.entries_of_kind(kind)
+					.filter(|(_, m)| kinds::editor::holds_input(m))
+					.map(|(id, _)| id.clone()),
+			);
+		}
+		if fields.is_empty() {
+			return Vec::new();
+		}
+		st.dirty = true;
+		fields
+			.into_iter()
+			.filter_map(|id| {
+				let (text, cursor) = kinds::editor::take_draft(st.nodes.get_mut(&id)?)?;
+				Some((id, text, cursor))
+			})
+			.collect()
+	}
+
 	/// The host wrote `sent` to the program at the focused editor's caret
 	/// ([`kinds::editor::sent`]): the typing draws at the caret at once, and
 	/// native editing and [`View::host_text`] work on what its text and caret

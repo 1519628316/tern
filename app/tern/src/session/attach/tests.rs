@@ -2319,6 +2319,12 @@ pub(in crate::session) mod failures {
 			s.poll();
 		}
 
+		/// The host is lost for good.
+		pub(in crate::session) fn lost(&self, s: &mut Session) {
+			self.client.lose();
+			s.poll();
+		}
+
 		/// The daemon dropped the pane's block and could not start another.
 		pub(in crate::session) fn fails_to_restart(&self, s: &mut Session) {
 			self.client.hear(Reply::Failed {
@@ -2362,6 +2368,238 @@ pub(in crate::session) mod failures {
 		}
 		assert_eq!((told(&s, id), s.inbox.next()), (1, next));
 		assert_eq!(s.pane(id).and_then(|p| p.exited), Some(2), "the pane still says so");
+	}
+
+	/// The text of a lost host's pane is no exit, and the screen the host
+	/// sends again takes its place.
+	#[test]
+	fn a_lost_hosts_text_stays_until_its_screen_comes_again() {
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		let toasts = told(&s, id);
+		// Nothing polled for a minute as its clocks counted on.
+		s.clock_origin = web_time::Instant::now().checked_sub(Duration::from_secs(60));
+		host.lost(&mut s);
+		let pane = s.pane(id).expect("it stays");
+		assert!(pane.term.is_none() && pane.keeps_text() && !pane.alive());
+		let clock = pane.navigable().expect("its text").screen().surface_clock();
+		assert!(clock >= 60_000, "its clocks stop at the loss, not at the last poll: {clock}");
+		assert_eq!((pane.exited, told(&s, id)), (None, toasts), "no exit is told");
+		assert!(!listed(&s, id) && !pane.runs_program());
+
+		let back = host.relaunched();
+		s.attach_host(hosts::host_of(id), back.client.clone(), back.welcome());
+		s.poll();
+		assert!(s.pane(id).is_some_and(|p| p.keeps_text()), "until the screen came");
+		back.connects(&mut s, 1, None);
+		let pane = s.pane(id).expect("it stays");
+		assert!(pane.term.is_some() && pane.ended.is_none() && pane.alive());
+	}
+
+	/// Pane `id` holds a prompt sent while its program slept: in the composer
+	/// of a chat on its screen, or with none there.
+	pub(in crate::session) fn holds_prompt(s: &mut Session, id: u64, composer: bool) {
+		let pane = s.pane_mut(id).expect("the pane");
+		if composer {
+			let config = stencil_term::Config { surfaces: true, ..stencil_term::Config::default() };
+			let mut screen = stencil_term::Screen::with_config(80, 24, config);
+			screen.feed(b"still here\r\n");
+			screen.feed(
+				concat!(
+					"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\",\"chat\":true}\x1b\\",
+					"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[[\"add\",\"dock\",\"s1\",null,",
+					"{\"id\":\"dock\",\"k\":\"col\",\"c\":[{\"id\":\"ed\",\"k\":\"editor\",",
+					"\"p\":{\"text\":\"\"}}]}]]}\x1b\\"
+				)
+				.as_bytes(),
+			);
+			*pane.term.as_mut().expect("it runs").screen_mut() = screen;
+		}
+		pane.wake_queue().push(crate::session::WakeInput::Draft {
+			node:   String::from("ed"),
+			text:   String::from("deploy it"),
+			cursor: 0,
+			decor:  None,
+			submit: true,
+		});
+	}
+
+	/// The prompt of [`holds_prompt`] is an unsent draft that no program is
+	/// to hear, and either the kept text shows it or it is due in the editor.
+	#[track_caller]
+	pub(in crate::session) fn shows_prompt(s: &Session, id: u64, in_text: bool) {
+		let pane = s.pane(id).expect("it stays");
+		assert_eq!(pane.unsent.as_deref(), Some("deploy it"));
+		assert!(!pane.wake_input.as_ref().is_some_and(|q| q.pending()), "nothing waits to be sent");
+		let field = pane
+			.ended
+			.as_ref()
+			.filter(|_| pane.keeps_text())
+			.and_then(|term| {
+				let mut surfaces = term.screen().surfaces().iter();
+				surfaces.find_map(|s| Some(s.doc().get("ed")?.text().to_owned()))
+			});
+		assert_eq!(field.as_deref(), in_text.then_some("deploy it"));
+		assert_eq!(pane.unsent_due(), !in_text);
+	}
+
+	/// A draft of a lost host's chat is due once the text that shows it ends,
+	/// whatever took its place, and at once where no text shows it.
+	#[test]
+	fn a_lost_draft_is_due_when_no_text_shows_it() {
+		#[derive(Clone, Copy, Debug, PartialEq)]
+		enum Back {
+			Live,
+			Exited(i32),
+			/// Asleep, and out of sight: the window builds no terminal.
+			Asleep,
+			/// A daemon that cannot replace a program in place: Retry clears
+			/// the text first.
+			Cleared,
+		}
+		for back in [Back::Live, Back::Exited(0), Back::Exited(2), Back::Asleep, Back::Cleared] {
+			let host = Host::new(7);
+			let mut s = window();
+			let id = host.attach(&mut s, "me@box");
+			host.connects(&mut s, 1, None);
+			holds_prompt(&mut s, id, true);
+			host.lost(&mut s);
+			shows_prompt(&s, id, true);
+			s.restart(id);
+			shows_prompt(&s, id, true);
+
+			let again = host.relaunched();
+			s.attach_host(hosts::host_of(id), again.client.clone(), again.welcome());
+			s.poll();
+			shows_prompt(&s, id, true);
+			match back {
+				Back::Live => again.connects(&mut s, 1, None),
+				Back::Exited(status) => again.connects(&mut s, 1, Some(status)),
+				Back::Asleep => {
+					again.client.hear(Reply::Hibernated {
+						pane:             again.pane,
+						snapshot:         1,
+						title:            String::new(),
+						cwd:              String::new(),
+						cols:             80,
+						rows:             24,
+						omp_session_file: None,
+						keep_awake:       false,
+						header:           Bytes::new(),
+						tail_screen:      Bytes::new(),
+						tail_chunks:      0,
+						loaded_chunks:    Vec::new(),
+						wake_error:       None,
+						instance:         1,
+						history_lines:    0,
+					});
+					s.poll();
+					assert!(s.pane(id).is_some_and(|p| p.hibernated && p.term.is_none()));
+				},
+				Back::Cleared => s.pane_mut(id).expect("it stays").reset_for_restart(),
+			}
+			assert!(s.pane(id).is_some_and(|p| !p.keeps_text()), "{back:?}");
+			shows_prompt(&s, id, false);
+		}
+
+		// Its program had drawn no composer, or no terminal was here.
+		for asleep in [false, true] {
+			let host = Host::new(7);
+			let mut s = window();
+			let id = host.attach(&mut s, "me@box");
+			host.connects(&mut s, 1, None);
+			holds_prompt(&mut s, id, false);
+			if asleep {
+				let pane = s.pane_mut(id).expect("the pane");
+				pane.hibernated = true;
+				pane.term = None;
+			}
+			host.lost(&mut s);
+			assert_eq!(s.pane(id).map(|p| p.keeps_text()), Some(!asleep));
+			shows_prompt(&s, id, false);
+		}
+	}
+
+	/// The prompts Tern drew in the text of a lost host or an exited shell
+	/// follow the theme, as a running shell's do.
+	#[test]
+	fn prompts_in_text_that_stays_follow_the_theme() {
+		use stencil_color::Rgb8;
+		use stencil_term::{Config, PromptConfig, PromptStyle, Screen, Theme};
+
+		let light = Theme {
+			foreground: Rgb8::new(0x20, 0x20, 0x20),
+			background: Rgb8::new(0xff, 0xff, 0xff),
+			..Theme::default()
+		};
+		let draw = |screen: &mut Screen| {
+			screen.set_prompt_config(PromptConfig {
+				style: PromptStyle::Lean,
+				..PromptConfig::default()
+			});
+			screen.feed(
+				b"\x1b_npp;s;{\"status\":0,\"env\":{\"HOME\":\"/home/u\"}}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07",
+			);
+		};
+		let bars = |screen: &Screen| {
+			let bars = screen.prompt_bars().into_iter();
+			bars.map(|(_, row)| row.bar).collect::<Vec<_>>()
+		};
+		let mut fresh = Screen::with_config(80, 24, Config { theme: light, ..Config::default() });
+		draw(&mut fresh);
+		assert!(!bars(&fresh).is_empty(), "a prompt is drawn");
+		for lost in [true, false] {
+			let host = Host::new(7);
+			let mut s = window();
+			let id = host.attach(&mut s, "me@box");
+			host.connects(&mut s, 1, None);
+			let pane = s.pane_mut(id).unwrap();
+			draw(pane.term.as_mut().unwrap().screen_mut());
+			if lost {
+				host.lost(&mut s);
+			} else {
+				pane.ended = pane.term.take();
+			}
+			s.set_colors(light);
+			let text = s.pane(id).unwrap().ended.as_ref().unwrap();
+			assert_eq!(bars(text.screen()), bars(&fresh), "lost={lost}");
+		}
+	}
+
+	/// No progress bar goes on over the text of a lost host.
+	#[test]
+	fn a_lost_hosts_text_shows_no_progress() {
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		let term = s.pane_mut(id).and_then(|p| p.term.as_mut());
+		term.unwrap().screen_mut().feed(b"\x1b]9;4;3\x07");
+		s.poll();
+		assert!(s.pane(id).unwrap().progress().is_some());
+		host.lost(&mut s);
+		let pane = s.pane(id).unwrap();
+		assert!(pane.keeps_text());
+		assert_eq!(pane.progress(), None);
+	}
+
+	/// Text kept later does not show a draft that an earlier one did.
+	#[test]
+	fn a_lost_draft_stays_due_when_its_host_is_lost_again() {
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		holds_prompt(&mut s, id, true);
+		host.lost(&mut s);
+		let again = host.relaunched();
+		s.attach_host(hosts::host_of(id), again.client.clone(), again.welcome());
+		again.connects(&mut s, 1, None);
+		again.lost(&mut s);
+		assert!(s.pane(id).is_some_and(|p| p.keeps_text()));
+		shows_prompt(&s, id, false);
 	}
 
 	#[test]

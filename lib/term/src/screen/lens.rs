@@ -753,6 +753,34 @@ impl Screen {
 		self.enforce_surface_budget();
 	}
 
+	/// The command can't be heard from again: its block shows all it has
+	/// printed and stops running, with no exit status. Without a native view
+	/// the output replays into the grid.
+	pub(super) fn lens_lost(&mut self) {
+		if let Some(mut cap) = self.shell.lens.take() {
+			// One that reads only finished output has no view of this one.
+			let view = if cap.lens.live() {
+				let tail = cap.tail();
+				cap.lens.tail(tail);
+				cap.lens.view()
+			} else {
+				None
+			};
+			match view {
+				Some(view) => {
+					let mut ops = Vec::new();
+					cap.flush(&mut ops);
+					if let Some(surface) = self.tsp.surfaces.get(cap.key) {
+						native_ops(&surface.doc, Some(view), &mut ops);
+					}
+					self.lens_apply(cap.key, &ops);
+				},
+				None => self.lens_unwind(*cap),
+			}
+		}
+		self.lens_restored(false);
+	}
+
 	/// The command turned interactive: the block goes and its output
 	/// replays into the grid.
 	pub(super) fn lens_abort(&mut self) {

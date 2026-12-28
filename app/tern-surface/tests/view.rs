@@ -14313,6 +14313,83 @@ fn with_class(pane: &Pane, class: &str) -> Vec<NodeId> {
 	found
 }
 
+/// The clocks and spinners of a program lost for good stand still, in what it
+/// had open and in what it had closed, and a redraw keeps the count.
+#[test]
+fn a_lost_programs_clocks_and_spinners_stand_still() {
+	for closed in [false, true] {
+		let mut pane = Pane::new();
+		pane.screen.set_surface_clock(0);
+		pane.frame(json!([
+			["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "call", "k": "tool", "p": {"name": "bash", "status": "running", "age": 5000}},
+				{"id": "time", "k": "elapsed", "p": {"age": 3400}},
+				{"id": "spin", "k": "spinner"}]}],
+			["add", "dock", "s1", null, {"id": "dock", "k": "row", "c": [
+				{"id": "docked", "k": "elapsed", "p": {"age": 1400}}]}],
+		]));
+		pane.sync();
+		if closed {
+			pane
+				.screen
+				.feed(&apc("x", &json!({"id": "s1", "keep": true})));
+		}
+		pane.screen.set_surface_clock(1000);
+		pane.pass(1000.0);
+		pane.screen.program_lost();
+		pane.sync();
+		let shown = |pane: &Pane| {
+			["call", "time", "docked"].map(|id| pane.el(id).map(|el| pane.app.ui.text_content(el)))
+		};
+		let lost = shown(&pane);
+		assert!(lost[0].as_deref().is_some_and(|t| t.contains("6.0s")), "{lost:?}");
+		assert_eq!(lost[1].as_deref(), Some("4.4s"));
+		assert_eq!(lost[2].as_deref(), (!closed).then_some("2.4s"));
+
+		pane.pass(60_000.0);
+		assert_eq!(shown(&pane), lost, "a minute later, closed={closed}");
+		assert_eq!(pane.view.tick(&mut pane.app.ui, pane.now), None, "no text is due to change");
+		pane.ui_font += 1.0;
+		pane.sync();
+		assert_eq!(shown(&pane), lost, "drawn again, closed={closed}");
+		let strip = all(&pane, "[data-id='spin'] .strip")[0];
+		let style = &pane.app.ui.node(strip).style().computed;
+		assert_eq!(style.get(Property::AnimationPlayState).to_string(), "paused");
+	}
+}
+
+/// A wide table a lost program left still follows its scroll: the first
+/// column covers what goes under it, and the edge fade ends with the columns.
+#[test]
+fn a_lost_programs_wide_table_follows_its_scroll() {
+	let mut pane = Pane::new();
+	let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(12));
+	let text = format!("{}{}{}", row(&"head".repeat(12)), row("---"), row(&"cell".repeat(12)));
+	pane.main(&[json!({"id": "m", "k": "md", "p": {"text": text}})]);
+	pane.sync();
+	pane.screen.program_lost();
+	pane.sync();
+	pane.pass(16.0);
+	let table = all(&pane, "[data-id='m'] .tbl")[0];
+	let cell = all(&pane, "[data-id='m'] .tbl td")[0];
+	let drawn = |pane: &Pane| {
+		let get = |el, property| {
+			let style = &pane.app.ui.node(el).style().computed;
+			style.get(property).to_string()
+		};
+		(get(cell, Property::BackdropFilter), get(table, Property::MaskImage))
+	};
+	let rest = drawn(&pane);
+	let ui = &mut pane.app.ui;
+	let end = ui.scroll_size(table).w - ui.client_size(table).w;
+	assert!(end > 100.0, "the table is wider than the pane");
+	ui.scroll_to(table, end, 0.0, stencil_ui::ScrollBehavior::Instant);
+	pane.pass(16.0);
+	let scrolled = drawn(&pane);
+	assert_ne!(scrolled.0, rest.0, "the pinned column covers the others");
+	assert_ne!(scrolled.1, rest.1, "the last column is not faded");
+}
+
 /// Lets document time run `ms` and the view tick, as a host's frames do.
 fn elapse(pane: &mut Pane, ms: f64) {
 	pane.now += ms;

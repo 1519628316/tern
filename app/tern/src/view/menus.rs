@@ -519,6 +519,11 @@ pub fn pane_menu(app: &mut Tern, id: u64, menu: GridMenu) {
 /// app copied, and refuses it once the copy is no longer fresh).
 pub fn field_menu(app: &mut Tern, id: u64, x: f32, y: f32) {
 	use stencil_ui::EditCommand as E;
+	// A lost host's text has no field: the press gets the text's own menu.
+	if app.session.pane(id).is_some_and(Pane::keeps_text) {
+		pane_menu(app, id, GridMenu { x, y, ..GridMenu::default() });
+		return;
+	}
 	if super::composer::focused_grid(app) != Some(id) {
 		return;
 	}
@@ -632,7 +637,9 @@ fn open_pane_menu(
 	}
 	// A press in a text field gets the text field's menu (guesses, Cut, Copy,
 	// Paste, Select All), never the pane's: a native input or textarea the
-	// system way, a program's editor or composer through its own.
+	// system way, a program's editor or composer through its own. In a lost
+	// host's text an editor is text like the rest.
+	let kept = app.session.pane(id).is_some_and(Pane::keeps_text);
 	if let Some(p) = press.as_ref()
 		&& let Some(hit) = app.ui.hit_test(p.x, p.y)
 	{
@@ -647,10 +654,11 @@ fn open_pane_menu(
 		{
 			return;
 		}
-		let editor = app
-			.ui
-			.inclusive_ancestors(hit)
-			.any(|n| app.ui.has_class(n, "sf-ed-scroll"));
+		let editor = !kept
+			&& app
+				.ui
+				.inclusive_ancestors(hit)
+				.any(|n| app.ui.has_class(n, "sf-ed-scroll"));
 		// The right-click focuses the field first, as AppKit's does, so its rows
 		// act there; should the grid still not hold the keys, the pane menu
 		// shows.
@@ -784,7 +792,9 @@ fn open_pane_menu(
 		}
 	}
 	if shell {
-		items.push(item(Command::Paste));
+		if !kept {
+			items.push(item(Command::Paste));
+		}
 		if !chat {
 			items.push(item(Command::SelectAll));
 		}
@@ -808,7 +818,10 @@ fn open_pane_menu(
 	let mut tools = Vec::new();
 	if shell {
 		if !chat {
-			tools.extend([Command::Find, Command::OpenScrollback, Command::Clear].map(item));
+			tools.extend([Command::Find, Command::OpenScrollback].map(item));
+		}
+		if !chat && !kept {
+			tools.push(item(Command::Clear));
 		}
 		if super::record::offered(app, id) {
 			let (label, icon) = if super::record::recording(&app.session, id).is_some() {
@@ -829,7 +842,7 @@ fn open_pane_menu(
 			);
 		}
 		tools.extend(hibernate_items(app, id));
-		if !chat {
+		if !chat && !kept {
 			tools.push(item(Command::Restart));
 		}
 	} else if procs {
