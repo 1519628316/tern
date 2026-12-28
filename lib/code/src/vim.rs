@@ -6,6 +6,10 @@
 //! switches the caret shape per Vim mode (block / bar / underline), and
 //! exposes live mode/pending/macro status in [`CodeView::facts`].
 
+pub(crate) mod mapping;
+
+use std::sync::Arc;
+
 use stencil_kit::caret::CaretShape;
 use stencil_textbuf::{EditKind, Transaction};
 use stencil_ui::{Key, KeyPress, Keymap, NodeId, Tag, ui};
@@ -15,7 +19,7 @@ use stencil_vim::{
 };
 
 use crate::{
-	CodeAction, CodePolicy, CodeView, Document, WrapMode, comments, eol_str, host,
+	CodeAction, CodePolicy, CodeView, Document, Vimrc, WrapMode, comments, eol_str, host,
 	settings::LineNumberMode,
 };
 
@@ -28,19 +32,17 @@ struct VimBar {
 }
 
 /// Per-view Vim controller stored on [`CodeView`].
+#[derive(Default)]
 pub(crate) struct VimController {
 	/// Whether Vim modal editing is active on this view.
 	pub(crate) enabled: bool,
 	/// Pure Vim state machine.
 	pub(crate) state:   VimState,
+	config:             Option<Arc<Vimrc>>,
+	pending:            Option<mapping::Pending>,
+	reading:            Option<Box<Reading>>,
 	/// Slim bottom glass command bar, mounted lazily when Vim is enabled.
 	bar:                Option<VimBar>,
-}
-
-impl Default for VimController {
-	fn default() -> Self {
-		Self { enabled: false, state: VimState::new(), bar: None }
-	}
 }
 
 impl CodeView {
@@ -49,6 +51,7 @@ impl CodeView {
 		if self.vim.enabled == on {
 			return;
 		}
+		self.vim.cancel_pending(ui, self.nodes.root);
 		self.vim.enabled = on;
 		self.vim.state.reset_to_normal();
 		if on {
@@ -60,6 +63,20 @@ impl CodeView {
 			}
 		}
 		self.sync_vim_chrome(ui);
+	}
+
+	/// Apply the host's parsed configuration without resetting the mode,
+	/// registers or an in-flight mapping on unrelated preference changes.
+	pub fn set_vimrc(&mut self, ui: &mut stencil_ui::Document, config: Option<Arc<Vimrc>>) {
+		if self.vim.config == config {
+			return;
+		}
+		self.vim.cancel_pending(ui, self.nodes.root);
+		self
+			.vim
+			.state
+			.set_clipboard(config.as_ref().is_some_and(|rc| rc.clipboard));
+		self.vim.config = config;
 	}
 
 	/// Whether Vim modal editing is enabled.
@@ -274,8 +291,10 @@ pub const fn key_press_to_vim(press: &KeyPress) -> Option<KeyStroke> {
 #[must_use]
 pub fn swallows(ui: &stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
 	key_press_to_vim(press).is_some_and(|stroke| {
-		ui.state::<host::CodeNode>(root)
-			.is_some_and(|node| node.view.vim.enabled && node.view.vim.state.swallows(stroke))
+		ui.state::<host::CodeNode>(root).is_some_and(|node| {
+			let vim = &node.view.vim;
+			vim.enabled && vim.state.swallows(stroke) && !vim.maps(stroke)
+		})
 	})
 }
 
@@ -289,14 +308,130 @@ pub(crate) fn handle_keydown(
 	root: NodeId,
 	press: &KeyPress,
 ) -> bool {
-	let Some(stroke) = key_press_to_vim(press) else {
+	let Some(node) = ui.state::<host::CodeNode>(root) else {
 		return false;
 	};
-	let clipboard = ui
-		.context::<CodePolicy>(root)
-		.and_then(|p| p.clipboard_text.as_ref())
-		.and_then(|f| f(ui, root));
+	if !node.view.vim.enabled {
+		return false;
+	}
+	let Some(stroke) = key_press_to_vim(press) else {
+		mapping::interrupt(ui, root);
+		return false;
+	};
+	let mut copied = None;
+	let handled = handle_stroke(ui, root, stroke, &mut copied);
+	if let Some(text) = copied {
+		ui.copy(text);
+	}
+	handled
+}
 
+/// A clipboard read waits on another process, not the UI thread. Keep the
+/// following keys in order, distinguishing mapped output from physical input.
+struct Reading {
+	put:  Option<(KeyStroke, bool)>,
+	next: Vec<Queued>,
+}
+
+enum Queued {
+	Input(KeyStroke),
+	Output(KeyStroke, bool),
+}
+
+fn handle_stroke(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
+	stroke: KeyStroke,
+	copied: &mut Option<String>,
+) -> bool {
+	let Some(node) = ui.state_mut::<host::CodeNode>(root) else {
+		return false;
+	};
+	if let Some(read) = &mut node.view.vim.reading
+		&& (read.put.is_some() || !read.next.is_empty())
+	{
+		read.next.push(Queued::Input(stroke));
+		return true;
+	}
+	if node.view.vim.maps(stroke) {
+		return mapping::feed(ui, root, Some(stroke), copied);
+	}
+	dispatch(ui, root, stroke, copied, false)
+}
+
+/// Complete the outstanding [`CodePolicy::clipboard_text`] request. If focus
+/// or settings changed, discard that read, not a newer put.
+pub fn clipboard_ready(ui: &mut stencil_ui::Document, root: NodeId, text: Option<String>) {
+	let Some(read) = ui
+		.state_mut::<host::CodeNode>(root)
+		.and_then(|node| node.view.vim.reading.take())
+	else {
+		return;
+	};
+	let mut copied = None;
+	if let Some((stroke, mapped)) = read.put {
+		apply_stroke(ui, root, stroke, &mut copied, mapped, text);
+	}
+	for queued in read.next {
+		let (key, handled) = match queued {
+			Queued::Input(key) => (key, handle_stroke(ui, root, key, &mut copied)),
+			Queued::Output(key, mapped) => (key, dispatch(ui, root, key, &mut copied, mapped)),
+		};
+		if !handled {
+			mapping::insert(ui, root, key);
+		}
+	}
+	if let Some(text) = copied {
+		ui.copy(text);
+	}
+}
+
+/// Dispatch one unmapped stroke. Within a mapping, a put must see the most
+/// recent yank even before the window has drained the clipboard request.
+fn dispatch(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
+	stroke: KeyStroke,
+	copied: &mut Option<String>,
+	mapped: bool,
+) -> bool {
+	let Some(node) = ui.state_mut::<host::CodeNode>(root) else {
+		return false;
+	};
+	let vim = &mut node.view.vim;
+	let needs_text = vim.state.needs_clipboard(stroke);
+	if let Some(read) = &mut vim.reading
+		&& (read.put.is_some() || !read.next.is_empty() || needs_text)
+	{
+		read.next.push(Queued::Output(stroke, mapped));
+		return true;
+	}
+	if needs_text
+		&& copied.is_none()
+		&& let Some(request) = ui
+			.context::<CodePolicy>(root)
+			.and_then(|p| p.clipboard_text.clone())
+	{
+		ui.state_mut::<host::CodeNode>(root)
+			.unwrap()
+			.view
+			.vim
+			.reading = Some(Box::new(Reading { put: Some((stroke, mapped)), next: Vec::new() }));
+		request(ui, root);
+		return true;
+	}
+	let text = if needs_text { copied.clone() } else { None };
+	apply_stroke(ui, root, stroke, copied, mapped, text)
+}
+
+fn apply_stroke(
+	ui: &mut stencil_ui::Document,
+	root: NodeId,
+	stroke: KeyStroke,
+	copied: &mut Option<String>,
+	mapped: bool,
+	clipboard: Option<String>,
+) -> bool {
 	enum Post {
 		None,
 		Moved,
@@ -339,12 +474,13 @@ pub(crate) fn handle_keydown(
 			return;
 		}
 
-		if let Some(clip) = out.clipboard {
-			ui.copy(clip);
+		let refused = out.needs_edit && doc.read_only();
+		if !refused && out.clipboard.is_some() {
+			*copied = out.clipboard;
 		}
 		jump_from = out.jump_from;
 
-		if out.needs_edit && doc.read_only() {
+		if refused {
 			post = Post::Refused;
 		} else if let Some(changes) = out.changes {
 			let after = out.sels.unwrap_or_else(|| before_sels.mapped(&changes));
@@ -450,7 +586,9 @@ pub(crate) fn handle_keydown(
 			}
 		},
 	}
-	if let Some(cmd) = ex_cmd {
+	if let Some(cmd) = ex_cmd
+		&& (!mapped || matches!(cmd, ExCommand::Write { path: None }))
+	{
 		ui.emit(root, CodeAction::VimEx(cmd));
 	}
 	true

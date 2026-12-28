@@ -120,6 +120,37 @@ changed on disk is never saved over.
 session, beside the focused block. **Session note** shows the session's own
 note, which every tab of the session reaches.
 
+## Vim shortcuts
+
+On desktop, turn on **Vim mode** and **Use .vimrc** in Settings › Files &
+Editor to use a local configuration in the source editor. Leave the path
+empty for `~/.vimrc` (`~/_vimrc` on Windows), or enter an absolute path.
+Tern never looks for a `.vimrc` in the project. Turn **Use .vimrc** off
+and back on to reload the file.
+
+```vim
+" Use the system clipboard and save with Space w
+set clipboard=unnamedplus
+let mapleader = " "
+nnoremap <Leader>w :w<CR>
+vnoremap H ^
+xnoremap <Leader>d "_d
+inoremap jk <Esc>
+```
+
+`clipboard=unnamed` and `clipboard=unnamedplus` both use the system
+clipboard for ordinary yanks, deletes, changes and puts. Explicit registers
+still work: the Visual mapping above deletes without copying. With `jk`
+mapped to Escape in Insert mode, a single `j` is inserted after one second
+or as soon as the next key rules out the shortcut.
+
+The four mapping commands above are non-recursive: their replacements use
+the original keys. Use one character for the leader and `<Space>` for spaces
+inside a mapping. The only supported Ex command in a mapping is `:w<CR>`
+(or `:write<CR>`) to save the current file. Tern reports skipped lines and
+blocks, including conditionals. It doesn't run Vimscript, shell commands
+or plugins.
+
 ## Language servers
 
 Open a source file to start an installed language server on **the host that owns the file**.

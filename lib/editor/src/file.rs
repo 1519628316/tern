@@ -144,6 +144,8 @@ pub struct Prefs {
 	pub ime:               bool,
 	/// Vim modal editing in the code view.
 	pub vim_mode:          bool,
+	/// Optional Vim settings and mappings shared by the host's editors.
+	pub vimrc:             Option<Arc<stencil_code::Vimrc>>,
 	/// Automatic math delimiter conversion while typing in the Markdown
 	/// editor.
 	pub math_input:        stencil_markdown::edit::rules::MathInput,
@@ -168,6 +170,7 @@ impl Default for Prefs {
 			cursor:            CursorStyle::PLAIN,
 			ime:               true,
 			vim_mode:          false,
+			vimrc:             None,
 			math_input:        stencil_markdown::edit::rules::MathInput::default(),
 		}
 	}
@@ -2012,6 +2015,7 @@ fn apply_prefs(
 	code.set_blame_gutter(ui, doc, prefs.blame_gutter);
 	code.set_cursor(ui, prefs.cursor);
 	code.set_vim_mode(ui, prefs.vim_mode);
+	code.set_vimrc(ui, prefs.vimrc.clone());
 	ui.set_ime(code.root(), prefs.ime);
 	code.set_line_height(
 		ui,

@@ -43,6 +43,13 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			stencil_i18n::tr!("prefs.files.online"),
 			"network internet registry npm crates json schema schemastore offline",
 		),
+		#[cfg(desktop)]
+		(
+			stencil_i18n::tr!("prefs.files.use_vimrc"),
+			"vim keybindings shortcuts mappings mapleader clipboard unnamed unnamedplus",
+		),
+		#[cfg(desktop)]
+		(stencil_i18n::tr!("prefs.files.vimrc_path"), "vim config file dotfiles _vimrc"),
 		(
 			stencil_i18n::tr!("prefs.git.editor"),
 			"external editor vscode visual studio code cursor sublime zed vim ide open in",

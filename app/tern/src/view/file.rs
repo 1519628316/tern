@@ -79,6 +79,8 @@ const PHONE_TABLE: Sheet = sheet!("../../styles/file-phone-table.css");
 pub(in crate::view) fn install(app: &mut Tern) {
 	let owner = app.stage.root();
 	app.subscribe(owner, &[Capability::Files], poll);
+	#[cfg(desktop)]
+	reactive::install::<vimrc::Import>(&mut app.ui, owner, ());
 	reactive::install::<bind::Documents>(&mut app.ui, owner, ());
 	reactive::install::<bind::FileStatus>(&mut app.ui, owner, ());
 }
@@ -196,6 +198,8 @@ pub mod served;
 pub mod sheets;
 mod undo;
 mod views;
+#[cfg(desktop)]
+mod vimrc;
 mod web;
 mod wiki;
 
@@ -205,7 +209,7 @@ pub use actions::{
 	run_markdown_chord, toggle_vim_mode, toggle_wrap, wraps,
 };
 pub(crate) use bind::shown_kind;
-pub(super) use bind::{sync_preview, text_prefs};
+pub(super) use bind::{editor_prefs, sync_preview};
 pub(super) use close::loses_text;
 use close::*;
 pub use close::{close_now, close_pane, guard_close, quit, show_table};
@@ -423,6 +427,11 @@ pub struct Files {
 	blame:                blame::BlameManager,
 	/// Per-document `.editorconfig` overrides (cached on first lookup).
 	editorconfigs:        HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
+	/// The selected Vim configuration, shared by file and draft editors.
+	vimrc:                Option<Arc<stencil_code::Vimrc>>,
+	/// The current request, including after it finishes or fails.
+	#[cfg(desktop)]
+	vimrc_path:           Option<Arc<str>>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

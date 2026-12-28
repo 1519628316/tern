@@ -496,6 +496,34 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.files.vim_mode,
 		|s, v| s.files.vim_mode = v,
 	);
+	#[cfg(desktop)]
+	{
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.use_vimrc"),
+			&stencil_i18n::tr!("prefs.files.use_vimrc_hint"),
+			|s| s.files.use_vimrc,
+			|s, v| s.files.use_vimrc = v,
+		);
+		text(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.files.vimrc_path"),
+			&stencil_i18n::tr!("prefs.files.vimrc_path_hint"),
+			if cfg!(windows) {
+				"~/_vimrc"
+			} else {
+				"~/.vimrc"
+			},
+			|s| s.files.vimrc_path.clone(),
+			|s, v| s.files.vimrc_path = v,
+		);
+	}
 }
 
 /// AI & Edit Predictions: inline ghost-text completions and custom FIM

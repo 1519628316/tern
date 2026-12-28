@@ -1563,6 +1563,10 @@ pub struct FileSettings {
 	pub edit_prediction_model:    String,
 	/// Vim modal editing in file code views.
 	pub vim_mode:                 bool,
+	/// Import supported mappings and options from a local file in Vim mode.
+	pub use_vimrc:                bool,
+	/// Absolute or home-relative path; empty uses `~/.vimrc` (`~/_vimrc` on Windows).
+	pub vimrc_path:               String,
 }
 
 /// Whether this build is the phone client (iOS, Android): its file

@@ -2,10 +2,10 @@
 //! linked, blocks bound to documents.
 
 use super::*;
-use crate::settings::FileSettings;
+use crate::settings::{FileSettings, Settings};
 
 /// The file editor's grid, shared by drafts and read-only previews.
-pub(in crate::view) fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs {
+fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs {
 	stencil_editor::Prefs {
 		font: files.font_size,
 		line_height: f32::from(files.line_height) / 100.0,
@@ -13,6 +13,21 @@ pub(in crate::view) fn text_prefs(files: &FileSettings) -> stencil_editor::Prefs
 		font_ligatures: files.font_ligatures,
 		math_input: files.math_input(),
 		..stencil_editor::Prefs::default()
+	}
+}
+
+/// Input settings belong to editors and drafts, not read-only previews.
+pub(in crate::view) fn editor_prefs(settings: &Settings, files: &Files) -> stencil_editor::Prefs {
+	stencil_editor::Prefs {
+		cursor: settings.cursor.style(settings.cursor.editors),
+		ime: settings.editor_ime,
+		vim_mode: settings.files.vim_mode,
+		vimrc: if settings.files.vim_mode && settings.files.use_vimrc {
+			files.vimrc.clone()
+		} else {
+			None
+		},
+		..text_prefs(&settings.files)
 	}
 }
 
@@ -156,10 +171,7 @@ impl Reaction for FilePane {
 			render_whitespace: resolved.render_whitespace,
 			blame_inline: settings.files.git_blame_inline,
 			blame_gutter: settings.files.git_blame_gutter,
-			cursor: settings.cursor.style(settings.cursor.editors),
-			ime: settings.editor_ime,
-			vim_mode: settings.files.vim_mode,
-			..text_prefs(&settings.files)
+			..editor_prefs(settings, files)
 		};
 		let table = if block.kind == Kind::Data {
 			stencil_db::format::JSONL.names(&block.file.path)
