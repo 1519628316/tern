@@ -1,7 +1,7 @@
 //! Drawing a frame from the terminal ([`Grid::draw`]): the rows, the cursor and
 //! the back pill; and a frame's writes ([`Grid::tick`]).
 
-use super::{wheel::coast, *};
+use super::{paint::RowMode, wheel::coast, *};
 
 impl Grid {
 	/// The top of visible row `row` (px below the cells' origin) as last
@@ -187,6 +187,14 @@ impl Grid {
 		// A held synchronized update draws the frame it began on.
 		let drawn = screen.shown();
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
+		let reorder = match self.options.bidi {
+			BidiMode::Auto => !screen.alt_screen(),
+			BidiMode::Always => true,
+			BidiMode::Off => false,
+		};
+		let input = screen
+			.input_start()
+			.map(|(row, col)| (i64::from(row) - offset, col));
 		self.drawn.offset = offset;
 		let has_hidden = self.view.layout.has_hidden();
 		self.drawn.ranges.clear();
@@ -322,19 +330,26 @@ impl Grid {
 							None => runs,
 						}
 					};
+					let fixed = drawn.fixed_columns_at_range(range);
+					let mode = RowMode {
+						reorder,
+						input_start: input.filter(|&(at, _)| at == range).map(|(_, col)| col),
+					};
 					changed |= if !shown {
 						push_carry(range, top);
 						row.clear()
 					} else if stamped {
-						row.set_from(
+						row.set_from_with(
 							Source {
 								stamp: drawn.row_stamp_at_range(range),
 								abs:   drawn.abs_row_at_range(range),
 							},
+							mode,
+							&fixed,
 							runs,
 						)
 					} else {
-						row.set(runs())
+						row.set_with(runs(), mode, &fixed)
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -358,13 +373,23 @@ impl Grid {
 							None => runs,
 						}
 					};
+					let fixed = drawn.fixed_columns_at_range(range);
+					let mode = RowMode {
+						reorder,
+						input_start: input.filter(|&(at, _)| at == range).map(|(_, col)| col),
+					};
 					changed |= if !shown {
 						push_carry(range, top);
 						row.clear()
 					} else if stamped {
-						row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
+						row.set_from_with(
+							Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) },
+							mode,
+							&fixed,
+							runs,
+						)
 					} else {
-						row.set(runs())
+						row.set_with(runs(), mode, &fixed)
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -440,11 +465,11 @@ impl Grid {
 		let composed = composition.map(|c| {
 			frame.composed = Some(frame.rows.len());
 			let mut row = Row::default();
-			row.set(c.runs);
+			row.set_with(c.runs, RowMode { reorder, input_start: None }, &[]);
 			frame.rows.push(row);
 			tops.push(tops[usize::from(c.row)]);
 			changed = true;
-			(c.row, c.end, c.caret)
+			(c.row, c.start, c.end, c.caret)
 		});
 		changed |= frame.tops != tops;
 		drop(cells);
@@ -522,7 +547,7 @@ impl Grid {
 			drawn.cursor().is_some()
 		};
 		let at = match composed {
-			Some((r, _, caret)) => cursor_shown.then_some((r, caret)),
+			Some((r, _, _, caret)) => cursor_shown.then_some((r, caret)),
 			None => cursor,
 		};
 		// The row that holds cursor cell (`r`, `c`), its logical column there
@@ -532,7 +557,9 @@ impl Grid {
 			let under = usize::from(r);
 			let shown = |row: usize| frame.rows.get(row).map_or(c, |row| row.shown(c));
 			match (composed, frame.composed) {
-				(Some((_, end, _)), Some(own)) if c < end => (own, c, shown(own)),
+				(Some((_, start, end, _)), Some(own)) if c >= start && c <= end => {
+					(own, c, frame.rows[own].caret(start, c))
+				},
 				(Some(_), _) => {
 					let logical = frame.rows.get(under).map_or(c, |row| row.logical(c));
 					(under, logical, c)
@@ -560,7 +587,7 @@ impl Grid {
 			.unwrap_or_default();
 		let drawn_at = |at: (u16, u16)| (at.0, cell(at).2);
 		let field = composed
-			.map(|(r, _, caret)| (r, caret))
+			.map(|(r, _, _, caret)| (r, caret))
 			.or(cursor_cell_slot)
 			.map(drawn_at);
 		let at = at.map(drawn_at);
@@ -895,16 +922,6 @@ impl Grid {
 			f32::from(rows) * m.h,
 		));
 		Some(ui.map_box_rect(self.drawn.rows_el, rect).raw())
-	}
-
-	/// The viewport rectangle of the cells' box (`.tv-rows`).
-	pub fn rows_rect(&self, ui: &Document) -> gfx::Rect {
-		ui.rect_now(self.drawn.rows_el).raw()
-	}
-
-	/// The logical column drawn at column `col` of visible row `row`.
-	pub fn logical_at(&self, ui: &Document, row: u16, col: u16) -> u16 {
-		self.logical_col(ui, i64::from(row) - self.drawn.offset, col)
 	}
 
 	/// The last layout's viewport rectangle of `cols` cells from visible

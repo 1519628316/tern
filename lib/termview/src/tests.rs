@@ -3004,6 +3004,58 @@ fn prompt_bar_rows_do_not_reorder() {
 }
 
 #[test]
+fn bidi_modes_reorder_main_screen_and_leave_alt_screen_visual_order() {
+	let (mut doc, handle, _term) = drawn_grid("בא");
+	let main = handle
+		.with_grid(&mut doc, |grid, doc| {
+			let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+			let row = &cells.frame.rows[0];
+			(row.shown(0), row.shown(1))
+		})
+		.expect("mounted");
+	assert_eq!(main, (1, 0), "automatic reorders the main screen");
+
+	let (mut doc, handle, term) = drawn_grid("\x1b[?1049hבא");
+	let alt = |doc: &mut Document, handle: GridHandle| {
+		handle
+			.with_grid(doc, |grid, doc| {
+				let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+				let row = &cells.frame.rows[0];
+				(row.shown(0), row.shown(1), row.logical(0), row.reads_rtl(0))
+			})
+			.expect("mounted")
+	};
+	assert_eq!(
+		alt(&mut doc, handle),
+		(0, 1, 0, false),
+		"automatic leaves alternate-screen programs in their drawn order"
+	);
+	handle
+		.with_grid(&mut doc, |grid, doc| {
+			grid.set_options(doc, Options { bidi: BidiMode::Always, ..Options::default() });
+			grid.draw(doc, &mut term.borrow_mut());
+		})
+		.expect("mounted");
+	assert_eq!(alt(&mut doc, handle).0, 1, "always reorders every row");
+
+	let (mut doc, handle, term) = drawn_grid("בא");
+	handle
+		.with_grid(&mut doc, |grid, doc| {
+			grid.set_options(doc, Options { bidi: BidiMode::Off, ..Options::default() });
+			grid.draw(doc, &mut term.borrow_mut());
+		})
+		.expect("mounted");
+	let off = handle
+		.with_grid(&mut doc, |grid, doc| {
+			let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+			let row = &cells.frame.rows[0];
+			(row.shown(0), row.shown(1))
+		})
+		.expect("mounted");
+	assert_eq!(off, (0, 1), "off leaves every row in the program's order");
+}
+
+#[test]
 fn a_composition_and_its_caret_show_where_the_cursor_is_drawn() {
 	// Drawn `דגבא`, the cursor on `ב`, the second letter from the right.
 	let (mut doc, handle, term) = drawn_grid("אבגד\x1b[2G");
@@ -3028,6 +3080,56 @@ fn a_composition_and_its_caret_show_where_the_cursor_is_drawn() {
 		let own = cells.frame.composed.expect("a composition");
 		let runs = cells.frame.rows[own].runs.as_deref().expect("its runs");
 		assert_eq!((runs[0].text.as_str(), runs[0].col), ("xy", 2));
+	});
+}
+
+#[test]
+fn cell_hit_rejects_points_outside_the_cells() {
+	let (mut doc, handle, term) = drawn_grid("אב xy");
+	handle.with_grid(&mut doc, |grid, doc| {
+		let term = term.borrow();
+		// Drawn `xy בא`: logical column 3 (`x`) shows at drawn column 0.
+		let cell = grid.cell_rect(doc, 0, 3, 1).expect("a cell");
+		let center = cell.center();
+		assert_eq!(grid.cell_hit(doc, &term, center.x, center.y), Some((0, 3)));
+		let origin = doc.rect(grid.drawn.rows_el).raw();
+		let (cols, rows) = (term.screen().cols(), term.screen().rows());
+		assert_eq!(grid.cell_hit(doc, &term, origin.x - 1.0, center.y), None);
+		let right = origin.x + f32::from(cols) * cell.w + 0.5;
+		assert_eq!(grid.cell_hit(doc, &term, right, center.y), None);
+		let below = origin.y + f32::from(rows) * cell.h + 0.5;
+		assert_eq!(grid.cell_hit(doc, &term, center.x, below), None);
+	});
+}
+
+#[test]
+fn a_right_to_left_preedit_caret_and_field_follow_its_leading_edge() {
+	let (mut doc, handle, term) = drawn_grid("אבגד\x1b[1;6H");
+	let input = handle.get(&doc).unwrap().input();
+	doc.focus(input);
+	doc.handle_input(stencil_ui::InputEvent::Preedit { text: String::from("אבג"), cursor: None });
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.draw(doc, &mut term.borrow_mut());
+		let caret = grid.cursor.caret.as_ref().expect("a caret");
+		assert_eq!((caret.at, caret.field), (Some((0, 5)), Some((0, 5))));
+		let cells = doc.painted::<Cells>(grid.drawn.rows_el).expect("cells");
+		let own = cells.frame.composed.expect("a composition");
+		let row = &cells.frame.rows[own];
+		assert_eq!((row.shown(5), row.shown(6), row.shown(7)), (7, 6, 5));
+		let runs = row.runs.as_deref().expect("drawn runs");
+		assert_eq!(runs[0].col, 5);
+		assert_eq!(row.logical_runs().expect("logical runs")[0].text, "אבג");
+		assert_eq!(row.caret(5, 8), 5);
+	});
+	doc.handle_input(stencil_ui::InputEvent::Preedit {
+		text:   String::from("אבג"),
+		cursor: Some((2, 2)),
+	});
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.draw(doc, &mut term.borrow_mut());
+		let caret = grid.cursor.caret.as_ref().expect("a caret");
+		assert_eq!(caret.at, Some((0, 7)));
+		assert_eq!(caret.field, Some((0, 7)));
 	});
 }
 

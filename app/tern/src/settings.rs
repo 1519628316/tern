@@ -30,8 +30,8 @@ use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
 	LENSES_ENV, LENSES_OFF_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape,
-	RightClick, Scrollbar, SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars,
-	prompt_segment_names, prompt_style_label, start_folder_in,
+	RightClick, Scrollbar, SplitDir, TabDir, TerminalBidi, acp_var, localized_prompt_style_label,
+	pane_vars, prompt_segment_names, prompt_style_label, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -540,6 +540,8 @@ pub struct Settings {
 	pub pointer_shape:           PointerShape,
 	/// When terminals show their scrollbar: while scrolling, always or never.
 	pub scrollbar:               Scrollbar,
+	/// When terminals show right-to-left text in reading order.
+	pub terminal_bidi:           TerminalBidi,
 	/// Whether motion is reduced: following the system, always, or never.
 	pub reduce_motion:           ReduceMotion = ReduceMotion::System,
 	/// How hard terminals ripple when files are dropped onto them or a

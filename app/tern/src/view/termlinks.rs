@@ -762,9 +762,10 @@ fn find(app: &mut Tern, over: Over) -> Option<()> {
 		return None;
 	}
 	let host = hosts::host_of(pane.id);
-	let screen = pane.term.as_ref().or(pane.ended.as_ref())?.screen();
+	let term = pane.term.as_ref().or(pane.ended.as_ref())?;
+	let screen = term.screen();
 	let (row, col) = handle
-		.with_grid(ui, |grid, ui| cell_at(ui, grid, screen, over.x, over.y))
+		.with_grid(ui, |grid, ui| grid.cell_hit(ui, term, over.x, over.y))
 		.flatten()?;
 	// A URL (plain or OSC 8) is the grid's to open.
 	if screen.url_at(row, col).is_some() {
@@ -910,50 +911,6 @@ fn wrapped_span(screen: &Screen, row: u16) -> (u16, u16) {
 		last += 1;
 	}
 	(first, last - first + 1)
-}
-
-/// The visible cell under viewport point (`x`, `y`) of `grid`.
-fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> Option<(u16, u16)> {
-	let (rows, cols) = (screen.rows(), screen.cols());
-	let first = grid.cell_rect(ui, 0, 0, 1)?;
-	if first.w <= 0.0 || first.h <= 0.0 || rows == 0 {
-		return None;
-	}
-	let drawn = ((x - grid.rows_rect(ui).x) / first.w).floor();
-	if drawn < 0.0 || drawn >= f32::from(cols) {
-		return None;
-	}
-	let on = |ui: &mut Document, row: u16| {
-		grid
-			.cell_rect(ui, row, 0, 1)
-			.map(|r| (r.y <= y, y < r.y + r.h))
-	};
-	// Rows of one height: the row is a division away; surface blocks
-	// between rows make it a search.
-	let guess = ((y - first.y) / first.h)
-		.floor()
-		.clamp(0.0, f32::from(rows - 1)) as u16;
-	let row = if on(ui, guess)? == (true, true) {
-		guess
-	} else {
-		let (mut lo, mut hi) = (0, rows);
-		while lo + 1 < hi {
-			let mid = lo.midpoint(hi);
-			if on(ui, mid)?.0 {
-				lo = mid;
-			} else {
-				hi = mid;
-			}
-		}
-		(on(ui, lo)? == (true, true)).then_some(lo)?
-	};
-	#[expect(
-		clippy::cast_possible_truncation,
-		clippy::cast_sign_loss,
-		reason = "clamped to 0..cols, a u16"
-	)]
-	let drawn = drawn as u16;
-	Some((row, grid.logical_at(ui, row, drawn)))
 }
 
 impl Row {

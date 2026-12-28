@@ -153,6 +153,32 @@ impl Scrollbar {
 	}
 }
 
+/// When terminals show right-to-left text in reading order
+/// ([`Settings::terminal_bidi`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalBidi {
+	/// Main-screen rows reorder; alternate-screen programs keep their drawn
+	/// order.
+	#[default]
+	Auto,
+	/// Every row reorders.
+	Always,
+	/// No row reorders.
+	Off,
+}
+
+impl TerminalBidi {
+	/// The grid's bidi mode.
+	pub const fn bidi(self) -> stencil_termview::BidiMode {
+		match self {
+			Self::Auto => stencil_termview::BidiMode::Auto,
+			Self::Always => stencil_termview::BidiMode::Always,
+			Self::Off => stencil_termview::BidiMode::Off,
+		}
+	}
+}
+
 /// Whether programs in panes may use a capability, kitty's `yes`/`ask`/`no`
 /// option values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

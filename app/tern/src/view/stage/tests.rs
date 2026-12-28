@@ -3297,3 +3297,11 @@ fn grid_style_wires_windows_right_click_setting() {
 		Settings { right_click: crate::settings::RightClick::ContextMenu, ..Settings::default() };
 	assert_eq!(GridStyle::of(&menu, false).options.right_click, stencil_termview::RightClick::Menu);
 }
+
+#[test]
+fn grid_style_wires_terminal_bidi_setting() {
+	let auto = Settings::default();
+	assert_eq!(GridStyle::of(&auto, false).options.bidi, stencil_termview::BidiMode::Auto);
+	let off = Settings { terminal_bidi: crate::settings::TerminalBidi::Off, ..Settings::default() };
+	assert_eq!(GridStyle::of(&off, false).options.bidi, stencil_termview::BidiMode::Off);
+}

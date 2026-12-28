@@ -98,17 +98,32 @@ impl Cell<'_> {
 /// `runs` moved to the columns they show at, left to right, and how they map
 /// to the ones read; a row without a right-to-left letter draws as it is.
 pub fn reorder(runs: Vec<Run>) -> (Vec<Run>, Option<Bidi>) {
+	reorder_with(runs, &[], None)
+}
+
+/// [`reorder`] keeping the columns marked in `fixed` (OSC 66 continuation
+/// columns) in place, and treating columns before `input_start` as a shell
+/// prompt whose command line reads left to right.
+pub fn reorder_with(
+	runs: Vec<Run>,
+	fixed: &[bool],
+	input_start: Option<u16>,
+) -> (Vec<Run>, Option<Bidi>) {
 	if !runs.iter().any(|run| has_rtl(&run.text)) {
 		return (runs, None);
 	}
-	let (drawn, rtl, columns) = place(&runs);
+	let (drawn, rtl, columns) = place(&runs, fixed, input_start);
 	(drawn, Some(Bidi { runs, rtl, columns }))
 }
 
 /// `runs` at the columns they show at, whether each reads right to left, and
 /// the drawn column of each logical one.
-fn place(runs: &[Run]) -> (Vec<Run>, Vec<bool>, Vec<u16>) {
-	let mut cells = cells(runs);
+fn place(
+	runs: &[Run],
+	fixed: &[bool],
+	input_start: Option<u16>,
+) -> (Vec<Run>, Vec<bool>, Vec<u16>) {
+	let mut cells = cells(runs, fixed, input_start);
 	for piece in cells.chunk_by_mut(|a, b| !a.fixed && !b.fixed) {
 		let blank = |cell: &Cell<'_>| cell.text.trim().is_empty();
 		let from = piece.iter().position(|cell| !blank(cell)).unwrap_or(0);
@@ -116,7 +131,7 @@ fn place(runs: &[Run]) -> (Vec<Run>, Vec<bool>, Vec<u16>) {
 			.iter()
 			.rposition(|cell| !blank(cell))
 			.map_or(from, |at| at + 1);
-		order(&mut piece[from..to]);
+		order(&mut piece[from..to], input_start.is_some());
 	}
 	let end = cells.last().map_or(0, |cell| cell.col + cell.cols);
 	let mut columns: Vec<u16> = (0..end).collect();
@@ -171,7 +186,11 @@ fn block(run: &Run) -> bool {
 }
 
 /// The cells of `runs`, blanks between them included.
-fn cells(runs: &[Run]) -> Vec<Cell<'_>> {
+fn cells<'a>(runs: &'a [Run], fixed: &[bool], input_start: Option<u16>) -> Vec<Cell<'a>> {
+	let locked = |col: u16| {
+		fixed.get(usize::from(col)).copied().unwrap_or(false)
+			|| input_start.is_some_and(|start| col < start)
+	};
 	let mut cells = Vec::new();
 	let mut starts = Vec::new();
 	let mut end = 0;
@@ -183,7 +202,7 @@ fn cells(runs: &[Run]) -> Vec<Cell<'_>> {
 			shown: col,
 			cols: 1,
 			level: 0,
-			fixed: false,
+			fixed: locked(col),
 		}));
 		end = run.col + run.cols;
 		let Some(cols) = char_cols(run).filter(|_| !block(run)) else {
@@ -203,7 +222,7 @@ fn cells(runs: &[Run]) -> Vec<Cell<'_>> {
 		let mut col = run.col;
 		for span in starts.windows(2) {
 			let text = &run.text[span[0]..span[1]];
-			let fixed = text.chars().next().and_then(Sprite::of).is_some();
+			let fixed = text.chars().next().and_then(Sprite::of).is_some() || locked(col);
 			cells.push(Cell { run: Some(at), text, col, shown: col, cols, level: 0, fixed });
 			col += cols;
 		}
@@ -212,7 +231,7 @@ fn cells(runs: &[Run]) -> Vec<Cell<'_>> {
 }
 
 /// Orders `cells`, one paragraph, within the columns they cover.
-fn order(cells: &mut [Cell<'_>]) {
+fn order(cells: &mut [Cell<'_>], command: bool) {
 	let mut text = String::new();
 	let mut starts = vec![0];
 	for cell in &*cells {
@@ -222,7 +241,7 @@ fn order(cells: &mut [Cell<'_>]) {
 	let Some(first) = text.find(is_rtl) else {
 		return;
 	};
-	let order = order_cells(&text, &starts, reads_rtl(&text, first));
+	let order = order_cells(&text, &starts, reads_rtl(&text, first, command));
 	for (cell, level) in cells.iter_mut().zip(order.levels) {
 		cell.level = level;
 	}
@@ -235,14 +254,19 @@ fn order(cells: &mut [Cell<'_>]) {
 }
 
 /// Whether `text`, whose first right-to-left letter is at byte `first`, reads
-/// right to left as a whole: when no other letter comes before that one, or
-/// when prose that only starts with foreign words is mostly right to left (a
-/// wrapped line starts with any word of its paragraph).
-fn reads_rtl(text: &str, first: usize) -> bool {
+/// right to left as a whole: never for a prompt or command line, otherwise
+/// when no other letter comes before that one, or when prose that only starts
+/// with foreign words is mostly right to left (a wrapped line starts with any
+/// word of its paragraph). `command` marks a shell's input line, which reads
+/// left to right from its first strong letter.
+fn reads_rtl(text: &str, first: usize, command: bool) -> bool {
 	let ltr = |c: char| strong(c) == Some(Direction::Ltr);
 	let lead = &text[..first];
+	if lead.contains(COMMAND) {
+		return false;
+	}
 	!lead.contains(ltr)
-		|| !lead.contains(COMMAND)
+		|| !command
 			&& text.chars().filter(|&c| is_rtl(c)).count() > text.chars().filter(|&c| ltr(c)).count()
 }
 
@@ -275,12 +299,24 @@ fn piece(run: &Run, cells: &[Cell<'_>], range: Range<usize>) -> Run {
 	if joined(range.end - 1) {
 		text.push(ZWJ);
 	}
+	let col = part.iter().map(|cell| cell.shown).min().unwrap_or(run.col);
+	let cols = part.iter().map(|cell| cell.cols).sum();
+	remade(run, text, clusters, col, cols)
+}
+
+/// A run of `run`'s pen, link, mark, selection and block, holding `text` in
+/// `clusters` at `col` and `cols`.
+pub const fn remade(run: &Run, text: String, clusters: Vec<u32>, col: u16, cols: u16) -> Run {
 	Run {
 		text,
 		clusters,
-		col: part.iter().map(|cell| cell.shown).min().unwrap_or(run.col),
-		cols: part.iter().map(|cell| cell.cols).sum(),
-		..run.clone()
+		pen: run.pen,
+		link: run.link,
+		mark: run.mark,
+		selected: run.selected,
+		col,
+		cols,
+		multicell: run.multicell,
 	}
 }
 
@@ -307,7 +343,12 @@ mod tests {
 	fn drawn_row(screen: &Screen, row: u16) -> String {
 		let runs = screen.runs(row);
 		let end = runs.iter().map(|run| run.col + run.cols).max().unwrap_or(0);
-		let (runs, bidi) = reorder(runs);
+		let fixed = screen.fixed_columns_at_range(i64::from(row));
+		let input = screen
+			.input_start()
+			.filter(|(r, _)| *r == row)
+			.map(|(_, c)| c);
+		let (runs, bidi) = reorder_with(runs, &fixed, input);
 		let mut cells = vec![String::from(" "); usize::from(end)];
 		for (at, run) in runs.iter().enumerate() {
 			let rtl = bidi.as_ref().is_some_and(|bidi| bidi.rtl[at]);
@@ -449,8 +490,9 @@ mod tests {
 			("API אבגדה", true),
 			("ls אבגדה", true),
 		] {
-			assert_eq!(reads_rtl(text, first_rtl(text)), rtl, "{text:?}");
+			assert_eq!(reads_rtl(text, first_rtl(text), false), rtl, "{text:?}");
 		}
+		assert!(!reads_rtl("$ אבגדה", 2, false));
 		for (input, shown) in [
 			("אב", "בא"),
 			("שלום src/main.rs", "src/main.rs םולש"),
@@ -462,7 +504,7 @@ mod tests {
 		}
 		for c in ['$', '%', '#', '>', '❯', '➜', '›', 'λ', '"', '\'', '='] {
 			let input = format!("{c} ls אבגדה");
-			assert!(!reads_rtl(&input, first_rtl(&input)), "{c:?}");
+			assert!(!reads_rtl(&input, first_rtl(&input), false), "{c:?}");
 			assert_eq!(drawn(&input), format!("{c} ls הדגבא"), "{c:?}");
 		}
 	}
@@ -667,6 +709,30 @@ mod tests {
 		] {
 			assert_eq!(bidi.reads_rtl(&drawn, col), rtl, "column {col}");
 		}
+	}
+
+	#[test]
+	fn rtl_text_keeps_out_of_block_continuation_columns() {
+		let mut screen = Screen::new(12, 2);
+		screen.feed(b"  \x1b]66;s=2;A\x07");
+		screen.feed("\x1b[2;1Hאב\x1b[2;5Hגד".as_bytes());
+		let fixed = screen.fixed_columns_at_range(1);
+		assert!(fixed.get(2).copied().unwrap_or(false), "{fixed:?}");
+		assert!(fixed.get(3).copied().unwrap_or(false), "{fixed:?}");
+		assert_eq!(drawn_of(&screen, 1), "בא  דג");
+	}
+
+	#[test]
+	fn shell_command_prefix_does_not_flip_while_typing() {
+		let mut screen = Screen::new(20, 3);
+		screen.feed("out\r\n\x1b]133;A\x07$ \x1b]133;B\x07ls אב".as_bytes());
+		assert_eq!(screen.input_start(), Some((1, 2)));
+		assert_eq!(drawn_of(&screen, 1), "$ ls בא");
+		screen.feed("גדה".as_bytes());
+		assert_eq!(drawn_of(&screen, 1), "$ ls הדגבא");
+		// Without a shell input boundary the prose policy still reads a
+		// right-to-left-only line right to left.
+		assert_eq!(drawn("ls אבגדה"), "הדגבא ls");
 	}
 
 	#[test]

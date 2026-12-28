@@ -66290,3 +66290,9 @@ en = "Relayout on close"
 
 [prefs.pages.relayout_on_close_hint]
 en = "Arrange remaining blocks into an even layout when closing one leaves fewer than this many."
+
+[prefs.pages.terminal_bidi]
+en = "Right-to-left text"
+
+[prefs.pages.when_terminals_reorder_right_to_left_text_automatic]
+en = "When terminals reorder right-to-left text. Automatic reorders the main screen and leaves full-screen programs in the order they draw; Always reorders every row; Off leaves every row in the order the program sent."

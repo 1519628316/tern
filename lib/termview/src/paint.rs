@@ -676,6 +676,8 @@ pub struct Row {
 	bidi:     Option<Bidi>,
 	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
 	source:   Option<Source>,
+	/// How the row reorders its runs, when last set.
+	mode:     RowMode,
 	/// The runs shaped at the current metrics (one per run).
 	shaped:   Option<Vec<Shaped>>,
 	/// A shaped prompt bar's block backgrounds, drawn under its runs in
@@ -694,11 +696,28 @@ pub struct Source {
 	pub abs:   u64,
 }
 
+/// How a row shows right-to-left text when set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RowMode {
+	/// Whether the row reorders its runs into reading order.
+	pub reorder:     bool,
+	/// The shell input line's start column, whose prompt reads left to
+	/// right (`None`: no input line).
+	pub input_start: Option<u16>,
+}
+
+impl Default for RowMode {
+	fn default() -> Self {
+		Self { reorder: true, input_start: None }
+	}
+}
+
 impl Row {
 	/// Shows nothing (a surface anchor or a row outside the content); false
 	/// when it already showed nothing.
 	pub fn clear(&mut self) -> bool {
 		self.source = None;
+		self.mode = RowMode::default();
 		if self.runs.as_ref().is_some_and(Vec::is_empty) && self.plates.strips.is_empty() {
 			return false;
 		}
@@ -712,10 +731,23 @@ impl Row {
 	/// [`Row::set`] with the runs `read` returns, called only when `source`
 	/// is not where the runs shown were read: false when they are unchanged.
 	pub fn set_from(&mut self, source: Source, read: impl FnOnce() -> Vec<Run>) -> bool {
-		if self.source == Some(source) {
+		self.set_from_with(source, RowMode::default(), &[], read)
+	}
+
+	/// [`Row::set_from`] with `mode` and the columns marked in `fixed` (OSC 66
+	/// continuation columns); false when both `source` and `mode` are
+	/// unchanged.
+	pub fn set_from_with(
+		&mut self,
+		source: Source,
+		mode: RowMode,
+		fixed: &[bool],
+		read: impl FnOnce() -> Vec<Run>,
+	) -> bool {
+		if self.source == Some(source) && self.mode == mode {
 			return false;
 		}
-		let changed = self.set(read());
+		let changed = self.set_with(read(), mode, fixed);
 		self.source = Some(source);
 		changed
 	}
@@ -726,7 +758,7 @@ impl Row {
 		let moved = self.plates != plates;
 		let force = self.plates.strips.is_empty() != plates.strips.is_empty();
 		self.plates = plates;
-		self.set_runs_with(runs, force) | moved
+		self.set_runs_with(runs, RowMode::default(), &[], force) | moved
 	}
 
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
@@ -734,7 +766,16 @@ impl Row {
 		let moved = !self.plates.strips.is_empty();
 		let force = moved;
 		self.plates = Plates::default();
-		self.set_runs_with(runs, force) | moved
+		self.set_runs_with(runs, RowMode::default(), &[], force) | moved
+	}
+
+	/// [`Row::set`] with `mode` and the columns marked in `fixed` (OSC 66
+	/// continuation columns).
+	pub fn set_with(&mut self, runs: Vec<Run>, mode: RowMode, fixed: &[bool]) -> bool {
+		let moved = !self.plates.strips.is_empty();
+		let force = moved;
+		self.plates = Plates::default();
+		self.set_runs_with(runs, mode, fixed, force) | moved
 	}
 
 	/// The runs in logical order, as they were set.
@@ -780,6 +821,39 @@ impl Row {
 		self.bidi.as_ref().map_or(col, |bidi| bidi.logical(col))
 	}
 
+	/// The drawn column of insertion boundary `col` within a composition
+	/// starting at logical column `start`: the leading edge of an RTL cell
+	/// before it, otherwise the trailing edge of the previous cell (or the
+	/// first cell when at `start`).
+	pub fn caret(&self, start: u16, col: u16) -> u16 {
+		if self.bidi.is_none() {
+			return col;
+		}
+		let width = |at: u16| {
+			self
+				.logical_runs()
+				.and_then(|runs| run_at(runs, at))
+				.and_then(char_cols)
+				.unwrap_or(1)
+		};
+		if col <= start {
+			let shown = self.shown(start);
+			if self.reads_rtl(shown) {
+				shown.saturating_add(width(start))
+			} else {
+				shown
+			}
+		} else {
+			let prev = col - 1;
+			let shown = self.shown(prev);
+			if self.reads_rtl(shown) {
+				shown
+			} else {
+				shown.saturating_add(width(prev))
+			}
+		}
+	}
+
 	/// The shaped prompt bar's plates it draws (none on other rows).
 	#[cfg(test)]
 	pub const fn plates(&self) -> &Plates {
@@ -788,23 +862,34 @@ impl Row {
 
 	/// [`Row::set`] keeping the plates; `force` re-decides what it shows even
 	/// when its logical runs are unchanged (plates appeared or went away).
-	fn set_runs_with(&mut self, mut runs: Vec<Run>, force: bool) -> bool {
+	fn set_runs_with(
+		&mut self,
+		mut runs: Vec<Run>,
+		mode: RowMode,
+		fixed: &[bool],
+		force: bool,
+	) -> bool {
 		self.source = None;
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
 				blank_placeholders(run);
 			}
 		}
-		let same = self.logical_runs() == Some(runs.as_slice());
+		let same = self.logical_runs() == Some(runs.as_slice()) && self.mode == mode;
 		if same && !force {
 			return false;
 		}
 		// A shaped bar's blocks stay under its text.
-		let (runs, bidi) = if self.plates.strips.is_empty() {
-			bidi::reorder(runs)
+		let (runs, bidi) = if self.plates.strips.is_empty() && mode.reorder {
+			if fixed.is_empty() && mode.input_start.is_none() {
+				bidi::reorder(runs)
+			} else {
+				bidi::reorder_with(runs, fixed, mode.input_start)
+			}
 		} else {
 			(runs, None)
 		};
+		self.mode = mode;
 		(self.runs, self.bidi) = (Some(runs), bidi);
 		self.shaped = None;
 		true
@@ -1545,25 +1630,11 @@ impl<'a> Whole<'a> {
 				let mut prev_lam = false;
 				let mut starts = Vec::new();
 				let mut edge = Vec::new();
-				let rtl_at =
-					|j: usize| bidi.is_some_and(|bidi| bidi.rtl.get(j).copied().unwrap_or(false));
 				// `piece` puts a ZWJ on each side of a cut between cells that
 				// join. Drop only that joiner where the block merges its two
-				// sides back together; a program's own ZWJ stays.
-				let right_joined = stop < runs.len()
-					&& rtl_at(stop)
-					&& runs[stop].col == runs[stop - 1].col + runs[stop - 1].cols
-					&& bidi::joins(
-						edge_cell(&runs[stop], &mut edge, false),
-						edge_cell(&runs[stop - 1], &mut edge, true),
-					);
-				let left_joined = start > 0
-					&& rtl_at(start - 1)
-					&& runs[start - 1].col + runs[start - 1].cols == runs[start].col
-					&& bidi::joins(
-						edge_cell(&runs[start], &mut edge, false),
-						edge_cell(&runs[start - 1], &mut edge, true),
-					);
+				// sides back together; a program's own ZWJ stays. A joiner at
+				// the block's outer edge (including a `LONGEST` cut) stays so
+				// the shaper keeps the neighboring join.
 				let mut prev_last = None;
 				for j in (start..stop).rev() {
 					let cur = &runs[j];
@@ -1574,16 +1645,10 @@ impl<'a> Whole<'a> {
 					}
 					let first_piece = edge_cell(cur, &mut edge, true);
 					let last_piece = edge_cell(cur, &mut edge, false);
-					let first_joined = if j + 1 < stop {
-						prev_last.is_some_and(|prev| bidi::joins(prev, first_piece))
-					} else {
-						right_joined
-					};
-					let last_joined = if j > start {
-						bidi::joins(last_piece, edge_cell(&runs[j - 1], &mut edge, true))
-					} else {
-						left_joined
-					};
+					let first_joined =
+						j + 1 < stop && prev_last.is_some_and(|prev| bidi::joins(prev, first_piece));
+					let last_joined =
+						j > start && bidi::joins(last_piece, edge_cell(&runs[j - 1], &mut edge, true));
 					for (k, &from) in starts.iter().enumerate() {
 						let to = starts.get(k + 1).copied().unwrap_or(cur.text.len());
 						let mut cell = &cur.text[from..to];
@@ -1610,7 +1675,7 @@ impl<'a> Whole<'a> {
 				}
 				let col = runs[start].col;
 				let stop_col = runs[stop - 1].col + runs[stop - 1].cols;
-				let run = Run { text, clusters, col, cols: stop_col - col, ..run.clone() };
+				let run = bidi::remade(run, text, clusters, col, stop_col - col);
 				return Self { run: Cow::Owned(run), own, after };
 			}
 		}
@@ -1630,7 +1695,7 @@ impl<'a> Whole<'a> {
 				own.end = text.len();
 			}
 		}
-		let run = Run { text, clusters, col: from, cols: to - from, ..run.clone() };
+		let run = bidi::remade(run, text, clusters, from, to - from);
 		Self { run: Cow::Owned(run), own, after }
 	}
 }
@@ -2122,6 +2187,25 @@ mod tests {
 		let whole = Whole::new(runs, 0, None);
 		let para = set(fonts, &whole.run.text, 1000.0);
 		let mut shaped = Shaped::new(whole, false, para, fonts, m, 1.0, &mut Vec::new());
+		let snapping = text::TextSnap::default();
+		shaped.place(fonts, (0.0, 0.0), GlyphMask::default(), snapping, 1.0);
+		shaped
+	}
+
+	/// `whole` shaped as a row run, right to left when `rtl`.
+	fn shaped_whole(fonts: &mut FontSystem, whole: Whole<'_>, rtl: bool, m: Metrics) -> Shaped {
+		let style = TextStyle { size: 1000.0, ..TextStyle::default() };
+		let item = InlineItem::Text { text: whole.run.text.clone(), style, span: 0 };
+		let mut para = ParagraphStyle {
+			white_space: WhiteSpace::Pre,
+			direction: text::Direction::LtrOverride,
+			..ParagraphStyle::default()
+		};
+		if rtl {
+			para.direction = text::Direction::Rtl;
+		}
+		let laid = text::layout(fonts, &[item], None, &para);
+		let mut shaped = Shaped::new(whole, rtl, laid, fonts, m, 1.0, &mut Vec::new());
 		let snapping = text::TextSnap::default();
 		shaped.place(fonts, (0.0, 0.0), GlyphMask::default(), snapping, 1.0);
 		shaped
@@ -2696,7 +2780,7 @@ mod tests {
 	fn whole_merges_at_most_a_longest_block() {
 		let mut screen = stencil_term::Screen::new(80, 1);
 		for color in 0..80 {
-			screen.feed(format!("\x1b[38;5;{}mא", 16 + color % 200).as_bytes());
+			screen.feed(format!("\x1b[38;5;{}mب", 16 + color % 200).as_bytes());
 		}
 		let (runs, bidi) = bidi::reorder(screen.runs(0));
 		let bidi = bidi.expect("a right-to-left row");
@@ -2704,12 +2788,18 @@ mod tests {
 		for i in 0..runs.len() {
 			let whole = Whole::new(&runs, i, Some(&bidi));
 			assert!(whole.run.cols <= LONGEST, "run {i} merged {} columns", whole.run.cols);
+			assert_eq!(char_cols(&whole.run), Some(1), "run {i} holds one cell per column");
 			assert_eq!(
-				whole.run.text.chars().count(),
+				whole.run.text.chars().filter(|&c| c != '\u{200d}').count(),
 				usize::from(whole.run.cols),
 				"run {i} holds one letter per column"
 			);
 		}
+		// Run 63's capped block (columns 0..64) has its logical neighbor in
+		// column 64 outside the cap: the cut's joiner stays once.
+		let whole = Whole::new(&runs, 63, Some(&bidi));
+		assert!(whole.run.text.starts_with('\u{200d}'));
+		assert_eq!(whole.run.text.matches('\u{200d}').count(), 1);
 	}
 
 	#[test]
@@ -2810,7 +2900,7 @@ mod tests {
 	}
 
 	#[test]
-	fn whole_cut_strips_synthetic_joiners_at_its_edges() {
+	fn whole_cut_keeps_join_context_at_its_edges() {
 		let mut screen = stencil_term::Screen::new(80, 1);
 		for color in 0..80 {
 			screen.feed(format!("\x1b[38;5;{}mب", 16 + color % 200).as_bytes());
@@ -2818,16 +2908,21 @@ mod tests {
 		let (runs, bidi) = bidi::reorder(screen.runs(0));
 		let bidi = bidi.expect("a right-to-left row");
 		assert_eq!(runs.len(), 80);
-		for i in 0..runs.len() {
-			let whole = Whole::new(&runs, i, Some(&bidi));
-			assert!(whole.run.cols <= LONGEST);
-			assert_eq!(
-				whole.run.text.chars().count(),
-				usize::from(whole.run.cols),
-				"run {i} holds one letter per column"
-			);
-			assert_eq!(whole.run.text.matches('\u{200d}').count(), 0, "run {i}");
-			assert!(char_cols(&whole.run).is_some(), "run {i}");
-		}
+		let mut plain = stencil_term::Screen::new(80, 1);
+		plain.feed("ب".repeat(80).as_bytes());
+		let plain = bidi::reorder(plain.runs(0)).0;
+		assert_eq!(plain.len(), 1);
+		let mut fonts = FontSystem::new();
+		let reference = shaped_whole(&mut fonts, Whole::new(&plain, 0, None), true, LARGE);
+		let capped = shaped_whole(&mut fonts, Whole::new(&runs, 63, Some(&bidi)), true, LARGE);
+		let in_column = |shaped: &Shaped| {
+			let at = shaped
+				.glyphs
+				.iter()
+				.find(|g| (g.x / LARGE.w).floor() == 63.0)
+				.expect("a glyph in column 63");
+			(at.key.0 >> 16) & 0xffff
+		};
+		assert_eq!(in_column(&reference), in_column(&capped));
 	}
 }
