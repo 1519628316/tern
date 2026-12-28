@@ -762,7 +762,7 @@ mod tests {
 							term.write(b"\r");
 							replied = true;
 						},
-						Event::CommandStarted { cmdline } => commands.push(cmdline),
+						Event::CommandStarted { cmdline, .. } => commands.push(cmdline),
 						Event::CommandFinished { exit_status } => status = Some(exit_status),
 						_ => {},
 					}
