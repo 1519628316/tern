@@ -662,6 +662,9 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 		} else {
 			ps.asked = None;
 		}
+		// Non-windowed rows are keyed by id, even across group headers.
+		// Keep the first position; a window must preserve absolute slots.
+		let mut seen = HashSet::default();
 		let mut entries = if let Some((at, size)) = window {
 			let mut entries = vec![Entry::Pending; size];
 			for (slot, o) in entries.iter_mut().skip(at).zip(order) {
@@ -681,7 +684,8 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 				.iter()
 				.filter_map(|o| match o {
 					Value::String(id) => (ps.items.contains_key(id)
-						&& !(folded && id.starts_with("fallback:")))
+						&& !(folded && id.starts_with("fallback:"))
+						&& seen.insert(id.as_str()))
 					.then(|| Entry::Item(id.clone())),
 					Value::Object(g) => {
 						let g = Props(g);
@@ -694,8 +698,6 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, _pass: Pass) {
 				})
 				.collect()
 		} else {
-			// Each id gets one row at its first position.
-			let mut seen = HashSet::default();
 			p.arr("items")
 				.iter()
 				.filter_map(|item| item.get("id")?.as_str())
