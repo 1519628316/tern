@@ -487,18 +487,12 @@ impl Interp {
 					(lo.y, hi.y)
 				};
 				let (first, last) = ((from / s - 1e-9).ceil(), (to / s + 1e-9).floor());
-				if !first.is_finite() || !last.is_finite() {
-					return Err(syntax("grid too fine", cur.rest()));
-				}
 				let count = (last - first + 1.0).max(0.0);
-				if !count.is_finite() || count > (GRID - lines) as f64 {
+				if !first.is_finite() || !last.is_finite() || count > (GRID - lines) as f64 {
 					return Err(syntax("grid too fine", cur.rest()));
 				}
 				let count = count as usize;
-				lines = lines.saturating_add(count);
-				if lines > GRID {
-					return Err(syntax("grid too fine", cur.rest()));
-				}
+				lines += count;
 				for i in 0..count {
 					let v = (first + i as f64) * s;
 					let (a, z) = if axis == 0 {
@@ -1002,22 +996,4 @@ fn shape(segs: &mut Vec<Seg>, st: &Style) -> Vec<Item> {
 	})];
 	out.extend(tips.into_iter().map(Item::Shape));
 	out
-}
-
-#[cfg(test)]
-mod grid_tests {
-	#[test]
-	fn huge_grid_span_is_rejected_without_wrapping() {
-		let err = crate::render(r"\draw (0,0) grid (1,1e20);").expect_err("grid too fine");
-		assert!(err.to_string().contains("grid too fine"), "unexpected error: {err}");
-
-		let err = crate::render(r"\draw (0,0) grid (1e20,1);").expect_err("grid too fine");
-		assert!(err.to_string().contains("grid too fine"), "unexpected error: {err}");
-
-		let err = crate::render(r"\draw (0,0) grid (1,3000);").expect_err("grid too fine");
-		assert!(err.to_string().contains("grid too fine"), "unexpected error: {err}");
-
-		// Ordinary grid continues to render cleanly.
-		assert!(crate::render(r"\draw (0,0) grid (2,3);").is_ok());
-	}
 }

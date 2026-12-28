@@ -47,7 +47,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- Rendering diagrams with extremely large grid spans no longer hangs or exhausts memory
+- Diagrams with a very large grid could hang Tern or run it out of memory
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
