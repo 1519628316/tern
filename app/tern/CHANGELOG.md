@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Tab names, session names and the title bar washed out on see-through windows over a bright desktop, or a dark one in light themes
+
 ## 1.0.6
 
 ### Added
