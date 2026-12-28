@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- On narrow screens, the draft comment box could stay off-screen when the keyboard opened
+
 ## 1.0.6
 
 ### Added
