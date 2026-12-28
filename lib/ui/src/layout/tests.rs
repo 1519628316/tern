@@ -1537,7 +1537,9 @@ const INLINE_BLOCKS: &str = concat!(
 	".pad{padding:30px 0 0 40px}.c{position:relative;padding:0 4px;border:1px solid}",
 	".t{position:absolute;right:0;bottom:calc(100% + 6px);width:30px;height:10px}",
 	".fill{position:absolute;inset:0}.ib{display:inline-block}.rtl{direction:rtl}",
-	".turned{transform:rotate(10deg)}",
+	".turned{transform:rotate(10deg)}.iso{unicode-bidi:isolate}.pre{white-space:pre}",
+	".port{height:40px;overflow:auto}.boxless{display:contents;position:relative}",
+	".over{position:absolute;left:0;right:0;top:0;width:30px;height:10px}",
 );
 
 /// The first and last fragment of inline element `node`, relative to the body.
@@ -1553,6 +1555,17 @@ fn ends(d: &Document, node: NodeId) -> [gfx::Rect; 2] {
 #[track_caller]
 fn assert_near(a: f32, b: f32, what: &str) {
 	assert!((a - b).abs() <= 1.0, "{what}: {a} is not {b}");
+}
+
+/// Asserts that `node` is painted at `at`, in viewport px: where its box maps
+/// to, and where the paint order finds it.
+#[track_caller]
+fn assert_painted(d: &Document, node: NodeId, at: gfx::Rect, what: &str) {
+	let r = crate::paint::client_rect(d, node);
+	assert_near(r.x, at.x, what);
+	assert_near(r.y, at.y, what);
+	let hit = d.hit_test(at.x + at.w / 2.0, at.y + at.h / 2.0);
+	assert_eq!(hit, Some(node), "{what}: hit at the middle of {at:?}");
 }
 
 #[test]
@@ -1665,9 +1678,100 @@ fn absolute_box_in_an_inline_block_waits_for_the_lines_around_it() {
 		at.x
 	};
 	let first = check(&d);
+	assert_painted(&d, tip, rect(&d, tip), "nested");
 	d.set_text(before, "one ");
 	d.flush();
 	assert!(check(&d) < first - 20.0);
+	assert_painted(&d, tip, rect(&d, tip), "nested, moved");
+}
+
+#[test]
+fn absolute_box_in_an_inline_element_scrolls_with_the_box_holding_its_lines() {
+	for nested in [false, true] {
+		let mut d = doc(INLINE_BLOCKS);
+		let body = d.body();
+		let p = el(&mut d, body, Tag::Div, "p pre port");
+		d.append_text(p, "1\n2\n3\nfour ");
+		let code = el(&mut d, p, Tag::Code, "c");
+		d.append_text(code, "five ");
+		let mut parent = code;
+		if nested {
+			parent = el(&mut d, code, Tag::Span, "ib");
+			d.append_text(parent, "six");
+		}
+		let fill = el(&mut d, parent, Tag::Span, "fill");
+		d.append_text(p, "\n5\n6\n7");
+		d.flush();
+		for y in [40.0, 55.0] {
+			d.set_scroll(p, 0.0, y);
+			d.flush();
+			let code = crate::paint::client_rect(&d, code);
+			assert!(code.y >= 0.0 && code.y < 40.0, "{code:?} is in view");
+			let at = gfx::Rect::new(code.x + 1.0, code.y + 1.0, code.w - 2.0, code.h - 2.0);
+			assert_painted(&d, fill, at, if nested { "nested" } else { "direct" });
+		}
+	}
+}
+
+#[test]
+fn an_inline_element_contains_along_its_own_direction() {
+	for (para, inline) in [(false, true), (true, false), (true, true), (false, false)] {
+		let mut d = doc(INLINE_BLOCKS);
+		let body = d.body();
+		let p = el(&mut d, body, Tag::Div, if para { "p rtl" } else { "p" });
+		let code = el(&mut d, p, Tag::Code, "c iso");
+		let direction = |rtl| {
+			if rtl {
+				"direction:rtl"
+			} else {
+				"direction:ltr"
+			}
+		};
+		d.set_style(code, direction(inline));
+		d.append_text(code, "several words that take more than a single line here");
+		let fill = el(&mut d, code, Tag::Span, "fill");
+		let over = el(&mut d, code, Tag::Span, "over");
+		d.flush();
+		for rtl in [inline, !inline] {
+			d.set_style(code, direction(rtl));
+			d.flush();
+			let what = format!("paragraph rtl {para}, element rtl {rtl}");
+			let ([first, last], fill, over) = (ends(&d, code), rect(&d, fill), rect(&d, over));
+			assert!(last.y > first.y, "it wraps");
+			let (left, right) = if rtl {
+				(last.x, first.x + first.w)
+			} else {
+				(first.x, last.x + last.w)
+			};
+			assert_near(fill.x, left + 1.0, &what);
+			assert_near(fill.x + fill.w, right - 1.0, &what);
+			// Over-constrained: the inset at the end side gives way.
+			if rtl {
+				assert_near(over.x + over.w, right - 1.0, &what);
+			} else {
+				assert_near(over.x, left + 1.0, &what);
+			}
+		}
+	}
+}
+
+#[test]
+fn a_boxless_wrapper_in_an_inline_element_contains_nothing() {
+	for class in ["p pad", "p pad rel"] {
+		let mut d = doc(INLINE_BLOCKS);
+		let body = d.body();
+		let p = el(&mut d, body, Tag::Div, class);
+		d.append_text(p, "one two ");
+		let code = el(&mut d, p, Tag::Code, "c");
+		d.append_text(code, "three");
+		let wrapper = el(&mut d, code, Tag::Span, "boxless");
+		let fill = el(&mut d, wrapper, Tag::Span, "fill");
+		d.flush();
+		let [at, _] = ends(&d, code);
+		let inside = gfx::Rect::new(at.x + 1.0, at.y + 1.0, at.w - 2.0, at.h - 2.0);
+		assert_near(rect(&d, fill).w, inside.w, class);
+		assert_painted(&d, fill, inside, class);
+	}
 }
 
 #[test]
@@ -1685,6 +1789,34 @@ fn an_empty_inline_element_contains_where_it_stands() {
 		let text = lines.span_rects(text).next().unwrap();
 		assert_near(rect(&d, fill).x, text.x + text.w, class);
 		assert_eq!(rect(&d, fill).w, 0.0);
+	}
+}
+
+#[test]
+fn an_empty_inline_element_stands_at_the_line_start_after_a_break() {
+	// A preserved newline, one ending the text before the element, a soft
+	// wrap and a paragraph with nothing else in it.
+	for (class, before, after, at) in [
+		("p pre", "one\n", "two", [0.0, 20.0]),
+		("p pre", "one\n\n", "two", [0.0, 40.0]),
+		("p", "twenty letters or so and ", "unbreakable", [0.0, 20.0]),
+		("p pad", "", "", [40.0, 30.0]),
+	] {
+		let mut d = doc(INLINE_BLOCKS);
+		let body = d.body();
+		let p = el(&mut d, body, Tag::Div, class);
+		if !before.is_empty() {
+			d.append_text(p, before);
+		}
+		let mark = el(&mut d, p, Tag::Span, "rel");
+		let fill = el(&mut d, mark, Tag::Span, "fill");
+		if !after.is_empty() {
+			d.append_text(p, after);
+		}
+		d.flush();
+		let r = rect(&d, fill);
+		assert_near(r.x, at[0], before);
+		assert!(r.y >= at[1] - 1.0 && r.y < at[1] + 10.0, "{before:?}: {r:?} on line at {at:?}");
 	}
 }
 

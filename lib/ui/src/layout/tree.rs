@@ -565,17 +565,31 @@ pub(super) struct Tree<'a> {
 	/// boxes ([`BoxData::escapes`]).
 	pub escapes: bool,
 	/// While emitting: absolute boxes inside atomic boxes of an inline element
-	/// they are placed against, each after the box holding that element's lines,
-	/// which places them once its lines are written ([`Tree::lines_holder`]).
-	unplaced:    Vec<(NodeId, NodeId)>,
+	/// they are placed against, by the box holding that element's lines, which
+	/// places them in this order once its lines are written
+	/// ([`Tree::lines_holder`]).
+	unplaced:    stencil_hash::HashMap<NodeId, Vec<NodeId>>,
 	/// Block whose direct children land at uniform slot offsets, and its content
 	/// top.
 	rows:        Option<(NodeId, f32)>,
 }
 
+/// Where an out-of-flow box is placed ([`Tree::containing_block`]).
+struct ContainingBlock {
+	/// The box its layout is relative to: the containing block, or the box
+	/// holding the lines of an inline element that is.
+	parent: NodeId,
+	/// The containing block's padding-box size.
+	size:   gfx::Size,
+	/// That padding box's origin in `parent`'s border box.
+	origin: gfx::Vec2,
+	/// The containing block's axes.
+	axes:   engine::FlowAxes,
+}
+
 impl<'a> Tree<'a> {
 	fn new(doc: &'a mut Document) -> Self {
-		Self { doc, escapes: false, unplaced: Vec::new(), rows: None }
+		Self { doc, escapes: false, unplaced: stencil_hash::HashMap::default(), rows: None }
 	}
 
 	/// Unrounded layout of `id`.
@@ -1813,14 +1827,13 @@ impl<'a> Tree<'a> {
 				self.escapes = true;
 			} else {
 				match self.lines_holder(c) {
-					Some(holder) if holder != n => self.unplaced.push((holder, c)),
+					Some(holder) if holder != n => self.unplaced.entry(holder).or_default().push(c),
 					_ => self.place_out_of_flow(c, root),
 				}
 				self.escapes = true;
 			}
 		}
-		while let Some(i) = self.unplaced.iter().position(|&(holder, _)| holder == n) {
-			let (_, c) = self.unplaced.remove(i);
+		for c in self.unplaced.remove(&n).unwrap_or_default() {
 			self.place_out_of_flow(c, root);
 		}
 		// The children without boxes change only with `n`'s rebuild (a child
@@ -1857,9 +1870,9 @@ impl<'a> Tree<'a> {
 
 	/// Lays out and emits out-of-flow box `c` against its containing block.
 	fn place_out_of_flow(&mut self, c: NodeId, root: NodeId) {
-		let (cb, size, origin) = self.containing_block(c, root);
-		self.place_absolute(c, size, self.flow_axes(tid(cb)));
-		self.emit_box(c, Some(cb), origin);
+		let cb = self.containing_block(c, root);
+		self.place_absolute(c, cb.size, cb.axes);
+		self.emit_box(c, Some(cb.parent), cb.origin);
 	}
 
 	/// The nearest ancestor of out-of-flow box `c` that is its containing
@@ -1889,31 +1902,48 @@ impl<'a> Tree<'a> {
 			.find(|&n| !matches!(kind(n), Kind::Inline | Kind::Contents))
 	}
 
-	/// The containing block of out-of-flow box `c`: the box its layout is
-	/// relative to, its padding-box size and that padding box's origin in the
-	/// box's border box. The viewport (at `root`) for `position: fixed` and
-	/// for absolute boxes without a positioned ancestor, else the nearest
-	/// positioned or transformed ancestor, however deep. An inline element has
-	/// no box: its padding box spans its fragments, relative to the border box
-	/// of the box holding its lines ([`InlineLayout::containing_box`]).
-	fn containing_block(&self, c: NodeId, root: NodeId) -> (NodeId, gfx::Size, gfx::Vec2) {
+	/// The containing block of out-of-flow box `c`: the viewport (at `root`)
+	/// for `position: fixed` and for absolute boxes without a positioned
+	/// ancestor, else the nearest positioned or transformed ancestor, however
+	/// deep. An inline element has no box: its padding box spans its fragments
+	/// ([`InlineLayout::containing_box`]), in the box holding its lines.
+	fn containing_block(&self, c: NodeId, root: NodeId) -> ContainingBlock {
 		let Some(a) = self.containing_ancestor(c) else {
-			return (root, self.doc.viewport, gfx::Vec2::ZERO);
+			return ContainingBlock {
+				parent: root,
+				size:   self.doc.viewport,
+				origin: gfx::Vec2::ZERO,
+				axes:   self.flow_axes(tid(root)),
+			};
 		};
 		if self.doc.nodes[a].layout.data.kind == Kind::Inline
-			&& let Some((_, lines)) = super::inline_layout(self.doc, a)
-			&& let Some(r) = lines.containing_box(a)
+			&& let Some((holder, lines)) = super::inline_layout(self.doc, a)
 		{
-			let b = edges(&self.doc.nodes[a].style.computed, BORDER, 0.0);
-			let size = gfx::Size::new((r.w - b.horizontal()).max(0.0), (r.h - b.vertical()).max(0.0));
-			return (a, size, gfx::Vec2::new(r.x + b.left, r.y + b.top));
+			let cs = &self.doc.nodes[a].style.computed;
+			let rtl = cs.is(P::Direction, K::Rtl);
+			if let Some(r) = lines.containing_box(a, rtl) {
+				let b = edges(cs, BORDER, 0.0);
+				return ContainingBlock {
+					parent: holder,
+					size:   gfx::Size::new(
+						(r.w - b.horizontal()).max(0.0),
+						(r.h - b.vertical()).max(0.0),
+					),
+					origin: gfx::Vec2::new(r.x + b.left, r.y + b.top),
+					axes:   engine::FlowAxes { rtl, ..self.flow_axes(tid(holder)) },
+				};
+			}
 		}
 		let l = &self.doc.nodes[a].layout.data.unrounded;
-		let size = gfx::Size::new(
-			l.size.width - l.border.left - l.border.right,
-			l.size.height - l.border.top - l.border.bottom,
-		);
-		(a, size, gfx::Vec2::new(l.border.left, l.border.top))
+		ContainingBlock {
+			parent: a,
+			size:   gfx::Size::new(
+				l.size.width - l.border.left - l.border.right,
+				l.size.height - l.border.top - l.border.bottom,
+			),
+			origin: gfx::Vec2::new(l.border.left, l.border.top),
+			axes:   self.flow_axes(tid(a)),
+		}
 	}
 
 	/// Block-end of block container `n`'s in-flow content from its border-box
@@ -2787,12 +2817,15 @@ fn positioned_in_inline(
 
 /// Whether `n` is the containing block of its absolutely positioned
 /// descendants: positioned, transformed, or under `contain: layout` or
-/// `paint` (the last three do not apply to inline elements).
+/// `paint` (the last three do not apply to inline elements, and none does to
+/// `display: contents`, which has no box).
 fn establishes_containing_block(doc: &Document, n: NodeId) -> bool {
 	let node = &doc.nodes[n];
 	let cs = &node.style.computed;
-	if node.layout.data.kind == Kind::Inline {
-		return !cs.is(P::Position, K::Static);
+	match node.layout.data.kind {
+		Kind::Contents => return false,
+		Kind::Inline => return !cs.is(P::Position, K::Static),
+		_ => {},
 	}
 	!cs.is(P::Position, K::Static)
 		|| matches!(cs.get(P::Transform), Value::Transforms(list) if !list.is_empty())

@@ -1316,15 +1316,14 @@ impl InlineLayout {
 impl InlineLayout {
 	/// The box inline element `node` gives its absolutely positioned
 	/// descendants, borders included, relative to the owner's border box: from
-	/// its first fragment's start corner to its last one's end corner, as
-	/// Chrome does (no narrower than zero when the last ends before the first
-	/// starts). An element without content is an empty box where it stands
-	/// among the content around it. `None` when `node` is no inline element of
-	/// this context.
-	pub(super) fn containing_box(&self, node: NodeId) -> Option<gfx::Rect> {
+	/// its first fragment's start corner to its last one's end corner along
+	/// the element's own direction (`rtl`), as Chrome does (no narrower than
+	/// zero when the last ends before the first starts). An element without
+	/// content is an empty box where its content would start. `None` when
+	/// `node` is no inline element of this context.
+	pub(super) fn containing_box(&self, node: NodeId, rtl: bool) -> Option<gfx::Rect> {
 		let mut fragments = span_rects(self, node);
 		let element = self.elements.get(fragments.place?.element as usize)?;
-		let rtl = self.paragraph.is_rtl();
 		let rect = if let Some(first) = fragments.next_logical() {
 			let last = std::iter::from_fn(|| fragments.next_logical())
 				.last()
@@ -1338,18 +1337,22 @@ impl InlineLayout {
 			let x = if rtl { end - w } else { start };
 			gfx::Rect::new(x, first.y, w, (last.y + last.h - first.y).max(0.0))
 		} else {
+			// The span after the element's place: the caret before it is on
+			// the line that content is on, past a forced break or a wrap.
 			let at = element.spans.start;
-			let before = self.segments.iter().rfind(|s| s.span < at);
-			let beside = before.or_else(|| self.segments.iter().find(|s| s.span >= at));
-			beside.map_or(gfx::Rect::ZERO, |s| {
-				let r = s.rect;
-				let x = if before.is_some() == rtl {
-					r.x
-				} else {
-					r.x + r.w
-				};
-				gfx::Rect::new(x, r.y - element.top, 0.0, r.h + element.top + element.bottom)
-			})
+			let (x, y, h) = self.paragraph.caret(at, 0);
+			// As tall as the content beside it on that line.
+			let (y, h) = self
+				.paragraph
+				.locate(at, 0)
+				.and_then(|(line, _)| {
+					let [start, end] = [self.lines[line], self.lines[line + 1]];
+					self.segments[start as usize..end as usize]
+						.iter()
+						.min_by_key(|s| s.span.abs_diff(at))
+				})
+				.map_or((y, h), |s| (s.rect.y, s.rect.h));
+			gfx::Rect::new(x, y - element.top, 0.0, h + element.top + element.bottom)
 		};
 		Some(self.paragraph.physical_rect(rect) + self.origin)
 	}
