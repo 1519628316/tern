@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- The task manager skips unnamed GPU readings without losing the other processes' GPU usage.
+
 ## 1.0.6
 
 ### Added

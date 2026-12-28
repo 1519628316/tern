@@ -7,14 +7,14 @@
 //! engines and adapters); the device's is the busiest engine type summed over
 //! all processes.
 
-use std::{collections::HashMap, ptr};
+use std::{collections::HashMap, mem::size_of_val, ptr};
 
 use windows_sys::{
 	Win32::System::Performance::{
 		PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT, PDH_FMT_COUNTERVALUE,
 		PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE, PDH_FMT_LARGE, PDH_HCOUNTER, PDH_HQUERY,
-		PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
-		PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+		PDH_INVALID_ARGUMENT, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
+		PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
 	},
 	core::PCWSTR,
 };
@@ -151,51 +151,74 @@ impl Query {
 	}
 }
 
-/// Calls `f` with every valid instance name and value of the wildcard
-/// `counter`.
+/// Calls `f` with every valid, non-empty instance name and value of the
+/// wildcard `counter`.
 fn items(
 	counter: PDH_HCOUNTER,
 	format: PDH_FMT,
 	buf: &mut Vec<u64>,
-	mut f: impl FnMut(&str, &PDH_FMT_COUNTERVALUE),
+	f: impl FnMut(&str, &PDH_FMT_COUNTERVALUE),
 ) {
-	let mut count = 0;
-	// Instances may appear between the size query and the read; retry a few
-	// times.
+	let mut bytes = size_of_val(buf.as_slice());
+	// Instances may appear between the size query and the read.
 	for _ in 0..4 {
-		let mut size = (buf.len() * size_of::<u64>()) as u32;
-		// SAFETY: `buf` is writable for `size` bytes and aligned for the items.
-		let status = unsafe {
-			PdhGetFormattedCounterArrayW(
-				counter,
-				format,
-				&mut size,
-				&mut count,
-				buf.as_mut_ptr().cast(),
-			)
+		let Ok(mut size) = u32::try_from(bytes) else {
+			return;
 		};
+		let mut count = 0;
+		let out = if bytes == 0 {
+			ptr::null_mut()
+		} else {
+			buf.as_mut_ptr().cast()
+		};
+		// SAFETY: either a null size probe or `bytes` of aligned writable
+		// storage.
+		let status =
+			unsafe { PdhGetFormattedCounterArrayW(counter, format, &mut size, &mut count, out) };
 		if status == 0 {
-			break;
+			let count = count as usize;
+			if count == 0
+				|| count > bytes.min(size as usize) / size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>()
+			{
+				return;
+			}
+			// SAFETY: PDH wrote `count` items within `buf`. Their non-null
+			// names stay valid until the buffer is reused.
+			unsafe { named_values(std::slice::from_raw_parts(out, count), f) };
+			return;
 		}
-		count = 0;
-		if status != PDH_MORE_DATA {
+		// Some Windows versions report INVALID_ARGUMENT for a short buffer.
+		if status != PDH_MORE_DATA && !(status == PDH_INVALID_ARGUMENT && bytes != 0) {
 			tracing::debug!(status, "cannot read the PDH GPU counter values");
 			return;
 		}
-		buf.resize((size as usize).div_ceil(size_of::<u64>()), 0);
+		// Only a zero-size probe returns a reliable required size.
+		if bytes == 0 {
+			bytes = size as usize;
+			buf.resize(bytes.div_ceil(size_of::<u64>()), 0);
+		} else {
+			bytes = 0;
+		}
 	}
-	// SAFETY: the call succeeded and wrote `count` items at the start of `buf`.
-	let items = unsafe {
-		std::slice::from_raw_parts(buf.as_ptr().cast::<PDH_FMT_COUNTERVALUE_ITEM_W>(), count as usize)
-	};
+}
+
+/// # Safety
+///
+/// Each non-null name must be a NUL-terminated string valid for this call.
+unsafe fn named_values(
+	items: &[PDH_FMT_COUNTERVALUE_ITEM_W],
+	mut f: impl FnMut(&str, &PDH_FMT_COUNTERVALUE),
+) {
 	let mut name = String::new();
 	for item in items {
 		let status = item.FmtValue.CStatus;
-		if status != PDH_CSTATUS_VALID_DATA && status != PDH_CSTATUS_NEW_DATA {
+		if item.szName.is_null()
+			|| (status != PDH_CSTATUS_VALID_DATA && status != PDH_CSTATUS_NEW_DATA)
+		{
 			continue;
 		}
 		name.clear();
-		// SAFETY: instance names are NUL-terminated strings inside `buf`.
+		// SAFETY: the caller guarantees the non-null name is NUL-terminated.
 		name.extend(
 			char::decode_utf16(unsafe { wide(item.szName.cast_const()) }.iter().copied())
 				.map(|c| c.unwrap_or('\u{fffd}')),
@@ -223,4 +246,20 @@ const unsafe fn wide<'a>(p: PCWSTR) -> &'a [u16] {
 fn instance_pid(name: &str) -> Option<u32> {
 	let rest = name.strip_prefix("pid_")?;
 	rest[..rest.find('_').unwrap_or(rest.len())].parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn an_unnamed_counter_does_not_hide_the_next_process() {
+		let mut name: Vec<u16> = "pid_1234_engtype_3D\0".encode_utf16().collect();
+		let mut rows = [PDH_FMT_COUNTERVALUE_ITEM_W::default(); 2];
+		rows[1].szName = name.as_mut_ptr();
+		let mut pids = Vec::new();
+		// SAFETY: the second name is NUL-terminated and lives through the call.
+		unsafe { named_values(&rows, |name, _| pids.push(instance_pid(name))) };
+		assert_eq!(pids, [Some(1234)]);
+	}
 }
