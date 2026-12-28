@@ -18167,6 +18167,20 @@ fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 	let card = with_class(&pane, "sf-wr-card")[0];
 	let width = pane.app.ui.rect_now(card).raw().w;
 	let zoom = with_class(&pane, "sf-wr-zoom")[0];
+	let zoom_icon = |pane: &Pane| {
+		use stencil_icons::IconHandle;
+		let kids: Vec<_> = pane
+			.app
+			.ui
+			.children(zoom)
+			.iter()
+			.copied()
+			.filter(|&c| pane.app.ui.node(c).pseudo.is_none())
+			.collect();
+		assert_eq!(kids.len(), 1, "zoom button holds one icon, not stacked duplicates");
+		IconHandle { root: kids[0] }.current(&pane.app.ui)
+	};
+	assert_eq!(zoom_icon(&pane), Some(tern_icons::Icon::Expand.any()));
 	pane.app.ui.focus(zoom);
 	pane.key(Key::Enter);
 	settle_review(&mut pane);
@@ -18174,9 +18188,11 @@ fn work_counter_previews_its_run_and_reviews_a_frozen_copy_without_unfolding() {
 		pane.app.ui.rect_now(card).raw().w > width,
 		"Zoom expands the review without leaving it"
 	);
+	assert_eq!(zoom_icon(&pane), Some(tern_icons::Icon::Shrink.any()));
 	pane.key(Key::Space);
 	settle_review(&mut pane);
 	assert_eq!(pane.app.ui.rect_now(card).raw().w, width, "Space restores the review");
+	assert_eq!(zoom_icon(&pane), Some(tern_icons::Icon::Expand.any()));
 	let position = |pane: &Pane| pane.app.ui.text_content(with_class(pane, "kd-hn")[0]);
 	let next = with_class(&pane, "sf-wr-next")[0];
 	assert_eq!(position(&pane), "1/3");

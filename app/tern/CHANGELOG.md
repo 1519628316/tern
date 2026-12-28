@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- Zooming a **Recorded changes** review duplicated its zoom button icon
+
 ## 1.0.6
 
 ### Added
