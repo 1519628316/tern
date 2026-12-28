@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Remote screen sharing could accept malformed pointer images with impossible dimensions
+
 ## 1.0.6
 
 ### Added
