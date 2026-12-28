@@ -1759,10 +1759,15 @@
 			height: auto;
 			min-height: 32px;
 		}
-		/* shorter sliders, so most still fit beside their label */
+		/* The tab's limits leave room for the check and icon columns. In
+		   screen quality, close up the two gaps rather than shorten the tracks. */
 		@media (max-width: 340px) {
-			.mi-row {
+			.tn-limit-slider {
 				--sld-w: 96px;
+			}
+			.mi-row:not(.bare):has(> .sub > .sld.sc-quality-slider) {
+				padding-inline: 8px 0;
+				gap: 4px;
 			}
 		}
 		.tn-mi-btn {

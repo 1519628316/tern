@@ -85,6 +85,66 @@ impl<A: 'static> Slider<A> {
 	}
 }
 
+/// A stack of sliders whose values share a column. A step change only
+/// moves the thumb; a change to the list of steps resizes the column.
+struct ValueColumn {
+	values:  Vec<NodeId>,
+	pending: bool,
+}
+
+impl Slider {
+	/// Aligns the discrete sliders under `parent`. Call after patching its
+	/// rows so a removed slider no longer contributes to the column.
+	pub fn align_values(doc: &mut Document, parent: NodeId) {
+		Self::align_column(doc, parent, ".sld-v[data-steps]");
+	}
+
+	pub(super) fn align_column(doc: &mut Document, parent: NodeId, selector: &'static str) {
+		let values = doc.query_all_in(parent, selector).expect("slider selector");
+		if values.len() < 2 {
+			if doc.take_state::<ValueColumn>(parent).is_some()
+				&& let &[only] = values.as_slice()
+			{
+				doc.style(only).clear(P::Width);
+			}
+			return;
+		}
+		if let Some(column) = doc.state_mut::<ValueColumn>(parent) {
+			column.values = values;
+		} else {
+			doc.set_state(parent, ValueColumn { values, pending: false });
+		}
+		Self::resize_column(doc, parent);
+	}
+
+	pub(super) fn resize_column(doc: &mut Document, parent: NodeId) {
+		let Some(column) = doc.state_mut::<ValueColumn>(parent) else {
+			return;
+		};
+		if std::mem::replace(&mut column.pending, true) {
+			return;
+		}
+		doc.after_layout(parent, move |doc| {
+			let Some(mut column) = doc.take_state::<ValueColumn>(parent) else {
+				return;
+			};
+			column.pending = false;
+			// The sheet already lays out all the steps in ::before. Read
+			// that box, not the value's previous (possibly clipped) width.
+			let width = column
+				.values
+				.iter()
+				.filter_map(|&v| doc.children(v).first())
+				.map(|&probe| doc.box_size(probe).w)
+				.fold(0.0, f32::max);
+			for &value in &column.values {
+				doc.style(value).set(P::Width, Length::Px(width));
+			}
+			doc.set_state(parent, column);
+		});
+	}
+}
+
 /// A mounted [`Slider`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SliderHandle {
@@ -386,6 +446,12 @@ impl<A: 'static> RetainedComponent for Slider<A> {
 		}
 		if let Some(steps) = steps {
 			doc.set_attr(text, "data-steps", steps);
+			let column = doc
+				.inclusive_ancestors(root)
+				.find(|&p| doc.state::<ValueColumn>(p).is_some());
+			if let Some(parent) = column {
+				Slider::resize_column(doc, parent);
+			}
 		}
 		if changed || value != state.applied {
 			show(doc, root, value);
@@ -786,6 +852,141 @@ mod tests {
 		]);
 		key(&mut doc, Key::Escape, Modifiers::default());
 		assert_eq!(log.borrow().last().map(String::as_str), Some("closed"));
+	}
+
+	fn settle(doc: &mut Document) {
+		doc.begin_layout_batch();
+		doc.finish_layout(|_| {});
+	}
+
+	#[test]
+	fn a_menu_without_sliders_keeps_its_control_rows() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let menu = Menu::default()
+			.item(MenuItem::row("Name", "Orchard"))
+			.item(MenuItem::row("Color", "Green"))
+			.open(&mut doc, 10.0, 10.0);
+		doc.update(0.0);
+		doc.update(1000.0);
+		let tree = |doc: &Document| {
+			doc.query_all_in(menu.root, "*")
+				.expect("descendants")
+				.into_iter()
+				.map(|n| (n, doc.text_content(n), doc.box_size(n)))
+				.collect::<Vec<_>>()
+		};
+		let before = tree(&doc);
+		settle(&mut doc);
+		assert_eq!(before, tree(&doc));
+	}
+
+	#[test]
+	fn a_submenu_has_its_own_slider_column() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(1000.0, 700.0, 1.0);
+		let mut row = |step: &str| {
+			let host = doc.create(Tag::Span);
+			let slider = doc.mount_component::<Slider>(host, Slider::new("Rate", vec![step.into()]));
+			(MenuItem::row("Rate", host), slider)
+		};
+		let (a, first) = row("1");
+		let (b, second) = row("100 Mbps");
+		let (c, third) = row("2");
+		let (d, fourth) = row("No bandwidth limit");
+		Menu::default()
+			.item(a)
+			.item(b)
+			.item(MenuItem::submenu("More", vec![MenuItem::new("Auto"), c, d]))
+			.open(&mut doc, 10.0, 10.0);
+		doc.update(0.0);
+		settle(&mut doc);
+		let width = doc.box_size(first).w;
+		for k in [Key::Down, Key::Right] {
+			key(&mut doc, k, Modifiers::default());
+		}
+		settle(&mut doc);
+		assert_eq!(doc.box_size(first).w, width);
+		assert_eq!(doc.box_size(second).w, width);
+		assert_eq!(doc.box_size(third).w, doc.box_size(fourth).w);
+		assert!(doc.box_size(third).w > width);
+	}
+
+	#[test]
+	fn a_slider_column_grows_and_shrinks_with_its_rows() {
+		let mut doc = Document::new();
+		crate::install(&mut doc, &[&crate::testing::GEIST]);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let a = doc.mount_component::<Slider>(body, Slider::new("A", vec!["1".into()]));
+		Slider::align_values(&mut doc, body);
+		settle(&mut doc);
+		let single = doc.box_size(a).w;
+		let b =
+			doc.mount_component::<Slider>(body, Slider::new("B", vec!["No bandwidth limit".into()]));
+		Slider::align_values(&mut doc, body);
+		settle(&mut doc);
+		assert!(doc.box_size(a).w > single);
+		assert_eq!(doc.box_size(a).w, doc.box_size(b).w);
+		doc.remove(b);
+		Slider::align_values(&mut doc, body);
+		settle(&mut doc);
+		assert_eq!(doc.box_size(a).w, single);
+	}
+
+	#[test]
+	fn a_menus_sliders_share_the_widest_step_even_after_a_drag_or_patch() {
+		for (off, unit) in [("Off", "GB"), ("Désactivé", "Go"), ("Desactivado", "GB")] {
+			let mut doc = Document::new();
+			crate::install(&mut doc, &[&crate::testing::GEIST]);
+			doc.set_viewport(800.0, 600.0, 1.0);
+			let cpu = doc.create(Tag::Span);
+			let ram = doc.create(Tag::Span);
+			let cpus = std::iter::once(off.to_owned()).chain((1..=8).map(|n| n.to_string()));
+			let sizes = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128];
+			let memory = std::iter::once(off.to_owned())
+				.chain(sizes.map(|n| format!("{n} {unit}")))
+				.collect();
+			let first = doc.mount_component::<Slider>(cpu, Slider::new("vCPU", cpus.collect()));
+			let second = doc.mount_component::<Slider>(ram, Slider::new("RAM", memory));
+			Menu::default()
+				.item(MenuItem::row("vCPU", cpu))
+				.item(MenuItem::row("RAM", ram))
+				.open(&mut doc, 10.0, 10.0);
+			doc.update(0.0);
+			let aligned = |doc: &mut Document| {
+				doc.update(1000.0);
+				settle(doc);
+				let [a, b] = [first, second].map(|root| doc.rect_now(doc.children(root)[0]).raw());
+				assert_eq!(a.x, b.x, "{off}: {a:?} and {b:?}");
+				doc.box_size(first).w
+			};
+			let width = aligned(&mut doc);
+			let track = doc.children(second)[0];
+			let r = doc.rect_now(doc.children(track)[0]).raw();
+			let y = r.y + r.h / 2.0;
+			let (mods, pointer) = (Modifiers::default(), Pointer::MOUSE);
+			let button = PointerButton::Primary;
+			input(&mut doc, InputEvent::PointerDown { x: r.x, y, button, clicks: 1, pointer, mods });
+			input(&mut doc, InputEvent::PointerMove { x: r.right(), y, pointer, mods });
+			input(&mut doc, InputEvent::PointerUp { x: r.right(), y, button, pointer, mods });
+			assert_eq!(
+				doc.attr(track, "aria-valuenow")
+					.and_then(|v| v.text())
+					.as_deref(),
+				Some("14")
+			);
+			assert_eq!(width, aligned(&mut doc));
+			doc.patch_component::<Slider>(
+				second,
+				Slider::new("RAM", vec!["a much wider limit".into()]),
+			);
+			assert!(aligned(&mut doc) > width);
+			doc.patch_component::<Slider>(second, Slider::new("RAM", vec![off.to_owned()]));
+			assert!(aligned(&mut doc) <= width);
+		}
 	}
 
 	#[test]

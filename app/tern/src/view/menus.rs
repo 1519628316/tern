@@ -1697,6 +1697,7 @@ fn limit_slider<T: Copy + Ord + 'static>(
 		.disabled(why.is_some());
 	MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		let root = doc.mount_component::<Slider>(slot, slider);
+		doc.add_class(root, "tn-limit-slider");
 		#[cfg(desktop)]
 		doc.attach_component_sheets(root, "slider", &[super::cloud::CLOUD]);
 		doc.on_action::<SliderAction>(root, move |doc, act| {

@@ -94,6 +94,8 @@
 		&[data-steps]::before {
 			content: attr(data-steps);
 			display: block;
+			/* Keep the intrinsic width measurable even in a shared column. */
+			width: max-content;
 			height: 0;
 			overflow: hidden;
 			visibility: hidden;

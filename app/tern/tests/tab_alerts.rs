@@ -276,6 +276,16 @@ fn a_phone_tabs_menu_keeps_its_controls_in_line_with_its_other_rows() {
 					continue;
 				}
 				let slider = ui.has_class(part, "sld-track");
+				if slider {
+					let label = ui
+						.children(row)
+						.iter()
+						.copied()
+						.find(|&n| ui.node(n).is_text())
+						.expect("label");
+					let label = ui.rect_now(label).raw();
+					assert!(label.right() <= ui.rect_now(part).raw().x, "{name}: {label:?}");
+				}
 				assert!(!slider || edge.h < 40.0, "{name}'s slider left its label's line");
 				let part = ui.rect_now(part).raw();
 				assert!(
@@ -302,7 +312,13 @@ fn drag_last_slider(session: &mut Session<Tern>, locale: &str) -> Vec<String> {
 				.last()
 				.expect("a slider")
 		};
-		let track = last("body > .pop > .mi-row .sld-track");
+		let tracks = ui
+			.query_all("body > .pop > .mi-row .sld-track")
+			.expect("selector");
+		let &[first, track] = tracks.as_slice() else {
+			panic!("{locale}: expected two sliders, got {tracks:?}");
+		};
+		assert_eq!(ui.rect_now(first).raw().x, ui.rect_now(track).raw().x, "{locale}");
 		let text = last("body > .pop > .mi-row .sld-v");
 		let row = ui.rect_now(ui.closest(track, ".mi-row").expect("its row"));
 		let (row, edge) = (row.raw(), ui.rect_now(text).raw());
@@ -330,8 +346,54 @@ fn drag_last_slider(session: &mut Session<Tern>, locale: &str) -> Vec<String> {
 	run(session, &format!("touch move 1 {start} {y}"));
 	run(session, &format!("touch up 1 {start} {y}"));
 	run(session, "wait 400");
+	assert_eq!(place(session).0, at, "{locale}: the slider moved on release");
 	texts.dedup();
 	texts
+}
+
+#[test]
+fn screen_quality_keeps_both_labels_beside_full_tracks() {
+	for viewport in [PHONE, DESKTOP] {
+		let dir = tempfile::tempdir().expect("a directory");
+		let mut session = boot(&dir, viewport);
+		run(&mut session, "screen open");
+		let widths: &[u16] = if viewport == PHONE {
+			&[320, 375]
+		} else {
+			&[1000]
+		};
+		for &width in widths {
+			run(&mut session, &format!("size {width} 693"));
+			for submenu in [false, true] {
+				if submenu {
+					run(&mut session, "context pane");
+					run(&mut session, "wait 400");
+					let (x, y) = middle(&mut session, "body > .pop > .mi.has-sub", 0);
+					run(&mut session, &format!("click {x} {y}"));
+				} else {
+					run(&mut session, "click .sc-q");
+				}
+				run(&mut session, "wait 600");
+				let ui = &session.app().ui;
+				let tracks = ui.query_all(".pop .mi-row .sld-track").expect("tracks");
+				let &[a, b] = tracks.as_slice() else {
+					panic!("expected two sliders")
+				};
+				assert_eq!(ui.rect_now(a).raw().x, ui.rect_now(b).raw().x);
+				for track in [a, b] {
+					let row = ui.closest(track, ".mi-row").expect("row");
+					let size = ui.box_size(track);
+					assert_eq!((size.w, size.h), (112.0, 20.0), "{width}, submenu: {submenu}");
+					assert!(ui.box_size(row).h <= 32.0, "{width}: {} wrapped", ui.text_content(row));
+				}
+				if submenu {
+					run(&mut session, "key Escape");
+				}
+				run(&mut session, "key Escape");
+				run(&mut session, "wait 400");
+			}
+		}
+	}
 }
 
 #[test]
@@ -342,7 +404,7 @@ fn a_phone_menus_slider_holds_still_while_its_text_changes() {
 	// Bitrate: No cap is far wider than the rates in de and ru, and cs has
 	// the longest label.
 	run(&mut session, "screen open");
-	for tag in ["de", "ru", "cs", "en"] {
+	for tag in ["de", "ru", "cs", "en", "fr", "es"] {
 		let locale = Locale::parse(tag).expect("a locale");
 		with_locale(locale, || run(&mut session, "click .sc-q"));
 		run(&mut session, "wait 600");
@@ -354,9 +416,13 @@ fn a_phone_menus_slider_holds_still_while_its_text_changes() {
 	// RAM, whose Off is widest in es.
 	run(&mut session, "click .ph-menu");
 	run(&mut session, "wait 600");
-	let es = Locale::parse("es").expect("a locale");
-	with_locale(es, || open_drawer_menu(&mut session));
-	assert!(drag_last_slider(&mut session, "es").len() > 1);
+	for tag in ["en", "fr", "es"] {
+		let locale = Locale::parse(tag).expect("a locale");
+		with_locale(locale, || open_drawer_menu(&mut session));
+		assert!(drag_last_slider(&mut session, tag).len() > 1);
+		run(&mut session, "key Escape");
+		run(&mut session, "wait 400");
+	}
 }
 
 #[test]
@@ -479,12 +545,21 @@ fn muting_a_chatty_tab_offers_undo() {
 fn a_desktop_menus_slider_holds_still_while_its_text_changes() {
 	let dir = tempfile::tempdir().expect("a directory");
 	let mut session = boot(&dir, DESKTOP);
-	let (x, y) = middle(&mut session, ".tt", 0);
-	// RAM, whose Off is widest in es.
-	let es = Locale::parse("es").expect("a locale");
-	with_locale(es, || run(&mut session, &format!("click {x} {y} right")));
-	run(&mut session, "wait 400");
-	assert!(drag_last_slider(&mut session, "es").len() > 1);
+	run(&mut session, "screen open");
+	for tag in ["en", "fr", "es"] {
+		let locale = Locale::parse(tag).expect("a locale");
+		with_locale(locale.clone(), || run(&mut session, "click .sc-q"));
+		run(&mut session, "wait 600");
+		assert_eq!(drag_last_slider(&mut session, tag).len(), 11);
+		run(&mut session, "key Escape");
+		run(&mut session, "wait 400");
+		let (x, y) = middle(&mut session, ".tt", 0);
+		with_locale(locale, || run(&mut session, &format!("click {x} {y} right")));
+		run(&mut session, "wait 400");
+		assert!(drag_last_slider(&mut session, tag).len() > 1);
+		run(&mut session, "key Escape");
+		run(&mut session, "wait 400");
+	}
 }
 
 /// A plugin card's sliders: the second one's unit is as long as a unit gets.
@@ -530,7 +605,9 @@ fn a_plugin_cards_sliders_hold_still_and_keep_inside_it() {
 		let text = all(".wgc-plugin-slider .sld-v")[nth];
 		let right = ui.rect_now(text).raw().right();
 		assert!(right <= row.right() + 0.5, "{right} leaves {row:?}");
-		let track = ui.rect_now(all(".wgc-plugin-slider .sld-track")[nth]).raw();
+		let tracks = all(".wgc-plugin-slider .sld-track");
+		let track = ui.rect_now(tracks[nth]).raw();
+		assert_eq!(track.x, ui.rect_now(tracks[1 - nth]).raw().x);
 		assert!(track.x >= row.x, "{track:?} leaves {row:?}");
 		((track, row), ui.text_content(text))
 	};
