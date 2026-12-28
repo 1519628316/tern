@@ -505,6 +505,26 @@ fn duplicate_ids_reject_the_view_and_send_nothing() {
 }
 
 #[test]
+fn a_view_exceeding_the_depth_limit_sends_no_frame_and_keeps_the_previous_view() {
+	let (mut session, pipes) = connected::<()>(2);
+	let sf = session.open(SurfaceOptions::flow()).expect("open");
+	session.render(sf, text_view("a")).unwrap();
+	written(&pipes);
+	let mut node = tern_sdk::Node::from(ui::text("too deep"));
+	for _ in 0..64 {
+		node = ui::col().child(node).into();
+	}
+	assert!(matches!(session.render(sf, View::new().main(node)), Err(Error::InvalidView(_))));
+	assert!(written(&pipes).is_empty());
+	session.render(sf, text_view("ab")).unwrap();
+	let messages = written(&pipes);
+	let frames = frames(&messages);
+	assert_eq!(frames.len(), 1);
+	assert_eq!(frames[0]["s"], 2);
+	assert_eq!(frames[0]["ops"], json!([["text", "main.t", "append", "b"]]));
+}
+
+#[test]
 fn gone_closes_the_surface() {
 	let (mut session, pipes) = connected::<()>(2);
 	let sf = session.open(SurfaceOptions::inline()).expect("open");

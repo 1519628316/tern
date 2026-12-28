@@ -19,6 +19,7 @@
 use std::{
 	collections::{HashMap, HashSet},
 	fmt::{self, Write as _},
+	mem,
 	sync::Arc,
 };
 
@@ -28,7 +29,7 @@ use crate::{
 	Error,
 	ui::{
 		Node, View,
-		node::{Handler, Inner, Trigger},
+		node::{Handler, Inner, MAX_VIEW_DEPTH, Trigger, check_json_depth},
 	},
 	wire::{Event, Op, TextMode, WireNode, kind},
 };
@@ -55,6 +56,25 @@ struct Branch {
 	/// render that built it holds that node, so while it is the last render
 	/// a node at this address is that node, unchanged.
 	source:   usize,
+}
+
+impl Drop for Branch {
+	fn drop(&mut self) {
+		let mut pending = mem::take(&mut self.children);
+		while let Some(child) = pending.pop() {
+			if let Some(mut branch) = Arc::into_inner(child.0) {
+				pending.append(&mut branch.children);
+			}
+		}
+	}
+}
+
+fn check_depth(id: &str, depth: usize) -> Result<(), Error> {
+	if depth > MAX_VIEW_DEPTH {
+		Err(Error::InvalidView(format!("{id}: exceeds the depth limit ({MAX_VIEW_DEPTH})")))
+	} else {
+		Ok(())
+	}
 }
 
 impl fmt::Debug for Tree {
@@ -108,7 +128,8 @@ impl Tree {
 	}
 
 	/// Builds a wire node with the same validation used by plugin views.
-	fn from_json(id: String, node: &Value) -> Result<Self, Error> {
+	fn from_json(id: String, node: &Value, depth: usize) -> Result<Self, Error> {
+		check_depth(&id, depth)?;
 		let Some(obj) = node.as_object() else {
 			return Err(Error::InvalidView(format!("{id}: a node must be a table, got {node}")));
 		};
@@ -142,7 +163,7 @@ impl Tree {
 			if !seen.insert(child_id.clone()) {
 				return Err(Error::DuplicateId { path: id, key });
 			}
-			children.push(Self::from_json(child_id, child)?);
+			children.push(Self::from_json(child_id, child, depth + 1)?);
 		}
 		Ok(Self(Arc::new(Branch { id, kind: kind.to_owned(), props, children, source: 0 })))
 	}
@@ -172,7 +193,9 @@ impl<'a, M> Build<'a, M> {
 		node: Node<M>,
 		last: Option<&'a Tree>,
 		held: bool,
+		depth: usize,
 	) -> Result<Tree, Error> {
+		check_depth(id, depth)?;
 		let at = std::ptr::from_ref(node.inner()).addr();
 		if let Some(last) = last.filter(|t| t.0.source == at) {
 			self.reused = true;
@@ -187,7 +210,7 @@ impl<'a, M> Build<'a, M> {
 		}
 		// A node no clone shares is used up; a shared one is held, so its
 		// address names it until the next render.
-		let (inner, source, held) = match node.try_into_inner() {
+		let (mut inner, source, held) = match node.try_into_inner() {
 			Ok(inner) => (inner, 0, held),
 			Err(node) => {
 				let inner = node.inner().clone();
@@ -197,7 +220,7 @@ impl<'a, M> Build<'a, M> {
 				(inner, at, true)
 			},
 		};
-		let Inner { kind, mut props, children: mut nodes, handlers, slots } = inner;
+		let Inner { kind, props, children: nodes, handlers, slots } = &mut inner;
 		// Slotted children come after the body, as in every SDK, so a body
 		// child's index (and the id derived from it) doesn't depend on its
 		// slots.
@@ -209,11 +232,11 @@ impl<'a, M> Build<'a, M> {
 				.is_some_and(|k| slots.contains(&k))
 		};
 		nodes.sort_by_key(slotted);
-		for slot in &slots {
+		for slot in slots.iter() {
 			props.insert((*slot).into(), Value::String(format!("{id}.{slot}")));
 		}
 		if !handlers.is_empty() {
-			let found = attach(id, &mut props, handlers);
+			let found = attach(id, props, mem::take(handlers));
 			self.handlers.push((id.to_owned(), found));
 		}
 		let old = last.map_or(&[][..], Tree::children);
@@ -224,7 +247,7 @@ impl<'a, M> Build<'a, M> {
 		let mut by_id: Option<HashMap<&'a str, &'a Tree>> = None;
 		let mut children: Vec<Tree> = Vec::with_capacity(nodes.len());
 		let mut child_id = String::with_capacity(id.len() + 8);
-		for (i, child) in nodes.into_iter().enumerate() {
+		for (i, child) in mem::take(nodes).into_iter().enumerate() {
 			child_id.clear();
 			child_id.push_str(id);
 			child_id.push('.');
@@ -255,7 +278,7 @@ impl<'a, M> Build<'a, M> {
 					.get(child_id.as_str())
 					.copied()
 			});
-			children.push(self.tree(&child_id, child, last, held)?);
+			children.push(self.tree(&child_id, child, last, held, depth + 1)?);
 		}
 		match &seen {
 			None => self
@@ -265,7 +288,13 @@ impl<'a, M> Build<'a, M> {
 				.dropped
 				.extend(old.iter().filter(|t| !seen.contains(&t.0.id))),
 		}
-		Ok(Tree(Arc::new(Branch { id: id.to_owned(), kind, props, children, source })))
+		Ok(Tree(Arc::new(Branch {
+			id: id.to_owned(),
+			kind: mem::take(kind),
+			props: mem::take(props),
+			children,
+			source,
+		})))
 	}
 }
 
@@ -330,7 +359,8 @@ impl<M> Rendered<M> {
 	/// error).
 	///
 	/// # Errors
-	/// [`Error::DuplicateId`] when two siblings share an id.
+	/// [`Error::DuplicateId`] when two siblings share an id, or
+	/// [`Error::InvalidView`] when a tree exceeds 64 levels.
 	pub(crate) fn render(&mut self, view: View<M>) -> Result<Doc, Error> {
 		let mut build = Build {
 			sources:  Vec::new(),
@@ -344,7 +374,7 @@ impl<M> Rendered<M> {
 		let nodes = [main, dock, layer].into_iter().zip(&self.doc.regions);
 		for ((slot, name), (node, last)) in regions.iter_mut().zip(REGIONS).zip(nodes) {
 			match node {
-				Some(node) => *slot = Some(build.tree(name, node, last.as_ref(), false)?),
+				Some(node) => *slot = Some(build.tree(name, node, last.as_ref(), false, 1)?),
 				None => build.dropped.extend(last),
 			}
 		}
@@ -480,7 +510,8 @@ impl Doc {
 	/// Reconciles a view's tree (handlers are dropped).
 	///
 	/// # Errors
-	/// [`Error::DuplicateId`] when two siblings share an id.
+	/// [`Error::DuplicateId`] when two siblings share an id, or
+	/// [`Error::InvalidView`] when a tree exceeds 64 levels.
 	pub fn from_view<M>(view: View<M>) -> Result<Self, Error> {
 		Rendered::default().render(view)
 	}
@@ -495,9 +526,10 @@ impl Doc {
 	/// include the node path; duplicate-key errors also name the key.
 	///
 	/// # Errors
-	/// [`Error::InvalidView`] for a malformed view, [`Error::DuplicateId`]
-	/// when two siblings share an id.
+	/// [`Error::InvalidView`] for a malformed view or a tree exceeding 64
+	/// levels, [`Error::DuplicateId`] when two siblings share an id.
 	pub fn from_json(value: &Value) -> Result<Self, Error> {
+		check_json_depth(value)?;
 		let mut regions = [None, None, None];
 		match value {
 			Value::Null => {},
@@ -509,7 +541,7 @@ impl Doc {
 				}
 				for (slot, name) in regions.iter_mut().zip(REGIONS) {
 					if let Some(node) = obj.get(name).filter(|n| !n.is_null()) {
-						*slot = Some(Tree::from_json(name.to_owned(), node)?);
+						*slot = Some(Tree::from_json(name.to_owned(), node, 1)?);
 					}
 				}
 			},
@@ -716,6 +748,112 @@ mod tests {
 
 	use super::*;
 	use crate::ui;
+
+	fn nested<M>(mut node: Node<M>, levels: usize) -> Node<M> {
+		for _ in 1..levels {
+			node = ui::col().child(node).into();
+		}
+		node
+	}
+
+	fn nested_json(levels: usize) -> Value {
+		let mut node = json!({"k": "text", "p": {"text": "leaf"}});
+		for _ in 1..levels {
+			node = Value::Object(Map::from_iter([
+				("k".into(), Value::String("col".into())),
+				("c".into(), Value::Array(vec![node])),
+			]));
+		}
+		node
+	}
+
+	#[test]
+	fn the_protocol_depth_limit_round_trips_and_diffs_at_the_leaf() {
+		let old =
+			Doc::from_view(View::new().main(nested(ui::text::<()>("leaf").into(), MAX_VIEW_DEPTH)))
+				.unwrap();
+		let from_json = Doc::from_json(&json!({"main": nested_json(MAX_VIEW_DEPTH)})).unwrap();
+		assert_eq!(old, from_json);
+		let mut wire = old.regions()[0].as_ref().unwrap().wire();
+		for _ in 1..MAX_VIEW_DEPTH {
+			assert_eq!(wire.c.len(), 1);
+			wire = wire.c.pop().unwrap();
+		}
+		assert_eq!(wire.p["text"], "leaf");
+		let next = Doc::from_view(
+			View::new().main(nested(ui::text::<()>("leaf edited").into(), MAX_VIEW_DEPTH)),
+		)
+		.unwrap();
+		assert_eq!(old.ops(&next, "s1"), [Op::Text {
+			id:   format!("main{}", ".0".repeat(MAX_VIEW_DEPTH - 1)),
+			mode: TextMode::Append,
+			text: " edited".into(),
+		}]);
+	}
+
+	#[test]
+	fn all_json_view_entry_points_enforce_the_region_depth() {
+		let limit = nested_json(MAX_VIEW_DEPTH);
+		assert!(Node::<()>::from_json(&limit).is_ok());
+		assert!(View::<()>::from_json(&json!({"dock": limit})).is_ok());
+		let over = nested_json(MAX_VIEW_DEPTH + 1);
+		assert!(matches!(Node::<()>::from_json(&over), Err(Error::InvalidView(_))));
+		assert!(matches!(View::<()>::from_json(&json!({"dock": over})), Err(Error::InvalidView(_))));
+		assert!(matches!(Doc::from_json(&json!({"main": over})), Err(Error::InvalidView(_))));
+		// A list in View::from_json takes one level for its implicit col.
+		assert!(matches!(
+			View::<()>::from_json(&json!({"main": [limit]})),
+			Err(Error::InvalidView(_))
+		));
+		assert!(View::<()>::from_json(&json!({"main": [nested_json(MAX_VIEW_DEPTH - 1)]})).is_ok());
+	}
+
+	#[test]
+	fn rejecting_a_deep_view_releases_unique_nodes_and_keeps_shared_ones() {
+		let probe = Arc::new(());
+		let weak = Arc::downgrade(&probe);
+		let deep = nested(ui::text("leaf").on_click(probe).into(), MAX_VIEW_DEPTH * 16);
+		let shared = deep.clone();
+		assert!(matches!(Doc::from_view(View::new().main(deep)), Err(Error::InvalidView(_))));
+		assert!(weak.upgrade().is_some());
+		assert!(matches!(Doc::from_view(View::new().main(shared)), Err(Error::InvalidView(_))));
+		assert!(weak.upgrade().is_none());
+	}
+
+	#[test]
+	fn a_rejected_depth_change_preserves_the_last_render_and_its_handlers() {
+		let mut rendered = Rendered::default();
+		let leaf = Node::from(ui::text("leaf").on_click(7));
+		let accepted = nested(leaf, MAX_VIEW_DEPTH);
+		let before = rendered.render(View::new().main(accepted.clone())).unwrap();
+		assert!(matches!(
+			rendered.render(View::new().main([accepted.clone()])),
+			Err(Error::InvalidView(_))
+		));
+		let id = format!("main{}", ".0".repeat(MAX_VIEW_DEPTH - 1));
+		assert_eq!(rendered.route(&click(&id)), Some(7));
+		let after = rendered.render(View::new().main(accepted)).unwrap();
+		assert!(before.ops(&after, "s1").is_empty());
+	}
+
+	#[test]
+	fn deeply_nested_malformed_json_is_rejected_before_cloning_or_formatting() {
+		let mut prop = Value::Null;
+		for _ in 0..MAX_VIEW_DEPTH * 5 {
+			prop = Value::Array(vec![prop]);
+		}
+		let props = Value::Object(Map::from_iter([("data".into(), prop.clone())]));
+		for (name, value) in [("p", props), ("p", prop.clone()), ("c", prop)] {
+			let node = Value::Object(Map::from_iter([
+				("k".into(), Value::String("col".into())),
+				(name.into(), value),
+			]));
+			assert!(matches!(Node::<()>::from_json(&node), Err(Error::InvalidView(_))));
+			let view = Value::Object(Map::from_iter([("main".into(), node)]));
+			assert!(matches!(Doc::from_json(&view), Err(Error::InvalidView(_))));
+			assert!(matches!(View::<()>::from_json(&view), Err(Error::InvalidView(_))));
+		}
+	}
 
 	#[test]
 	fn json_empty_luau_tables_are_empty_children() {

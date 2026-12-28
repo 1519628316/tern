@@ -151,6 +151,12 @@ props and non-list children are errors. Unknown regions are rejected even
 when null. Duplicate sibling identities report the parent path and key
 (for example, `main: duplicate child key "a"`).
 
+Views may nest up to 64 node levels, counting a region root as the first
+level, as in TSP. A deeper view returns `Error::InvalidView` without
+changing the last rendered view. This also applies to trees loaded through
+`Node::from_json` and `View::from_json`. JSON inputs are also checked for
+excessive nesting of arrays and objects before their values are cloned.
+
 ### Handlers
 
 Nodes are generic over the program's message type `M` (`Node<M>`,

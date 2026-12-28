@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins & SDK
+
+- Rust SDK apps could crash when building or releasing deeply nested views; views over the depth limit now report an error
+
 ## 1.0.6
 
 ### Added

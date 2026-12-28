@@ -816,7 +816,8 @@ impl<M> Session<M> {
 	/// children.
 	///
 	/// # Errors
-	/// [`Error::DuplicateId`] (nothing is sent), a closed surface, or I/O.
+	/// [`Error::DuplicateId`] or [`Error::InvalidView`] for an invalid tree
+	/// (nothing is sent), a closed surface, or I/O.
 	pub fn render(&mut self, sf: Surface, view: impl Into<View<M>>) -> Result<(), Error> {
 		let credits = self.caps.credits;
 		let state = open(&mut self.surfaces, sf)?;
