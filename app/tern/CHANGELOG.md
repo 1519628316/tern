@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Scrolling an agent chat put the keyboard away, so you couldn't read back while writing a reply
+
 ## 1.0.6
 
 ### Added

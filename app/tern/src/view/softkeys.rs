@@ -9,10 +9,12 @@
 //! keyboard goes down after the tap landed (going down at once, it would
 //! give its room back to the window and move what the finger is on before
 //! it lifts), and a press that turns into a scroll takes back the focus it
-//! gave. Between presses Tern focuses no pane's input by itself
-//! ([`may_focus`]: a pane shown, an overlay closed, the drawer gone). The
-//! platform raises the keyboard when a touch ends with a field focused, so
-//! where focus rests after a press is the whole rule.
+//! gave. A chat's transcript scrolls under the keyboard: only a tap on it
+//! puts the keyboard away ([`Leaving::Tapped`]). Between presses Tern
+//! focuses no pane's input by itself ([`may_focus`]: a pane shown, an
+//! overlay closed, the drawer gone). The platform raises the keyboard when a
+//! touch ends with a field focused, so where focus rests after a press is
+//! the whole rule.
 //!
 //! The key row (`esc tab ctrl alt ↑ ↓ | ~`, the arrows in a full-screen
 //! program and in a chat) rides the keyboard only while a pane's input has
@@ -68,9 +70,22 @@ struct Press {
 	/// where it touched down. None for one on a scrollbar, whose drag is no
 	/// scroll that ends it ([`moved`]).
 	was:     Option<(bool, Vec2)>,
-	/// The touch press under way doesn't type, though typing was engaged:
-	/// the field lets go when it ends ([`released`], [`scrolled`]).
-	leaving: bool,
+	/// Whether the touch press under way puts the keyboard away.
+	leaving: Leaving,
+}
+
+/// When a touch press that doesn't type, though typing was engaged, lets go
+/// of the field.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Leaving {
+	/// Never: the press types, or typing wasn't engaged.
+	#[default]
+	Never,
+	/// As it lifts from a tap ([`released`]). One that scrolls keeps the
+	/// field, so a chat is read back while a reply is written.
+	Tapped,
+	/// As it ends, a tap ([`released`]) or a drag ([`scrolled`]).
+	Ended,
 }
 
 fn press_state(doc: &Document) -> Press {
@@ -247,7 +262,7 @@ pub fn end_typing(app: &mut Tern, pane: u64) {
 	}
 	let mut st = press_state(&app.ui);
 	st.engaged = false;
-	st.leaving = false;
+	st.leaving = Leaving::Never;
 	set_press(&mut app.ui, st);
 	blur_field_doc(&mut app.ui);
 	follow_focus(app);
@@ -315,14 +330,26 @@ pub fn chat(ui: &Document, tv: NodeId) -> bool {
 		.any(|&region| !ui.children(region).is_empty())
 }
 
+/// The grid of the chat whose transcript `target` is in: its messages, not
+/// its dock, overlays or scrollbar.
+fn transcript(doc: &Document, target: NodeId) -> Option<NodeId> {
+	let tv = doc.closest(target, ".tv")?;
+	(doc.closest(target, SURFACE).is_none()
+		&& doc.closest(target, SCROLLBAR).is_none()
+		&& chat(doc, tv))
+	.then_some(tv)
+}
+
 /// A press on a touch client (capture): a finger or a pen engages typing
 /// on what takes it, else disengages: at once when typing wasn't engaged,
 /// else as the press ends ([`released`], [`scrolled`]), the field keeping
 /// focus until then; a mouse or trackpad press (an iPad's pointer) goes back
-/// to the desktop's rules. A scrollbar engages nothing: a chat's lets go as
-/// the finger lifts, however far it dragged (the keyboard going down resizes
-/// the track, which would move the drag's place in the chat), a terminal's or
-/// an editor's leaves typing as it is, as scrolling their text does.
+/// to the desktop's rules. A chat's transcript lets go for a tap alone, and
+/// a finger that catches its flick doesn't tap. A scrollbar engages nothing:
+/// a chat's lets go as the finger lifts, however far it dragged (the keyboard
+/// going down resizes the track, which would move the drag's place in the
+/// chat), a terminal's or an editor's leaves typing as it is, as scrolling
+/// their text does.
 fn press(doc: &mut Document, ev: &mut Event) {
 	let mut st = press_state(doc);
 	if !doc.has_class(doc.root(), "tn-touch") || ev.button != PointerButton::Primary {
@@ -357,7 +384,15 @@ fn press(doc: &mut Document, ev: &mut Event) {
 	st.was = scrollbar
 		.is_none()
 		.then(|| (st.engaged, Vec2::new(ev.x, ev.y)));
-	st.leaving = !typing && (st.engaged || leaving_field);
+	st.leaving = if typing || !(st.engaged || leaving_field) {
+		Leaving::Never
+	} else {
+		match transcript(doc, ev.target) {
+			Some(tv) if stencil_termview::coasting(doc, tv) => Leaving::Never,
+			Some(_) => Leaving::Tapped,
+			None => Leaving::Ended,
+		}
+	};
 	st.engaged |= typing;
 	set_press(doc, st);
 	if leaving_field {
@@ -391,7 +426,7 @@ fn pressed(doc: &mut Document, ev: &mut Event) {
 	if st.was.is_none() {
 		return;
 	}
-	if !st.engaged && !st.leaving {
+	if !st.engaged && st.leaving == Leaving::Never {
 		blur_field_doc(doc);
 	} else if doc.input().press_focus() == PressFocus::Normal
 		&& doc
@@ -423,12 +458,13 @@ pub fn held(app: &mut Tern) {
 }
 
 /// The press became a scroll or a pinch: a field it focused lets go, and so
-/// does one a press that doesn't type leaves.
+/// does one a press that doesn't type leaves, unless it scrolls a chat
+/// ([`Leaving::Tapped`]).
 fn scrolled(doc: &mut Document) {
 	let mut st = press_state(doc);
 	let leaving = std::mem::take(&mut st.leaving);
 	let gave = st.was.take().is_some_and(|(was, _)| !was);
-	if leaving || gave {
+	if leaving == Leaving::Ended || gave {
 		st.engaged = false;
 		set_press(doc, st);
 		blur_field_doc(doc);
@@ -451,8 +487,7 @@ fn released(doc: &mut Document, ev: &mut Event) {
 	let mut st = press_state(doc);
 	let engaged = st.engaged && matches!(st.was, Some((false, _)));
 	st.was = None;
-	let leaving = std::mem::take(&mut st.leaving);
-	if leaving {
+	if std::mem::take(&mut st.leaving) != Leaving::Never {
 		st.engaged = false;
 		set_press(doc, st);
 		blur_field_doc(doc);
