@@ -441,12 +441,12 @@ impl RetainedComponent for DisasmPane {
 								let rect = doc.rect(ev.current).raw();
 								doc.emit(ev.current, DisasmAct::OpenActionsMenu(rect.x, rect.y + rect.h + 4.0));
 							}}><i:more/></button>
-						// Hidden where the pane wears its header, which has its own (shell.css).
-						<button class="da-ic-btn tn-bar-x"
-							title={Command::ClosePane.title()}
-							aria-label={stencil_i18n::tr!("stage.stage.close_block")}
-							on:click={DisasmAct::Close}><i:x/></button>
 					</div>
+					// Hidden where the pane wears its header, which has its own (shell.css).
+					<button class="da-ic-btn tn-bar-x"
+						title={Command::ClosePane.title()}
+						aria-label={stencil_i18n::tr!("stage.stage.close_block")}
+						on:click={DisasmAct::Close}><i:x/></button>
 				</div>
 				<div class="da-nav-slot"/>
 				<div class="da-main">
