@@ -151,11 +151,27 @@ impl Query {
 	}
 }
 
-/// Calls `f` with every valid, non-empty instance name and value of the
-/// wildcard `counter`.
+/// Calls `f` with the name and value of every valid item of the wildcard
+/// `counter` whose name pointer is non-null. A non-null name may be empty.
 fn items(
 	counter: PDH_HCOUNTER,
 	format: PDH_FMT,
+	buf: &mut Vec<u64>,
+	f: impl FnMut(&str, &PDH_FMT_COUNTERVALUE),
+) {
+	items_with(
+		|size, count, out| {
+			// SAFETY: `size` and `out` describe either a zero-size probe (`out`
+			// is null) or `buf`'s aligned writable storage.
+			unsafe { PdhGetFormattedCounterArrayW(counter, format, size, count, out) }
+		},
+		buf,
+		f,
+	);
+}
+
+fn items_with(
+	mut read: impl FnMut(&mut u32, &mut u32, *mut PDH_FMT_COUNTERVALUE_ITEM_W) -> u32,
 	buf: &mut Vec<u64>,
 	f: impl FnMut(&str, &PDH_FMT_COUNTERVALUE),
 ) {
@@ -171,10 +187,7 @@ fn items(
 		} else {
 			buf.as_mut_ptr().cast()
 		};
-		// SAFETY: either a null size probe or `bytes` of aligned writable
-		// storage.
-		let status =
-			unsafe { PdhGetFormattedCounterArrayW(counter, format, &mut size, &mut count, out) };
+		let status = read(&mut size, &mut count, out);
 		if status == 0 {
 			let count = count as usize;
 			if count == 0
@@ -182,7 +195,7 @@ fn items(
 			{
 				return;
 			}
-			// SAFETY: PDH wrote `count` items within `buf`. Their non-null
+			// SAFETY: `read` wrote `count` items within `buf`. Their non-null
 			// names stay valid until the buffer is reused.
 			unsafe { named_values(std::slice::from_raw_parts(out, count), f) };
 			return;
@@ -250,7 +263,15 @@ fn instance_pid(name: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+	use std::mem::size_of;
+
 	use super::*;
+
+	fn named_item(name: *mut u16) -> PDH_FMT_COUNTERVALUE_ITEM_W {
+		let mut item = PDH_FMT_COUNTERVALUE_ITEM_W::default();
+		item.szName = name;
+		item
+	}
 
 	#[test]
 	fn an_unnamed_counter_does_not_hide_the_next_process() {
@@ -261,5 +282,100 @@ mod tests {
 		// SAFETY: the second name is NUL-terminated and lives through the call.
 		unsafe { named_values(&rows, |name, _| pids.push(instance_pid(name))) };
 		assert_eq!(pids, [Some(1234)]);
+	}
+
+	#[test]
+	fn a_short_buffer_is_reprobed_with_a_null_pointer() {
+		for status in [PDH_MORE_DATA, PDH_INVALID_ARGUMENT] {
+			let mut name: Vec<u16> = "pid_4321_engtype_3D\0".encode_utf16().collect();
+			let name_ptr = name.as_mut_ptr();
+			let mut buf = vec![0u64; 8];
+			let mut calls = 0;
+			let mut pids = Vec::new();
+			items_with(
+				|size, count, out| {
+					calls += 1;
+					match calls {
+						1 => {
+							assert!(!out.is_null());
+							*size = 1;
+							*count = 0;
+							status
+						},
+						2 => {
+							assert!(out.is_null());
+							assert_eq!(*size, 0);
+							*size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
+							*count = 1;
+							PDH_MORE_DATA
+						},
+						_ => {
+							assert!(!out.is_null());
+							// SAFETY: `out` is the buffer sized by the size probe.
+							unsafe { out.write(named_item(name_ptr)) };
+							*size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>() as u32;
+							*count = 1;
+							0
+						},
+					}
+				},
+				&mut buf,
+				|name, _| pids.push(instance_pid(name)),
+			);
+			assert_eq!(calls, 3, "status {status}");
+			assert_eq!(pids, [Some(4321)], "status {status}");
+		}
+	}
+
+	#[test]
+	fn a_fitting_reused_buffer_is_read_in_one_call() {
+		let mut name: Vec<u16> = "pid_5678_engtype_3D\0".encode_utf16().collect();
+		let name_ptr = name.as_mut_ptr();
+		let mut buf = vec![0u64; 8];
+		let first = buf.as_ptr();
+		let bytes = size_of_val(buf.as_slice());
+		let mut calls = 0;
+		let mut pids = Vec::new();
+		items_with(
+			|size, count, out| {
+				calls += 1;
+				assert_eq!(out as *const u64, first);
+				assert_eq!(*size as usize, bytes);
+				// SAFETY: `out` is the reused buffer of the given size.
+				unsafe { out.write(named_item(name_ptr)) };
+				*size = bytes as u32;
+				*count = 1;
+				0
+			},
+			&mut buf,
+			|name, _| pids.push(instance_pid(name)),
+		);
+		assert_eq!(calls, 1);
+		assert_eq!(pids, [Some(5678)]);
+	}
+
+	#[test]
+	fn an_oversized_item_count_is_not_read() {
+		let item_size = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+		let allocated = 8 * size_of::<u64>();
+		for (reported, count) in
+			[(1, 1), ((allocated * 2) as u32, ((allocated * 2) / item_size) as u32)]
+		{
+			let mut buf = vec![0u64; 8];
+			let mut calls = 0;
+			let mut callbacks = 0;
+			items_with(
+				|size, items, out| {
+					calls += 1;
+					assert!(!out.is_null());
+					*size = reported;
+					*items = count;
+					0
+				},
+				&mut buf,
+				|_, _| callbacks += 1,
+			);
+			assert_eq!((calls, callbacks), (1, 0), "size {reported}, count {count}");
+		}
 	}
 }
