@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Opening MP4 or QuickTime files with deeply nested audio metadata could crash Tern
+
 ## 1.0.6
 
 ### Added
