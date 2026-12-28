@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins & SDK
+
+- Avatar and attachment pictures stayed missing in windows opened after they were sent, such as on another computer
+
 ## 1.0.6
 
 ### Added

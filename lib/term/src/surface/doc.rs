@@ -258,7 +258,7 @@ impl SubtreeCounts {
 /// collected in the same pass as applying or pre-building the frame.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FrameNamed {
-	/// Blob ids named by `image` nodes and `editor`/`input` `decor` ranges.
+	/// The ids of the blobs those nodes draw ([`super::drawn_blobs`]).
 	pub(crate) blobs: Vec<String>,
 	/// Ids of `media` nodes added or whose `path`/`rev` was set.
 	pub(crate) media: Vec<Arc<str>>,
@@ -1731,16 +1731,7 @@ impl Document {
 		let mut card_dirty = false;
 		let mut media_touched = false;
 		for (key, value) in entries {
-			if kind == Kind::Image
-				&& key == "blob"
-				&& let Some(blob) = value.as_str()
-			{
-				named.blobs.push(blob.to_owned());
-			} else if matches!(kind, Kind::Editor | Kind::Input) && key == "decor" {
-				named
-					.blobs
-					.extend(super::decor_blobs(Some(&value)).map(str::to_owned));
-			} else if kind == Kind::Media && (key == "path" || key == "rev") {
+			if kind == Kind::Media && (key == "path" || key == "rev") {
 				media_touched = true;
 			}
 			if key == "role" || key == "composerPart" {
@@ -1780,6 +1771,9 @@ impl Document {
 				}
 			}
 		}
+		named
+			.blobs
+			.extend(super::drawn_blobs(kind, &node.props).map(str::to_owned));
 		if media_touched {
 			named.media.push(Arc::clone(&id));
 		}
@@ -3117,19 +3111,12 @@ fn push_built_node(
 		if value.get("age").is_some_and(Value::is_number) {
 			nested.push((key.clone(), now));
 		}
-		if kind == Kind::Image
-			&& key == "blob"
-			&& let Some(blob) = value.as_str()
-		{
-			sink.named.blobs.push(blob.to_owned());
-		} else if matches!(kind, Kind::Editor | Kind::Input) && key == "decor" {
-			sink
-				.named
-				.blobs
-				.extend(super::decor_blobs(Some(value)).map(str::to_owned));
-		}
 		props_weight += key.len() + value_weight(value);
 	}
+	sink
+		.named
+		.blobs
+		.extend(super::drawn_blobs(kind, &props).map(str::to_owned));
 	if kind == Kind::Media {
 		sink.named.media.push(Arc::clone(&id));
 	}

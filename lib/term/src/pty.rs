@@ -272,7 +272,7 @@ pub trait Link: Send {
 	fn password_input(&self) -> bool {
 		false
 	}
-	/// Asks the far end for blobs `ids` this mirror's `image` nodes name
+	/// Asks the far end for blobs `ids` this mirror's nodes name
 	/// but neither its store nor its blob cache holds
 	/// ([`Screen::take_missing_blobs`]); the far end sends those it has
 	/// ([`Inbox::push_blob`]). A link with no far end to ask ignores it.

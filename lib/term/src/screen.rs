@@ -760,7 +760,7 @@ struct SurfaceState {
 	/// Blobs taken in for mirrors ([`Config::relay_blobs`]), until
 	/// [`Screen::take_relayed_blobs`].
 	relayed_blobs:      Vec<crate::surface::RelayedBlob>,
-	/// Blob ids `image` nodes named that neither the store nor the blob
+	/// Blob ids nodes named that neither the store nor the blob
 	/// cache holds, until [`Screen::take_missing_blobs`].
 	missing_blobs:      Vec<String>,
 	/// The host routes live audio ([`Screen::set_live_audio`]).
