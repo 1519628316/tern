@@ -19,6 +19,10 @@ versions (`src/changelog.rs`).
 
 - On Android 13 and later, the screen jumped when the keyboard opened or closed instead of moving with it
 
+#### omp & agent chats
+
+- Clicking a web address in inline code copied it instead of opening it
+
 ## 1.0.6
 
 ### Added
