@@ -468,8 +468,8 @@ fn adopt(doc: &mut Document, holder: NodeId, target: NodeId) {
 /// A row's check column.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CheckSlot {
-	/// No column: nothing in the level is checkable, or the row has no label
-	/// to align.
+	/// No column: nothing in the level is checkable, the row has no label to
+	/// align, or its lead stands there.
 	Absent,
 	/// The column without a mark.
 	Empty,
@@ -527,12 +527,12 @@ fn build(
 		MenuItemSpec::Row(row) | MenuItemSpec::Submenu { row, .. } => row.checked.is_some(),
 		_ => false,
 	});
-	// When any labeled row has a leading visual, every one keeps its column so
-	// labels share one text edge.
+	// When any item has a leading visual, every labeled row keeps its column so
+	// labels share one text edge. Visuals only control rows have stand in the
+	// check's column if there is one: a control never has a check itself.
 	let leads = items.iter().any(|i| match i {
-		MenuItemSpec::Row(row)
-		| MenuItemSpec::Submenu { row, .. }
-		| MenuItemSpec::Control { row, labeled: true, .. } => row.lead.is_some(),
+		MenuItemSpec::Row(row) | MenuItemSpec::Submenu { row, .. } => row.lead.is_some(),
+		MenuItemSpec::Control { row, labeled: true, .. } => !checks && row.lead.is_some(),
 		_ => false,
 	});
 	let mut entries = Vec::new();
@@ -597,7 +597,7 @@ fn build(
 			}
 			doc.append(root, node);
 			// Unlabeled controls take the whole row: no label to align.
-			let check = if checks && labeled {
+			let check = if checks && labeled && (leads || lead.is_none()) {
 				CheckSlot::Empty
 			} else {
 				CheckSlot::Absent

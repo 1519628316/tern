@@ -1680,12 +1680,12 @@ mod tests {
 	}
 
 	/// Items and control rows start their labels on one edge, whether or not
-	/// the menu has checks, and whichever kind of row has the icons.
+	/// the menu has checks, and whichever kind of row has the icons. Icons only
+	/// control rows have take no column beside the checks'.
 	#[test]
 	fn control_row_labels_line_up_with_item_labels() {
 		let lead = |item: MenuItem, on| if on { item.lead(Icon::Folder) } else { item };
-		for case in 0..8 {
-			let (checks, item_icons, control_icons) = (case & 1 != 0, case & 2 != 0, case & 4 != 0);
+		let label_edge = |checks, item_icons, control_icons| {
 			let mut awake = MenuItem::new("Keep awake");
 			if checks {
 				awake = awake.checked(true);
@@ -1714,7 +1714,12 @@ mod tests {
 				edges.iter().all(|x| (x - edges[0]).abs() < 0.01),
 				"checks {checks}, item icons {item_icons}, control icons {control_icons}: {edges:?}"
 			);
+			edges[0]
+		};
+		for case in 0..8 {
+			label_edge(case & 1 != 0, case & 2 != 0, case & 4 != 0);
 		}
+		assert_eq!(label_edge(true, false, true), label_edge(true, false, false));
 	}
 
 	#[test]
