@@ -77,7 +77,8 @@
 //! A pane counts as read once it has stayed in sight (focused, its window in
 //! front) for [`READ_MS`] ([`sync_sight`]): tabs and sessions passed through
 //! on the way elsewhere (⇧⌘], a session switch) keep their alerts and
-//! entries.
+//! entries. That stay also wakes a hibernated pane under the Wake on focus
+//! setting.
 
 use std::time::Duration;
 
@@ -1160,7 +1161,8 @@ pub(super) fn acknowledge_in_sight(app: &mut Tern) {
 	}
 }
 
-/// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go.
+/// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go, and
+/// asleep it wakes under Wake on focus.
 fn read(app: &mut Tern, pane: u64) {
 	if app.inbox.sight.map(|(p, _)| p) != Some(pane) {
 		return;
@@ -1170,6 +1172,9 @@ fn read(app: &mut Tern, pane: u64) {
 			sight.1 = None;
 		}
 		app.session.seen();
+		if app.session.settings.hibernate.wake_on_focus {
+			app.session.wake_pane(pane);
+		}
 		app.render();
 	} else {
 		// Out of sight since, with no render to notice: the next one starts

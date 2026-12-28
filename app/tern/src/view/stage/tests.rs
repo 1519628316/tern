@@ -1434,6 +1434,40 @@ fn typing_in_a_hibernated_composer_updates_locally_and_respects_wake_on_type() {
 	assert!(waking(&app, pane), "the first keystroke wakes it");
 }
 
+/// With Wake on focus a sleeping pane wakes once it has stayed in sight, not
+/// when passed through or behind an unfocused window; without it, staying
+/// never wakes it.
+#[test]
+fn a_hibernated_pane_wakes_on_focus_only_after_a_stay() {
+	let Asleep { mut app, pane, .. } = asleep();
+	let show = |app: &mut Tern, tab: usize, at: f64| {
+		app.session.select_tab(tab);
+		app.render();
+		frame_at(app, at);
+	};
+	frame_at(&mut app, 1_500.0);
+	assert!(!waking(&app, pane), "off by default");
+
+	app.session.settings.hibernate.wake_on_focus = true;
+	show(&mut app, 1, 1_600.0);
+	show(&mut app, 0, 1_700.0);
+	frame_at(&mut app, 2_500.0);
+	show(&mut app, 1, 2_600.0);
+	frame_at(&mut app, 4_000.0);
+	assert!(!waking(&app, pane), "passing through leaves it asleep");
+
+	show(&mut app, 0, 4_100.0);
+	stencil_window::Doc::window_focus(&mut app, false);
+	frame_at(&mut app, 6_000.0);
+	assert!(!waking(&app, pane), "a window in the background does not count");
+
+	stencil_window::Doc::window_focus(&mut app, true);
+	frame_at(&mut app, 6_100.0);
+	assert!(!waking(&app, pane), "coming back starts the wait over");
+	frame_at(&mut app, 7_200.0);
+	assert!(waking(&app, pane), "a stay wakes it");
+}
+
 #[test]
 fn a_whitespace_return_keeps_the_acp_draft_editable_while_waking() {
 	use super::super::composer;
