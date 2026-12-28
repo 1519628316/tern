@@ -50,7 +50,7 @@ use std::{
 	io::Read as _,
 	path::{Path, PathBuf},
 	process::{Command, Stdio},
-	sync::Arc,
+	sync::{Arc, Weak},
 	thread,
 	time::{Duration, Instant},
 };
@@ -336,7 +336,9 @@ struct Entry {
 	dirty:    bool,
 	/// ovnfs' `touched` when its `HEAD` was read.
 	touched:  String,
-	/// Time of the last probe, also identifying its background count.
+	/// Last `HEAD` read, independent of a slow background count.
+	head_at:  Instant,
+	/// Time of the requested change count.
 	checked:  Instant,
 	/// Which probe the displayed count belongs to.
 	counted:  Option<Instant>,
@@ -431,6 +433,11 @@ impl Checkouts {
 		let count = self.counter.is_some() || mounts.len() <= COUNTED_WORKTREES;
 		let before: Vec<Worktree> = self.entries.iter().map(|e| e.worktree.clone()).collect();
 		let mut old = std::mem::take(&mut self.entries);
+		// An unchanged count lands without waking us. Adopt it before
+		// deciding which unstamped checkouts need another probe.
+		if let Some(counter) = &self.counter {
+			counter.counts.lock().adopt(&mut old);
+		}
 		// Whether each entry's `HEAD` is read again.
 		let mut stale = Vec::with_capacity(mounts.len());
 		for listed in mounts {
@@ -448,14 +455,11 @@ impl Checkouts {
 				continue;
 			}
 			// A checkout read again keeps its last count until a new one lands.
-			let refresh = known.as_ref().is_none_or(|e| {
-				// Don't expire a slow count before its result can land.
-				let expired =
-					(!count || !e.count_due()) && now.duration_since(e.checked) >= UNSTAMPED_REFRESH;
-				e.touched != listed.touched
-					|| listed.touched.is_empty() && (e.dirty != listed.dirty || expired)
+			let changed = known.as_ref().is_none_or(|e| {
+				e.touched != listed.touched || listed.touched.is_empty() && e.dirty != listed.dirty
 			});
 			let mut entry = known.unwrap_or_else(|| Entry {
+				head_at:  now,
 				checked:  now,
 				dirty:    false,
 				touched:  String::new(),
@@ -470,9 +474,15 @@ impl Checkouts {
 					kind:    WorktreeKind::Checkout,
 				},
 			});
+			let refresh = changed
+				|| listed.touched.is_empty() && now.duration_since(entry.head_at) >= UNSTAMPED_REFRESH;
 			stale.push(refresh);
 			if refresh {
-				entry.checked = now;
+				entry.head_at = now;
+				// A timer must not supersede an in-flight count.
+				if changed || !entry.count_due() {
+					entry.checked = now;
+				}
 			}
 			entry.dirty = listed.dirty;
 			entry.touched = listed.touched;
@@ -506,9 +516,7 @@ impl Checkouts {
 				}
 			});
 			if let Some(counter) = &self.counter {
-				for entry in self.entries.iter_mut().filter(|e| e.count_due()) {
-					counter.sync(repo, cli, entry);
-				}
+				counter.sync(repo, cli, &mut self.entries);
 			}
 		}
 		self.moved |= before.iter().ne(self.entries.iter().map(|e| &e.worktree));
@@ -554,33 +562,51 @@ struct Ask {
 	shown:   usize,
 }
 
-impl Counter {
-	/// Reuse this probe's count or queue the latest request for this checkout.
-	fn sync(self: &Arc<Self>, repo: &Repo, cli: &Cli, entry: &mut Entry) {
-		let mut counts = self.counts.lock();
-		if let Some(&(at, changes)) = counts.done.get(&entry.worktree.name)
-			&& at == entry.checked
-		{
-			entry.worktree.changes = changes;
-			entry.counted = Some(at);
+impl Counts {
+	/// Apply finished counts that still match their requested probe.
+	fn adopt(&mut self, entries: &mut [Entry]) {
+		if self.done.is_empty() {
 			return;
 		}
+		for entry in entries.iter_mut().filter(|e| e.count_due()) {
+			if let Some((at, changes)) = self.done.remove(&entry.worktree.name)
+				&& at == entry.checked
+			{
+				entry.worktree.changes = changes;
+				entry.counted = Some(at);
+			}
+		}
+	}
+
+	fn request(&mut self, repo: &Repo, entry: &Entry) {
 		let name = &entry.worktree.name;
-		if counts
+		if self
 			.asked
 			.get(name)
 			.is_none_or(|ask| ask.checked != entry.checked)
 		{
-			counts.asked.insert(name.clone(), Ask {
+			self.asked.insert(name.clone(), Ask {
 				urgent:  entry.dirty || (entry.counted.is_some() && !entry.touched.is_empty()),
 				checked: entry.checked,
 				there:   Repo { root: entry.worktree.path.clone(), config: repo.config.clone() },
 				shown:   entry.worktree.changes,
 			});
 		}
-		if !counts.running {
-			let (counter, cli) = (Arc::clone(self), cli.clone());
-			match Builder::new("git-checkouts", Qos::Utility).spawn(move || counter.run(&cli)) {
+	}
+}
+
+impl Counter {
+	/// Queue the entire listing before the counter can choose its first batch.
+	fn sync(self: &Arc<Self>, repo: &Repo, cli: &Cli, entries: &mut [Entry]) {
+		let mut counts = self.counts.lock();
+		// More results may have landed while reading checkout heads.
+		counts.adopt(entries);
+		for entry in entries.iter().filter(|e| e.count_due()) {
+			counts.request(repo, entry);
+		}
+		if !counts.running && !counts.asked.is_empty() {
+			let (counter, cli) = (Arc::downgrade(self), cli.clone());
+			match Builder::new("git-checkouts", Qos::Utility).spawn(move || Self::run(counter, &cli)) {
 				Ok(_) => counts.running = true,
 				Err(error) => tracing::warn!(%error, "cannot start the checkout counter"),
 			}
@@ -589,11 +615,12 @@ impl Counter {
 
 	/// Counts what is asked until nothing is left, running `landed` after
 	/// each batch in which a count differs from what its read showed.
-	fn run(&self, cli: &Cli) {
+	fn run(owner: Weak<Self>, cli: &Cli) {
 		let (mut urgent, mut rest) = (Vec::new(), Vec::new());
-		loop {
+		// Keep the counter alive for just one batch at a time.
+		while let Some(counter) = owner.upgrade() {
 			let mut batch: Vec<_> = {
-				let mut counts = self.counts.lock();
+				let mut counts = counter.counts.lock();
 				// Freeze names for a round, but use each one's latest request.
 				// Edits to a checkout already served wait for the next round.
 				if urgent.is_empty() && rest.is_empty() {
@@ -627,7 +654,7 @@ impl Counter {
 			});
 			let mut differ = false;
 			{
-				let mut counts = self.counts.lock();
+				let mut counts = counter.counts.lock();
 				for (name, ask, changes) in batch {
 					if counts.asked[&name].checked != ask.checked {
 						continue;
@@ -638,7 +665,7 @@ impl Counter {
 				}
 			}
 			if differ {
-				(self.landed)();
+				(counter.landed)();
 			}
 		}
 	}
@@ -891,7 +918,7 @@ pub mod fixture {
 			fs::write(file, config).unwrap();
 			let mut listed = self.listed.take();
 			listed.push((name.to_owned(), 0));
-			self.list(listed);
+			self.list(listed, None);
 			path
 		}
 
@@ -899,7 +926,7 @@ pub mod fixture {
 		pub fn unlist(&self, name: &str) {
 			let mut listed = self.listed.take();
 			listed.retain(|(listed, _)| listed != name);
-			self.list(listed);
+			self.list(listed, None);
 		}
 
 		/// Moves checkout `name`'s `touched` on, as ovnfs does when its
@@ -911,22 +938,30 @@ pub mod fixture {
 					*touched += 1;
 				}
 			}
-			self.list(listed);
+			self.list(listed, None);
 		}
 
 		/// Sets what `ovnfs ls` lists.
-		fn list(&self, listed: Vec<(String, u32)>) {
+		fn list(&self, listed: Vec<(String, u32)>, dirty: Option<&str>) {
 			let checkouts: Vec<_> = listed
 				.iter()
 				.map(|(name, touched)| {
 					let path = self.base.join("mount").join(name);
 					let touched = format!("2026-01-05T09:00:{touched:02}Z");
-					serde_json::json!({ "name": name, "path": path, "git": true, "touched": touched })
+					serde_json::json!({
+						"name": name, "path": path, "git": true, "touched": touched,
+						"dirty": dirty == Some(name.as_str()),
+					})
 				})
 				.collect();
 			let ls = serde_json::json!({ "checkouts": checkouts, "snapshots": [] });
 			fs::write(self.base.join("replies/ls"), ls.to_string()).unwrap();
 			self.listed.set(listed);
+		}
+
+		/// Mark one checkout as likely to have edits.
+		pub fn dirty(&self, name: &str) {
+			self.list(self.listed.take(), Some(name));
 		}
 
 		/// Advertise a checkout from an ovnfs without timestamps.
@@ -1147,18 +1182,24 @@ mod tests {
 		assert!(rows.iter().all(|w| w.changes == 1));
 	}
 
+	/// Stop at each changed batch so tests can control the next refresh.
+	fn paused_counter(f: &Fixture) -> (Checkouts, flume::Receiver<()>, flume::Sender<()>) {
+		let (done, next) = flume::bounded(1);
+		let (resume, paused) = flume::bounded(0);
+		let checkouts = f.background(move || {
+			let _ = done.send(());
+			let _ = paused.recv_timeout(TIMEOUT);
+		});
+		(checkouts, next, resume)
+	}
+
 	#[test]
 	fn repeated_edits_cannot_starve_an_earlier_batch() {
 		let f = Fixture::new("fair");
 		let active = f.checkout("active");
 		fs::write(active.join("a.txt"), "edit\n").unwrap();
 		f.set_changed("active", &["a.txt"]);
-		let (done, next) = flume::bounded(1);
-		let (resume, paused) = flume::bounded(0);
-		let mut checkouts = f.background(move || {
-			let _ = done.send(());
-			let _ = paused.recv_timeout(TIMEOUT);
-		});
+		let (mut checkouts, next, resume) = paused_counter(&f);
 		let read = |c: &mut Checkouts| c.read(&f.repo, &f.common()).1;
 		read(&mut checkouts);
 		next.recv_timeout(TIMEOUT).unwrap();
@@ -1184,6 +1225,57 @@ mod tests {
 		wait_for_counts(&checkouts);
 		let others = rows.iter().filter(|w| w.name != "active" && w.changes == 1);
 		assert_eq!(others.count(), COUNTED_WORKTREES);
+	}
+
+	#[test]
+	fn unstamped_head_refreshes_even_while_background_counts_are_pending() {
+		let f = Fixture::new("unstamped-head");
+		let path = f.checkout("agent");
+		f.unstamped(&path, false);
+		let (mut c, next, resume) = paused_counter(&f);
+		let (remotes, _) = c.read(&f.repo, &f.common());
+		wait_for_counts(&c); // Zero changes did not wake the worker.
+		let first = commit(&path, "a.txt", "two\n");
+		fs::write(path.join("a.txt"), "edit\n").unwrap();
+		f.set_changed("agent", &["a.txt"]);
+		let now = Instant::now() + UNSTAMPED_REFRESH;
+		c.update(&f.repo, &remotes, now);
+		assert_eq!(c.entries[0].worktree.head.as_ref(), Some(&first));
+		next.recv_timeout(TIMEOUT).unwrap();
+		// Keep the counter paused after publishing the edit. The next
+		// probe stays queued while another HEAD change comes due.
+		c.update(&f.repo, &remotes, now + UNSTAMPED_REFRESH);
+		assert_eq!(c.entries[0].worktree.changes, 1);
+		let second = commit(&path, "a.txt", "three\n");
+		c.update(&f.repo, &remotes, now + 2 * UNSTAMPED_REFRESH);
+		assert_eq!(c.entries[0].worktree.head.as_ref(), Some(&second));
+		drop(resume);
+		wait_for_counts(&c);
+		assert_eq!(c.read(&f.repo, &f.common()).1[0].changes, 0);
+	}
+
+	#[test]
+	fn dropping_checkouts_after_the_priority_batch_cancels_the_rest() {
+		let f = Fixture::new("cancel");
+		let edit = |name: &str| {
+			let path = f.checkout(name);
+			fs::write(path.join("a.txt"), "edit\n").unwrap();
+			f.set_changed(name, &["a.txt"]);
+		};
+		for i in 0..COUNTED_WORKTREES {
+			edit(&format!("early{i}"));
+		}
+		edit("last");
+		f.dirty("last");
+		let (mut c, next, resume) = paused_counter(&f);
+		c.read(&f.repo, &f.common());
+		next.recv_timeout(TIMEOUT).unwrap();
+		let rows = c.read(&f.repo, &f.common()).1;
+		assert_eq!(rows.iter().filter(|w| w.changes > 0).count(), 1);
+		assert_eq!(rows.last().unwrap().changes, 1);
+		drop(c);
+		drop(resume);
+		assert_eq!(next.recv_timeout(TIMEOUT), Err(flume::RecvTimeoutError::Disconnected));
 	}
 
 	#[test]
