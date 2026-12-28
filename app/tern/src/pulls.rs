@@ -207,8 +207,7 @@ fn ask(dir: &std::path::Path) -> Option<Pull> {
 	let output = match output {
 		Err(Bounded::NotFound) => match crate::pathlink::wsl_share(dir) {
 			Some((distro, linux_dir)) => {
-				let mut command =
-					crate::github::query::wsl_gh_command("wsl.exe", Some(distro), &linux_dir, &args);
+				let mut command = crate::github::query::wsl_gh_command(distro, &linux_dir, &args);
 				console::windowless(&mut command);
 				bounded::output(command, None, deadline, LIMIT)
 			},

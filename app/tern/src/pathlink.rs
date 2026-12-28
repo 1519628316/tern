@@ -247,17 +247,10 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 	Some(Path::new(rest.trim_start_matches(sep)))
 }
 
-/// The WSL distribution and Linux path inside it for a WSL share path
-/// (`\\wsl.localhost\Ubuntu\home\me` or `\\wsl$\Ubuntu\home\me`).
-///
-/// Accepts either separator; the share root itself maps to `"/"`.
-#[cfg(any(windows, test))]
-pub(crate) fn wsl_share(path: &Path) -> Option<(&str, String)> {
-	wsl_share_str(path.to_str()?)
-}
-
-/// String form of `wsl_share`.
-fn wsl_share_str(path: &str) -> Option<(&str, String)> {
+/// Splits a WSL share path (`\\wsl.localhost\Ubuntu\home\me` or
+/// `\\wsl$\Ubuntu\home\me`) into its borrowed `(distro, tail)` parts without
+/// allocating.
+fn wsl_share_parts(path: &str) -> Option<(&str, &str)> {
 	let sep = ['/', '\\'];
 	let rest = path
 		.strip_prefix(r"\\")
@@ -267,15 +260,25 @@ fn wsl_share_str(path: &str) -> Option<(&str, String)> {
 		return None;
 	}
 	let (distro, tail) = rest.split_once(sep).unwrap_or((rest, ""));
-	if distro.is_empty() {
-		return None;
+	(!distro.is_empty()).then_some((distro, tail))
+}
+
+/// The WSL distribution and Linux path inside it for a WSL share path
+/// (`\\wsl.localhost\Ubuntu\home\me` or `\\wsl$\Ubuntu\home\me`).
+///
+/// Accepts either separator; the share root itself maps to `"/"`.
+#[cfg(any(windows, test))]
+pub(crate) fn wsl_share(path: &Path) -> Option<(&str, String)> {
+	let sep = ['/', '\\'];
+	let (distro, tail) = wsl_share_parts(path.to_str()?)?;
+	let mut linux = String::new();
+	for part in tail.split(sep).filter(|p| !p.is_empty()) {
+		linux.push('/');
+		linux.push_str(part);
 	}
-	let parts: Vec<&str> = tail.split(sep).filter(|p| !p.is_empty()).collect();
-	let linux = if parts.is_empty() {
-		String::from("/")
-	} else {
-		format!("/{}", parts.join("/"))
-	};
+	if linux.is_empty() {
+		linux.push('/');
+	}
 	Some((distro, linux))
 }
 
@@ -285,7 +288,7 @@ fn wsl_share_str(path: &str) -> Option<(&str, String)> {
 /// Either separator: a Mac reads a remote WSL shell's directory as
 /// `//wsl.localhost/Ubuntu/home/me`.
 fn wsl_distro(path: &str) -> Option<&str> {
-	wsl_share_str(path).map(|(distro, _)| distro)
+	wsl_share_parts(path).map(|(distro, _)| distro)
 }
 
 /// Whether `server` is the one Windows serves WSL's file systems under:

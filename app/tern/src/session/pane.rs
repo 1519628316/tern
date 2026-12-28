@@ -208,6 +208,10 @@ pub struct Pane {
 	/// the login shell); empty on a remote host, whose daemon picks its own
 	/// ([`Pane::shell`]).
 	pub(super) shell:         String,
+	/// Direct program and arguments to spawn instead of the configured shell
+	/// (for example, invoking `wsl.exe` on Windows when falling back to `gh`
+	/// inside WSL regardless of the user's Windows shell setting).
+	pub(super) direct:        Option<(String, Vec<String>)>,
 	/// Whether `title` only names `cwd` ([`echoes_dir`]) as last worked out,
 	/// with what it was worked out from: it reads the home directory and
 	/// this machine's name, which a frame asking every pane's label must
@@ -1219,6 +1223,7 @@ impl Pane {
 			end_on_success: false,
 			reopens: None,
 			shell: String::new(),
+			direct: None,
 			echo: RefCell::new(None),
 			place: RefCell::new(None),
 			surface_facts: None,

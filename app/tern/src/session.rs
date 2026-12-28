@@ -1743,12 +1743,20 @@ impl Session {
 		// A remote shell is the host's (its Shell setting, else the remote
 		// account's login shell): an empty program, which that host's
 		// daemon resolves and starts with its login flags.
-		let program = if here { program } else { String::new() };
+		let (program, args, direct) = match &pane.direct {
+			Some((direct_program, direct_args)) if here => {
+				(direct_program.clone(), direct_args.clone(), true)
+			},
+			_ => {
+				let program = if here { program } else { String::new() };
+				let args = pane.args(&program);
+				(program, args, false)
+			},
+		};
 		pane.shell.clone_from(&program);
-		let args = pane.args(&program);
 		// A shell block's first prompt shows at once and takes what is typed
 		// before the shell is up.
-		let shell = pane.agent.command.is_none() && pane.plugin.is_none();
+		let shell = pane.agent.command.is_none() && pane.plugin.is_none() && !direct;
 		let reopens = pane.reopens.take();
 		if let Some(daemon) = daemon {
 			let spawn = crate::daemon::wire::Spawn {
@@ -2026,6 +2034,27 @@ impl Session {
 		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
 		self.open_split(None, pane, None);
 		Some(pane)
+	}
+
+	/// Opens a tab in the current space with one pane running `program`
+	/// directly with `args` (bypassing the configured shell), and makes it
+	/// active; returns the pane.
+	pub fn new_tab_program(
+		&mut self,
+		cwd: Option<PathBuf>,
+		program: String,
+		args: Vec<String>,
+	) -> u64 {
+		let host = hosts::host_of(self.space);
+		let cwd = cwd.unwrap_or_else(|| self.tab_dir());
+		let id = self.id_on(host);
+		tracing::debug!(id, host, path = %cwd.display(), program, "pane created");
+		self.push_pane(Pane { direct: Some((program, args)), ..Pane::new(id, cwd, None) });
+		if self.wakes.ready {
+			self.start_in(id, None, false);
+		}
+		self.open_split(None, id, None);
+		id
 	}
 
 	/// Splits pane `target` (a `PiP`: the leaf it floats over) with a new
