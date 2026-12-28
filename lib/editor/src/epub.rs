@@ -58,12 +58,23 @@ pub enum EpubError {
 	/// An XML or XHTML part is malformed or exceeds parser limits.
 	#[error("{}", stencil_i18n::tr!("data_docx.malformed_xml", detail = .0.as_str()))]
 	Xml(String),
+	/// The document exceeds the EPUB chapter or Markdown size budget.
+	#[error("{}", stencil_i18n::tr!("data_docx.part_too_large"))]
+	TooLarge,
 }
 
 /// Reads an EPUB 2/3 archive `bytes` into an [`ImportedDoc`] with Markdown
 /// chapters in spine order, embedded images, and a clickable table of
 /// contents.
 pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
+	parse_with_budgets(bytes, MAX_TOTAL_CHAPTER_BYTES, MAX_MARKDOWN_BYTES)
+}
+
+fn parse_with_budgets(
+	bytes: &[u8],
+	max_chapter_bytes: usize,
+	max_markdown_bytes: usize,
+) -> Result<ImportedDoc, EpubError> {
 	let _span = tracing::debug_span!("epub_parse", bytes = bytes.len()).entered();
 	let archive = Archive::open_with_limits(bytes, Limits::DEFAULT)?;
 	let opf_path = locate_opf(&archive).ok_or(EpubError::NoDocument)?;
@@ -102,24 +113,32 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 		}
 	}
 
-	let mut chapters_read = 0usize;
+	let mut chapters_kept = 0usize;
 	let mut total_chapter_bytes = 0usize;
+	let mut truncated = false;
+	let mut seen_entries: HashSet<String> = HashSet::default();
+	let mut imported_chapters: HashSet<String> = HashSet::default();
 	for chapter_path in &package.spine {
-		if markdown.len() >= MAX_MARKDOWN_BYTES || total_chapter_bytes >= MAX_TOTAL_CHAPTER_BYTES {
+		if markdown.len() >= max_markdown_bytes || total_chapter_bytes >= max_chapter_bytes {
 			tracing::debug!(
 				markdown_bytes = markdown.len(),
 				chapter_bytes = total_chapter_bytes,
 				"EPUB content budget reached; stopping spine import"
 			);
+			truncated = true;
 			break;
 		}
 		let Some(entry) = archive.find(chapter_path) else {
 			tracing::debug!(path = %chapter_path, "EPUB spine chapter missing from package");
 			continue;
 		};
+		if !seen_entries.insert(entry.name.clone()) {
+			continue;
+		}
 		let est_size = usize::try_from(entry.size()).unwrap_or(usize::MAX);
-		if total_chapter_bytes.saturating_add(est_size) > MAX_TOTAL_CHAPTER_BYTES {
+		if total_chapter_bytes.saturating_add(est_size) > max_chapter_bytes {
 			tracing::debug!(path = %chapter_path, "EPUB chapter byte budget reached; stopping");
+			truncated = true;
 			break;
 		}
 		let chapter_bytes = match archive.read_with_limits(entry, Limits::DEFAULT) {
@@ -130,9 +149,6 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 			},
 		};
 		total_chapter_bytes = total_chapter_bytes.saturating_add(chapter_bytes.len());
-		if total_chapter_bytes > MAX_TOTAL_CHAPTER_BYTES {
-			break;
-		}
 		let tree = match Tree::read_html(&chapter_bytes) {
 			Ok(tree) => tree,
 			Err(error) => {
@@ -140,11 +156,14 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 				continue;
 			},
 		};
-		chapters_read += 1;
 
+		let sep = if last_block { 2 } else { 0 };
+		let remaining_md = max_markdown_bytes.saturating_sub(markdown.len().saturating_add(sep));
 		let body = tree.find_ci(0, "body").unwrap_or(0);
 		let chapter_dir = dir_of(chapter_path);
-		let mut writer = ChapterWriter::new(&tree, chapter_path, chapter_dir, &mut doc_state);
+		let mut chapter_state = DocState::default();
+		let mut writer =
+			ChapterWriter::new(&tree, chapter_path, chapter_dir, &mut chapter_state, remaining_md);
 		if !has_non_empty_heading(&tree, body)
 			&& let Some(fallback_title) = toc_chapter_titles.get(chapter_path)
 		{
@@ -153,18 +172,15 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 		writer.write_container(body);
 		writer.flush_pending_ids();
 
-		let chapter_md = writer.finish();
+		let Some(chapter_md) = writer.finish() else {
+			tracing::debug!(path = %chapter_path, "EPUB markdown budget reached; stopping");
+			truncated = true;
+			break;
+		};
+		doc_state.merge(chapter_state);
+		imported_chapters.insert(chapter_path.clone());
+		chapters_kept += 1;
 		if !chapter_md.is_empty() {
-			let sep = if last_block { 2 } else { 0 };
-			if markdown
-				.len()
-				.saturating_add(sep)
-				.saturating_add(chapter_md.len())
-				> MAX_MARKDOWN_BYTES
-			{
-				tracing::debug!(path = %chapter_path, "EPUB markdown budget reached; stopping");
-				break;
-			}
 			if last_block {
 				markdown.push_str("\n\n");
 			}
@@ -173,8 +189,19 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 		}
 	}
 
-	if chapters_read == 0 {
-		return Err(EpubError::NoDocument);
+	if chapters_kept == 0 {
+		return Err(if truncated {
+			EpubError::TooLarge
+		} else {
+			EpubError::NoDocument
+		});
+	}
+
+	if truncated {
+		if last_block {
+			markdown.push_str("\n\n");
+		}
+		markdown.push_str("*… (document truncated: size limit reached)*");
 	}
 
 	if !markdown.is_empty() {
@@ -183,13 +210,13 @@ pub fn parse(bytes: &[u8]) -> Result<ImportedDoc, EpubError> {
 
 	let toc = raw_toc
 		.iter()
+		.filter(|entry| !truncated || imported_chapters.contains(&entry.path))
 		.map(|entry| TocEntry {
 			title:  entry.title.clone(),
 			anchor: resolve_toc_anchor(entry, &doc_state),
 			level:  entry.level,
 		})
 		.collect();
-
 	let media = load_media(&archive, &doc_state.pictures);
 
 	Ok(ImportedDoc { markdown, media, toc, attachments: Vec::new() })
@@ -1025,6 +1052,24 @@ struct DocState {
 	pictures:             Vec<String>,
 }
 
+impl DocState {
+	/// Merges an accepted chapter's anchors and pictures into the document
+	/// state.
+	fn merge(&mut self, other: Self) {
+		for (k, v) in other.chapter_first_anchor {
+			self.chapter_first_anchor.entry(k).or_insert(v);
+		}
+		for (k, v) in other.id_anchors {
+			self.id_anchors.entry(k).or_insert(v);
+		}
+		for pic in other.pictures {
+			if !self.pictures.contains(&pic) {
+				self.pictures.push(pic);
+			}
+		}
+	}
+}
+
 /// What block was emitted last in a [`ChapterWriter`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Last {
@@ -1057,6 +1102,10 @@ struct ChapterWriter<'a> {
 	pending_ids:         Vec<String>,
 	/// Most recent heading anchor emitted in this chapter.
 	last_heading_anchor: Option<String>,
+	/// Remaining Markdown byte budget for this writer.
+	max_bytes:           usize,
+	/// Set once the Markdown byte budget has been exceeded.
+	overflowed:          bool,
 }
 
 impl<'a> ChapterWriter<'a> {
@@ -1066,6 +1115,7 @@ impl<'a> ChapterWriter<'a> {
 		chapter_path: &'a str,
 		chapter_dir: &'a str,
 		state: &'a mut DocState,
+		max_bytes: usize,
 	) -> Self {
 		Self {
 			tree,
@@ -1076,12 +1126,27 @@ impl<'a> ChapterWriter<'a> {
 			last: Last::None,
 			pending_ids: Vec::new(),
 			last_heading_anchor: None,
+			max_bytes,
+			overflowed: false,
 		}
 	}
 
-	/// Returns the chapter's Markdown buffer.
-	fn finish(self) -> String {
-		self.out
+	/// Returns `true` if the Markdown byte budget has been exceeded.
+	const fn check_budget(&mut self) -> bool {
+		if self.out.len() > self.max_bytes {
+			self.overflowed = true;
+		}
+		self.overflowed
+	}
+
+	/// Returns the chapter's Markdown buffer, or `None` if it exceeded its
+	/// byte budget.
+	fn finish(self) -> Option<String> {
+		if self.overflowed || self.out.len() > self.max_bytes {
+			None
+		} else {
+			Some(self.out)
+		}
 	}
 
 	/// Emits a fallback `##` heading for a heading-less chapter referenced by
@@ -1123,6 +1188,9 @@ impl<'a> ChapterWriter<'a> {
 	fn write_container(&mut self, container: usize) {
 		let mut inline = Inline::default();
 		for kid in &self.tree.els[container].kids {
+			if self.check_budget() {
+				return;
+			}
 			match kid {
 				Kid::Text(text) => {
 					let normalized = collapse_ascii_ws(text);
@@ -1142,6 +1210,9 @@ impl<'a> ChapterWriter<'a> {
 					}
 				},
 			}
+		}
+		if self.check_budget() {
+			return;
 		}
 		self.flush_inline(&mut inline);
 	}
@@ -1292,12 +1363,19 @@ impl<'a> ChapterWriter<'a> {
 	/// Writes a `<blockquote>` by rendering its inner blocks and prefixing
 	/// every line with `> `.
 	fn write_blockquote(&mut self, el: usize) {
+		if self.check_budget() {
+			return;
+		}
 		let inner = self.render_sub_container(el);
-		if inner.is_empty() {
+		if self.overflowed || inner.is_empty() {
 			return;
 		}
 		self.start(Last::Block);
 		for (i, line) in inner.lines().enumerate() {
+			if self.out.len().saturating_add(line.len()).saturating_add(3) > self.max_bytes {
+				self.overflowed = true;
+				return;
+			}
 			if i > 0 {
 				self.out.push('\n');
 			}
@@ -1312,6 +1390,9 @@ impl<'a> ChapterWriter<'a> {
 
 	/// Writes a `<pre>` block as a fenced Markdown code block.
 	fn write_pre(&mut self, el: usize) {
+		if self.check_budget() {
+			return;
+		}
 		let lang = pre_language(self.tree, el).unwrap_or_default();
 		let mut raw = String::new();
 		collect_pre_text(self.tree, el, &mut raw);
@@ -1324,6 +1405,15 @@ impl<'a> ChapterWriter<'a> {
 			return;
 		}
 		let fence_len = max_backtick_run(body).max(2) + 1;
+		let needed = body
+			.len()
+			.saturating_add(lang.len())
+			.saturating_add(fence_len.saturating_mul(2))
+			.saturating_add(4);
+		if self.out.len().saturating_add(needed) > self.max_bytes {
+			self.overflowed = true;
+			return;
+		}
 		let fence = "`".repeat(fence_len);
 		self.start(Last::Block);
 		let _ = write!(self.out, "{fence}{lang}\n{body}\n{fence}");
@@ -1342,11 +1432,17 @@ impl<'a> ChapterWriter<'a> {
 		};
 		let mut any = false;
 		for child in self.tree.children(list_el) {
+			if self.check_budget() {
+				break;
+			}
 			if !self.tree.tag(child).eq_ignore_ascii_case("li") {
 				continue;
 			}
 			self.note_element_id(child, false);
 			let item_md = self.render_list_item(child);
+			if self.overflowed {
+				break;
+			}
 			if item_md.is_empty() {
 				continue;
 			}
@@ -1365,6 +1461,17 @@ impl<'a> ChapterWriter<'a> {
 				any = true;
 			}
 			for (i, line) in item_md.lines().enumerate() {
+				let extra = if i == 0 {
+					marker.len().saturating_add(line.len())
+				} else if line.is_empty() {
+					1
+				} else {
+					indent.len().saturating_add(line.len()).saturating_add(1)
+				};
+				if self.out.len().saturating_add(extra) > self.max_bytes {
+					self.overflowed = true;
+					return;
+				}
 				if i == 0 {
 					let _ = write!(self.out, "{marker}{line}");
 				} else if line.is_empty() {
@@ -1391,9 +1498,14 @@ impl<'a> ChapterWriter<'a> {
 			last:                Last::None,
 			pending_ids:         std::mem::take(&mut self.pending_ids),
 			last_heading_anchor: self.last_heading_anchor.clone(),
+			max_bytes:           self.max_bytes.saturating_sub(self.out.len()),
+			overflowed:          self.overflowed,
 		};
 		let mut inline = Inline::default();
 		for kid in &sub.tree.els[li].kids {
+			if sub.check_budget() {
+				break;
+			}
 			match kid {
 				Kid::Text(text) => {
 					let normalized = collapse_ascii_ws(text);
@@ -1432,9 +1544,15 @@ impl<'a> ChapterWriter<'a> {
 				},
 			}
 		}
-		sub.flush_inline(&mut inline);
+		if !sub.check_budget() {
+			sub.flush_inline(&mut inline);
+		}
 		self.pending_ids = sub.pending_ids;
 		self.last_heading_anchor = sub.last_heading_anchor;
+		self.overflowed |= sub.overflowed || sub.out.len() > sub.max_bytes;
+		if self.overflowed {
+			return String::new();
+		}
 		sub.out
 	}
 
@@ -1450,10 +1568,16 @@ impl<'a> ChapterWriter<'a> {
 			last:                Last::None,
 			pending_ids:         std::mem::take(&mut self.pending_ids),
 			last_heading_anchor: self.last_heading_anchor.clone(),
+			max_bytes:           self.max_bytes.saturating_sub(self.out.len()),
+			overflowed:          self.overflowed,
 		};
 		sub.write_container(el);
 		self.pending_ids = sub.pending_ids;
 		self.last_heading_anchor = sub.last_heading_anchor;
+		self.overflowed |= sub.overflowed || sub.out.len() > sub.max_bytes;
+		if self.overflowed {
+			return String::new();
+		}
 		sub.out
 	}
 
@@ -2835,6 +2959,7 @@ mod tests {
 			itemrefs.push_str(r#"<itemref idref="ch1"/>"#);
 		}
 		itemrefs.push_str(r#"<itemref idref="ch1_alias"/>"#);
+		itemrefs.push_str(r#"<itemref idref="ch1_upper"/>"#);
 		itemrefs.push_str(r#"<itemref idref="ch2"/>"#);
 
 		let opf = format!(
@@ -2846,6 +2971,7 @@ mod tests {
   <manifest>
     <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
     <item id="ch1_alias" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch1_upper" href="CH1.xhtml" media-type="application/xhtml+xml"/>
     <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
   </manifest>
   <spine>{itemrefs}</spine>
@@ -2866,5 +2992,115 @@ mod tests {
 		let doc = parse(&bytes).expect("parse epub");
 		assert_eq!(doc.markdown.matches("ChapterOneMarker").count(), 1);
 		assert_eq!(doc.markdown.matches("ChapterTwoMarker").count(), 1);
+	}
+
+	#[test]
+	fn epub_chapter_and_markdown_budgets_truncate_and_error_cleanly() {
+		let opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
+  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+    <dc:title>Budget Book</dc:title>
+  </metadata>
+  <manifest>
+    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="ch2" href="ch2.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img2" href="pic2.png" media-type="image/png"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+    <itemref idref="ch2"/>
+  </spine>
+</package>"#;
+		let nav = r#"<html xmlns="[http://www.w3.org/1999/xhtml](http://www.w3.org/1999/xhtml)" xmlns:epub="[http://www.idpf.org/2007/ops](http://www.idpf.org/2007/ops)">
+<body><nav epub:type="toc"><ol>
+  <li><a href="ch1.xhtml">First</a></li>
+  <li><a href="ch2.xhtml">Second</a></li>
+</ol></nav></body></html>"#;
+		let ch1 = "<html><body><h1>First</h1><p>Short chapter one.</p></body></html>";
+		let ch2 = format!(
+			"<html><body><h1>Second</h1><img src=\"pic2.png\"/><p>{}</p></body></html>",
+			"x".repeat(400)
+		);
+		let container = container_xml("OEBPS/content.opf");
+		let bytes = Builder::new()
+			.stored("mimetype", b"application/epub+zip")
+			.stored("META-INF/container.xml", container.as_bytes())
+			.stored("OEBPS/content.opf", opf.as_bytes())
+			.stored("OEBPS/nav.xhtml", nav.as_bytes())
+			.stored("OEBPS/ch1.xhtml", ch1.as_bytes())
+			.stored("OEBPS/ch2.xhtml", ch2.as_bytes())
+			.stored("OEBPS/pic2.png", b"png-bytes")
+			.finish(b"");
+
+		// Chapter byte budget: keeps ch1, drops ch2 (and its TOC entry + image),
+		// notes truncation.
+		let doc = parse_with_budgets(&bytes, ch1.len() + 20, MAX_MARKDOWN_BYTES)
+			.expect("partial import on chapter budget");
+		assert!(doc.markdown.contains("Short chapter one."));
+		assert!(!doc.markdown.contains("Second"));
+		assert!(doc.markdown.contains("document truncated"));
+		assert_eq!(doc.toc.len(), 1);
+		assert_eq!(doc.toc[0].title, "First");
+		assert!(doc.media.is_empty());
+
+		// First chapter exceeding chapter byte budget returns TooLarge.
+		assert!(matches!(
+			parse_with_budgets(&bytes, 10, MAX_MARKDOWN_BYTES),
+			Err(EpubError::TooLarge)
+		));
+
+		// Markdown budget: keeps ch1, drops ch2 (and its TOC entry + image),
+		// notes truncation.
+		let doc = parse_with_budgets(&bytes, MAX_TOTAL_CHAPTER_BYTES, 120)
+			.expect("partial import on markdown budget");
+		assert!(doc.markdown.contains("Short chapter one."));
+		assert!(!doc.markdown.contains("Second"));
+		assert!(doc.markdown.contains("document truncated"));
+		assert_eq!(doc.toc.len(), 1);
+		assert!(doc.media.is_empty());
+
+		// First chapter exceeding Markdown budget returns TooLarge (never a
+		// title-only Ok).
+		assert!(matches!(
+			parse_with_budgets(&bytes, MAX_TOTAL_CHAPTER_BYTES, 20),
+			Err(EpubError::TooLarge)
+		));
+
+		// Deeply nested blockquotes around a multi-line <pre> stop promptly
+		// inside ChapterWriter.
+		let mut nested = String::from("<html><body>");
+		for _ in 0..80 {
+			nested.push_str("<blockquote>");
+		}
+		nested.push_str("<pre>");
+		for _ in 0..500 {
+			nested.push_str("a\n");
+		}
+		nested.push_str("</pre>");
+		for _ in 0..80 {
+			nested.push_str("</blockquote>");
+		}
+		nested.push_str("</body></html>");
+		let bq_opf = r#"<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
+  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+    <dc:title>Nested Quotes</dc:title>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>"#;
+		let bq_bytes = Builder::new()
+			.stored("mimetype", b"application/epub+zip")
+			.stored("META-INF/container.xml", container.as_bytes())
+			.stored("OEBPS/content.opf", bq_opf.as_bytes())
+			.stored("OEBPS/ch1.xhtml", nested.as_bytes())
+			.finish(b"");
+		assert!(matches!(
+			parse_with_budgets(&bq_bytes, MAX_TOTAL_CHAPTER_BYTES, 4_096),
+			Err(EpubError::TooLarge)
+		));
 	}
 }
