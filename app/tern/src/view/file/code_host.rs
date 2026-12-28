@@ -327,6 +327,20 @@ pub(in crate::view) fn run_target(app: &mut Tern, id: u64, runnable: &stencil_co
 /// Flashes the read-only lock and shows the read-only toast once for block
 /// `id`.
 pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
+	// Reading rendered Markdown doesn't lock the file or require Save As.
+	if !app.session.settings.files.markdown_editing
+		&& app
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.is_some_and(|b| b.kind == Kind::Markdown && b.mode == Mode::Rendered)
+		&& app
+			.files
+			.doc_of_block(id)
+			.is_some_and(|d| d.read_only.is_none())
+	{
+		return;
+	}
 	if let Some(handle) = file_handle(app, id) {
 		handle.with_view(&mut app.ui, |ui, view| view.flash_lock(ui));
 	}

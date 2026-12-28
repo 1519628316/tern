@@ -1197,6 +1197,23 @@ fn the_terminal_menu_keeps_its_full_size_where_its_labels_fit() {
 }
 
 #[test]
+fn reading_markdown_keeps_find_but_only_offers_edit_in_source() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("notes.md");
+	std::fs::write(&path, "# Notes\n\nText\n").unwrap();
+	let mut session = narrow(&dir);
+	session.app().session.settings.files.markdown_editing = false;
+	run(&mut session, &format!("file open {:?}", path.to_str().unwrap()));
+	run(&mut session, "file wait");
+	run(&mut session, "wait 400");
+	assert_in_reach(&mut session, ".ed-ph-find");
+	run(&mut session, "expect-node .ed-ph-edit[hidden]");
+	run(&mut session, "file mode source");
+	run(&mut session, "wait 400");
+	assert_in_reach(&mut session, ".ed-ph-edit");
+}
+
+#[test]
 fn a_markdown_page_keeps_find_both_views_and_edit_in_reach() {
 	let dir = tempfile::tempdir().unwrap();
 	let path = dir.path().join("notes.md");

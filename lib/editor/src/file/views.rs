@@ -55,6 +55,7 @@ impl FileView {
 		if self.prefs.as_ref() == Some(&prefs) {
 			return;
 		}
+		let editing_changed = self.markdown_editing() != prefs.markdown_editing;
 		if let (Some(code), Some(doc)) = (self.views.code, doc) {
 			code.with_view(ui, |ui, code| apply_prefs(ui, code, doc, &prefs, self.kind));
 		}
@@ -63,12 +64,22 @@ impl FileView {
 				md.set_cursor(ui, prefs.cursor);
 				md.set_ime(ui, prefs.ime);
 				md.set_math_input(prefs.math_input);
+				if let Some(doc) = doc {
+					md.set_editable(ui, prefs.markdown_editing && !doc.read_only());
+				}
 			});
 		}
 		if let Some(hex) = self.views.hex {
 			hex.with(ui, |ui, hex| hex.set_font(ui, prefs.font));
 		}
 		self.prefs = Some(prefs);
+		if editing_changed && self.touch.on && self.mode == Mode::Rendered {
+			self.sync_touch(ui);
+		}
+	}
+
+	pub(super) fn markdown_editing(&self) -> bool {
+		self.prefs.as_ref().is_none_or(|p| p.markdown_editing)
 	}
 
 	/// Shows `doc` (text kinds; `None` until its metadata arrived) in the
@@ -131,14 +142,15 @@ impl FileView {
 					crate::markdown::MarkdownHandle::mount(ui, body, source, waker)
 				});
 				let git_bases = self.git.bases.clone();
-				let prefs = self.prefs.clone();
+				let prefs = self.prefs.as_ref();
+				let editable = self.markdown_editing() && !doc.read_only();
 				let touch_on = self.touch.on;
 				let pending = self.fed.pending_anchor.take();
 				md.with_view(ui, |ui, md| {
 					if fresh && git_bases.is_some() {
 						md.set_git_bases(git_bases);
 					}
-					if fresh && let Some(ref prefs) = prefs {
+					if fresh && let Some(prefs) = prefs {
 						md.set_cursor(ui, prefs.cursor);
 						md.set_ime(ui, prefs.ime);
 						md.set_math_input(prefs.math_input);
@@ -146,7 +158,7 @@ impl FileView {
 					if fresh {
 						md.set_touch(ui, touch_on);
 					}
-					md.set_editable(ui, !doc.read_only());
+					md.set_editable(ui, editable);
 					match parsed {
 						Some(parsed) => md.show_parsed(ui, doc, parsed),
 						None => md.show(ui, doc),
@@ -843,7 +855,7 @@ impl FileView {
 			return false;
 		};
 		let text = match self.mode {
-			Mode::Rendered if self.kind == Kind::Markup => None,
+			Mode::Rendered if self.kind == Kind::Markup || !self.markdown_editing() => None,
 			Mode::Rendered => self
 				.views
 				.markdown

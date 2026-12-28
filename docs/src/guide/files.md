@@ -74,9 +74,11 @@ A file block is an editor. Open one with:
 | **Next change**, **Previous change** | ⌥F5 ⌥⇧F5 (Alt+F5 Alt+Shift+F5) |
 | **Send selection to agent** | ⌥⌘L (Ctrl+Alt+Shift+L) |
 
-Markdown files open as formatted text you edit in place; **Toggle Markdown
-source** shows the source. **Revert to saved**, **Reopen with encoding…**
-and **Convert line endings…** are in the palette.
+Markdown files open as formatted text you edit in place. Turn off **Settings ›
+Files & Editor › Edit rendered Markdown** to read without editing and open
+links, including `[[wikilinks]]`, with a single click. **Toggle Markdown
+source** switches to the editable source. **Revert to saved**, **Reopen with
+encoding…** and **Convert line endings…** are in the palette.
 
 Type `[[` in a Markdown file or note to link another note: Tern lists the
 Markdown files in the file's folder and the rest of its repository (a note's:

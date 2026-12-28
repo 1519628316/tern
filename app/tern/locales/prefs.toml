@@ -56520,6 +56520,12 @@ vi = "Khối Markdown mới bắt đầu ở dạng đã kết xuất hoặc mã
 zh-Hans = "新建的 Markdown 块以渲染效果或源码形式打开；{shortcut} 可切换单个块。"
 zh-Hant = "新的 Markdown 區塊以渲染檢視或原始碼開啟；{shortcut} 可切換單一區塊。"
 
+[prefs.files.markdown_editing]
+en = "Edit rendered Markdown"
+
+[prefs.files.markdown_editing_hint]
+en = "Turn off to read and open links with a single click. Switch to Source to edit."
+
 [prefs.files.math_input]
 en = "Automatic math conversion"
 ar = "التحويل التلقائي للرياضيات"

@@ -254,6 +254,9 @@ fn show(ed: &mut MarkdownEditor, ui: &mut Document, shown: Shown, editing: bool)
 				Act::Copy,
 			),
 		] {
+			if act == Act::Edit && !ed.editor.editable() {
+				continue;
+			}
 			let b = ui.create(Tag::Button);
 			ui.append(pop, b);
 			ui!(patch ui, b => <button class="btn sm quiet" title={title}>{label}</button>);
