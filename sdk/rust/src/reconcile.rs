@@ -29,7 +29,7 @@ use crate::{
 	Error,
 	ui::{
 		Node, View,
-		node::{Handler, Inner, MAX_VIEW_DEPTH, Trigger, check_json_depth},
+		node::{Handler, Inner, MAX_VIEW_DEPTH, Trigger, check_json_depth, json_within},
 	},
 	wire::{Event, Op, TextMode, WireNode, kind},
 };
@@ -58,22 +58,26 @@ struct Branch {
 	source:   usize,
 }
 
-impl Drop for Branch {
-	fn drop(&mut self) {
-		let mut pending = mem::take(&mut self.children);
-		while let Some(child) = pending.pop() {
-			if let Some(mut branch) = Arc::into_inner(child.0) {
-				pending.append(&mut branch.children);
-			}
-		}
-	}
-}
-
 fn check_depth(id: &str, depth: usize) -> Result<(), Error> {
 	if depth > MAX_VIEW_DEPTH {
 		Err(Error::InvalidView(format!("{id}: exceeds the depth limit ({MAX_VIEW_DEPTH})")))
 	} else {
 		Ok(())
+	}
+}
+
+/// The host's `serde_json` decoder admits at most 127 nested containers.
+/// A complete add has the frame object, ops array and add tuple outside
+/// the node. Each ancestor adds a node object and a children array.
+fn check_frame_depth(id: &str, depth: usize, props: &Map<String, Value>) -> Result<(), Error> {
+	const JSON_CONTAINERS: usize = 127;
+	let remaining = JSON_CONTAINERS.checked_sub(2 * depth + 2);
+	if remaining.is_some_and(|left| {
+		props.is_empty() || (left > 0 && props.values().all(|value| json_within(value, left - 1)))
+	}) {
+		Ok(())
+	} else {
+		Err(Error::InvalidView(format!("{id}: view exceeds the frame JSON depth limit")))
 	}
 }
 
@@ -131,6 +135,7 @@ impl Tree {
 	fn from_json(id: String, node: &Value, depth: usize) -> Result<Self, Error> {
 		check_depth(&id, depth)?;
 		let Some(obj) = node.as_object() else {
+			check_json_depth(node)?;
 			return Err(Error::InvalidView(format!("{id}: a node must be a table, got {node}")));
 		};
 		let Some(kind) = obj.get("k").and_then(Value::as_str) else {
@@ -138,8 +143,12 @@ impl Tree {
 		};
 		let props = match obj.get("p") {
 			None | Some(Value::Null) => Map::new(),
-			Some(Value::Object(p)) => p.clone(),
+			Some(value @ Value::Object(p)) => {
+				check_json_depth(value)?;
+				p.clone()
+			},
 			Some(other) => {
+				check_json_depth(other)?;
 				return Err(Error::InvalidView(format!("{id}: `p` must be a table, got {other}")));
 			},
 		};
@@ -148,6 +157,7 @@ impl Tree {
 			Some(Value::Array(c)) => c,
 			Some(Value::Object(c)) if c.is_empty() => &[],
 			Some(other) => {
+				check_json_depth(other)?;
 				return Err(Error::InvalidView(format!("{id}: `c` must be a list, got {other}")));
 			},
 		};
@@ -182,6 +192,8 @@ struct Build<'a, M> {
 	dropped:  Vec<&'a Tree>,
 	/// Whether a tree of the last render is kept.
 	reused:   bool,
+	/// Whether the document must fit in an initial wire frame.
+	wire:     bool,
 }
 
 impl<'a, M> Build<'a, M> {
@@ -238,6 +250,9 @@ impl<'a, M> Build<'a, M> {
 		if !handlers.is_empty() {
 			let found = attach(id, props, mem::take(handlers));
 			self.handlers.push((id.to_owned(), found));
+		}
+		if self.wire {
+			check_frame_depth(id, depth, props)?;
 		}
 		let old = last.map_or(&[][..], Tree::children);
 		// While each child has the id of the last render's child at its
@@ -362,12 +377,24 @@ impl<M> Rendered<M> {
 	/// [`Error::DuplicateId`] when two siblings share an id, or
 	/// [`Error::InvalidView`] when a tree exceeds 64 levels.
 	pub(crate) fn render(&mut self, view: View<M>) -> Result<Doc, Error> {
+		self.render_inner(view, false)
+	}
+
+	/// Reconciles a view that can be sent in a complete frame. Pending views
+	/// may be coalesced while waiting for credit, so a small incremental
+	/// diff alone cannot establish that the eventual frame will fit.
+	pub(crate) fn render_wire(&mut self, view: View<M>) -> Result<Doc, Error> {
+		self.render_inner(view, true)
+	}
+
+	fn render_inner(&mut self, view: View<M>, wire: bool) -> Result<Doc, Error> {
 		let mut build = Build {
-			sources:  Vec::new(),
+			sources: Vec::new(),
 			handlers: Vec::new(),
 			replaced: Vec::new(),
-			dropped:  Vec::new(),
-			reused:   false,
+			dropped: Vec::new(),
+			reused: false,
+			wire,
 		};
 		let mut regions = [None, None, None];
 		let View { main, dock, layer } = view;
@@ -378,7 +405,7 @@ impl<M> Rendered<M> {
 				None => build.dropped.extend(last),
 			}
 		}
-		let Build { sources, handlers, replaced, dropped, reused } = build;
+		let Build { sources, handlers, replaced, dropped, reused, .. } = build;
 		if reused {
 			for id in replaced {
 				self.by_id.remove(id);
@@ -529,7 +556,6 @@ impl Doc {
 	/// [`Error::InvalidView`] for a malformed view or a tree exceeding 64
 	/// levels, [`Error::DuplicateId`] when two siblings share an id.
 	pub fn from_json(value: &Value) -> Result<Self, Error> {
-		check_json_depth(value)?;
 		let mut regions = [None, None, None];
 		match value {
 			Value::Null => {},
@@ -546,6 +572,7 @@ impl Doc {
 				}
 			},
 			other => {
+				check_json_depth(other)?;
 				return Err(Error::InvalidView(format!(
 					"view: expected {{main?, dock?, layer?}}, got {other}"
 				)));
@@ -768,7 +795,7 @@ mod tests {
 	}
 
 	#[test]
-	fn the_protocol_depth_limit_round_trips_and_diffs_at_the_leaf() {
+	fn the_in_memory_depth_limit_round_trips_and_diffs_at_the_leaf() {
 		let old =
 			Doc::from_view(View::new().main(nested(ui::text::<()>("leaf").into(), MAX_VIEW_DEPTH)))
 				.unwrap();
@@ -824,15 +851,17 @@ mod tests {
 	fn a_rejected_depth_change_preserves_the_last_render_and_its_handlers() {
 		let mut rendered = Rendered::default();
 		let leaf = Node::from(ui::text("leaf").on_click(7));
-		let accepted = nested(leaf, MAX_VIEW_DEPTH);
-		let before = rendered.render(View::new().main(accepted.clone())).unwrap();
+		let accepted = nested(leaf, 61);
+		let before = rendered
+			.render_wire(View::new().main(accepted.clone()))
+			.unwrap();
 		assert!(matches!(
-			rendered.render(View::new().main([accepted.clone()])),
+			rendered.render_wire(View::new().main([accepted.clone()])),
 			Err(Error::InvalidView(_))
 		));
-		let id = format!("main{}", ".0".repeat(MAX_VIEW_DEPTH - 1));
+		let id = format!("main{}", ".0".repeat(60));
 		assert_eq!(rendered.route(&click(&id)), Some(7));
-		let after = rendered.render(View::new().main(accepted)).unwrap();
+		let after = rendered.render_wire(View::new().main(accepted)).unwrap();
 		assert!(before.ops(&after, "s1").is_empty());
 	}
 
@@ -853,6 +882,25 @@ mod tests {
 			assert!(matches!(Doc::from_json(&view), Err(Error::InvalidView(_))));
 			assert!(matches!(View::<()>::from_json(&view), Err(Error::InvalidView(_))));
 		}
+	}
+
+	#[test]
+	fn ignored_node_metadata_does_not_count_toward_the_json_depth_limit() {
+		let mut metadata = Value::Null;
+		for _ in 0..MAX_VIEW_DEPTH * 5 {
+			metadata = Value::Array(vec![metadata]);
+		}
+		let mut node = json!({"k": "text", "p": {"text": "leaf"}});
+		node
+			.as_object_mut()
+			.unwrap()
+			.insert("metadata".into(), metadata);
+		let expected = json!({"k": "text", "p": {"text": "leaf"}});
+		assert_eq!(Node::<()>::from_json(&node).unwrap().to_json(), expected);
+		let view = Value::Object(Map::from_iter([("main".into(), node)]));
+		let expected = Doc::from_json(&json!({"main": expected})).unwrap();
+		assert_eq!(Doc::from_json(&view).unwrap(), expected);
+		assert_eq!(Doc::from_view(View::<()>::from_json(&view).unwrap()).unwrap(), expected);
 	}
 
 	#[test]

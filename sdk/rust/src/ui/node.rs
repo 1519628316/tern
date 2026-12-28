@@ -12,21 +12,24 @@ use crate::{
 	wire::{Action, Change, Comment, Edit, Event},
 };
 
-/// The TSP depth limit, counting a region root as the first node.
+/// The in-memory TSP tree depth limit, counting a region root as the first
+/// node.
 pub const MAX_VIEW_DEPTH: usize = 64;
 /// Bound JSON containers before cloning props or formatting malformed values.
 const MAX_JSON_DEPTH: usize = 256;
 
+/// Whether a value fits within the remaining JSON container depth.
+pub fn json_within(value: &Value, left: usize) -> bool {
+	match value {
+		Value::Array(items) => left != 0 && items.iter().all(|item| json_within(item, left - 1)),
+		Value::Object(props) => left != 0 && props.values().all(|prop| json_within(prop, left - 1)),
+		_ => true,
+	}
+}
+
 /// Reject deeply nested JSON before recursive Value operations.
 pub fn check_json_depth(value: &Value) -> Result<(), Error> {
-	fn within(value: &Value, left: usize) -> bool {
-		match value {
-			Value::Array(items) => left != 0 && items.iter().all(|item| within(item, left - 1)),
-			Value::Object(props) => left != 0 && props.values().all(|prop| within(prop, left - 1)),
-			_ => true,
-		}
-	}
-	if within(value, MAX_JSON_DEPTH) {
+	if json_within(value, MAX_JSON_DEPTH) {
 		Ok(())
 	} else {
 		Err(Error::InvalidView(format!("view JSON exceeds the depth limit ({MAX_JSON_DEPTH})")))
@@ -243,7 +246,6 @@ impl<M> Node<M> {
 	/// [`Error::InvalidView`] when it isn't an object with a string `k`, or
 	/// `p`/`c` have the wrong shape, or the tree exceeds 64 levels.
 	pub fn from_json(value: &Value) -> Result<Self, Error> {
-		check_json_depth(value)?;
 		Self::from_json_at(value, 1)
 	}
 
@@ -254,6 +256,7 @@ impl<M> Node<M> {
 			)));
 		}
 		let Some(obj) = value.as_object() else {
+			check_json_depth(value)?;
 			return Err(Error::InvalidView(format!("a node must be an object, got {value}")));
 		};
 		let Some(kind) = obj.get("k").and_then(Value::as_str) else {
@@ -261,8 +264,12 @@ impl<M> Node<M> {
 		};
 		let props = match obj.get("p") {
 			None | Some(Value::Null) => Map::new(),
-			Some(Value::Object(p)) => p.clone(),
+			Some(value @ Value::Object(p)) => {
+				check_json_depth(value)?;
+				p.clone()
+			},
 			Some(other) => {
+				check_json_depth(other)?;
 				return Err(Error::InvalidView(format!("`p` must be an object, got {other}")));
 			},
 		};
@@ -272,7 +279,10 @@ impl<M> Node<M> {
 				.iter()
 				.map(|child| Self::from_json_at(child, depth + 1))
 				.collect::<Result<_, _>>()?,
-			Some(other) => return Err(Error::InvalidView(format!("`c` must be a list, got {other}"))),
+			Some(other) => {
+				check_json_depth(other)?;
+				return Err(Error::InvalidView(format!("`c` must be a list, got {other}")));
+			},
 		};
 		Ok(Self::from_inner(Inner {
 			kind: kind.to_owned(),
@@ -423,7 +433,6 @@ impl<M> View<M> {
 	/// [`Error::InvalidView`] for an unknown region, a malformed node or
 	/// a tree exceeding 64 levels (including an implicit region root).
 	pub fn from_json(value: &Value) -> Result<Self, Error> {
-		check_json_depth(value)?;
 		let mut view = Self::new();
 		match value {
 			Value::Null => {},
@@ -448,6 +457,7 @@ impl<M> View<M> {
 				}
 			},
 			other => {
+				check_json_depth(other)?;
 				return Err(Error::InvalidView(format!(
 					"expected {{main?, dock?, layer?}}, got {other}"
 				)));
