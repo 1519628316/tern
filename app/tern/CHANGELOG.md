@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Uncommitted changes to files under 256 KB offered no unchanged lines to expand in the Git diff
+
 ## 1.0.6
 
 ### Added
