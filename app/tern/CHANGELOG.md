@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Changed words in git and pull request diffs showed as a row of small blocks, one per token, instead of one highlight
+
 ## 1.0.6
 
 ### Added
