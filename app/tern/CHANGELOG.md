@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins & SDK
+
+- Tern SDK programs on Windows no longer crash reading non-ASCII input into small buffers
+
 ## 1.0.6
 
 ### Added
