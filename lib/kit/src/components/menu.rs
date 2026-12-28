@@ -1680,20 +1680,21 @@ mod tests {
 	}
 
 	/// Items and control rows start their labels on one edge, whether or not
-	/// the menu keeps columns for checks and icons.
+	/// the menu has checks, and whichever kind of row has the icons.
 	#[test]
 	fn control_row_labels_line_up_with_item_labels() {
-		for (checks, leads) in [(true, true), (true, false), (false, true), (false, false)] {
-			let lead = |item: MenuItem| if leads { item.lead(Icon::Folder) } else { item };
+		let lead = |item: MenuItem, on| if on { item.lead(Icon::Folder) } else { item };
+		for case in 0..8 {
+			let (checks, item_icons, control_icons) = (case & 1 != 0, case & 2 != 0, case & 4 != 0);
 			let mut awake = MenuItem::new("Keep awake");
 			if checks {
-				awake = awake.checked(false);
+				awake = awake.checked(true);
 			}
 			let menu = Menu::default()
-				.item(lead(MenuItem::new("Paste")))
-				.item(lead(MenuItem::row("Split", "controls")))
+				.item(lead(MenuItem::new("Paste"), item_icons))
+				.item(lead(MenuItem::row("Split", "controls"), control_icons))
 				.item(MenuItem::row("Plain", "controls"))
-				.item(lead(awake));
+				.item(lead(awake, item_icons));
 			let (doc, _, handle) = open(menu, Rc::default());
 			let edges: Vec<f32> = doc
 				.children(handle.root)
@@ -1711,7 +1712,7 @@ mod tests {
 				.collect();
 			assert!(
 				edges.iter().all(|x| (x - edges[0]).abs() < 0.01),
-				"checks {checks}, leads {leads}: {edges:?}"
+				"checks {checks}, item icons {item_icons}, control icons {control_icons}: {edges:?}"
 			);
 		}
 	}
