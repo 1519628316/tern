@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Windows
+
+- Receiving files with timestamps before 1970 no longer crashes Tern
+
 ## 1.0.6
 
 ### Added

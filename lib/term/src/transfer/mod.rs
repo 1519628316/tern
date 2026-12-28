@@ -844,9 +844,15 @@ fn set_times(path: &Path, nanos: i64, symlink: bool) -> io::Result<()> {
 		if symlink {
 			return Ok(());
 		}
-		let seconds = nanos.div_euclid(1_000_000_000) as u64;
-		let sub = nanos.rem_euclid(1_000_000_000) as u32;
-		let time = std::time::UNIX_EPOCH + std::time::Duration::new(seconds, sub);
+		let since = Duration::from_nanos(nanos.unsigned_abs());
+		let time = if nanos < 0 {
+			std::time::UNIX_EPOCH.checked_sub(since)
+		} else {
+			std::time::UNIX_EPOCH.checked_add(since)
+		};
+		let Some(time) = time else {
+			return Err(io::Error::new(io::ErrorKind::InvalidInput, "timestamp out of range"));
+		};
 		let file = OpenOptions::new().write(true).open(path)?;
 		file.set_times(std::fs::FileTimes::new().set_modified(time))
 	}
@@ -2880,6 +2886,50 @@ mod tests {
 		assert_eq!(mtime_nanos(&meta), mtime);
 		let actions = step(&mut t, &[("ac", "finish"), ("id", "s1")]);
 		assert_eq!(dones(&actions), vec![("s1".to_owned(), true)]);
+	}
+
+	#[test]
+	fn incoming_regular_file_accepts_a_pre_epoch_mtime() {
+		let dir = TempDir::new("incoming-pre-epoch");
+		let dest = dir.join("old.bin");
+		let mut t = machine(&dir);
+		step(&mut t, &[("ac", "send"), ("id", "s1")]);
+		answer(&mut t, "s1", true);
+		// 100ns aligned, the resolution Windows file systems store.
+		let mtime = -2_000_000_000_i64;
+		let expected = std::time::UNIX_EPOCH - Duration::from_nanos(mtime.unsigned_abs());
+		let probe = dir.join("probe");
+		std::fs::write(&probe, []).unwrap();
+		let probe_set = std::fs::File::options()
+			.write(true)
+			.open(&probe)
+			.and_then(|file| file.set_times(std::fs::FileTimes::new().set_modified(expected)));
+		let expected_mtime = std::fs::metadata(&probe)
+			.ok()
+			.and_then(|meta| meta.modified().ok());
+		let supports_pre_epoch = probe_set.is_ok() && expected_mtime.is_some();
+		let actions = step(&mut t, &[
+			("ac", "file"),
+			("id", "s1"),
+			("fid", "f1"),
+			("n", &b64(&path_to_string(&dest))),
+			("mod", &mtime.to_string()),
+		]);
+		assert_eq!(statuses(&actions), vec![("f1".to_owned(), "STARTED".to_owned(), -1)]);
+		let data = b"pre-epoch";
+		let actions = send_file_data(&mut t, "s1", "f1", data);
+		assert_eq!(std::fs::read(&dest).unwrap(), data);
+		if supports_pre_epoch {
+			assert_eq!(one_status(&actions), "OK");
+		} else {
+			assert_ne!(one_status(&actions), "OK");
+		}
+		let actions = step(&mut t, &[("ac", "finish"), ("id", "s1")]);
+		assert_eq!(dones(&actions), vec![("s1".to_owned(), true)]);
+		if supports_pre_epoch {
+			let meta = std::fs::metadata(&dest).unwrap();
+			assert_eq!(meta.modified().unwrap(), expected_mtime.unwrap());
+		}
 	}
 
 	#[test]
