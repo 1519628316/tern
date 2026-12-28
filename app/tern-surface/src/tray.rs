@@ -2442,11 +2442,25 @@ fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) -> Vec
 /// ([`tick`]), or at once ([`fold`]).
 fn hand_back(st: &mut State, ui: &mut UiDocument, id: &str) {
 	let Some(t) = tray_mut(st, id) else { return };
-	t.on_main = false;
 	give_back(ui, t);
-	if t.focused(ui) {
+	let held = t.focused(ui);
+	if held {
 		ui.blur();
+	}
+	leave_main(ui, t);
+	if held {
 		st.out.push(Output::Compose);
+	}
+}
+
+/// The keyboard left the row from the MAIN bar, focus already elsewhere:
+/// the card the cursor was last on is nobody's pick, so the selection goes
+/// back to where it rests.
+fn leave_main(ui: &mut UiDocument, t: &mut Tray) {
+	if t.on_main {
+		t.on_main = false;
+		t.settle(ui);
+		draw(ui, t);
 	}
 }
 
@@ -2817,7 +2831,7 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 	let sel = cursor.filter(|_| !on_main);
 	// Where the selection only rests on the main session the MAIN bar beside
 	// the cards is lit in its place (see the module docs).
-	let rest = sel.filter(|_| !t.picked && !t.backable() && t.tier == Tier::Full);
+	let rest = sel.filter(|_| !t.picked && t.viewing.is_none() && t.tier == Tier::Full);
 	let viewed = t.viewed_card();
 	main_bar(ui, t, d.main, on_main);
 	for (i, c) in t.cards.iter().enumerate() {
@@ -2860,7 +2874,8 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 
 /// The MAIN bar `main` (see the module docs): the way back while the user
 /// views a subagent (`.live`, titled; `.sel` while the keyboard is on it,
-/// `on_main`), else where they are (`aria-current`, disabled).
+/// `on_main`), else disabled: where they are on the main session
+/// (`aria-current`), nothing while a viewing header offers no way back.
 fn main_bar(ui: &mut UiDocument, t: &Tray, main: NodeId, on_main: bool) {
 	let back = t.backable();
 	ui.toggle_class(main, "live", back);
@@ -2868,11 +2883,14 @@ fn main_bar(ui: &mut UiDocument, t: &Tray, main: NodeId, on_main: bool) {
 	if back {
 		ui.set_attr(main, "title", tr!("tray.back_to_main_esc"));
 		ui.remove_attr(main, "aria-disabled");
-		ui.remove_attr(main, "aria-current");
 	} else {
 		ui.remove_attr(main, "title");
 		ui.set_attr(main, "aria-disabled", "true");
+	}
+	if t.viewing.is_none() {
 		ui.set_attr(main, "aria-current", "true");
+	} else {
+		ui.remove_attr(main, "aria-current");
 	}
 }
 
@@ -3575,7 +3593,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 			t.close_at = Some(now + HOLD_MS);
 			cx.ui.wake_at(now + HOLD_MS);
 		}
-		let was = t.backable();
+		let was = (t.backable(), t.viewing.is_some());
 		if t.viewing != agent {
 			disarm_look(cx.ui, t);
 		}
@@ -3585,9 +3603,9 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 		// Back on the main session the keyboard stays on the MAIN bar if
 		// it went back from there.
 		if !t.backable() && !t.focused(cx.ui) {
-			t.on_main = false;
+			leave_main(cx.ui, t);
 		}
-		if t.backable() != was {
+		if (t.backable(), t.viewing.is_some()) != was {
 			draw(cx.ui, t);
 		}
 		if apply(cx.ui, t) {

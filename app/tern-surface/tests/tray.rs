@@ -1759,6 +1759,61 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 }
 
 #[test]
+fn going_back_through_the_main_bar_picks_no_card() {
+	// The keyboard hands itself back (↓), or focus goes elsewhere.
+	for by_key in [true, false] {
+		let mut p = four();
+		room(&mut p, 400.0);
+		view(&mut p, "c", &[]);
+		let bar = main_bar(&p);
+		let at = p.app.ui.rect(bar).raw().center();
+		p.move_to(at);
+		p.press(at, 1);
+		p.release(at);
+		p.sync();
+		unview(&mut p);
+		if by_key {
+			key(&mut p, Key::Down);
+		} else {
+			p.app.ui.blur();
+			p.app.ui.dispatch_pending();
+			p.sync();
+		}
+		assert!(!p.view.tray_focused(&p.app.ui), "the keyboard left the row");
+		p.frame(json!([["set", "tray", {"label": "again"}]]));
+		p.sync();
+		later(&mut p, 300.0);
+		// The pointer is still on the bar.
+		assert_eq!(selected(&p).as_deref(), Some("a"), "the selection rests on the first card");
+		for id in ["a", "c"] {
+			assert_eq!(card_fill(&p, id), card_fill(&p, "d"), "{id} reads as any other card");
+		}
+		assert!(!p.app.ui.has_class(seg(&p, 2), "sel"), "nor is c marked on the scrubber");
+		assert_ne!(fill(&p, bar), card_fill(&p, "d"), "the MAIN bar is lit");
+	}
+}
+
+#[test]
+fn without_a_way_back_the_main_bar_is_not_where_the_user_is() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	view(&mut p, "c", &[]);
+	p.frame(json!([["del", "n.focus.exit"]]));
+	p.sync();
+	later(&mut p, 2.0 * tray::REST_MS);
+	later(&mut p, 300.0);
+	assert_eq!(viewed(&p).as_deref(), Some("c"));
+	let bar = main_bar(&p);
+	assert_eq!(fill(&p, bar), card_fill(&p, "d"), "the MAIN bar is unlit");
+	assert!(p.app.ui.attr(bar, "aria-current").is_none());
+	assert!(p.app.ui.has_class(seg(&p, 2), "sel"), "the viewed card keeps its selection");
+	unview(&mut p);
+	later(&mut p, 2.0 * tray::REST_MS);
+	later(&mut p, 300.0);
+	assert_ne!(fill(&p, bar), card_fill(&p, "d"), "back on the main session it is lit");
+}
+
+#[test]
 fn the_cards_share_the_row_beside_the_main_bar() {
 	let mut p = four();
 	room(&mut p, 400.0);

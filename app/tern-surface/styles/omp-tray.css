@@ -414,13 +414,14 @@
 			background: none;
 			box-shadow: inset -1px 0 0 var(--l1);
 			font: 500 11px/1 var(--sans);
-			color: var(--t1);
+			color: var(--t3);
 			cursor: default;
 			transition:
 				background-color 0.12s var(--ease),
 				color 0.12s var(--ease);
-			&:not(.live) {
+			&[aria-current] {
 				background-color: var(--row-cur);
+				color: var(--t1);
 			}
 			.sf-tray-main-label {
 				display: block;
@@ -430,6 +431,7 @@
 			/* viewing an agent: the way back, a button on a face of its own */
 			&.live {
 				background-color: var(--fill-2);
+				color: var(--t1);
 				cursor: pointer;
 				&:hover {
 					background-color: var(--fill-3);
