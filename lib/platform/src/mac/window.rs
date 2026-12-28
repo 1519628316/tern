@@ -466,28 +466,39 @@ define_class!(
 
 		#[unsafe(method(windowWillEnterFullScreen:))]
 		fn window_will_enter_full_screen(&self, _notification: &NSNotification) {
+			self.ivars().set_fullscreen_moves(true);
 			self.ivars().set_fullscreen(true);
 		}
 
 		#[unsafe(method(windowDidEnterFullScreen:))]
 		fn window_did_enter_full_screen(&self, _notification: &NSNotification) {
 			self.ivars().layout_traffic_lights();
+			self.ivars().set_fullscreen_moves(false);
 		}
 
 		/// macOS refuses full screen behind the lock screen.
 		#[unsafe(method(windowDidFailToEnterFullScreen:))]
 		fn window_did_fail_to_enter_full_screen(&self, _window: &NSWindow) {
 			self.ivars().set_fullscreen(false);
+			self.ivars().set_fullscreen_moves(false);
 		}
 
 		#[unsafe(method(windowWillExitFullScreen:))]
 		fn window_will_exit_full_screen(&self, _notification: &NSNotification) {
+			self.ivars().set_fullscreen_moves(true);
 			self.ivars().set_fullscreen(false);
 		}
 
 		#[unsafe(method(windowDidExitFullScreen:))]
 		fn window_did_exit_full_screen(&self, _notification: &NSNotification) {
 			self.ivars().layout_traffic_lights();
+			self.ivars().set_fullscreen_moves(false);
+		}
+
+		#[unsafe(method(windowDidFailToExitFullScreen:))]
+		fn window_did_fail_to_exit_full_screen(&self, _window: &NSWindow) {
+			self.ivars().set_fullscreen(true);
+			self.ivars().set_fullscreen_moves(false);
 		}
 
 		/// Every zoom (`zoom:`, `performZoom:`, the zoom button): the frame

@@ -27,7 +27,7 @@ use objc2_app_kit::{
 	NSMenu, NSMenuItem, NSResponder, NSScreen, NSTextCursorAccessoryPlacement, NSTextInputClient,
 	NSTouch, NSTouchPhase, NSTouchTypeMask, NSTrackingArea, NSTrackingAreaOptions, NSView,
 	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
-	NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+	NSWindowStyleMask, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 #[cfg(feature = "tray")]
 use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
@@ -350,6 +350,10 @@ pub struct ViewIvars {
 	live_resizing: Cell<bool>,
 	/// Entering or in full screen.
 	fullscreen: Cell<bool>,
+	/// The window is entering or leaving full screen.
+	fullscreen_moves: Cell<bool>,
+	/// Full screen is to toggle once no window's transition runs.
+	fullscreen_waits: Cell<bool>,
 	/// The window's frame (screen coordinates) before `zoom:` last zoomed
 	/// it, until it zooms back.
 	unzoomed: Cell<Option<NSRect>>,
@@ -466,6 +470,8 @@ impl ViewIvars {
 			typed: RefCell::new(String::new()),
 			live_resizing: Cell::new(false),
 			fullscreen: Cell::new(false),
+			fullscreen_moves: Cell::new(false),
+			fullscreen_waits: Cell::new(false),
 			unzoomed: Cell::new(None),
 			windowed: Cell::new(NSRect::ZERO),
 			dark: Cell::new(false),
@@ -1518,12 +1524,42 @@ impl StencilView {
 	/// app draws its own.
 	pub(crate) fn set_fullscreen(&self, on: bool) {
 		if self.ivars().fullscreen.replace(on) != on {
-			if on && let Some(window) = self.window() {
+			// Already in full screen when it failed to leave it.
+			if on
+				&& let Some(window) = self.window()
+				&& !window.styleMask().contains(NSWindowStyleMask::FullScreen)
+			{
 				self.ivars().windowed.set(window.frame());
 			}
 			self.dispatch(Event::Fullscreen(on));
 		}
 		self.layout_traffic_lights();
+	}
+
+	/// Toggles full screen once no window is entering or leaving it: macOS
+	/// refuses the second of two transitions at once, as when a relaunch
+	/// reopens several full-screen windows.
+	fn toggle_fullscreen(&self) {
+		let moves = |view: &Retained<Self>| view.ivars().fullscreen_moves.get();
+		if window::open_views().iter().any(moves) {
+			let waits = &self.ivars().fullscreen_waits;
+			waits.set(!waits.get());
+		} else if let Some(window) = self.window() {
+			window.toggleFullScreen(None);
+		}
+	}
+
+	/// Notes that a full-screen transition began or ended; the next window
+	/// waiting for its own then starts.
+	pub(crate) fn set_fullscreen_moves(&self, on: bool) {
+		self.ivars().fullscreen_moves.set(on);
+		if !on
+			&& let Some(next) = window::open_views()
+				.into_iter()
+				.find(|view| view.ivars().fullscreen_waits.take())
+		{
+			next.defer(Deferred::ToggleFullScreen);
+		}
 	}
 
 	/// Entering or in full screen.
@@ -2633,11 +2669,7 @@ impl StencilView {
 					window.zoom(None);
 				}
 			},
-			Deferred::ToggleFullScreen => {
-				if let Some(window) = self.window() {
-					window.toggleFullScreen(None);
-				}
-			},
+			Deferred::ToggleFullScreen => self.toggle_fullscreen(),
 			Deferred::Close => {
 				if let Some(window) = self.window() {
 					window.close();
