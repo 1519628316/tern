@@ -4,7 +4,7 @@
 //! ```text
 //! .tn-pane.disasm
 //!   .da-root
-//!     .da-head      calm 36px Geist bar: [sidebar] [Disasm|Graph|Pseudo|Hex] · segment › symbol · backend · [split|dir|swap|info|repl|save|⋯]
+//!     .da-head      calm 36px Geist bar: [sidebar] [Disasm|Graph|Pseudo|Hex] · segment › symbol · backend · [split|dir|swap|info|repl|save|⋯|✕]
 //!     .da-navband   6px interactive muted-Geist address-space minimap
 //!     .da-main
 //!       .da-side    collapsible docked navigator (Funcs · Names · Strings · Types · Imports · Exports · Segs · Marks · Problems · Libs)
@@ -55,6 +55,8 @@ pub use self::state::{
 };
 use super::{
 	Tern,
+	commands::Command,
+	guard,
 	keymap::{self, Action, DisasmChord},
 	services::Capability,
 };
@@ -141,6 +143,7 @@ enum DisasmAct {
 	ToggleDrawer,
 	SaveDb,
 	OpenActionsMenu(f32, f32),
+	Close,
 	ResizeStart { target: ResizeTarget, node: NodeId, x: f32, y: f32 },
 	ResizeMove { target: ResizeTarget, x: f32, y: f32 },
 	ResizeEnd { target: ResizeTarget, node: NodeId },
@@ -438,6 +441,11 @@ impl RetainedComponent for DisasmPane {
 								let rect = doc.rect(ev.current).raw();
 								doc.emit(ev.current, DisasmAct::OpenActionsMenu(rect.x, rect.y + rect.h + 4.0));
 							}}><i:more/></button>
+						// Hidden where the pane wears its header, which has its own (shell.css).
+						<button class="da-ic-btn tn-bar-x"
+							title={Command::ClosePane.title()}
+							aria-label={stencil_i18n::tr!("stage.stage.close_block")}
+							on:click={DisasmAct::Close}><i:x/></button>
 					</div>
 				</div>
 				<div class="da-nav-slot"/>
@@ -776,6 +784,9 @@ fn handle_disasm_action(app: &mut Tern, id: u64, act: &DisasmAct) {
 		DisasmAct::ToggleDrawer => toggle_drawer(app, id, None),
 		DisasmAct::SaveDb => save_db(app, id),
 		DisasmAct::OpenActionsMenu(x, y) => menus::open_actions_menu(app, id, *x, *y),
+		DisasmAct::Close => {
+			guard::close(app, guard::Target::Pane(id));
+		},
 		DisasmAct::ResizeStart { target, node, x, y } => {
 			let Some((start_value, split_vertical)) =
 				app.session.pane(id).and_then(Pane::disasm).map(|b| {
