@@ -13,6 +13,11 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Resizable Summon**: drag the quick terminal's edges and it reopens at that size; drag it down to a line to have it grow with its output again
+- Hang the quick terminal's Drop card lower, clear of a custom menu bar (Settings › Keyboard › Quick terminal › Distance from the top)
+
 ## 1.0.6
 
 ### Added

@@ -30,7 +30,7 @@ use smallvec::SmallVec;
 use stencil_i18n::tr;
 use stencil_kit::{
 	Kbds, ToastLevel,
-	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch, text},
+	prefs::{self as kit, KeyEdit, Steps, actions, keys, section, segmented, stepper, switch, text},
 	toast_action,
 };
 use stencil_ui::{Document, Key, KeyPress, Modifiers, Shortcut, Tag, ui};
@@ -40,7 +40,10 @@ use super::{At, TernPrefsModel};
 use crate::{
 	layout::Dir,
 	plugins::PluginKeys,
-	settings::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle, RowKey, Settings},
+	settings::{
+		Binding, DEFAULT_PREFIX, KeymapPreset, MAX_QUICK_DROP_OFFSET, OptionKey, QuickStyle, RowKey,
+		Settings,
+	},
 	view::{
 		commands::Command,
 		keymap::{self, Action, Keymap},
@@ -450,9 +453,9 @@ fn clear_hotkey(_: &mut Document, model: &mut TernPrefsModel, hotkey: &Hotkey, _
 	hotkey.setting(&mut model.settings).clear();
 }
 
-/// The quick terminal (`super::super::quick`): its style and whether it
-/// hides when it loses the focus. Linux has no global hotkeys: there the
-/// desktop's own shortcut runs `tern quick`.
+/// The quick terminal (`super::super::quick`): its style, how much lower
+/// Drop hangs, and whether it hides when it loses the focus. Linux has no
+/// global hotkeys: there the desktop's own shortcut runs `tern quick`.
 fn quick_terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.keyboard.quick_terminal"));
 	let labels = std::array::from_fn::<_, { QuickStyle::ALL.len() }, _>(|i| {
@@ -477,6 +480,19 @@ fn quick_terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMo
 		|s| s.quick_style,
 		|s, v| s.quick_style = v,
 	);
+	if model.settings.quick_style == QuickStyle::Drop {
+		stepper(
+			doc,
+			prefs,
+			model,
+			sec,
+			&tr!("prefs.keyboard.quick_drop_offset"),
+			&tr!("prefs.keyboard.quick_drop_offset_hint"),
+			|s| i64::from(s.quick_drop_offset),
+			|s, v| s.quick_drop_offset = u16::try_from(v).unwrap_or(0),
+			Steps::new(0, i64::from(MAX_QUICK_DROP_OFFSET), 4).unit(tr!("prefs.units.px")),
+		);
+	}
 	switch(
 		doc,
 		prefs,

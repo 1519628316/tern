@@ -43560,8 +43560,14 @@ vi = "Phím nóng toàn cục › Terminal nhanh hiện và ẩn nó; `tern quic
 zh-Hans = "使用“全局快捷键 › 快捷终端”或 `tern quick` 可显示或隐藏它。"
 zh-Hant = "使用「全域快速鍵 › 快捷終端機」或 `tern quick` 可顯示或隱藏它。"
 
+[prefs.keyboard.quick_drop_offset]
+en = "Distance from the top"
+
+[prefs.keyboard.quick_drop_offset_hint]
+en = "How much lower Drop hangs, to clear a menu bar or status bar of your own. · quick_drop_offset"
+
 [prefs.keyboard.quick_style_hint]
-en = "Drop hangs a card from the top of the screen; drag its edges to size it. Summon opens a single line near the top, as Spotlight does, and grows with the output. {how} · quick_style"
+en = "Drop hangs a card from the top of the screen; Summon opens a single line near the top, as Spotlight does, and grows with the output. Drag the edges of either to size it. {how} · quick_style"
 ar = "وضع الإسقاط يعلّق بطاقة أعلى الشاشة؛ اسحب حوافها لتغيير حجمها. وضع الاستدعاء يفتح سطرًا واحدًا قرب الأعلى، مثل Spotlight، ثم يتسع مع ظهور المخرجات. {how} · quick_style"
 bg = "„Спускане“ показва карта, спусната от горния край на екрана. Плъзнете краищата ѝ, за да промените размера. „Извикване“ отваря един ред близо до горния край, както Spotlight, и го разширява според изхода. {how} · quick_style"
 bn = "Drop স্ক্রিনের উপরের প্রান্ত থেকে একটি কার্ড ঝুলিয়ে দেয়; আকার দিতে এর প্রান্তগুলো টেনে নিন। Summon স্ক্রিনের উপরের কাছে Spotlight-এর মতো একক লাইন খোলে এবং আউটপুটের সঙ্গে বাড়ে। {how} · quick_style"

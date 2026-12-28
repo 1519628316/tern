@@ -150,6 +150,9 @@ pub const MAX_FRAMES_QUEUED: u8 = 3;
 /// Largest [`Settings::relayout_on_close`] threshold (panes).
 pub const MAX_RELAYOUT_ON_CLOSE: u8 = 12;
 
+/// Largest [`Settings::quick_drop_offset`] (points).
+pub const MAX_QUICK_DROP_OFFSET: u16 = 200;
+
 /// Longest [`CursorSettings::glide`] (ms).
 pub const MAX_CURSOR_GLIDE: u16 = 240;
 
@@ -1215,6 +1218,16 @@ pub struct Settings {
 	pub quick_hotkey:            String,
 	/// How the quick terminal looks ([`QuickStyle`]).
 	pub quick_style:             QuickStyle,
+	/// How much lower than its place under the menu bar the quick terminal
+	/// opens as Drop (points, at most [`MAX_QUICK_DROP_OFFSET`]), clear of a
+	/// bar of your own there. 0 by default.
+	pub quick_drop_offset:       u16,
+	/// The width Summon's card was dragged to (points); `None` (the default):
+	/// a share of the screen's (`view::quick`).
+	pub quick_summon_width:      Option<u16>,
+	/// The height Summon's card was dragged to (points); `None` (the
+	/// default): it is as tall as what it shows (`view::quick`).
+	pub quick_summon_height:     Option<u16>,
 	/// The quick terminal hides when another app or window takes the focus
 	/// from it. On by default.
 	pub quick_autohide:          bool = true,
@@ -2021,6 +2034,7 @@ impl Settings {
 		);
 		settings.frames_queued = settings.frames_queued.clamp(1, MAX_FRAMES_QUEUED);
 		settings.relayout_on_close = settings.relayout_on_close.min(MAX_RELAYOUT_ON_CLOSE);
+		settings.quick_drop_offset = settings.quick_drop_offset.min(MAX_QUICK_DROP_OFFSET);
 		settings.scroll_speed = settings
 			.scroll_speed
 			.clamp(SCROLL_SPEED_RANGE.0, SCROLL_SPEED_RANGE.1);
