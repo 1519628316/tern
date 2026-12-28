@@ -245,7 +245,7 @@ fn apply(app: &mut Tern, id: HostId, events: Vec<UpdateEvent>) {
 						&mut app.ui,
 						ToastLevel::Info,
 						&name,
-						"Another update of this host is under way.",
+						&tr!("blocks.hosts.update_already_under_way"),
 					);
 				}
 				None

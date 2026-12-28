@@ -78,7 +78,7 @@ impl HostUpdate {
 					let _ = tx.send(event);
 					wake.wake();
 				};
-				let ended = run(&spec, &target, &Options::default(), &mut emit);
+				let ended = run(&spec, &target, &Options::default(), update::newest, &mut emit);
 				emit(ended);
 			},
 		)?;
@@ -130,16 +130,24 @@ fn run(
 	spec: &HostSpec,
 	target: &str,
 	options: &Options,
+	newest: impl FnOnce(&str) -> Result<update::Offer, String>,
 	emit: &mut dyn FnMut(UpdateEvent),
 ) -> UpdateEvent {
 	// Hold the lease on the worker, even if its window closes meanwhile.
 	let _lease = match update_lease(spec, &options.known_hosts) {
-		Ok(Some(lease)) => lease,
-		Ok(None) => return UpdateEvent::Busy,
-		Err(error) => return UpdateEvent::Failed(error.to_string()),
+		Ok(Some(lease)) => Some(lease),
+		Ok(None) => {
+			tracing::info!(host = %spec.name(), "remote host update already under way in another window");
+			return UpdateEvent::Busy;
+		},
+		Err(error) => {
+			// The host itself still serializes updates.
+			tracing::warn!(host = %spec.name(), %error, "cannot claim remote update lease; continuing");
+			None
+		},
 	};
 	tracing::info!(host = %spec.name(), "remote host update started");
-	let offer = match update::newest(target) {
+	let offer = match newest(target) {
 		Ok(offer) => offer,
 		Err(why) => return UpdateEvent::Failed(why),
 	};
@@ -164,46 +172,6 @@ fn run(
 			tracing::warn!(error = %why, "remote host update failed");
 			UpdateEvent::Failed(why)
 		},
-	}
-}
-
-#[cfg(test)]
-mod tests {
-	use stencil_net::pins::KnownHosts;
-
-	use super::*;
-
-	#[test]
-	fn a_second_window_does_not_start_an_update_while_the_host_is_leased() {
-		let dir = tempfile::tempdir().expect("tmp");
-		let options = Options { known_hosts: dir.path().join("known_hosts"), ..Options::default() };
-		let first: HostSpec = "me@devbox".parse().expect("host");
-		let alias: HostSpec = "other@192.0.2.1".parse().expect("alias");
-		let other: HostSpec = "me@buildbox".parse().expect("another host");
-		let pins = KnownHosts::at(&options.known_hosts);
-		let fingerprint = "SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5";
-		pins.trust(&first.authority(), fingerprint).expect("pin");
-		pins
-			.trust(&alias.authority(), fingerprint)
-			.expect("pin alias");
-		let lease = update_lease(&first, &options.known_hosts)
-			.expect("lock")
-			.expect("first lease");
-		assert_eq!(
-			run(&alias, "unused", &options, &mut |_| panic!("a second update started")),
-			UpdateEvent::Busy,
-		);
-		assert!(
-			update_lease(&other, &options.known_hosts)
-				.expect("lock")
-				.is_some()
-		);
-		drop(lease);
-		assert!(
-			update_lease(&alias, &options.known_hosts)
-				.expect("lock")
-				.is_some()
-		);
 	}
 }
 
@@ -319,5 +287,75 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			ExitCode::SUCCESS
 		},
 		Err(why) => fail(&why),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use stencil_net::pins::KnownHosts;
+
+	use super::*;
+
+	#[test]
+	fn a_second_window_does_not_start_an_update_while_the_host_is_leased() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let options = Options { known_hosts: dir.path().join("known_hosts"), ..Options::default() };
+		let first: HostSpec = "me@devbox".parse().expect("host");
+		let alias: HostSpec = "other@192.0.2.1".parse().expect("alias");
+		let other: HostSpec = "me@buildbox".parse().expect("another host");
+		let pins = KnownHosts::at(&options.known_hosts);
+		let fingerprint = "SHA256:Vn8Rt2Lw5Kq1Xz7Mp3Hs9Bd4Fj6Gc0Ya2Ue8Ti1Ro5";
+		pins.trust(&first.authority(), fingerprint).expect("pin");
+		pins
+			.trust(&alias.authority(), fingerprint)
+			.expect("pin alias");
+		let lease = update_lease(&first, &options.known_hosts)
+			.expect("lock")
+			.expect("first lease");
+		assert_eq!(
+			run(
+				&alias,
+				"unused",
+				&options,
+				|_| panic!("a second build lookup started"),
+				&mut |_| panic!("a second update started")
+			),
+			UpdateEvent::Busy,
+		);
+		assert!(
+			update_lease(&other, &options.known_hosts)
+				.expect("lock")
+				.is_some()
+		);
+		drop(lease);
+		assert!(
+			update_lease(&alias, &options.known_hosts)
+				.expect("lock")
+				.is_some()
+		);
+	}
+
+	#[test]
+	fn a_lease_io_error_does_not_prevent_a_build_lookup() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let options = Options { known_hosts: dir.path().join("known_hosts"), ..Options::default() };
+		// A regular file at the lease directory makes creating it fail even
+		// when the tests run with elevated permissions.
+		File::create(dir.path().join("remote-updates")).expect("block lease directory");
+		let spec: HostSpec = "me@devbox".parse().expect("host");
+		let failure = String::from("build index unavailable");
+		assert_eq!(
+			run(
+				&spec,
+				"test-target",
+				&options,
+				|target| {
+					assert_eq!(target, "test-target");
+					Err(failure.clone())
+				},
+				&mut |_| panic!("a failed build lookup emits no download")
+			),
+			UpdateEvent::Failed(failure),
+		);
 	}
 }
