@@ -1435,8 +1435,8 @@ fn typing_in_a_hibernated_composer_updates_locally_and_respects_wake_on_type() {
 }
 
 /// With Wake on focus a sleeping pane wakes once it has stayed in sight, not
-/// when passed through or behind an unfocused window; without it, staying
-/// never wakes it.
+/// when passed through, behind an unfocused window, put to sleep in sight or
+/// after a failed wake; without it, staying never wakes it.
 #[test]
 fn a_hibernated_pane_wakes_on_focus_only_after_a_stay() {
 	let Asleep { mut app, pane, .. } = asleep();
@@ -1466,6 +1466,23 @@ fn a_hibernated_pane_wakes_on_focus_only_after_a_stay() {
 	assert!(!waking(&app, pane), "coming back starts the wait over");
 	frame_at(&mut app, 7_200.0);
 	assert!(waking(&app, pane), "a stay wakes it");
+
+	let sleeps = |app: &mut Tern, asleep: bool, error: Option<String>| {
+		let p = app.session.pane_mut(pane).expect("the pane");
+		(p.instance, p.hibernated, p.waking, p.wake_error) = (1, asleep, false, error);
+	};
+	show(&mut app, 1, 7_300.0);
+	sleeps(&mut app, true, Some(String::from("gone")));
+	show(&mut app, 0, 7_400.0);
+	frame_at(&mut app, 8_600.0);
+	assert!(!waking(&app, pane), "a failed wake is not tried again");
+
+	show(&mut app, 1, 8_700.0);
+	sleeps(&mut app, false, None);
+	show(&mut app, 0, 8_800.0);
+	sleeps(&mut app, true, None);
+	frame_at(&mut app, 10_000.0);
+	assert!(!waking(&app, pane), "put to sleep in sight, it stays asleep");
 }
 
 #[test]
