@@ -2646,12 +2646,19 @@ fn a_remote_clients_browser_answer_reaches_the_hosts_script_and_an_older_client_
 		window:   String::new(),
 		fresh:    false,
 		every:    false,
+		native:   false,
 	}));
 	daemon.note(Note::Request(4, Request::Browsers));
 	heard(&local);
+	ask(&mut daemon, 10, serde_json::json!({"op":"clients"}));
+	let discovery = answer(heard(&cli)).1;
+	let epoch = discovery["ok"]["epoch"].as_str().expect("epoch");
+	let clients = discovery["ok"]["clients"].as_array().expect("client list");
+	assert!(clients.iter().any(|c| c["conn"] == 3));
+	assert!(!clients.iter().any(|c| c["conn"] == 2));
 	let list = |conn: u64| {
 		serde_json::json!({
-			"op": "on_client", "conn": conn, "request": { "op": "blocks" }
+			"op": "on_client", "epoch":epoch, "conn": conn, "request": { "op": "blocks" }
 		})
 	};
 	ask(&mut daemon, 6, list(3));
@@ -2672,12 +2679,52 @@ fn a_remote_clients_browser_answer_reaches_the_hosts_script_and_an_older_client_
 		&mut daemon,
 		8,
 		serde_json::json!({
-			"op":"on_client", "conn":4, "request":{"op":"state","block":12}
+			"op":"on_client", "epoch":epoch, "conn":4, "request":{"op":"state","block":12}
 		}),
 	);
 	assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
 	assert!(calls(heard(&local)).is_empty());
-	assert_eq!(browser_on_client(&daemon.clients, "other", None, 3), None);
+	// Same connection number, different daemon run: never use that login.
+	let mut stale = list(3);
+	stale["epoch"] = serde_json::json!((daemon.epoch ^ 1).to_string());
+	ask(&mut daemon, 11, stale);
+	assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
+	for (key, value) in [
+		("conn", serde_json::json!("3")),
+		("epoch", serde_json::Value::Null),
+		("request", serde_json::json!([])),
+	] {
+		let mut malformed = list(3);
+		malformed[key] = value;
+		ask(&mut daemon, 12, malformed);
+		assert_eq!(answer(heard(&cli)).1["error"]["kind"], "invalid");
+	}
+	assert!(calls(heard(&client)).is_empty());
+	assert!(calls(heard(&local)).is_empty());
+
+	let other = join(&mut daemon, 5);
+	daemon.note(Note::Request(5, remote_hello(wire::VERSION, "2")));
+	daemon.note(Note::Request(5, Request::Browsers));
+	heard(&other);
+	ask(&mut daemon, 13, list(5));
+	assert_eq!(answer(heard(&cli)).1["error"]["kind"], "no_window");
+	assert!(calls(heard(&other)).is_empty());
+	fed_pane(&mut daemon, 77, "2");
+	let mut owned = list(5);
+	owned["request"] = serde_json::json!({"op":"open","owner":77,"url":"about:blank"});
+	ask(&mut daemon, 14, owned.clone());
+	let routed = calls(heard(&other));
+	assert_eq!(routed.len(), 1);
+	assert_eq!(
+		serde_json::from_str::<serde_json::Value>(&routed[0].1).expect("JSON"),
+		owned["request"]
+	);
+	daemon.note(Note::Request(5, Request::BrowserAnswer {
+		call: routed[0].0,
+		json: String::from(r#"{"ok":{"block":78}}"#),
+	}));
+	assert_eq!(answer(heard(&cli)).0, 14);
+	assert!(calls(heard(&local)).is_empty());
 
 	// The block stays with that client, and its leaving fails what it held.
 	ask(&mut daemon, 5, serde_json::json!({ "op": "state", "block": 12 }));

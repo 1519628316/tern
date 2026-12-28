@@ -3160,15 +3160,31 @@ impl Daemon {
 						panes,
 						..
 					} = self;
-					let (to, reply) = relay.ask(from, id, json, |pinned, (owner, requested)| {
+					let epoch = self.epoch;
+					let list = || {
+						let available: Vec<_> = clients
+							.iter()
+							.filter(|(_, c)| browses(c) && !c.key.closed)
+							.map(|(&conn, c)| c.info(conn))
+							.collect();
+						serde_json::json!({"ok": {"epoch":epoch.to_string(), "clients":available}})
+							.to_string()
+					};
+					let (to, reply) = relay.ask(from, id, json, list, |pinned, (owner, requested)| {
 						// The pane an op's `owner` names (an `open`'s)
 						// picks the session it shows in; else the
 						// script's own key does.
-						let owner = owner.and_then(|o| Some((o, panes.get(&o)?.window.as_str())));
-						if let Some(conn) = requested {
-							let session = owner.map_or(window.as_str(), |(_, key)| key);
-							return browser_on_client(clients, session, pinned, conn);
+						if let Some(target) = requested {
+							if target.epoch != epoch {
+								return None;
+							}
+							let session = match owner {
+								Some(o) => panes.get(&o)?.window.as_str(),
+								None => window.as_str(),
+							};
+							return browser_on_client(clients, session, pinned, target.conn);
 						}
+						let owner = owner.and_then(|o| Some((o, panes.get(&o)?.window.as_str())));
 						browser_window(clients, &window, *focused, pinned, owner)
 					});
 					self.send(to, &reply);

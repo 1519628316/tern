@@ -193,7 +193,7 @@ pub(super) fn pick_window(
 		})
 }
 
-fn browses(c: &Client) -> bool {
+pub(super) fn browses(c: &Client) -> bool {
 	c.conn.ready
 		&& c.offers.browsers
 		&& matches!(c.conn.kind, ClientKind::Window | ClientKind::Remote)

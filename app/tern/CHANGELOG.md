@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- `tern browser` can target a connected window even with a local window open: `{"op":"on_client","conn":3,"request":{"op":"blocks"}}` uses the connection from `tern inspect --json`.
+- `tern browser` can target a window even with a local window open: use the epoch and connection from `{"op":"clients"}` in `{"op":"on_client","epoch":"…","conn":3,"request":{"op":"blocks"}}`.
 
 ## 1.0.6
 
