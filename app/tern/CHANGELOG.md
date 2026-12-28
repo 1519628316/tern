@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Tern could report that the session daemon failed to start during an update even though the window reconnected moments later
+
 ## 1.0.6
 
 ### Added

@@ -125,6 +125,10 @@ const RESTORE_JOBS: usize = 2;
 /// what it takes, as a computer under full load holds it back for seconds.
 #[cfg(native)]
 const STARTUP: Duration = Duration::from_secs(5);
+/// A cold replacement must start a new process and restore the saved
+/// session before answering. On macOS launchd can also delay the launch.
+#[cfg(native)]
+const RESTORE_STARTUP: Duration = Duration::from_secs(15);
 /// How long a daemon being replaced gets to stop: after SIGTERM, and again
 /// after SIGKILL, or after `TerminateProcess` ([`Client::replace`]), or
 /// after [`Request::Stop`] ([`Client::restart_local`]). A daemon stopping
@@ -994,11 +998,7 @@ impl Client {
 			return Err(RestartError::Failed(String::from("no directory for the daemon's socket")));
 		};
 		let how = self.restart_unattached(version, programs)?;
-		let within = match how {
-			Restart::HandedOver => UPGRADE,
-			Restart::Restored => STARTUP,
-		};
-		let (client, welcome) = Self::await_daemon(&path, window, within, Attach::Restore)
+		let (client, welcome) = Self::await_restarted(&path, window, Attach::Restore, how)
 			.map_err(|e| RestartError::Failed(e.to_string()))?;
 		Ok((client, welcome, how))
 	}
@@ -1193,7 +1193,7 @@ impl Client {
 		start_daemon(exe, socket).map_err(|e| {
 			stencil_i18n::tr!("daemon.client.start", e = stencil_i18n::Arg::display(&e),)
 		})?;
-		Self::await_daemon(socket, window, STARTUP, attach).map_err(|e| e.to_string())
+		Self::await_restarted(socket, window, attach, Restart::Restored).map_err(|e| e.to_string())
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -1211,6 +1211,22 @@ impl Client {
 		let path = super::socket_path().ok_or("no directory for the daemon's socket")?;
 		let exe = std::env::current_exe().map_err(|e| e.to_string())?;
 		Self::replace(&exe, &path, stale, window, attach)
+	}
+
+	/// Attaches after a restart, allowing a cold replacement time to restore
+	/// the session before it answers.
+	#[cfg(native)]
+	fn await_restarted(
+		socket: &Path,
+		window: &str,
+		attach: Attach,
+		how: Restart,
+	) -> Result<(Self, Welcome), ConnectError> {
+		let within = match how {
+			Restart::HandedOver => UPGRADE,
+			Restart::Restored => RESTORE_STARTUP,
+		};
+		Self::await_daemon(socket, window, within, attach)
 	}
 
 	/// Connects window key `window` to a daemon just started on `socket`,

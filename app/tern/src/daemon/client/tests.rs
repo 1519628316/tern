@@ -244,6 +244,36 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 	assert_eq!(keys, [Some(""), Some("2")]);
 }
 
+#[cfg(native)]
+#[test]
+fn a_cold_restart_attaches_after_the_normal_startup_deadline() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = super::super::private_socket(dir.path());
+	let successor = socket.clone();
+	let daemon = stencil_thread::Builder::new("test-cold-restart", stencil_thread::Qos::User)
+		.spawn(move || {
+			thread::sleep(STARTUP + Duration::from_secs(1));
+			super::super::serve(&successor).expect("serves");
+		})
+		.expect("spawn");
+	let (client, welcome) = Client::await_restarted(&socket, "", Attach::Restore, Restart::Restored)
+		.expect("the window attaches to the slow successor");
+	assert_eq!(welcome.window.as_deref(), Some(""));
+	client.shared.send(&Request::Stop);
+	daemon.join().expect("stops");
+}
+
+#[cfg(native)]
+#[test]
+fn a_missing_daemon_reports_startup_failure_when_the_wait_expires() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let socket = super::super::private_socket(dir.path());
+	let error = Client::await_daemon(&socket, "", Duration::from_millis(30), Attach::Restore)
+		.map(drop)
+		.expect_err("no daemon starts");
+	assert!(matches!(error, ConnectError::Failed(_)));
+}
+
 /// The wait for a welcome the hand-over tests give a hello, briefer than
 /// [`HANDSHAKE`].
 const BRIEF_HANDSHAKE: Duration = Duration::from_millis(100);
