@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - On Android, the first start after an update is faster
 
+### Fixed
+
+#### omp & agent chats
+
+- Clicking a web address in inline code copied it instead of opening it
+
 ## 1.0.6
 
 ### Added
