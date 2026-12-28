@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Keys typed just after a terminal paste could reach the shell before the pasted text when the clipboard was slow
+
 ## 1.0.6
 
 ### Added
