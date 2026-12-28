@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Plugin panes can update visible rows while you scroll instead of waiting for you to stop
+
 ## 1.0.6
 
 ### Added

@@ -116,6 +116,14 @@ Give it a label, `ui.shortcut(key, "cmd+k", "clear", { label = "Clear", category
 and the command palette and Settings › Keyboard list it with its keys while
 focus is inside that node; choosing it there sends the same event. Nothing
 is claimed outside that scope.
+
+By default, `wheel` and `scroll` report the start of a burst and its final
+position or remaining delta. For a virtual list, `ui.bind(key, "scroll", "frame")`
+reports the latest offset and sizes after layout, at most once per frame.
+The event is still `scroll`. Call `ui.bind(key, "scroll")` to return to burst
+delivery. Keep some extra rows around the viewport, especially in a browser
+where updates take a round trip to the daemon.
+
 `ui.follow(key)` keeps a scrolling log at its end as it grows until the user
 scrolls back, and resumes once they return to the end (`ev.ev == "follow"`,
 `value` `"1"` or `"0"`, reports each change); `ui.scroll_into_view(key,
