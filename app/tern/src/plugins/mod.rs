@@ -1061,8 +1061,8 @@ pub struct EditorHover {
 	pub path:     String,
 	/// Its `file://` URI.
 	pub uri:      String,
-	/// Its language server language id, when Tern knows one.
-	pub language: Option<&'static str>,
+	/// Its language server language ID, including configured IDs.
+	pub language: Option<String>,
 	/// The text version the position belongs to.
 	pub revision: u64,
 	/// The byte offset under the pointer.

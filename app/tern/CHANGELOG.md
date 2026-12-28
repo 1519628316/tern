@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Connect a language server for any file extension and choose where its workspace starts in `settings.json`.
+
 ## 1.0.6
 
 ### Added

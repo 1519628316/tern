@@ -1255,6 +1255,68 @@ fn language_server_follows_the_focused_source_not_its_neighbours() {
 }
 
 #[test]
+fn configured_language_server_can_jump_to_a_definition_in_its_package() {
+	use stencil_ui::Modifiers;
+
+	let dir = tempfile::tempdir().unwrap();
+	let root = dunce::canonicalize(dir.path()).unwrap();
+	let package = root.join("package");
+	let sources = package.join("src");
+	std::fs::create_dir_all(&sources).unwrap();
+	std::fs::create_dir(root.join(".git")).unwrap();
+	std::fs::write(package.join("package.blood"), "").unwrap();
+	let source = file_in(&sources, "Main.BLOOD", "main()");
+	let target = file_in(&package, "target.rs", "let  foo = 1;");
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, &root);
+	open(&mut app, Open::new(source, Where::Replace(block))).unwrap();
+	app.session.set_file_mode(block, Mode::Source);
+	until(&mut app, "open Blood source", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.file.path == sources.join("Main.BLOOD") && doc.text.is_some())
+	});
+	assert!(lsp::focused_server(&app).is_none());
+
+	let mut mock = crate::files::tests::mock_lsp();
+	let launch = mock.servers.remove("rust").unwrap();
+	app.session.settings.lsp = serde_json::from_value(serde_json::json!({
+		"idle_timeout_secs": 0,
+		"servers": {
+			"rust": { "disabled": true },
+			"blood": {
+				"command": launch.command, "args": launch.args,
+				"extensions": ["blood"], "root_markers": ["package.blood"]
+			}
+		}
+	}))
+	.unwrap();
+	until(&mut app, "ready Blood language server", |app| {
+		lsp::focused_server(app).is_some_and(|s| s.state == lsp::Status::Ready)
+	});
+	let server = lsp::focused_server(&app).unwrap();
+	assert_eq!((server.language, server.workspace), ("blood", package.to_str()));
+	let mods = Modifiers { primary: true, ..Default::default() };
+	assert!(lsp::on_cmd_click(&mut app, block, 1, mods, None));
+	until(&mut app, "definition choices", |app| app.ui.get_element_by_id("tn-lsp-list").is_some());
+	assert!(lsp::on_key(
+		&mut app,
+		block,
+		&stencil_ui::KeyPress::new(stencil_ui::Key::Down, Default::default())
+	));
+	assert!(lsp::on_key(
+		&mut app,
+		block,
+		&stencil_ui::KeyPress::new(stencil_ui::Key::Enter, Default::default())
+	));
+	until(&mut app, "definition in the package", |app| {
+		app.files
+			.doc_of_block(block)
+			.is_some_and(|doc| doc.file == target)
+	});
+}
+
+#[test]
 fn lsp_definition_lands_on_the_symbol_in_loaded_and_unopened_files() {
 	use stencil_lsp::{
 		types::{Location, Position, Range},

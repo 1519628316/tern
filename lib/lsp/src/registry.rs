@@ -196,25 +196,61 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 	},
 ];
 
-/// Maps a file path to its standard LSP `languageId`.
+/// Resolves an LSP `languageId` from a configured extension, a known file
+/// type, or the interpreter line of a file whose name doesn't identify its
+/// type.
 #[must_use]
-pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
-	language_id_for_type(stencil_filetype::FileType::from_path(path)?)
+pub fn language_id<'a>(
+	path: &Path,
+	text: Option<&stencil_textbuf::Rope>,
+	config: Option<&'a LspConfig>,
+) -> Option<&'a str> {
+	match_language(path, text, config).map(|language| language.id())
 }
 
-/// The `languageId` of an open document: its path's, or for a file its name
-/// says nothing about (`deploy`, `~/bin/backup`), its interpreter line's
-/// (`#!/usr/bin/env bash`), as the editor highlights it.
-#[must_use]
-pub fn language_id_for_text(path: &Path, text: &stencil_textbuf::Rope) -> Option<&'static str> {
-	use stencil_filetype::FileType as F;
-	match F::from_path(path) {
-		Some(named) => language_id_for_type(named),
-		None => {
-			let end = text.floor_char(text.len().min(256));
-			language_id_for_type(F::from_shebang(text.text(0..end).as_bytes())?)
-		},
+/// Distinguishes IDs borrowed from settings from static built-in IDs.
+pub(super) enum LanguageMatch<'a> {
+	Configured(&'a str),
+	Builtin(&'static str),
+}
+
+impl<'a> LanguageMatch<'a> {
+	/// The ID sent to the server for this document.
+	pub(super) fn id(&self) -> &'a str {
+		match self {
+			Self::Configured(id) => id,
+			Self::Builtin(id) => id,
+		}
 	}
+}
+
+/// Resolves a document's language without allocating an owned ID.
+pub(super) fn match_language<'a>(
+	path: &Path,
+	text: Option<&stencil_textbuf::Rope>,
+	config: Option<&'a LspConfig>,
+) -> Option<LanguageMatch<'a>> {
+	use stencil_filetype::FileType as F;
+	if let Some(config) = config
+		&& let Some(ext) = path
+			.extension()
+			.and_then(|ext| ext.to_str())
+			.filter(|ext| !ext.is_empty())
+		&& let Some((id, _)) = config.servers.iter().find(|(_, entry)| {
+			entry
+				.extensions
+				.iter()
+				.any(|e| e.strip_prefix('.').unwrap_or(e).eq_ignore_ascii_case(ext))
+		}) {
+		return Some(LanguageMatch::Configured(id));
+	}
+
+	let kind = F::from_path(path).or_else(|| {
+		let text = text?;
+		let end = text.floor_char(text.len().min(256));
+		F::from_shebang(text.text(0..end).as_bytes())
+	})?;
+	language_id_for_type(kind).map(LanguageMatch::Builtin)
 }
 
 fn language_id_for_type(kind: stencil_filetype::FileType) -> Option<&'static str> {
@@ -253,21 +289,26 @@ fn language_id_for_type(kind: stencil_filetype::FileType) -> Option<&'static str
 	})
 }
 
-/// Walks upward from `file`'s parent directory to find the closest ancestor
-/// containing any of `markers`. Falls back to `file`'s parent directory.
-#[must_use]
-pub fn find_workspace_root(file: &Path, markers: &[&str]) -> PathBuf {
+#[cfg(any(native, test))]
+fn find_workspace_root(file: &Path, preferred: &[String], defaults: &[&str]) -> PathBuf {
+	fn marked<'a>(start: &'a Path, markers: &[impl AsRef<Path>]) -> Option<&'a Path> {
+		if markers.is_empty() {
+			return None;
+		}
+		start
+			.ancestors()
+			.find(|dir| markers.iter().any(|marker| dir.join(marker).exists()))
+	}
+
 	let start = if file.is_dir() {
 		file
 	} else {
 		file.parent().unwrap_or(file)
 	};
-	for dir in start.ancestors() {
-		if markers.iter().any(|marker| dir.join(marker).exists()) {
-			return dir.to_path_buf();
-		}
-	}
-	start.to_path_buf()
+	marked(start, preferred)
+		.or_else(|| marked(start, defaults))
+		.unwrap_or(start)
+		.to_path_buf()
 }
 
 fn builtins(lang: &str) -> impl Iterator<Item = &'static ServerSpec> + '_ {
@@ -327,7 +368,11 @@ pub(crate) fn server_group(
 		ServerPreference::Custom(markers) => (format!("custom:{lang}"), markers),
 		ServerPreference::Builtin(spec) => (spec.name.to_owned(), spec.root_markers),
 	};
-	Some((name, find_workspace_root(file, markers)))
+	let preferred = config
+		.servers
+		.get(lang)
+		.map_or(&[][..], |o| o.root_markers.as_slice());
+	Some((name, find_workspace_root(file, preferred, markers)))
 }
 
 /// Chooses the first installed candidate on the host, then one Zed downloaded
@@ -541,32 +586,55 @@ mod tests {
 
 	#[test]
 	fn detects_common_language_ids() {
-		assert_eq!(language_id_for_path(Path::new("src/main.rs")), Some("rust"));
-		assert_eq!(language_id_for_path(Path::new("app.tsx")), Some("typescriptreact"));
-		assert_eq!(language_id_for_path(Path::new("script.py")), Some("python"));
-		assert_eq!(language_id_for_path(Path::new("main.go")), Some("go"));
-		assert_eq!(language_id_for_path(Path::new("Cargo.toml")), Some("toml"));
-		assert_eq!(language_id_for_path(Path::new("README.md")), Some("markdown"));
-		assert_eq!(language_id_for_path(Path::new("paper.typ")), Some("typst"));
-		assert_eq!(language_id_for_path(Path::new("PAPER.TYP")), Some("typst"));
-		assert_eq!(language_id_for_path(Path::new("init.luau")), Some("luau"));
-		assert_eq!(language_id_for_path(Path::new("flake.nix")), Some("nix"));
-		assert_eq!(language_id_for_path(Path::new("mod.cppm")), Some("cpp"));
-		assert_eq!(language_id_for_path(Path::new("mod.ixx")), Some("cpp"));
-		assert_eq!(language_id_for_path(Path::new("mod.mxx")), Some("cpp"));
-		assert_eq!(language_id_for_path(Path::new("mod.ccm")), Some("cpp"));
-		assert_eq!(language_id_for_path(Path::new("mod.cxxm")), Some("cpp"));
-		assert_eq!(language_id_for_path(Path::new("unknown.xyz")), None);
+		let lang = |path| language_id(Path::new(path), None, None);
+		assert_eq!(lang("src/main.rs"), Some("rust"));
+		assert_eq!(lang("app.tsx"), Some("typescriptreact"));
+		assert_eq!(lang("script.py"), Some("python"));
+		assert_eq!(lang("main.go"), Some("go"));
+		assert_eq!(lang("Cargo.toml"), Some("toml"));
+		assert_eq!(lang("README.md"), Some("markdown"));
+		assert_eq!(lang("paper.typ"), Some("typst"));
+		assert_eq!(lang("PAPER.TYP"), Some("typst"));
+		assert_eq!(lang("init.luau"), Some("luau"));
+		assert_eq!(lang("flake.nix"), Some("nix"));
+		assert_eq!(lang("mod.cppm"), Some("cpp"));
+		assert_eq!(lang("mod.ixx"), Some("cpp"));
+		assert_eq!(lang("mod.mxx"), Some("cpp"));
+		assert_eq!(lang("mod.ccm"), Some("cpp"));
+		assert_eq!(lang("mod.cxxm"), Some("cpp"));
+		assert_eq!(lang("unknown.xyz"), None);
 	}
 
 	#[test]
 	fn an_unnamed_script_takes_its_interpreter_lines_language_but_a_name_wins() {
 		let bash = stencil_textbuf::Rope::from("#!/usr/bin/env bash\necho hi\n");
-		assert_eq!(language_id_for_text(Path::new("bin/deploy"), &bash), Some("shellscript"));
-		assert_eq!(language_id_for_text(Path::new("notes.txt"), &bash), None);
+		assert_eq!(language_id(Path::new("bin/deploy"), Some(&bash), None), Some("shellscript"));
+		assert_eq!(language_id(Path::new("notes.txt"), Some(&bash), None), None);
 		let python = stencil_textbuf::Rope::from("#!/usr/bin/python3\n");
-		assert_eq!(language_id_for_text(Path::new("tool.rs"), &python), Some("rust"));
-		assert_eq!(language_id_for_text(Path::new("tool"), &python), Some("python"));
+		assert_eq!(language_id(Path::new("tool.rs"), Some(&python), None), Some("rust"));
+		assert_eq!(language_id(Path::new("tool"), Some(&python), None), Some("python"));
+	}
+
+	#[test]
+	fn configured_extensions_take_precedence_over_builtin_detection() {
+		let config: LspConfig = serde_json::from_value(serde_json::json!({
+			"enabled": true,
+			"servers": {
+				"zulu": {"command": "other", "extensions": ["blood"]},
+				"Blood": {"command": "blood", "extensions": [".bl", "blood", "rs"], "disabled": true}
+			}
+		}))
+		.unwrap();
+		let bash = stencil_textbuf::Rope::from("#!/usr/bin/env bash\n");
+		let lang = |p| language_id(Path::new(p), Some(&bash), Some(&config));
+		assert_eq!(lang("src/Main.BLOOD"), Some("Blood"));
+		assert_eq!(lang("src/main.bl"), Some("Blood"));
+		assert_eq!(lang("src/main.rs"), Some("Blood"));
+		assert_eq!(lang("src/main.py"), Some("python"));
+		assert!(matches!(
+			preferred_server(lang("src/main.rs").unwrap(), &config),
+			Some(ServerPreference::Disabled)
+		));
 	}
 
 	#[test]
@@ -576,11 +644,11 @@ mod tests {
 		let _ = std::fs::create_dir_all(&nested);
 		std::fs::write(dir.join("Cargo.toml"), "[workspace]\n").unwrap();
 		let file = nested.join("lib.rs");
-		let root = find_workspace_root(&file, &["Cargo.toml", ".git"]);
+		let root = find_workspace_root(&file, &[], &["Cargo.toml", ".git"]);
 		assert_eq!(root, dir);
 		let nearer = nested.parent().unwrap();
 		std::fs::create_dir(nearer.join(".git")).unwrap();
-		assert_eq!(find_workspace_root(&file, &["Cargo.toml", ".git"]), nearer);
+		assert_eq!(find_workspace_root(&file, &[], &["Cargo.toml", ".git"]), nearer);
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 

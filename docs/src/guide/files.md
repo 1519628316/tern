@@ -136,6 +136,36 @@ unsupported file. Click the widget for server details, to enable servers, or to 
 after installing one. Settings › Files & Editor › Language Servers lets you turn
 individual features off or specify a different server command.
 
+To connect a server for a language Tern doesn't recognize, add an entry to `lsp.servers`
+in `settings.json`. The key is the `languageId` the server receives; use the ID the
+server expects. The executable must be on the file host's PATH or at the absolute
+path you specify, and it must speak LSP over standard input and output.
+
+```json
+{
+  "lsp": {
+    "servers": {
+      "blood": {
+        "command": "blood",
+        "args": ["lsp"],
+        "extensions": ["blood"],
+        "root_markers": ["package.blood"]
+      }
+    }
+  }
+}
+```
+
+Extensions are case-insensitive, with or without a leading dot. Explicit mappings
+take precedence over built-in language detection; if two entries list the same
+extension, the first key in alphabetical order wins. This only changes language-server
+matching, not syntax highlighting.
+
+With `root_markers`, Tern starts the server in the nearest ancestor containing any listed
+file or directory. If no marker matches or the list is omitted, Tern uses the language's
+normal markers (`.git` for a new language), then the file's directory. The host that
+owns the file looks for these markers.
+
 A server keeps running for a while after its last file (or plugin query) closes, so reopening
 a file doesn't restart it: 60 seconds by default, up to an hour. Settings › Files & Editor ›
 Language Servers › **Idle timeout** changes it; **Off** stops the server at once. In

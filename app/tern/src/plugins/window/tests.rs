@@ -1133,7 +1133,7 @@ fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
 		host: String::from("local"),
 		path: String::from("/src/main.rs"),
 		uri: String::from("file:///src/main.rs"),
-		language: Some("rust"),
+		language: Some("rust".to_owned()),
 		revision: text.borrow().version,
 		byte: 11 + 4 + 1 + 2,
 		position: (1, 5),

@@ -2444,7 +2444,7 @@ fn hover_table(lua: &Lua, hover: &EditorHover) -> mlua::Result<Table> {
 	t.set("host", hover.host.as_str())?;
 	t.set("path", hover.path.as_str())?;
 	t.set("uri", hover.uri.as_str())?;
-	t.set("language", hover.language)?;
+	t.set("language", hover.language.as_deref())?;
 	t.set("revision", hover.revision)?;
 	t.set("byte", hover.byte)?;
 	t.set("word", hover.word.as_str())?;
