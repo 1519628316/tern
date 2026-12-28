@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- The web client plays browser-supported videos with sound and downloads individual files from the Files pane.
+
 ## 1.0.6
 
 ### Added

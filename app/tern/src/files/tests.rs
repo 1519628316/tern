@@ -894,6 +894,30 @@ fn a_read_larger_than_a_window_comes_whole_and_ends_once() {
 	assert_eq!(got, bytes[7..]);
 }
 
+/// An empty file still yields a terminal byte event for the browser's
+/// zero-length download; it must not wait for a piece containing data.
+#[test]
+fn an_empty_file_read_completes_at_zero() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join("empty");
+	std::fs::write(&path, []).unwrap();
+	let hub = hub();
+	let mut files = Files::new();
+	files.in_process(LOCAL, &hub);
+	let ticket = files.bytes(&FileRef::local(path), 0..0);
+	let mut heard = Vec::new();
+	wait(
+		&mut files,
+		&mut heard,
+		|e| matches!(e, FileEvent::Bytes { ticket: t, last: true, .. } if *t == ticket),
+	);
+	assert!(matches!(
+		heard.as_slice(),
+		[FileEvent::Bytes { ticket: t, offset: 0, bytes, size: 0, last: true }]
+			if *t == ticket && bytes.is_empty()
+	));
+}
+
 #[test]
 fn thumbnail_reads_reject_oversized_or_overlapping_replies() {
 	use crate::daemon::{client::Client, wire as daemon};

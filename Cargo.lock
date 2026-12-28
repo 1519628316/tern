@@ -7634,6 +7634,7 @@ dependencies = [
  "block2",
  "etude",
  "flume",
+ "js-sys",
  "libloading",
  "ndk",
  "objc2",
@@ -7658,6 +7659,10 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-test",
+ "web-sys",
  "windows",
  "zune-jpeg",
 ]

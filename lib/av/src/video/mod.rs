@@ -1,7 +1,7 @@
-//! Hybrid native video decoding and playback.
+//! Platform video decoding and playback.
 //!
-//! [`VideoPlayer::open`] picks the fastest backend that can decode a given
-//! media source:
+//! In a browser, a DOM-local player decodes in-memory media and plays its
+//! audio through the browser. Native builds select from these backends:
 //!
 //! 1. **Apple `AVFoundation`** (`apple`, macOS / iOS): hardware-accelerated
 //!    `VideoToolbox` decoding with zero-copy `IOSurface` frames on macOS
@@ -9,9 +9,9 @@
 //! 2. **Windows Media Foundation** (`windows`, Windows): runtime-loaded
 //!    `IMFSourceReader` hardware-assisted decoding with synchronized audio
 //!    output.
-//! 3. **Portable pure-Rust engine** (`portable`, all targets): Symphonia
-//!    MP4/MKV/`WebM` and native RIFF AVI demuxing with `rav1d` AV1, `zune-jpeg`
-//!    MJPEG, uncompressed RGB AVI, and synchronized Symphonia audio.
+//! 3. **Portable pure-Rust engine** (`portable`): Symphonia MP4/MKV/`WebM` and
+//!    native RIFF AVI demuxing with `rav1d` AV1, `zune-jpeg` MJPEG,
+//!    uncompressed RGB AVI, and synchronized Symphonia audio.
 //! 4. **Optional `FFmpeg` fallback** (`ffmpeg_fallback`, non-wasm): ABI-safe
 //!    runtime fallback to `ffprobe`/`ffmpeg` on `PATH` for codecs the OS and
 //!    portable decoders do not handle (such as VP9 `WebM`/MKV on macOS or
@@ -19,8 +19,11 @@
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+#[cfg(target_arch = "wasm32")]
+mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffmpeg_fallback;
+#[cfg(not(target_arch = "wasm32"))]
 mod portable;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -155,7 +158,7 @@ pub struct VideoState {
 }
 
 /// Internal polymorphic backend trait implemented by each video engine.
-pub(crate) trait VideoBackend: Send + Sync {
+pub(crate) trait VideoBackend {
 	fn play(&self);
 	fn pause(&self);
 	fn seek(&self, secs: f64);
@@ -169,7 +172,8 @@ pub(crate) trait VideoBackend: Send + Sync {
 	fn copy_frame_rgba(&self) -> Option<Bitmap>;
 }
 
-/// Thread-safe native video player.
+/// Video player. Native players are thread-safe; web players stay on the
+/// browser thread that owns their DOM elements.
 ///
 /// Dropping a `VideoPlayer` requests shutdown. The `FFmpeg` worker finishes
 /// stopping its subprocesses and removes any temporary file off the caller's
@@ -177,7 +181,11 @@ pub(crate) trait VideoBackend: Send + Sync {
 pub struct VideoPlayer {
 	// Declared before `_temp_file` so the backend closes any file handle before
 	// cleanup runs.
-	backend:    Box<dyn VideoBackend>,
+	#[cfg(not(target_arch = "wasm32"))]
+	backend:    Box<dyn VideoBackend + Send + Sync>,
+	#[cfg(target_arch = "wasm32")]
+	backend:    browser::BrowserVideoBackend,
+	#[cfg(not(target_arch = "wasm32"))]
 	_temp_file: Option<TempMediaFile>,
 }
 
@@ -196,8 +204,21 @@ impl VideoPlayer {
 	/// When `headless` is `true`, audio output is silenced automatically and
 	/// silent pacing is used so automated tests never emit audio to speakers.
 	/// When `wake` is provided, the player calls [`Wake::wake`] whenever a new
-	/// frame or playback state change is ready.
+	/// frame or playback state change is ready. In the browser, only
+	/// [`MediaSource::Bytes`] is supported and decoding starts asynchronously.
 	pub fn open(source: MediaSource, headless: bool, wake: Option<Wake>) -> Result<Self> {
+		#[cfg(target_arch = "wasm32")]
+		{
+			Ok(Self { backend: browser::BrowserVideoBackend::open(source, headless, wake)? })
+		}
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			Self::open_native(source, headless, wake)
+		}
+	}
+
+	#[cfg(not(target_arch = "wasm32"))]
+	fn open_native(source: MediaSource, headless: bool, wake: Option<Wake>) -> Result<Self> {
 		let mut errors: Vec<String> = Vec::new();
 
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -236,7 +257,6 @@ impl VideoPlayer {
 			},
 		}
 
-		#[cfg(not(target_arch = "wasm32"))]
 		match ffmpeg_fallback::FfmpegVideoBackend::open(&source, headless, wake) {
 			Ok(backend) => {
 				return Ok(Self { backend: Box::new(backend), _temp_file: None });
@@ -338,6 +358,12 @@ impl VideoPlayer {
 	pub fn copy_frame_rgba(&self) -> Option<Bitmap> {
 		self.backend.copy_frame_rgba()
 	}
+
+	/// Returns a terminal browser load, decode, or frame readback error, if any.
+	#[cfg(target_arch = "wasm32")]
+	pub fn playback_error(&self) -> Option<AvError> {
+		self.backend.playback_error()
+	}
 }
 
 /// Temporary file materialized on disk for path-only OS/external backends when
@@ -346,10 +372,6 @@ impl VideoPlayer {
 pub(crate) struct TempMediaFile {
 	path: PathBuf,
 }
-
-/// The web plays from memory and writes no temporary file.
-#[cfg(target_arch = "wasm32")]
-pub(crate) enum TempMediaFile {}
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for TempMediaFile {

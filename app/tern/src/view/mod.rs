@@ -239,6 +239,8 @@ pub mod update;
 #[cfg(native)]
 pub mod upload;
 pub mod vtabs;
+#[cfg(wasm)]
+mod web_download;
 pub mod webdata;
 #[cfg(target_os = "macos")]
 mod webext;

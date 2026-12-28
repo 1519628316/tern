@@ -226,6 +226,8 @@ pub(super) use editor_host::mode;
 pub use events::{hold_loads, poll};
 #[cfg(desktop)]
 pub(crate) use fetch::fetch_download;
+#[cfg(wasm)]
+pub(super) use fetch::fetch_web_download;
 use fetch::*;
 pub(crate) use fetch::{
 	cancel_fetches, fetch_asset, inspect, read_through, stream_copy, worker_io,
@@ -639,6 +641,9 @@ enum Fetching {
 	/// ([`fetch_download`]).
 	#[cfg(desktop)]
 	Download(u64),
+	/// A file the browser collects in a Blob for Download.
+	#[cfg(wasm)]
+	WebDownload(crate::view::web_download::Read),
 	/// A file a remote host's page asked for, handed to it as its pieces
 	/// come ([`served`]).
 	#[cfg(native)]
@@ -666,23 +671,34 @@ pub(crate) enum ReadFrom {
 	/// A [`LocalCopy`]: the file is on another host, or it is a revision of
 	/// it.
 	Copy,
-	/// Nowhere: the web client has no reader for the host's files, nor files
-	/// of its own to copy them to (`std::env::temp_dir` panics there).
+	/// The browser video player decodes a bounded in-memory copy.
+	Memory,
+	/// No disk or player for this format in the browser.
 	Nowhere,
 }
 
 impl ReadFrom {
-	/// For a file on `host` (`revision`: a git revision of it, not the file
-	/// on disk), in this client.
-	pub(crate) const fn here(host: crate::session::hosts::HostId, revision: bool) -> Self {
-		Self::of(host, revision, cfg!(wasm))
+	/// Chooses a source for a reader or player on this client.
+	pub(crate) const fn here(
+		host: crate::session::hosts::HostId,
+		revision: bool,
+		kind: Kind,
+	) -> Self {
+		Self::of(host, revision, kind, cfg!(wasm))
 	}
 
-	/// For a file on `host` (`revision`: a git revision of it), in the web
-	/// client when `browser`.
-	const fn of(host: crate::session::hosts::HostId, revision: bool, browser: bool) -> Self {
+	const fn of(
+		host: crate::session::hosts::HostId,
+		revision: bool,
+		kind: Kind,
+		browser: bool,
+	) -> Self {
 		if browser {
-			Self::Nowhere
+			if matches!(kind, Kind::Video) {
+				Self::Memory
+			} else {
+				Self::Nowhere
+			}
 		} else if host == crate::session::hosts::LOCAL && !revision {
 			Self::Disk
 		} else {
@@ -690,6 +706,10 @@ impl ReadFrom {
 		}
 	}
 }
+
+/// The browser buffers a video before handing it to the player; bound the
+/// download.
+pub(crate) const WEB_VIDEO_MAX: u64 = 512 << 20;
 
 /// A file's copy on this machine for the platform's reader or player
 /// (`stencil_editor::Media::External` needs a local path): a remote file
