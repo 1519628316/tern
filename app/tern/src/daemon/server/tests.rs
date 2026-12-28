@@ -4117,6 +4117,9 @@ fn a_queued_save_does_not_hide_a_disconnected_writer() {
 
 	drop(writer);
 	assert!(!daemon.saves.store.pending());
+	daemon.saves.resume_dirty = true;
+	daemon.autosave();
+	assert!(!daemon.saves.resume_dirty, "the save is attempted, not deferred");
 }
 
 #[test]
