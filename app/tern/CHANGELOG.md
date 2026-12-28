@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The top of the Branch and Directory widgets' cards had uneven spacing, and Branch's copy button was out of line
+
 ## 1.0.6
 
 ### Added
