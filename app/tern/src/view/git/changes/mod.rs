@@ -550,6 +550,94 @@ mod tests {
 		assert!(source.git(&["status", "--porcelain"]).is_empty());
 	}
 
+	/// A window on clean `source` whose Changes tab opened the review of
+	/// `checkout` (a staged and a new file) from its Checkouts row, and that
+	/// review.
+	fn checkout_review(source: &TempRepo, checkout: &TempRepo) -> (Tern, u64) {
+		source.git(&["commit", "-qm", "start clean"]);
+		std::fs::write(checkout.0.join("task.txt"), "checkout edit\n").unwrap();
+		let mut app = changes_app(&source.0);
+		let root = app.git.changes.panel.root.clone().unwrap();
+		app.session.repos.with(&root, |repo, _| {
+			Rc::make_mut(&mut repo.snap).worktrees = vec![Worktree {
+				name:    "task".to_owned(),
+				path:    checkout.0.clone(),
+				branch:  None,
+				head:    None,
+				changes: 2,
+				locked:  false,
+				kind:    WorktreeKind::Checkout,
+			}];
+		});
+		app.render();
+		let row = app.ui.query_all(".ki-checkouts .ki-row").unwrap()[0];
+		assert!(app.ui.click(row));
+		app.drain_deferred();
+		let review = app.session.glimpse().unwrap().pane;
+		settle(&mut app, |app| {
+			git::review::showing(app, review)
+				.is_some_and(|shown| shown.path.as_deref() == Some("task.txt"))
+		});
+		(app, review)
+	}
+
+	/// A primary click at viewport point (`x`, `y`), as the mouse makes it.
+	fn click_at(app: &mut Tern, x: f32, y: f32) {
+		use stencil_ui::{Pointer, PointerButton};
+
+		let button = PointerButton::Primary;
+		let pointer = Pointer::MOUSE;
+		let mods = Modifiers::default();
+		input(app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(app, InputEvent::PointerUp { x, y, button, pointer, mods });
+		app.poll();
+		app.render();
+		app.drain_deferred();
+	}
+
+	#[test]
+	fn a_press_in_the_files_pane_keeps_the_checkout_review_open() {
+		let source = TempRepo::new("checkout-press-source");
+		let checkout = TempRepo::new("checkout-press-task");
+		let (mut app, review) = checkout_review(&source, &checkout);
+
+		// An empty spot of the Files pane, between its lists and the composer.
+		let r = app.ui.rect(app.tree.root).raw();
+		click_at(&mut app, r.x + r.w / 2.0, r.y + r.h / 2.0);
+		assert_eq!(app.session.glimpse().map(|g| g.pane), Some(review));
+	}
+
+	#[test]
+	fn a_working_tree_file_opened_under_a_checkout_review_shows_in_that_review() {
+		use stencil_git::{
+			model::{DiffRequest, Scope},
+			repo::OpenMode,
+		};
+
+		let source = TempRepo::new("checkout-row-source");
+		let checkout = TempRepo::new("checkout-row-task");
+		let (mut app, review) = checkout_review(&source, &checkout);
+		let root = git::root(&app, review).unwrap();
+		let request = DiffRequest {
+			path:       "staged.txt".to_owned(),
+			old_path:   None,
+			scope:      Scope::Staged,
+			whitespace: Default::default(),
+		};
+
+		// Another repository's file is not the review's to show.
+		let elsewhere = root.at(source.0.clone());
+		assert!(!git::review::show(&mut app, &elsewhere, &request, OpenMode::Diff));
+
+		assert!(git::review::show(&mut app, &root, &request, OpenMode::Diff));
+		settle(&mut app, |app| {
+			git::review::showing(app, review)
+				.is_some_and(|shown| shown.path.as_deref() == Some("staged.txt"))
+		});
+		assert_eq!(app.session.glimpse().map(|g| g.pane), Some(review));
+		assert_eq!(git::review::showing(&app, review).unwrap().side, Some("staged"));
+	}
+
 	#[test]
 	fn stage_all_includes_changes_in_different_folders() {
 		use stencil_ui::{Pointer, PointerButton};

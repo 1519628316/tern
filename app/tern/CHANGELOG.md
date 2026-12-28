@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- An ovnfs checkout's review opened from Files › Changes no longer closes when you scroll or click in the Files pane, and a click on a changed file there shows it in the review
+
 ## 1.0.6
 
 ### Added
