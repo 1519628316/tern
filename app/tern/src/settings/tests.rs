@@ -76,6 +76,35 @@ fn saves_only_values_off_their_defaults() {
 	assert_eq!(Settings::parse(changes.to_string().as_bytes()), settings);
 }
 
+#[cfg(native)]
+#[test]
+fn saved_default_files_view_does_not_override_a_restored_blocks_view() {
+	use crate::session::{Pane, Session, attach::SavedPane, explorer::ViewMode, file::Where};
+
+	let profile = tempfile::tempdir().unwrap();
+	let dir = profile.path().to_path_buf();
+	let mut session = Session::new(Settings::load_from(&dir), dir.clone(), true);
+	let id = session.open_explorer(None, Where::Tab);
+	session.update_explorer(id, |block| block.mode = ViewMode::List);
+	let pane = session.pane(id).unwrap();
+	let saved = serde_json::to_vec(&SavedPane::of(pane, id)).unwrap();
+
+	session.settings.files.default_block_view = ViewMode::Columns;
+	write(&dir, session.settings.changes().unwrap()).unwrap();
+	assert_eq!(
+		serde_json::from_slice::<Value>(&std::fs::read(dir.join(FILE)).unwrap()).unwrap(),
+		serde_json::json!({"files": {"default_block_view": "columns"}}),
+	);
+
+	let mut reopened = Session::new(Settings::load_from(&dir), dir, true);
+	let id = reopened.open_explorer(None, Where::Tab);
+	assert_eq!(reopened.pane(id).and_then(Pane::explorer).unwrap().mode, ViewMode::Columns);
+
+	let restored: SavedPane = serde_json::from_slice(&saved).unwrap();
+	let pane = restored.pane(reopened.current_host(), id);
+	assert_eq!(pane.explorer().unwrap().mode, ViewMode::List);
+}
+
 #[test]
 fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
 	let mut settings = Settings::parse(

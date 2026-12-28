@@ -1479,6 +1479,8 @@ pub const CODE_LINE_HEIGHT: (u16, u16) = (110, 200);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileSettings {
+	/// Starting view for new Files blocks; existing blocks keep their view.
+	pub default_block_view:       crate::session::explorer::ViewMode,
 	/// Text size in file editors and previews (px), independent of the terminal.
 	pub font_size:                u16 = DEFAULT_FONT,
 	/// Code line height as a percentage of the editor font size.

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Choose Grid, List, Columns, or Gallery for new Files blocks in Settings › Files & Editor › Default Files block view.
+
 ### Fixed
 
 #### omp & agent chats
