@@ -37,6 +37,8 @@ use rav1d::{PixelLayout, PlanarImageComponent, Settings};
 use stencil_image::Bitmap;
 use stencil_platform::audio::{AudioSink, open_sink};
 use stencil_thread::{Builder, Qos, Wake};
+#[cfg(target_os = "android")]
+use symphonia::core::formats::{probe::Hint, well_known::FORMAT_ID_ISOMP4};
 use symphonia::core::{
 	audio::sample::Sample,
 	codecs::{
@@ -807,7 +809,9 @@ fn picture_to_rgba_frame(picture: &rav1d::Picture, pts_secs: f64) -> Result<Rgba
 
 /// Symphonia-backed video + optional audio demuxer and decoder.
 struct SymphoniaVideoStream {
-	format:        Box<dyn FormatReader>,
+	format:        Option<Box<dyn FormatReader>>,
+	#[cfg(target_os = "android")]
+	mp4_eof:       bool,
 	video_track:   u32,
 	video_tb:      Option<TimeBase>,
 	video_codec:   SymphoniaVideoCodec,
@@ -911,7 +915,9 @@ impl SymphoniaVideoStream {
 		};
 
 		Ok(Self {
-			format,
+			format: Some(format),
+			#[cfg(target_os = "android")]
+			mp4_eof: false,
 			video_track: video_track.id,
 			video_tb: video_track.time_base,
 			video_codec,
@@ -925,12 +931,14 @@ impl SymphoniaVideoStream {
 	}
 
 	fn next_video_frame(&mut self, play_audio: bool, gain: f32) -> Result<Option<RgbaFrame>> {
+		let format = self.format.as_mut().ok_or(AvError::NoVideoTrack)?;
 		loop {
-			let packet = match self.format.next_packet() {
+			let packet = match format.next_packet() {
 				Ok(Some(pkt)) => pkt,
 				Ok(None) => {
 					#[cfg(target_os = "android")]
 					if let SymphoniaVideoCodec::Avc(avc) = &mut self.video_codec {
+						self.mp4_eof = format.format_info().format == FORMAT_ID_ISOMP4;
 						return avc.drain();
 					}
 					if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
@@ -990,18 +998,79 @@ impl SymphoniaVideoStream {
 		}
 	}
 
+	#[cfg(target_os = "android")]
+	fn reprobe_mp4(&mut self) -> Result<()> {
+		let mut source = self
+			.format
+			.take()
+			.ok_or(AvError::NoVideoTrack)?
+			.into_inner();
+		source.rewind()?;
+		self.format = Some(
+			symphonia::default::get_probe()
+				.probe(&Hint::new(), source, FormatOptions::default(), MetadataOptions::default())
+				.map_err(|e| AvError::UnsupportedFormat(format!("symphonia probe failed: {e}")))?,
+		);
+		self.mp4_eof = false;
+		Ok(())
+	}
+
 	fn seek(&mut self, secs: f64) -> Result<Option<RgbaFrame>> {
-		let target_time = Time::try_from_secs_f64(secs.max(0.0)).unwrap_or_default();
-		let _ = self.format.seek(SeekMode::Coarse, SeekTo::Time {
-			time:     target_time,
-			track_id: Some(self.video_track),
-		});
-		if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
-			av1.reset()?;
-		}
+		let secs = secs.max(0.0);
+		let target_time = Time::try_from_secs_f64(secs).unwrap_or_default();
 		#[cfg(target_os = "android")]
-		if let SymphoniaVideoCodec::Avc(avc) = &mut self.video_codec {
-			avc.reset()?;
+		let reprobed = self.mp4_eof
+			&& self
+				.format
+				.as_ref()
+				.is_some_and(|format| format.format_info().format == FORMAT_ID_ISOMP4);
+		#[cfg(target_os = "android")]
+		if reprobed {
+			self.reprobe_mp4()?;
+		}
+		let format = self.format.as_mut().ok_or(AvError::NoVideoTrack)?;
+		#[cfg(target_os = "android")]
+		match &mut self.video_codec {
+			SymphoniaVideoCodec::Avc(avc) if format.format_info().format == FORMAT_ID_ISOMP4 => {
+				avc.reset()?;
+				if secs > 0.0 {
+					avc::mp4_seek(
+						&mut **format,
+						self.video_track,
+						self.video_tb,
+						secs,
+						avc.length_size(),
+					)?;
+				} else if !reprobed {
+					let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
+						time:     target_time,
+						track_id: Some(self.video_track),
+					});
+				}
+			},
+			codec => {
+				if !reprobed || secs > 0.0 {
+					let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
+						time:     target_time,
+						track_id: Some(self.video_track),
+					});
+				}
+				match codec {
+					SymphoniaVideoCodec::Av1(av1) => av1.reset()?,
+					SymphoniaVideoCodec::Avc(avc) => avc.reset()?,
+					SymphoniaVideoCodec::Mjpeg => {},
+				}
+			},
+		}
+		#[cfg(not(target_os = "android"))]
+		{
+			let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
+				time:     target_time,
+				track_id: Some(self.video_track),
+			});
+			if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
+				av1.reset()?;
+			}
 		}
 		if let Some(dec) = self.audio_decoder.as_mut() {
 			dec.reset();

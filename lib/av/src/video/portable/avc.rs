@@ -3,12 +3,25 @@
 
 use std::mem::MaybeUninit;
 
+use symphonia::core::{
+	errors::{Error, SeekErrorKind},
+	formats::{FormatReader, SeekMode, SeekTo},
+	packet::Packet,
+	units::{Time, TimeBase, Timestamp},
+};
+
+use crate::AvError;
+
 const START: [u8; 4] = [0, 0, 0, 1];
 
 pub(super) const YUV_420_888: i32 = 35;
 pub(super) const YV12: i32 = i32::from_le_bytes(*b"YV12");
 pub(super) const MAX_RECOVERY_PACKETS: usize = 32;
 pub(super) const MAX_RECOVERY_BYTES: usize = 8 << 20;
+
+const MAX_SEEK_SAMPLES: usize = 120;
+const MAX_SEEK_PACKETS: usize = 512;
+const MAX_SEEK_ATTEMPTS: usize = 4;
 
 pub(super) struct Initial {
 	samples: Option<Vec<(Vec<u8>, u64)>>,
@@ -163,6 +176,154 @@ pub(super) fn write_sample(
 	Some(written)
 }
 
+pub(super) fn mp4_seek(
+	format: &mut dyn FormatReader,
+	track: u32,
+	base: Option<TimeBase>,
+	target: f64,
+	length_size: usize,
+) -> super::Result<()> {
+	let mut time = Time::try_from_secs_f64(target.max(0.0)).unwrap_or_default();
+	let mut error = None;
+	for attempt in 0..MAX_SEEK_ATTEMPTS {
+		match seek_time(format, track, base, time) {
+			Ok(()) => {
+				error = None;
+				break;
+			},
+			Err(err)
+				if attempt + 1 < MAX_SEEK_ATTEMPTS
+					&& matches!(&err, Error::SeekError(SeekErrorKind::OutOfRange)) =>
+			{
+				match earlier_seek_time(&*format, time) {
+					Some(earlier) => time = earlier,
+					None => {
+						error = Some(err);
+						break;
+					},
+				}
+			},
+			Err(err) => {
+				error = Some(err);
+				break;
+			},
+		}
+	}
+	if let Some(err) = error {
+		return Err(seek_error(err));
+	}
+
+	let mut packets = 0;
+	let mut candidate = None;
+	let mut previous = None;
+	for _ in 0..MAX_SEEK_SAMPLES {
+		let Some(packet) = next_video_packet(format, track, &mut packets)? else {
+			break;
+		};
+		let pts = packet.pts;
+		if is_idr(&packet.data, length_size) {
+			candidate = Some(pts);
+			break;
+		}
+		if pts <= Timestamp::ZERO || previous.is_some_and(|prev| pts >= prev) {
+			break;
+		}
+		previous = Some(pts);
+		seek_ts(format, track, Timestamp::from(pts.get() - 1)).map_err(seek_error)?;
+	}
+
+	match candidate {
+		Some(ts) => seek_ts(format, track, ts),
+		None => seek_time(format, track, base, Time::ZERO),
+	}
+	.map_err(seek_error)?;
+	Ok(())
+}
+
+fn seek_time(
+	format: &mut dyn FormatReader,
+	track: u32,
+	base: Option<TimeBase>,
+	time: Time,
+) -> std::result::Result<(), Error> {
+	match base.and_then(|tb| tb.calc_timestamp(time)) {
+		Some(ts) => seek_ts(format, track, ts),
+		None => format
+			.seek(SeekMode::Coarse, SeekTo::Time { time, track_id: Some(track) })
+			.map(|_| ()),
+	}
+}
+
+fn seek_ts(
+	format: &mut dyn FormatReader,
+	track: u32,
+	ts: Timestamp,
+) -> std::result::Result<(), Error> {
+	format
+		.seek(SeekMode::Coarse, SeekTo::Timestamp { ts, track_id: track })
+		.map(|_| ())
+}
+
+fn seek_error(err: Error) -> AvError {
+	AvError::Decode(format!("Android AVC MP4 seek: {err}"))
+}
+
+fn seekable_limit(format: &dyn FormatReader) -> Option<Time> {
+	let end = format
+		.tracks()
+		.iter()
+		.filter_map(|track| {
+			let tb = track.time_base?;
+			let duration = track.duration?;
+			if duration.is_zero() {
+				return None;
+			}
+			tb.calc_duration(duration)
+		})
+		.min()?;
+	Time::try_from_nanos_i128(end.as_nanos().saturating_sub(1).max(0))
+}
+
+fn earlier_seek_time(format: &dyn FormatReader, time: Time) -> Option<Time> {
+	if let Some(limit) = seekable_limit(format)
+		&& limit < time
+	{
+		return Some(limit);
+	}
+	let nanos = time.as_nanos();
+	if nanos <= 0 {
+		return None;
+	}
+	let step = 1_000_000_000i128.min(nanos);
+	Time::try_from_nanos_i128(nanos - step)
+}
+
+fn next_video_packet(
+	format: &mut dyn FormatReader,
+	track: u32,
+	packets: &mut usize,
+) -> super::Result<Option<Packet>> {
+	while *packets < MAX_SEEK_PACKETS {
+		*packets += 1;
+		match format.next_packet() {
+			Ok(Some(packet)) if packet.track_id == track => return Ok(Some(packet)),
+			Ok(Some(_)) => {},
+			Ok(None) => return Ok(None),
+			Err(err) => return Err(seek_error(err)),
+		}
+	}
+	Ok(None)
+}
+
+fn is_idr(mut data: &[u8], length_size: usize) -> bool {
+	while let Some(nal) = unit(&mut data, length_size) {
+		if nal[0] & 0x1f == 5 {
+			return true;
+		}
+	}
+	false
+}
+
 #[cfg(test)]
 mod tests {
 	use super::*;
@@ -299,5 +460,26 @@ mod tests {
 		assert!(fresh.can_replay());
 		assert_eq!(fresh.take(), Some(vec![(vec![3], 10)]));
 		assert!(!fresh.can_replay());
+	}
+
+	#[test]
+	fn android_mp4_seek_detects_only_idr_units() {
+		let sample = |nal: &[u8]| {
+			let mut data = (nal.len() as u32).to_be_bytes().to_vec();
+			data.extend_from_slice(nal);
+			data
+		};
+		assert!(is_idr(&sample(&[0x65, 0x88]), 4));
+		assert!(!is_idr(&sample(&[0x41, 0xb0]), 4));
+		assert!(!is_idr(&sample(&[0x41, 0x4c]), 4));
+		assert!(!is_idr(&sample(&[0x41, 0xc0]), 4));
+		assert!(!is_idr(&sample(&[0x41, 0xa0]), 4));
+		assert!(!is_idr(&sample(&[0x67, 0x42]), 4));
+		let mut idr = sample(&[0x67, 0x42]);
+		idr.extend_from_slice(&sample(&[0x68, 0xce]));
+		idr.extend_from_slice(&sample(&[0x65, 0x88]));
+		assert!(is_idr(&idr, 4));
+		assert!(!is_idr(&[], 4));
+		assert!(!is_idr(&[0, 0, 0, 2, 0x41], 4));
 	}
 }

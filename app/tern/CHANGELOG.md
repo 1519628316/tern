@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### iOS & Android
+
+- Some H.264 videos could fail to play or show corrupted frames on Android devices; playback now falls back to software decoding
+
 ## 1.0.6
 
 ### Added

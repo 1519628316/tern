@@ -109,6 +109,10 @@ impl Decoder {
 		self.open_session()
 	}
 
+	pub(super) fn length_size(&self) -> usize {
+		self.config.length_size
+	}
+
 	fn open_session(&mut self) -> Result<()> {
 		self.session = None;
 		let (session, software) = if self.software {
