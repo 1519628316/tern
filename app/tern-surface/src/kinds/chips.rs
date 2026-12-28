@@ -111,16 +111,14 @@ pub fn set_icon(ui: &mut Document, holder: NodeId, icon: Option<Icon>) {
 			.copied()
 			.find(|&c| ui.node(c).pseudo.is_none() && (IconHandle { root: c }).current(ui).is_some())
 	});
-	if ui
+	let stale: Vec<_> = ui
 		.children(holder)
 		.iter()
-		.any(|&c| ui.node(c).pseudo.is_none() && Some(c) != keep)
-	{
-		for c in ui.children(holder).to_vec() {
-			if ui.node(c).pseudo.is_none() && Some(c) != keep {
-				ui.remove(c);
-			}
-		}
+		.copied()
+		.filter(|&c| ui.node(c).pseudo.is_none() && Some(c) != keep)
+		.collect();
+	for c in stale {
+		ui.remove(c);
 	}
 	match (icon, keep) {
 		(Some(ic), Some(svg)) => patch_icon_node(ui, svg, ic),

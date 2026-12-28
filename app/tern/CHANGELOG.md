@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- Zooming a **Recorded changes** review duplicated its zoom button icon
+- Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
 
 ## 1.0.6
 
