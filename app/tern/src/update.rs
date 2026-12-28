@@ -707,13 +707,22 @@ impl Install {
 	/// # Errors
 	/// The message to show.
 	pub fn locate(exe: &Path) -> Result<Self, String> {
-		let install = Self::of(exe)?;
+		// Tern's own command line (`~/.local/bin/tern`) and other launchers'
+		// links: resolve them so macOS finds the app bundle around the
+		// executable, not the folder the link is in.
+		let exe = exe.canonicalize().map_err(|e| {
+			stencil_i18n::tr!(
+				"core.update.tern_can_t_find_itself_e",
+				e = stencil_i18n::Arg::display(&e)
+			)
+		})?;
+		let install = Self::of(&exe)?;
 		install.probe()?;
 		Ok(install)
 	}
 
-	/// The executable, as launched: where the installed build runs from
-	/// after an install too.
+	/// The executable, resolved: where the installed build runs from after
+	/// an install too.
 	pub fn exe(&self) -> &Path {
 		&self.exe
 	}
@@ -3092,6 +3101,27 @@ pub fn locate() {
 #[cfg(test)]
 pub(crate) mod tests {
 	use super::*;
+
+	#[cfg(unix)]
+	#[test]
+	fn locate_follows_a_command_line_symlink_to_the_bundle() {
+		use std::os::unix::fs::symlink;
+
+		let tmp = tempfile::tempdir().expect("tmp");
+		let dir = tmp.path();
+		let exe = if cfg!(target_os = "macos") {
+			dir.join("Tern.app/Contents/MacOS/tern")
+		} else {
+			dir.join("bin/tern")
+		};
+		fs::create_dir_all(exe.parent().expect("folder")).expect("dirs");
+		fs::write(&exe, "exe").expect("exe");
+		let link = dir.join("local/bin/tern");
+		fs::create_dir_all(link.parent().expect("folder")).expect("link folder");
+		symlink(&exe, &link).expect("link");
+		let install = Install::locate(&link).expect("the installation the link runs");
+		assert_eq!(install.exe, exe.canonicalize().expect("canonical"));
+	}
 
 	fn release(id: &str, commit: &str) -> Release {
 		Release {
