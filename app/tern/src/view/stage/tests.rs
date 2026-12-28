@@ -1274,8 +1274,8 @@ fn drained(app: &Tern, root: NodeId) -> Option<f32> {
 }
 
 /// A sleeping pane drains to grey; woken, with what resumes named on its
-/// card, a circle of it in colour grows from the middle; back, the circle
-/// opens to the corners from where it stood.
+/// card, a circle of it in colour grows from the middle; back, it is whole
+/// in the next frame, its card gone, with no motion left to sit through.
 #[test]
 fn a_sleeping_pane_drains_to_grey_and_floods_back_as_it_wakes() {
 	let Asleep { mut app, pane, client, .. } = asleep();
@@ -1297,10 +1297,21 @@ fn a_sleeping_pane_drains_to_grey_and_floods_back_as_it_wakes() {
 	woke(&mut app, &client, pane);
 	frame_at(&mut app, 2016.66);
 	assert!(!has(&app, "waking") && !has(&app, "asleep"), "awake");
-	let opening = drained(&app, root).expect("opening");
-	assert!(opening >= grown - 1e-3 && opening < 1.0, "opens from where it stood: {opening}");
-	frame_at(&mut app, 2500.0);
-	assert_eq!(drained(&app, root), None, "open");
+	assert_eq!(drained(&app, root), None, "whole at once");
+	let card = app
+		.ui
+		.query_all(".tn-resume")
+		.expect("a selector")
+		.into_iter()
+		.find(|&el| app.ui.ancestors(el).any(|a| a == root))
+		.expect("its card");
+	let shown = app
+		.ui
+		.node(card)
+		.style()
+		.computed
+		.get(stencil_ui::css::Property::Opacity);
+	assert_eq!(*shown, stencil_ui::css::Value::Number(0.0), "no card over the chat");
 }
 /// Whether pane `id` wakes ([`Pane::waking`]).
 fn waking(app: &Tern, id: u64) -> bool {

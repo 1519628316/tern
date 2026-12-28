@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
 
+#### omp & agent chats
+
+- A hibernated chat shows in full colour as soon as it's back, without finishing the wake animation first
+
 ### Fixed
 
 - Files show their code again with the minimap on
