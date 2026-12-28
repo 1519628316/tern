@@ -2302,6 +2302,21 @@ fn an_agent_keeps_its_own_resume() {
 }
 
 #[test]
+fn resume_requires_claude_and_a_session_list() {
+	let mut other = claude_with_sessions();
+	other.app.launch.agent.id = "codex".into();
+	let mut no_list = Chat::with(json!({"protocolVersion": 1}));
+	no_list.app.launch.agent.id = CLAUDE.into();
+
+	for mut chat in [other, no_list] {
+		let commands = chat.app.all_commands();
+		assert!(!commands.iter().any(|(name, _)| name == "resume"));
+		chat.submit("/resume", Delivery::Interrupt);
+		assert_eq!(chat.sent(1), ["session/prompt"]);
+	}
+}
+
+#[test]
 fn resume_with_arguments_still_reaches_the_agent() {
 	let mut chat = claude_with_sessions();
 	chat.submit("/resume my session", Delivery::Interrupt);

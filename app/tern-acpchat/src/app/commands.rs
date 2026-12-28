@@ -32,6 +32,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("mode", "commands.mode"),
 	("config", "commands.config"),
 	("sessions", "commands.sessions"),
+	("resume", "commands.sessions"),
 	("new", "commands.new"),
 	("fork", "commands.fork"),
 	("rewind", "commands.rewind"),
@@ -102,12 +103,6 @@ impl App {
 		if let Some(picker) = Picker::rewind(&self.transcript) {
 			self.overlays.open(picker);
 		}
-	}
-
-	/// Keep the adapter's own /resume when it advertises one.
-	fn resume_alias(&self) -> bool {
-		let commands = &self.transcript.session.commands;
-		self.launch.agent.id == CLAUDE && !commands.iter().any(|c| c.name == "resume")
 	}
 
 	/// A local slash command; false when `name` isn't one (it goes to the
@@ -220,12 +215,11 @@ impl App {
 		let fork = self.agent.can_fork() && self.launch.fork.is_some();
 		let logout = self.agent.can_logout();
 		let news = self.has_news();
-		let resume = (list && self.resume_alias()).then_some(&("resume", "commands.sessions"));
 		COMMANDS
 			.iter()
-			.chain(resume)
 			.filter(|(name, _)| match *name {
 				"sessions" => list,
+				"resume" => list && self.resume_alias(),
 				"fork" => fork,
 				"logout" => logout,
 				"changelog" => news,
@@ -235,21 +229,25 @@ impl App {
 			.collect()
 	}
 
+	fn advertises(&self, name: &str) -> bool {
+		let commands = &self.transcript.session.commands;
+		commands.iter().any(|c| c.name == name)
+	}
+
+	/// Claude Code rejects a bare `/resume`. Offer the picker only for
+	/// that adapter and only while it has no command of its own.
+	fn resume_alias(&self) -> bool {
+		self.launch.agent.id == CLAUDE && !self.advertises("resume")
+	}
+
 	/// Whether `/changelog` is the chat's: the agent publishes release notes
 	/// and has no command of that name itself.
 	fn has_news(&self) -> bool {
-		self.launch.agent.news().is_some()
-			&& !self
-				.transcript
-				.session
-				.commands
-				.iter()
-				.any(|c| c.name == "changelog")
+		self.launch.agent.news().is_some() && !self.advertises("changelog")
 	}
 
-	/// The agent's commands a typed `/name` reaches: those named like one of
-	/// the chat's own run the chat's, except `/changelog`
-	/// ([`App::has_news`]).
+	/// Local commands take precedence except for an agent's own
+	/// `/changelog` or `/resume`.
 	fn agent_commands(&self) -> Vec<(String, String)> {
 		self
 			.transcript
@@ -259,7 +257,7 @@ impl App {
 			.filter(|c| {
 				!COMMANDS
 					.iter()
-					.any(|(name, _)| *name == c.name && *name != "changelog")
+					.any(|(name, _)| *name == c.name && !matches!(*name, "changelog" | "resume"))
 			})
 			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()
