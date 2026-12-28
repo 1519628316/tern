@@ -707,7 +707,12 @@ mod tests {
 		for name in ["alpha", "alpine"] {
 			std::fs::create_dir(dir.path().join(name)).unwrap();
 		}
-		for (pick, expected) in [(true, "cd alpha/"), (false, "cd alpine")] {
+		for (pick, duplicate, expected) in [
+			(true, false, "cd alpha/"),
+			(false, false, "cd alpine"),
+			(true, true, "cd alpha/"),
+			(false, true, "cd alpine"),
+		] {
 			let mut options = SpawnOptions::new(
 				bash.to_str().unwrap(),
 				&["--noprofile", "--rcfile", "./rc", "-i"],
@@ -746,7 +751,14 @@ mod tests {
 							} else {
 								completion::dismiss(id, "alpine")
 							};
-							term.write(&[completion::ack(id), answer].concat());
+							// Two focused viewers can both acknowledge the same
+							// request.
+							let mut bytes = completion::ack(id);
+							if duplicate {
+								bytes.extend(completion::ack(id));
+							}
+							bytes.extend(answer);
+							term.write(&bytes);
 							term.write(b"\r");
 							replied = true;
 						},
@@ -757,7 +769,8 @@ mod tests {
 				}
 				assert!(
 					Instant::now() < deadline,
-					"{expected} timed out: replied={replied}, {commands:?}, {status:?}"
+					"{expected} timed out: duplicate={duplicate}, replied={replied}, {commands:?}, \
+					 {status:?}"
 				);
 				std::thread::sleep(Duration::from_millis(10));
 			}

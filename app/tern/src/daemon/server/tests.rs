@@ -5200,6 +5200,62 @@ impl stencil_term::Link for Typed {
 	fn clear(&mut self) {}
 }
 
+/// Two independently focused windows see the same shell output. Only the
+/// viewer that typed Tab should be able to answer, even if it is slower.
+#[test]
+fn only_the_typing_viewer_answers_a_shell_completion() {
+	use stencil_term::completion::{ack, dismiss, find, pick};
+
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	fed_pane(&mut daemon, 7, "");
+	let (tx, typed) = flume::unbounded();
+	let p = daemon.panes.get_mut(&7).unwrap();
+	let inbox = p.inbox.clone().unwrap();
+	p.term = Terminal::remote(stencil_term::Screen::new(80, 24), Typed(tx), &inbox);
+	let _desktop = hello_at(&mut daemon, 1, wire::VERSION);
+	let _phone = join(&mut daemon, 2);
+	daemon.note(Note::Request(2, remote_hello(wire::VERSION, "")));
+
+	let input = |d: &mut Daemon, from, bytes: Vec<u8>| {
+		d.note(Note::Request(from, Request::Input { pane: 7, bytes: bytes.into() }));
+	};
+	let ask = |d: &mut Daemon, id: u64| {
+		let request = format!("\x1b_cmp;q;{{\"v\":1,\"id\":{id},\"prefix\":\"al\"}}\x1b\\");
+		written(d, 7, request.as_bytes());
+	};
+	let received = || typed.try_iter().flatten().collect::<Vec<_>>();
+	input(&mut daemon, 2, vec![b'\t']);
+	ask(&mut daemon, 1);
+	input(&mut daemon, 1, ack(1));
+	input(&mut daemon, 1, dismiss(1, ""));
+	assert_eq!(received(), b"\t");
+	input(&mut daemon, 2, ack(1));
+	input(&mut daemon, 2, ack(1));
+	input(&mut daemon, 2, find(1, "alp"));
+	input(&mut daemon, 1, pick(1, "alpine", ""));
+	input(&mut daemon, 2, pick(1, "alpha", ""));
+	input(&mut daemon, 2, dismiss(1, ""));
+	assert_eq!(received(), [ack(1), find(1, "alp"), pick(1, "alpha", "")].concat());
+
+	// The shell fell back to Readline before the viewer's ack arrived.
+	input(&mut daemon, 1, vec![b'\t']);
+	ask(&mut daemon, 2);
+	written(&mut daemon, 7, b"\x1b_cmp;end;2\x1b\\");
+	input(&mut daemon, 1, ack(2));
+	input(&mut daemon, 1, pick(2, "alpha", ""));
+	input(&mut daemon, 1, b"next".to_vec());
+	assert_eq!(received(), b"\tnext");
+
+	// A widget waiting for a pick must be released if its owner leaves.
+	input(&mut daemon, 2, vec![b'\t']);
+	ask(&mut daemon, 3);
+	input(&mut daemon, 2, ack(3));
+	daemon.note(Note::Gone(2));
+	input(&mut daemon, 1, ack(3));
+	assert_eq!(received(), [vec![b'\t'], ack(3), dismiss(3, "al")].concat());
+}
+
 /// The TSP events named `ev` written to a program since the last call
 /// (the others written meanwhile are dropped).
 fn events_told(typed: &flume::Receiver<Vec<u8>>, ev: &str) -> Vec<serde_json::Value> {
