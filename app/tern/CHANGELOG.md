@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - Console chats no longer show triple-backtick fences around commands, code cells, code blocks and diagrams
 
+### Fixed
+
+#### omp & agent chats
+
+- Clicking a web address in inline code copied it instead of opening it
+
 ## 1.0.6
 
 ### Added
