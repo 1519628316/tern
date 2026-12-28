@@ -240,6 +240,7 @@ pub fn translate(event: Event) -> Option<InputEvent> {
 		},
 		Event::KeyUnclaimed => InputEvent::KeyUnclaimed,
 		Event::Text(text) => InputEvent::Text(text),
+		Event::ReplaceText { suffix, text } => InputEvent::ReplaceText { suffix, text },
 		Event::Preedit { cursor, text } => InputEvent::Preedit { text, cursor },
 		Event::Command(command) => InputEvent::Command(command),
 		Event::SelectText { anchor, focus } => InputEvent::Select { anchor, focus },

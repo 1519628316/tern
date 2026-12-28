@@ -316,6 +316,9 @@ pub enum InputEvent {
 	KeyUp { key: Key, mods: Modifiers, physical: Physical },
 	/// Committed text for the focused field.
 	Text(String),
+	/// Replace the committed suffix before the caret in a text field.
+	/// Edit contexts leave this to the host's key fallback.
+	ReplaceText { suffix: String, text: String },
 	/// IME marked text for the focused field (`cursor` = selected range as
 	/// UTF-8 byte offsets into `text`).
 	Preedit { text: String, cursor: Option<(usize, usize)> },
@@ -2051,15 +2054,13 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 		_ => {},
 	}
 	// Only a command right after it can come from a field's edit menu.
-	if matches!(
-		event,
-		InputEvent::PointerDown { .. } | InputEvent::KeyDown { .. } | InputEvent::Text(_)
-	) {
+	let commit = matches!(event, InputEvent::Text(_) | InputEvent::ReplaceText { .. });
+	if commit || matches!(event, InputEvent::PointerDown { .. } | InputEvent::KeyDown { .. }) {
 		doc.input.menu_field = None;
 	}
 	// A key the IME kept waits through the IME's answer to it (preedit,
 	// commit, the key passed back as a command), nothing else.
-	if !matches!(event, InputEvent::Preedit { .. } | InputEvent::Text(_) | InputEvent::Command(_)) {
+	if !commit && !matches!(event, InputEvent::Preedit { .. } | InputEvent::Command(_)) {
 		doc.input.ime_key = None;
 	}
 	if !matches!(event, InputEvent::KeyUnclaimed) {
@@ -2195,6 +2196,7 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 		}),
 		InputEvent::KeyUp { key, mods, physical } => keys::up(doc, key, mods, physical),
 		InputEvent::Text(text) => keys::text(doc, text, false),
+		InputEvent::ReplaceText { suffix, text } => keys::replace_text(doc, &suffix, text),
 		InputEvent::Paste(text) => keys::text(doc, text, true),
 		InputEvent::Preedit { text, cursor } => keys::preedit(doc, Preedit { text, cursor }),
 		InputEvent::Command(command) => keys::command(doc, command),

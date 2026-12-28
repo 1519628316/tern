@@ -146,7 +146,6 @@ serde_json = { workspace = true, optional = true }
 stencil-image.workspace = true
 # The keysyms of the keys WPE WebKit's pages get (`webengine::keys`).
 xkbcommon-dl = { workspace = true, optional = true }
-xutf.workspace = true
 
 [target.'cfg(target_os = "ios")'.dependencies]
 # The display measurements its drawables feed (`drawables`).

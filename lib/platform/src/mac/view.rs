@@ -249,6 +249,8 @@ impl Clock {
 enum Queued {
 	/// An event to deliver.
 	Event(Event),
+	/// A replacement needs the app's answer before falling back to keys.
+	Replace { suffix: String, text: String },
 	/// A resize (+ synchronous frame) to run; `coalesce` as passed to
 	/// [`StencilView::notify_resize`].
 	Resize { coalesce: bool },
@@ -1111,34 +1113,18 @@ define_class!(
 
 		#[unsafe(method(insertText:replacementRange:))]
 		fn insert_text(&self, string: &AnyObject, replacement: NSRange) {
-			let mut text = ns_text(string);
+			let text = ns_text(string);
 			let iv = self.ivars();
-			// A composition's commit replaces the marked text; otherwise the
-			// range is in what was typed before (the press-and-hold accent
-			// menu replacing the `e` typed as the key went down with `é`),
-			// which Backspace takes back as typing would.
-			let replaced = if iv.marked.borrow().is_empty() {
-				let typed = iv.typed.borrow();
-				let (count, keep) = input::typed_replaced(&typed, replacement);
-				if !keep.is_empty() {
-					text.insert_str(0, keep);
-				}
-				count
+			// A composition replaces the marked text. Otherwise the accent
+			// menu, for example, replaces a suffix of the previous commit.
+			let suffix = if iv.marked.borrow().is_empty() {
+				input::typed_replaced(&iv.typed.borrow(), replacement).to_owned()
 			} else {
-				0
+				String::new()
 			};
 			self.end_composition();
-			for _ in 0..replaced {
-				self.tap_backspace();
-			}
-			{
-				let mut typed = iv.typed.borrow_mut();
-				typed.clear();
-				typed.push_str(&text);
-			}
-			if !text.is_empty() {
-				self.dispatch(Event::Text(text));
-			}
+			iv.typed.borrow_mut().clone_from(&text);
+			self.commit_text(suffix, text);
 		}
 
 		#[unsafe(method(doCommandBySelector:))]
@@ -2575,6 +2561,7 @@ impl StencilView {
 					Queued::Event(event) => {
 						self.dispatch(event);
 					},
+					Queued::Replace { suffix, text } => self.commit_text(suffix, text),
 					Queued::Resize { coalesce } => self.notify_resize(coalesce),
 					Queued::Wake => self.wake(),
 					Queued::Terminate => {
@@ -2872,6 +2859,30 @@ impl StencilView {
 			)
 		};
 		self.addTrackingArea(&area);
+	}
+
+	/// Fields can replace the exact suffix. Opaque clients such as a PTY
+	/// still get one Backspace per Unicode scalar followed by the commit.
+	fn commit_text(&self, suffix: String, text: String) {
+		if !suffix.is_empty() {
+			if self.is_busy() {
+				let iv = self.ivars();
+				iv.queued
+					.borrow_mut()
+					.push(Queued::Replace { suffix, text });
+				return;
+			}
+			let erase = suffix.chars().count();
+			if self.dispatch(Event::ReplaceText { suffix, text: text.clone() }) {
+				return;
+			}
+			for _ in 0..erase {
+				self.tap_backspace();
+			}
+		}
+		if !text.is_empty() {
+			self.dispatch(Event::Text(text));
+		}
 	}
 
 	/// A Backspace press and release as the app gets typing one: the key,
