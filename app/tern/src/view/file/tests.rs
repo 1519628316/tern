@@ -14,7 +14,7 @@ use stencil_platform::Event;
 use stencil_ui::{Key, Modifiers, Pointer, PointerButton};
 
 use super::{
-	paths::{file_url_text, fold_posix, linked_path},
+	paths::{file_url_text, fold_posix, linked_path, page_url},
 	*,
 };
 use crate::{
@@ -565,6 +565,18 @@ fn remote_windows_paths_are_absolute_on_any_client() {
 	assert_eq!(link, Some((PathBuf::from("C:/Users/me/a.rs"), Some(3), None)));
 	let eza = file_url(r"file://C:\Users\me\a.rs", host, dir).map(|(path, ..)| path);
 	assert_eq!(eza, Some(PathBuf::from(r"C:\Users\me\a.rs")));
+}
+
+/// A page's address follows the paths of the host it is on, whichever
+/// machine asks; what its pages cannot load there has none.
+#[test]
+fn a_remote_pages_address_follows_its_hosts_paths() {
+	let url = |path: &str| page_url(&FileRef { host: 3, path: PathBuf::from(path) });
+	assert_eq!(url("/home/me/a b.html").as_deref(), Some("file:///home/me/a%20b.html"));
+	assert_eq!(url(r"C:\Users\me\r #1.html").as_deref(), Some("file:///C:/Users/me/r%20%231.html"));
+	assert_eq!(url("C:/Users/me/r.html").as_deref(), Some("file:///C:/Users/me/r.html"));
+	assert_eq!(url(r"\\server\share\r.html"), None);
+	assert_eq!(url("~/r.html"), None);
 }
 
 /// A window whose daemon attaches after its first frames (one boot
@@ -2484,6 +2496,64 @@ fn page_focused(app: &mut Tern, page: stencil_ui::NodeId) {
 	let focus = stencil_webview::WebEvent::Focus(true);
 	assert!(stencil_webview::deliver(&mut app.ui, page, focus));
 	app.drain_deferred();
+}
+
+/// A link to an HTML file on a remote host opens its page there, as one on
+/// this machine does: written as a `file:` address or from the host's home,
+/// and a second time in the same block. A link to a line opens the source.
+#[cfg(all(desktop, unix))]
+#[test]
+fn a_link_to_a_remote_page_opens_in_a_browser_block_on_its_host() {
+	use crate::session::hosts::host_of;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let dir = dir.path().canonicalize().expect("canonical");
+	let path = dir.join("page.html");
+	std::fs::write(&path, "<h1>hi</h1>").expect("fixture");
+	let url = stencil_os::path::file_url(&path).expect("absolute");
+	let (mut app, pane) = window_on_a_host(&dir);
+	let follow = |app: &mut Tern, link: &str| {
+		crate::view::follow_link(app, pane, link, Modifiers::default(), true);
+		app.session.focus_id().expect("a block")
+	};
+
+	let page = follow(&mut app, &url);
+	until(&mut app, "browser block", |app| app.session.browser_showing(&url) == Some(page));
+	assert_eq!(host_of(page), host_of(pane));
+	assert_eq!(follow(&mut app, &url), page, "the block already showing it");
+
+	let source = follow(&mut app, &format!("{url}#L1"));
+	until(&mut app, "source", |app| app.files.doc_of_block(source).is_some());
+	assert!(app.session.pane(source).and_then(Pane::file).is_some());
+
+	app.session.close_pane(page);
+	let home = crate::session::home_dir().canonicalize().expect("a home");
+	let up = "../".repeat(home.components().count() - 1);
+	let rooted = path.strip_prefix("/").expect("rooted").display();
+	let page = follow(&mut app, &format!("~/{up}{rooted}"));
+	until(&mut app, "page under the home", |app| app.session.browser_showing(&url) == Some(page));
+}
+
+/// An HTML file opened over a pane, as the phone opens files, goes back to
+/// that pane from its browser block.
+#[test]
+fn a_page_opened_over_a_pane_goes_back_to_it() {
+	use crate::view::phone_nav;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, under) = window_on(&hub(), dir.path());
+	assert!(phone_nav::crumbs(&app, under).is_empty());
+	let file = file_in(dir.path(), "page.html", "<h1>hi</h1>");
+	let page = open_from(&mut app, Open::new(file, Where::Over(under)), plugins::Origin::Link)
+		.block()
+		.expect("page");
+	until(&mut app, "browser block", |app| {
+		app.session.pane(page).is_some_and(|p| p.page().is_some())
+	});
+	assert_eq!(phone_nav::crumbs(&app, page).len(), 1);
+	phone_nav::pop(&mut app, page, 1);
+	assert!(app.session.pane(page).is_none());
+	assert_eq!(app.session.focus_id(), Some(under));
 }
 
 /// A ⌘-click on a path a remote host has not answered about yet opens nothing

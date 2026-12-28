@@ -13,6 +13,14 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- HTML files and links on a remote host opened the source instead of the page (Android still shows the source)
+
+#### iOS & Android
+
+- Notebooks opened over another block had no Back button
+
 ## 1.0.6
 
 ### Added

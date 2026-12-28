@@ -369,7 +369,20 @@ pub fn stat(
 	reply: impl FnOnce(&mut Tern, Result<wire::Stat, wire::Error>) + 'static,
 ) {
 	let ticket = app.files.client.stat(file);
-	let reply: StatReply = Box::new(reply);
+	let reply: StatReply = Box::new(move |app, found| reply(app, found.map(|(_, stat)| stat)));
+	app.files.stats.push((ticket, reply));
+}
+
+/// Asks `file`'s hub for its canonical path (a remote `~` expanded); `reply`
+/// gets `None` when nothing is there.
+pub(super) fn locate(
+	app: &mut Tern,
+	file: &FileRef,
+	reply: impl FnOnce(&mut Tern, Option<PathBuf>) + 'static,
+) {
+	let ticket = app.files.client.stat(file);
+	let reply: StatReply =
+		Box::new(move |app, found| reply(app, found.ok().map(|(path, _)| PathBuf::from(path))));
 	app.files.stats.push((ticket, reply));
 }
 
