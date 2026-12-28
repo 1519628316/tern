@@ -10966,15 +10966,20 @@ fn leading_icons_open_single_character_mark_and_skill_links() {
 	let url = "https://example.org";
 	let path = "/skills/review/SKILL.md";
 	pane.frame(json!([
-		["add", "main", "s1", null, {"id": "msg", "k": "md", "p": {
-			"text": "✦", "marks": [{"t": "✦", "href": url, "leadingIcon": "provider:openai"}],
-		}}],
-		["add", "dock", "s1", null, {"id": "ed", "k": "editor", "p": {
-			"text": "◇", "cursor": 1, "decor": [{
-				"from": 0, "to": 1, "s": "strong", "atom": true, "leadingIcon": "provider:openai",
-				"richAtom": {"type": "skill", "name": "review", "path": path},
-			}],
-		}}],
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "msg", "k": "md", "p": {
+				"text": "✦", "marks": [{"t": "✦", "href": url, "leadingIcon": "provider:openai"}],
+			}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "◇", "cursor": 1, "decor": [{
+					"from": 0, "to": 1, "s": "strong", "atom": true, "leadingIcon": "provider:openai",
+					"richAtom": {"type": "skill", "name": "review", "path": path},
+				}],
+			}},
+		]}],
+		["focus", "ed"],
 	]));
 	pane.sync();
 	pane.view.take();
@@ -16871,11 +16876,13 @@ fn markdown_leading_icons_keep_the_text_and_fall_back_for_unknown_names() {
 fn a_leading_icon_keeps_the_path_label_and_line_number_inside_the_link() {
 	let mut pane = Pane::new();
 	let path = "✦src/lib.rs:42";
-	pane.frame(json!([["add", "main", "s1", null, {"id": "msg", "k": "md", "p": {
-		"text": path, "marks": [{
-			"t": path, "s": "path", "href": "file:///src/lib.rs:42", "leadingIcon": "provider:openai",
-		}],
-	}}]]));
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "msg", "k": "md", "p": {
+			"text": path, "marks": [{
+				"t": path, "s": "path", "href": "file:///src/lib.rs:42", "leadingIcon": "provider:openai",
+			}],
+		}},
+	]}]]));
 	pane.sync();
 	assert_eq!(only_text(&pane, ".sf-link .sf-leading-icon"), "✦");
 	assert_eq!(only_text(&pane, ".sf-link .dir"), "src/");
