@@ -180,15 +180,12 @@ fn reconnect_resume_requires_cloud_idle_worker_and_cooldown() {
 #[cfg(desktop)]
 fn reconnecting_displays_resuming_until_link_returns() {
 	let started = Instant::now();
-	let mut resume = CloudResume {
-		in_flight: Some(started),
-		last_attempt: Some(started),
-		..CloudResume::default()
-	};
+	let mut resume =
+		CloudResume { in_flight: Some(1), last_attempt: Some(started), ..CloudResume::default() };
 	let mut state =
 		resume.link_changed(LinkState::Reconnecting { attempt: 1, error: String::from("paused") });
 	assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
-	resume.resuming(started, &mut state);
+	resume.resuming(1, &mut state);
 	assert_eq!(state, HostState::Resuming);
 	for attempt in 2..=12 {
 		state = resume
@@ -201,9 +198,9 @@ fn reconnecting_displays_resuming_until_link_returns() {
 	assert!(!resume.resuming);
 	assert!(resume.in_flight.is_some(), "a live worker still owns the single-flight slot");
 	// A delayed lifecycle notification must not hide the connected link.
-	resume.resuming(started, &mut state);
+	resume.resuming(1, &mut state);
 	assert_eq!(state, HostState::Connected);
-	assert!(resume.finish(started, &mut state));
+	assert!(resume.finish(1, &mut state));
 	assert_eq!(state, HostState::Connected);
 	assert!(resume.in_flight.is_none());
 
@@ -212,7 +209,7 @@ fn reconnecting_displays_resuming_until_link_returns() {
 		error:   String::from("another outage"),
 	});
 	assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
-	resume.resuming(started, &mut state);
+	resume.resuming(1, &mut state);
 	assert!(matches!(state, HostState::Reconnecting { attempt: 1, .. }));
 }
 
@@ -220,24 +217,21 @@ fn reconnecting_displays_resuming_until_link_returns() {
 #[cfg(desktop)]
 fn finished_resume_restores_latest_attempt_and_ignores_stale_workers() {
 	let started = Instant::now();
-	let mut resume = CloudResume {
-		in_flight: Some(started),
-		last_attempt: Some(started),
-		..CloudResume::default()
-	};
+	let mut resume =
+		CloudResume { in_flight: Some(1), last_attempt: Some(started), ..CloudResume::default() };
 	let mut state =
 		resume.link_changed(LinkState::Reconnecting { attempt: 1, error: String::from("paused") });
-	let stale = started + Duration::from_secs(1);
+	let stale = 0;
 	resume.resuming(stale, &mut state);
 	assert!(matches!(state, HostState::Reconnecting { .. }));
 	assert!(!resume.finish(stale, &mut state));
-	assert_eq!(resume.in_flight, Some(started));
+	assert_eq!(resume.in_flight, Some(1));
 
-	resume.resuming(started, &mut state);
+	resume.resuming(1, &mut state);
 	state =
 		resume.link_changed(LinkState::Reconnecting { attempt: 3, error: String::from("latest") });
 	assert_eq!(state, HostState::Resuming);
-	assert!(resume.finish(started, &mut state));
+	assert!(resume.finish(1, &mut state));
 	assert_eq!(state, HostState::Reconnecting { attempt: 3, error: String::from("latest") });
 	assert!(!cloud_resume_due(
 		Some(true),

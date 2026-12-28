@@ -2,6 +2,8 @@
 //! one the dialog had only just set up.
 #![cfg(desktop)]
 
+use std::{path::PathBuf, process::Command};
+
 use stencil_sshkey::PrivateKey;
 use stencil_ui::{InputEvent, Key, Modifiers, Pointer, PointerButton};
 use tern::{
@@ -11,17 +13,45 @@ use tern::{
 	view::{Tern, hosts},
 };
 
-/// A window whose hosts file holds `me@devbox`, and that file's directory.
-fn with_saved_devbox() -> (Tern, tempfile::TempDir) {
+/// Runs just this test with a private profile, set before libtest or any
+/// service starts a thread. Only the child runs the fixture.
+pub fn profile(remote: bool) -> Option<PathBuf> {
+	const FIXTURE: &str = "TERN_TEST_ADD_HOST";
+	if let Some(dir) = std::env::var_os(FIXTURE) {
+		return Some(dir.into());
+	}
 	let dir = tempfile::tempdir().expect("a config directory");
-	// SAFETY: nextest runs each test in a process of its own; nothing else
-	// reads the environment here.
-	unsafe { std::env::set_var(CONFIG_DIR_ENV, dir.path()) };
-	std::fs::write(dir.path().join("hosts"), "me@devbox\n").expect("a hosts file");
-	let session = Session::new(Settings::default(), dir.path().to_path_buf(), false);
+	let thread = std::thread::current();
+	let test = thread.name().expect("the test name");
+	let mut child = Command::new(std::env::current_exe().expect("the test binary"));
+	child
+		.args(["--exact", test])
+		.env(FIXTURE, dir.path())
+		.env(CONFIG_DIR_ENV, dir.path());
+	if remote {
+		let path = std::env::var_os("PATH").expect("a PATH");
+		let paths = std::iter::once(dir.path().to_owned()).chain(std::env::split_paths(&path));
+		child.env("PATH", std::env::join_paths(paths).expect("a PATH"));
+		child.env("STENCIL_LOG", "tern::session::hosts=debug");
+	} else {
+		// No real ssh when the test supplies setup's events.
+		child.env("HOME", dir.path()).env("PATH", dir.path());
+	}
+	let output = child.output().expect("run in a private profile");
+	let stdout = String::from_utf8_lossy(&output.stdout);
+	let stderr = String::from_utf8_lossy(&output.stderr);
+	assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{stderr}");
+	None
+}
+
+/// A window whose hosts file holds `me@devbox`, and that file's directory.
+fn with_saved_devbox() -> Option<(Tern, PathBuf)> {
+	let dir = profile(false)?;
+	std::fs::write(dir.join("hosts"), "me@devbox\n").expect("a hosts file");
+	let session = Session::new(Settings::default(), dir.clone(), false);
 	let mut app = Tern::new(session);
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
-	(app, dir)
+	Some((app, dir))
 }
 
 /// Presses `key` and shows the next frame, which runs what it asked for.
@@ -63,8 +93,6 @@ fn silent_port(dir: &std::path::Path) -> (std::net::UdpSocket, u16) {
 	std::fs::create_dir(&ssh).expect("a key directory");
 	let key = PrivateKey::ed25519("").expect("a key");
 	std::fs::write(ssh.join("id_ed25519"), key.to_openssh()).expect("a key file");
-	// SAFETY: as in `with_saved_devbox`.
-	unsafe { std::env::set_var("HOME", dir) };
 	let silent = std::net::UdpSocket::bind("127.0.0.1:0").expect("a port");
 	let port = silent.local_addr().expect("its address").port();
 	(silent, port)
@@ -77,7 +105,9 @@ pub fn saved() -> Vec<String> {
 
 #[test]
 fn canceling_while_a_saved_host_connects_keeps_it_saved() {
-	let (mut app, _dir) = with_saved_devbox();
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	hosts::open_dialog(&mut app, "me@devbox");
 	let host = app.session.stage_host("me@devbox").expect("a host");
 	hosts::follow(&mut app, host);
@@ -92,9 +122,9 @@ fn canceling_while_a_saved_host_connects_keeps_it_saved() {
 /// until then the one saved before is all the user has.
 #[test]
 fn canceling_a_setup_that_cannot_connect_keeps_the_failed_saved_host() {
-	let (mut app, dir) = with_saved_devbox();
-	// SAFETY: as in `with_saved_devbox`. No `ssh` is found to run.
-	unsafe { std::env::set_var("PATH", dir.path()) };
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	fail_and_set_up(&mut app, "me@devbox");
 	assert_eq!(saved(), ["me@devbox"], "setting up keeps it saved");
 	let done =
@@ -120,7 +150,9 @@ fn canceling_a_setup_that_cannot_connect_keeps_the_failed_saved_host() {
 /// Setting a host up saves it before it connects.
 #[test]
 fn canceling_forgets_a_new_host_the_dialog_set_up() {
-	let (mut app, _dir) = with_saved_devbox();
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	hosts::stage_setup(&mut app, "me@127.0.0.1");
 	let spec = "me@127.0.0.1:9".parse().expect("a spec");
 	let done = SetupDone { spec, name: String::from("attic") };
@@ -144,14 +176,35 @@ fn canceling_forgets_a_new_host_the_dialog_set_up() {
 	assert_eq!(saved(), ["me@devbox"], "only the new host is forgotten");
 }
 
+/// The store cannot write during setup but works again by the time Esc
+/// would remove the original. A directory blocks the atomic write even as root.
+#[test]
+fn closing_setup_keeps_the_original_when_the_new_host_could_not_be_saved() {
+	let Some((mut app, dir)) = with_saved_devbox() else {
+		return;
+	};
+	let (_silent, port) = silent_port(&dir);
+	fail_and_set_up(&mut app, "me@devbox");
+	let blocked = dir.join("hosts.tmp");
+	std::fs::create_dir(&blocked).expect("block the hosts write");
+	let spec = format!("me@127.0.0.1:{port}").parse().expect("a spec");
+	let done = SetupDone { spec, name: String::from("devbox") };
+	hosts::setup_events(&mut app, vec![SetupEvent::Done(done)]);
+	assert_eq!(saved(), ["me@devbox"], "the new address could not be saved");
+	std::fs::remove_dir(blocked).expect("allow writes again");
+	press_escape(&mut app);
+	assert!(!hosts::dialog_open(&app), "Esc closed the finished setup");
+	assert_eq!(saved(), ["me@devbox"], "the original is still saved");
+}
+
 /// Esc on a finished setup leaves its host connecting in the background, out
 /// of the dialog's reach: the entry it replaces goes at once, since nothing
 /// would remove it if Tern quit before the connection.
 #[test]
 fn closing_a_finished_setup_leaves_one_entry_before_it_connects() {
-	let (mut app, dir) = with_saved_devbox();
-	// SAFETY: as in `with_saved_devbox`. No `ssh` is found to run.
-	unsafe { std::env::set_var("PATH", dir.path()) };
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	fail_and_set_up(&mut app, "me@devbox");
 	let done =
 		SetupDone { spec: "me@127.0.0.1:9".parse().expect("a spec"), name: String::from("devbox") };
@@ -168,10 +221,10 @@ fn closing_a_finished_setup_leaves_one_entry_before_it_connects() {
 /// the host in place of the one saved before.
 #[test]
 fn refusing_the_key_of_a_host_just_set_up_keeps_the_one_saved_before() {
-	let (mut app, dir) = with_saved_devbox();
-	let (_silent, port) = silent_port(dir.path());
-	// SAFETY: as in `with_saved_devbox`. No `ssh` is found to run.
-	unsafe { std::env::set_var("PATH", dir.path()) };
+	let Some((mut app, dir)) = with_saved_devbox() else {
+		return;
+	};
+	let (_silent, port) = silent_port(&dir);
 	fail_and_set_up(&mut app, "me@devbox");
 	let address = format!("me@127.0.0.1:{port}");
 	let done = SetupDone { spec: address.parse().expect("a spec"), name: String::from("devbox") };
@@ -196,8 +249,10 @@ fn refusing_the_key_of_a_host_just_set_up_keeps_the_one_saved_before() {
 /// Connecting to another address gives up on the host the dialog set up.
 #[test]
 fn connecting_to_another_address_forgets_a_new_host_that_never_connected() {
-	let (mut app, dir) = with_saved_devbox();
-	let (_silent, port) = silent_port(dir.path());
+	let Some((mut app, dir)) = with_saved_devbox() else {
+		return;
+	};
+	let (_silent, port) = silent_port(&dir);
 	hosts::stage_setup(&mut app, "me@127.0.0.1");
 	let spec = format!("me@127.0.0.1:{port}").parse().expect("a spec");
 	let done = SetupDone { spec, name: String::from("attic") };
@@ -229,7 +284,9 @@ fn connecting_to_another_address_forgets_a_new_host_that_never_connected() {
 /// up: its tabs stay while it reconnects.
 #[test]
 fn connecting_to_another_address_keeps_a_host_the_window_already_had() {
-	let (mut app, _dir) = with_saved_devbox();
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	let had = app.session.stage_host("me@127.0.0.1").expect("a host");
 	app.session.set_host_state(had, HostState::Reconnecting {
 		attempt: 1,
@@ -277,15 +334,12 @@ fn shown(app: &Tern) -> Vec<&str> {
 /// Nor does setting up another machine over SSH take it out of the window.
 #[test]
 fn setting_up_another_machine_keeps_a_host_the_window_already_had() {
-	let (mut app, dir) = with_saved_devbox();
-	let ssh = dir.path().join(".ssh");
+	let Some((mut app, dir)) = with_saved_devbox() else {
+		return;
+	};
+	let ssh = dir.join(".ssh");
 	std::fs::create_dir(&ssh).expect("an ssh directory");
 	std::fs::write(ssh.join("config"), "Host spark\n").expect("an ssh config");
-	// SAFETY: as in `with_saved_devbox`. No `ssh` is found to run.
-	unsafe {
-		std::env::set_var("HOME", dir.path());
-		std::env::set_var("PATH", dir.path());
-	}
 	let had = app.session.stage_host("me@devbox").expect("a host");
 	app.session.set_host_state(had, HostState::Reconnecting {
 		attempt: 1,
@@ -351,7 +405,6 @@ fn waiting_on_a_host_that_left(app: &mut Tern) -> tern::session::hosts::HostId {
 	hosts::open_dialog(app, "me@devbox");
 	press(app, Key::Enter);
 	app.session.disconnect_host(had);
-	app.render();
 	assert!(hosts::dialog_open(app), "the dialog stays open");
 	had
 }
@@ -360,8 +413,10 @@ fn waiting_on_a_host_that_left(app: &mut Tern) -> tern::session::hosts::HostId {
 /// dialog put it in the window and gives it up.
 #[test]
 fn an_address_taking_the_place_of_a_host_that_left_is_given_up_for_another() {
-	let (mut app, dir) = with_saved_devbox();
-	let (_silent, port) = silent_port(dir.path());
+	let Some((mut app, dir)) = with_saved_devbox() else {
+		return;
+	};
+	let (_silent, port) = silent_port(&dir);
 	let left = waiting_on_a_host_that_left(&mut app);
 	let mut connect = |address: &str| {
 		let field = app.ui.query_all(".tn-hd input").expect("a selector")[0];
@@ -383,7 +438,9 @@ fn an_address_taking_the_place_of_a_host_that_left_is_given_up_for_another() {
 /// the dialog's to cancel.
 #[test]
 fn canceling_keeps_a_host_that_took_the_place_of_the_one_waited_on() {
-	let (mut app, _dir) = with_saved_devbox();
+	let Some((mut app, _dir)) = with_saved_devbox() else {
+		return;
+	};
 	let left = waiting_on_a_host_that_left(&mut app);
 	let other = app.session.stage_host("me@attic").expect("a host");
 	assert_eq!(other, left, "the slot is taken again");

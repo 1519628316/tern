@@ -16,10 +16,11 @@ fn restoring_a_host_is_silent_but_an_explicit_connection_always_reports_failure(
 	// Returns whether a failed attempt on `host` left a notice.
 	let fail = |s: &mut Session, host: HostId, reason| {
 		s.out.toasts.clear();
+		let attempt = s.host(host).expect("the host").attempt;
 		s.daemon
 			.attempts
 			.tx
-			.send(Attempt::Finished { host, attempt: 0, reason, result: Err(unreachable()) })
+			.send(Attempt::Finished { host, attempt, reason, result: Err(unreachable()) })
 			.expect("sent");
 		assert!(s.poll_attempts(), "the attempt landed");
 		assert_eq!(
@@ -98,9 +99,8 @@ fn a_lifecycle_check_overtaken_by_a_new_attempt_leaves_its_state() {
 	let mut s =
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/"), true);
 	let id = s.stage_host("me@cloud").expect("a host");
-	let started = Instant::now();
 	let host = s.host_mut(id).expect("the host");
-	host.cloud_resume.in_flight = Some(started);
+	host.cloud_resume.in_flight = Some(host.attempt);
 	host.link.state = host
 		.cloud_resume
 		.link_changed(LinkState::Reconnecting { attempt: 1, error: String::from("paused") });
@@ -109,12 +109,12 @@ fn a_lifecycle_check_overtaken_by_a_new_attempt_leaves_its_state() {
 		s.poll_attempts();
 		s.host(id).expect("the host").link.state.clone()
 	};
-	let by = Waker::Resume(started);
+	let by = Waker::Resume(host.attempt);
 	assert_eq!(hear(&mut s, Attempt::Resuming { host: id, by }), HostState::Resuming);
 
 	s.begin_attempt(id).expect("an attempt");
 	assert_eq!(hear(&mut s, Attempt::Resuming { host: id, by }), HostState::Connecting);
-	let ended = Attempt::ResumeFinished { host: id, started, result: Ok(None) };
+	let ended = Attempt::Gone { host: id, by };
 	assert_eq!(hear(&mut s, ended), HostState::Connecting);
 	let resume = &s.host(id).expect("the host").cloud_resume;
 	assert!(resume.in_flight.is_none(), "the next check may start");
@@ -156,10 +156,11 @@ fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
 	for (address, error, says) in cases {
 		let host = s.stage_host(address).expect("a host");
 		let name = String::from("studio");
+		let attempt = s.host(host).expect("the host").attempt;
 		s.daemon
 			.attempts
 			.tx
-			.send(Attempt::Paired { host, attempt: 0, result: Err(error), name })
+			.send(Attempt::Paired { host, attempt, result: Err(error), name })
 			.expect("sent");
 		s.out.toasts.clear();
 		assert!(s.poll_attempts(), "{address}: the attempt landed");

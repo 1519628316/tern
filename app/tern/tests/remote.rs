@@ -1641,32 +1641,25 @@ fn a_host_set_up_over_ssh_replaces_the_saved_one_that_failed_once_it_connects() 
 	use tern::{
 		daemon::remote::{SetupDone, SetupEvent},
 		session::hosts::HostState,
-		settings,
 		view::hosts as dialog,
 	};
 
 	use crate::cancel_add_host::{fail_and_set_up, press_escape, saved};
 
+	let Some(config) = crate::cancel_add_host::profile(true) else {
+		return;
+	};
 	let (_tmp, dir) = scratch();
 	let device = key(&dir.join("id_device"));
 	tern::device::import(&stencil_secrets::secrets(), &dir.join("id_device"))
 		.expect("the device key");
 	authorize(&dir, &[&device]);
 	let server = serve(&dir, 0);
-	let config = dir.join("client");
-	std::fs::create_dir_all(&config).expect("a config directory");
 	let spec = pinned(&config, &server, None);
 	// The setup the button starts gets nowhere: the test plays its news.
 	let ssh = config.join("ssh");
 	std::fs::write(&ssh, "#!/bin/sh\nexit 255\n").expect("an ssh");
 	std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-	let path = std::env::var("PATH").expect("a PATH");
-	// SAFETY: nextest runs each test in a process of its own; nothing else
-	// reads the environment here.
-	unsafe {
-		std::env::set_var(settings::CONFIG_DIR_ENV, &config);
-		std::env::set_var("PATH", format!("{}:{path}", config.display()));
-	}
 
 	for escape in [false, true] {
 		std::fs::write(config.join("hosts"), "devbox\n").expect("a hosts file");
@@ -1724,9 +1717,11 @@ fn until<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 #[cfg(target_os = "linux")]
 struct Gate {
 	/// Where the client connects to.
-	port:    u16,
+	port:      u16,
 	/// Lets everything through from now on.
-	release: flume::Sender<()>,
+	release:   flume::Sender<()>,
+	/// The server's first reply reached the client's socket.
+	forwarded: flume::Receiver<()>,
 }
 
 #[cfg(target_os = "linux")]
@@ -1739,6 +1734,7 @@ impl Gate {
 			.expect("the server");
 		let port = front.local_addr().expect("its address").port();
 		let (release, released) = flume::bounded(1);
+		let (reply, forwarded) = flume::bounded(1);
 		stencil_thread::Builder::new("gate", stencil_thread::Qos::User)
 			.spawn(move || {
 				// The system keeps what arrives meanwhile.
@@ -1752,8 +1748,13 @@ impl Gate {
 				stencil_thread::Builder::new("gate-back", stencil_thread::Qos::User)
 					.spawn(move || {
 						let mut packet = vec![0; 65536];
+						let mut first = Some(reply);
 						while let Ok(len) = answers.recv(&mut packet) {
-							let _ = to.send_to(&packet[..len], client);
+							if to.send_to(&packet[..len], client).is_ok()
+								&& let Some(reply) = first.take()
+							{
+								let _ = reply.send(());
+							}
 						}
 					})
 					.expect("spawn");
@@ -1762,7 +1763,7 @@ impl Gate {
 				}
 			})
 			.expect("spawn");
-		Self { port, release }
+		Self { port, release, forwarded }
 	}
 }
 
@@ -1774,10 +1775,16 @@ impl Gate {
 #[cfg(target_os = "linux")]
 fn answer_after_giving_up(replace: bool, pinned: bool) {
 	use stencil_ui::Key;
-	use tern::{session::hosts::HostState, settings, view::hosts as dialog};
+	use tern::{session::hosts::HostState, view::hosts as dialog};
 
 	use crate::cancel_add_host::{press, press_escape, saved};
 
+	let Some(config) = crate::cancel_add_host::profile(true) else {
+		return;
+	};
+	if !pinned {
+		stencil_trace::init(stencil_trace::Config::new("tern", "test").without_file());
+	}
 	let (_tmp, dir) = scratch();
 	let device = key(&dir.join("id_device"));
 	tern::device::import(&stencil_secrets::secrets(), &dir.join("id_device"))
@@ -1785,16 +1792,11 @@ fn answer_after_giving_up(replace: bool, pinned: bool) {
 	authorize(&dir, &[&device]);
 	let server = serve(&dir, 0);
 	let gate = Gate::before(&server);
-	let config = dir.join("client");
-	std::fs::create_dir_all(&config).expect("a config directory");
 	if pinned {
 		KnownHosts::at(config.join("known_hosts"))
 			.trust(&format!("127.0.0.1:{}", gate.port), &server.fingerprint)
 			.expect("pin");
 	}
-	// SAFETY: nextest runs each test in a process of its own; nothing else
-	// reads the environment here.
-	unsafe { std::env::set_var(settings::CONFIG_DIR_ENV, &config) };
 	let mut app = Tern::new(Session::new(Settings::default(), dir, false));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
 	let silent: Vec<_> = (0..2)
@@ -1828,9 +1830,26 @@ fn answer_after_giving_up(replace: bool, pinned: bool) {
 	assert_eq!(now, first, "the last address takes the first one's place");
 
 	gate.release.send(()).expect("the gate");
+	gate
+		.forwarded
+		.recv_timeout(WAIT)
+		.expect("a reply went through the gate");
 	until("the first attempt to end", || (!attempts().contains(&attempt)).then_some(()));
 	app.poll();
 	app.render();
+	if pinned {
+		assert_eq!(server.logged_in(1), 1, "the late attempt logged in");
+	} else {
+		assert!(
+			stencil_trace::ring::recent(0).iter().any(|event| {
+				event
+					.fields
+					.iter()
+					.any(|(key, value)| *key == "fingerprint" && value == &server.fingerprint)
+			}),
+			"the late attempt returned the server's untrusted key"
+		);
+	}
 	assert_eq!(
 		app.session.host(now).expect("the host").link.state,
 		HostState::Connecting,

@@ -293,11 +293,20 @@ pub struct StartTab {
 	pub color: Option<super::TabColor>,
 }
 
+/// A host across frames, even if its slot is filled again before the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HostRef {
+	id:         HostId,
+	generation: u64,
+}
+
 /// A machine the window's sessions run on.
 #[derive(Debug)]
 pub struct Host {
 	/// Its slot.
 	pub id:            HostId,
+	/// Its registration number, unchanged by retries.
+	generation:        u64,
 	/// What the views call it: the display name the user gave it, else the
 	/// host name.
 	pub name:          String,
@@ -346,8 +355,8 @@ pub struct Host {
 	/// windows instead (`view::picker::offer_host_windows`).
 	#[cfg(native)]
 	pub new_session:   bool,
-	/// The connection attempt it waits on or had last ([`Attempts::last`]),
-	/// 0 before the first: news of any other attempt is not about it.
+	/// Its latest attempt, initially its registration number
+	/// ([`Attempts::next`]).
 	#[cfg(native)]
 	attempt:           u64,
 	/// A reconnecting cloud host's lifecycle worker and displayed link.
@@ -673,6 +682,10 @@ impl HostPlugins {
 }
 
 impl Host {
+	pub(crate) const fn instance(&self) -> HostRef {
+		HostRef { id: self.id, generation: self.generation }
+	}
+
 	/// The name its address gives it ([`HostSpec::name`]), which a blank
 	/// rename goes back to; `None` for this machine.
 	#[cfg(native)]
@@ -687,6 +700,7 @@ impl Host {
 			mirror_config: None,
 			plugins: HostPlugins::new(builtin),
 			id: LOCAL,
+			generation: 0,
 			name: crate::daemon::identity::hostname(),
 			kind: HostKind::Local,
 			link: HostLink::new(HostState::Connected, Some(Identity::local())),
@@ -885,7 +899,8 @@ fn cloud_resume_due(
 #[cfg(desktop)]
 #[derive(Debug, Default)]
 struct CloudResume {
-	in_flight:    Option<Instant>,
+	/// The connection attempt whose client started the outstanding check.
+	in_flight:    Option<u64>,
 	last_attempt: Option<Instant>,
 	reconnecting: bool,
 	resuming:     bool,
@@ -917,8 +932,8 @@ impl CloudResume {
 		self.pending = None;
 	}
 
-	fn resuming(&mut self, started: Instant, state: &mut HostState) {
-		if self.in_flight != Some(started) || !self.reconnecting {
+	fn resuming(&mut self, owner: u64, state: &mut HostState) {
+		if self.in_flight != Some(owner) || !self.reconnecting {
 			return;
 		}
 		self.resuming = true;
@@ -927,8 +942,8 @@ impl CloudResume {
 		}
 	}
 
-	fn finish(&mut self, started: Instant, state: &mut HostState) -> bool {
-		if self.in_flight != Some(started) {
+	fn finish(&mut self, owner: u64, state: &mut HostState) -> bool {
+		if self.in_flight != Some(owner) {
 			return false;
 		}
 		self.in_flight = None;
@@ -975,25 +990,20 @@ enum Attempt {
 	Resuming { host: HostId, by: Waker },
 	/// A lifecycle check finished; the client still owns reconnecting.
 	#[cfg(hosts)]
-	ResumeFinished {
-		host:    HostId,
-		started: Instant,
-		result:  Result<Option<ResumeAction>, String>,
-	},
+	ResumeFinished { host: HostId, owner: u64, result: Result<Option<ResumeAction>, String> },
 	/// The provider no longer has this machine.
 	#[cfg(hosts)]
 	Gone { host: HostId, by: Waker },
 }
 
 /// The worker that wakes a cloud machine.
-#[cfg(hosts)]
+#[cfg(desktop)]
 #[derive(Clone, Copy)]
 enum Waker {
 	/// The connection attempt of this number ([`Host::attempt`]).
 	Attempt(u64),
-	/// The lifecycle check of a dropped link started then
-	/// ([`CloudResume::in_flight`]).
-	Resume(Instant),
+	/// The outstanding lifecycle check for this connection attempt.
+	Resume(u64),
 }
 
 /// The channel connection workers report on.
@@ -1003,9 +1013,16 @@ pub(super) struct Attempts {
 	tx:   Sender<Attempt>,
 	/// Drained by [`Session::poll`].
 	rx:   Receiver<Attempt>,
-	/// The number of the attempt started last, counted over all hosts: a
-	/// slot's next host never waits on a number its previous one had.
+	/// Registrations and attempts share one sequence across all slots.
 	last: u64,
+}
+
+#[cfg(native)]
+impl Attempts {
+	const fn next(&mut self) -> u64 {
+		self.last += 1;
+		self.last
+	}
 }
 
 #[cfg(native)]
@@ -1025,6 +1042,13 @@ impl Session {
 	/// Host `id`.
 	pub fn host(&self, id: HostId) -> Option<&Host> {
 		self.hosts.iter().find(|h| h.id == id)
+	}
+
+	/// The original occupant of the slot, if still in the window.
+	pub(crate) fn resolve_host(&self, host: HostRef) -> Option<&Host> {
+		self
+			.host(host.id)
+			.filter(|h| h.generation == host.generation)
 	}
 
 	/// What closing this window for good ([`Self::close_window`]) does now:
@@ -1849,8 +1873,10 @@ impl Session {
 		let id = (1..=HostId::MAX)
 			.find(|slot| self.host(*slot).is_none())
 			.ok_or_else(|| stencil_i18n::tr!("cli.session_hosts.too_many_hosts").into_owned())?;
+		let generation = self.daemon.attempts.next();
 		self.hosts.push(Host {
 			id,
+			generation,
 			mirror_config: None,
 			plugins: HostPlugins::new(self.lenses.clone()),
 			named: name.is_some(),
@@ -1866,7 +1892,7 @@ impl Session {
 			key: None,
 			picked: None,
 			new_session: false,
-			attempt: 0,
+			attempt: generation,
 			#[cfg(hosts)]
 			cloud_resume: CloudResume::default(),
 			#[cfg(hosts)]
@@ -2082,11 +2108,15 @@ impl Session {
 	/// shows it again.
 	#[cfg(hosts)]
 	pub(crate) fn forget_replaced(&mut self, id: HostId) {
-		let Some(old) = self.host_mut(id).and_then(|h| h.replaces.take()) else {
+		let Some(host) = self.host_mut(id) else {
 			return;
 		};
+		let (Some(old), Some(new)) = (host.replaces.take(), host.spec.as_ref()) else {
+			return;
+		};
+		let new = new.clone();
 		if !self.hosts.iter().any(|h| h.spec.as_ref() == Some(&old)) {
-			self.unsave_host(&old, &old.name());
+			self.unsave_host(&old, &old.name(), Some(&new));
 		}
 	}
 
@@ -2129,8 +2159,7 @@ impl Session {
 	/// alone counts from now on; returns how to reach it and the attempt's
 	/// number ([`Host::attempt`]).
 	fn begin_attempt(&mut self, id: HostId) -> Option<(HostSpec, u64)> {
-		self.daemon.attempts.last += 1;
-		let attempt = self.daemon.attempts.last;
+		let attempt = self.daemon.attempts.next();
 		let host = self.host_mut(id)?;
 		let spec = host.spec.clone()?;
 		host.attempt = attempt;
@@ -2374,7 +2403,8 @@ impl Session {
 			return;
 		}
 		let address = spec.to_string();
-		resume.in_flight = Some(started);
+		let owner = host.attempt;
+		resume.in_flight = Some(owner);
 		resume.last_attempt = Some(started);
 		let tx = self.daemon.attempts.tx.clone();
 		let wake = self.wakes.wake.clone();
@@ -2383,19 +2413,19 @@ impl Session {
 			stencil_thread::Builder::new("tern-resume", stencil_thread::Qos::User).spawn(move || {
 				let _span = tracing::debug_span!("remote_resume", host = id).entered();
 				let result = wake_cloud(&address, secrets, || {
-					let _ = tx.send(Attempt::Resuming { host: id, by: Waker::Resume(started) });
+					let _ = tx.send(Attempt::Resuming { host: id, by: Waker::Resume(owner) });
 					wake.wake();
 				});
 				let attempt = if matches!(&result, Ok(Some(ResumeAction::Gone))) {
-					Attempt::Gone { host: id, by: Waker::Resume(started) }
+					Attempt::Gone { host: id, by: Waker::Resume(owner) }
 				} else {
-					Attempt::ResumeFinished { host: id, started, result }
+					Attempt::ResumeFinished { host: id, owner, result }
 				};
 				let _ = tx.send(attempt);
 				wake.wake();
 			});
 		if let Err(error) = spawned {
-			self.finish_cloud_resume(id, started, Err(error.to_string()));
+			self.finish_cloud_resume(id, owner, Err(error.to_string()));
 		}
 	}
 
@@ -2404,13 +2434,15 @@ impl Session {
 	fn finish_cloud_resume(
 		&mut self,
 		id: HostId,
-		started: Instant,
+		owner: u64,
 		result: Result<Option<ResumeAction>, String>,
 	) {
 		let Some(host) = self.host_mut(id) else {
 			return;
 		};
-		if !host.cloud_resume.finish(started, &mut host.link.state) {
+		// Even an overtaken worker releases its slot, but its result belongs
+		// only to the client that asked for the check.
+		if !host.cloud_resume.finish(owner, &mut host.link.state) || host.attempt != owner {
 			return;
 		}
 		match result {
@@ -2514,16 +2546,16 @@ impl Session {
 			return;
 		};
 		if let Some(spec) = &host.spec {
-			self.unsave_host(spec, &host.name);
+			self.unsave_host(spec, &host.name, None);
 		}
 		self.drop_host_state(id);
 	}
 
 	/// Takes `spec`, shown as `name`, out of the hosts file; a toast says
 	/// when it cannot.
-	fn unsave_host(&mut self, spec: &HostSpec, name: &str) {
+	fn unsave_host(&mut self, spec: &HostSpec, name: &str, successor: Option<&HostSpec>) {
 		if !self.ephemeral
-			&& let Err(error) = remote::remove_host(spec)
+			&& let Err(error) = remote::remove_replaced(spec, successor)
 		{
 			tracing::warn!(%spec, error = %error, "cannot forget remote host");
 			self.out.toasts.push(Toast {
@@ -2663,27 +2695,27 @@ impl Session {
 				Attempt::Resuming { host, by } => {
 					if let Some(h) = self.host_mut(host) {
 						match by {
-							Waker::Resume(started) => {
-								h.cloud_resume.resuming(started, &mut h.link.state);
+							Waker::Resume(owner) if h.attempt == owner => {
+								h.cloud_resume.resuming(owner, &mut h.link.state);
 							},
 							Waker::Attempt(attempt) if h.attempt == attempt => {
 								h.link.state = HostState::Resuming;
 							},
-							Waker::Attempt(_) => {},
+							Waker::Resume(_) | Waker::Attempt(_) => {},
 						}
 					}
 					continue;
 				},
 				#[cfg(hosts)]
-				Attempt::ResumeFinished { host, started, result } => {
-					self.finish_cloud_resume(host, started, result);
+				Attempt::ResumeFinished { host, owner, result } => {
+					self.finish_cloud_resume(host, owner, result);
 					continue;
 				},
 				#[cfg(hosts)]
 				Attempt::Gone { host, by } => {
 					match by {
-						Waker::Resume(started) => {
-							self.finish_cloud_resume(host, started, Ok(Some(ResumeAction::Gone)));
+						Waker::Resume(owner) => {
+							self.finish_cloud_resume(host, owner, Ok(Some(ResumeAction::Gone)));
 						},
 						Waker::Attempt(attempt) if self.awaits(host, attempt) => {
 							self.cloud_host_gone(host);
@@ -2695,6 +2727,9 @@ impl Session {
 			};
 			if !self.awaits(host, attempt) {
 				// Given up while connecting, or connecting afresh.
+				if let Err(ConnectError::UnknownHost { fingerprint }) = &result {
+					tracing::debug!(host, attempt, %fingerprint, "ignoring late host key");
+				}
 				if let Ok((client, _)) = result {
 					client.detach();
 				}

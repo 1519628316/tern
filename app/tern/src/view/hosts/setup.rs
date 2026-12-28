@@ -112,7 +112,10 @@ pub(super) fn start_typed(app: &mut Tern) {
 	let spec = typed.parse().ok();
 	let same = |old: &HostSpec| spec.as_ref().is_some_and(|typed| names(old, typed));
 	let d = &mut app.hosts.dialog;
-	let failed = d.pending.and_then(|id| app.session.host_spec(id));
+	let failed = d
+		.pending
+		.and_then(|host| app.session.resolve_host(host))
+		.and_then(|host| app.session.host_spec(host.id));
 	if !d.ours && !failed.as_ref().is_some_and(same) {
 		d.pending = None;
 	}
@@ -214,9 +217,10 @@ pub(super) fn apply(app: &mut Tern, events: Vec<SetupEvent>) {
 				match app.session.add_set_up_host(&spec, &name, replaces) {
 					Ok(id) => {
 						view.done = true;
-						app.hosts.dialog.pending = Some(id);
+						let host = app.session.host(id).expect("just added").instance();
+						app.hosts.dialog.pending = Some(host);
 						app.hosts.dialog.ours = !saved || app.session.hosts().len() > shown;
-						app.hosts.dialog.added = (!saved).then_some(id);
+						app.hosts.dialog.added = (!saved).then_some(host);
 					},
 					Err(error) => view.failed = Some((error, false)),
 				}
@@ -253,8 +257,14 @@ pub(super) fn back(app: &mut Tern) {
 	if done {
 		// The dialog can no longer drop the new host, so its saved entry stays:
 		// the one it stands in for need not wait for it to connect.
-		if let Some(id) = app.hosts.dialog.pending.take() {
-			app.session.forget_replaced(id);
+		if let Some(host) = app
+			.hosts
+			.dialog
+			.pending
+			.take()
+			.and_then(|h| app.session.resolve_host(h))
+		{
+			app.session.forget_replaced(host.id);
 		}
 		cancel_dialog(app);
 		return;
@@ -272,11 +282,15 @@ pub(super) fn retry(app: &mut Tern) {
 		return;
 	};
 	if run.view.done
-		&& let Some(id) = app.hosts.dialog.pending
+		&& let Some(host) = app
+			.hosts
+			.dialog
+			.pending
+			.and_then(|h| app.session.resolve_host(h))
 	{
 		run.view.failed = None;
 		run.view.note = tr!("blocks.hosts.connecting").into_owned();
-		app.session.retry_host(id);
+		app.session.retry_host(host.id);
 		app.render();
 		return;
 	}
@@ -336,7 +350,7 @@ pub(super) fn sync(app: &mut Tern, hidden: bool) {
 	{
 		match d
 			.pending
-			.and_then(|id| app.session.host(id))
+			.and_then(|host| app.session.resolve_host(host))
 			.map(|h| &h.link.state)
 		{
 			Some(HostState::Failed(error)) if run.view.failed.is_none() => {
