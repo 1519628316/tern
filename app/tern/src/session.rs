@@ -202,6 +202,9 @@ pub struct Session {
 	/// settings include: those up to its own last save or the last it took
 	/// on ([`Self::follow_saved`]).
 	saves_seen:            u64,
+	/// The settings this window loaded, adopted or last queued.
+	#[cfg(native)]
+	preferences:           crate::settings::Preferences,
 	/// The private home an ephemeral session's programs run in, removed
 	/// with the session ([`stencil_login::home`], [`home_dir`],
 	/// [`scratch_dir`]).
@@ -715,6 +718,8 @@ impl Session {
 			stage_size: stencil_math::Size::new(1.0, 1.0),
 			window_chrome: settings.window_chrome(),
 			files_landing: false,
+			#[cfg(native)]
+			preferences: crate::settings::Preferences::from(&settings),
 			settings,
 			themes,
 			out: Outbox {
@@ -4499,6 +4504,10 @@ impl Session {
 	pub fn reload_settings(&mut self) {
 		if !self.ephemeral {
 			self.settings = Settings::load();
+			#[cfg(native)]
+			{
+				self.preferences = crate::settings::Preferences::from(&self.settings);
+			}
 		}
 		self.apply_reloaded();
 	}
@@ -4509,6 +4518,10 @@ impl Session {
 	pub fn follow_saved(&mut self) -> Option<Settings> {
 		let (saves, settings) = crate::settings::saved_since(self.saves_seen)?;
 		self.saves_seen = saves;
+		#[cfg(native)]
+		{
+			self.preferences = crate::settings::Preferences::from(&settings);
+		}
 		let old = std::mem::replace(&mut self.settings, settings);
 		self.apply_reloaded();
 		Some(old)
@@ -4587,7 +4600,11 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		if let Err(error) = self.settings.save(self.wakes.wake.clone()) {
+		if let Err(error) = self.settings.save(
+			#[cfg(native)]
+			&mut self.preferences,
+			self.wakes.wake.clone(),
+		) {
 			tracing::error!(error = %error, "cannot save session settings");
 			self.out.toasts.push(unsaved_toast(error.to_string()));
 		}

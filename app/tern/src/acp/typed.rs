@@ -86,8 +86,9 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 /// (`agents.auto_acp`), re-read so the file's other settings stand.
 fn answer(opens_chats: bool) {
 	let mut settings = Settings::load();
+	let previous = crate::settings::Preferences::from(&settings);
 	settings.agents.auto_acp = Some(opens_chats);
-	if let Err(error) = settings.save_now() {
+	if let Err(error) = settings.save_now(previous) {
 		tracing::warn!(error = %error, "cannot save the ACP chat answer");
 	}
 }

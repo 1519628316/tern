@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Zooming or changing a setting in an open window could undo unrelated changes made in `settings.json` or from the tray
+
 ## 1.0.6
 
 ### Added
