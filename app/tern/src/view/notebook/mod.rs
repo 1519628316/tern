@@ -2303,7 +2303,7 @@ pub fn settled(app: &Tern) -> bool {
 			&& !phone::waiting(v)
 			&& v.file.as_ref().is_none_or(io::File::idle)
 		})
-		&& !app.notebooks.images.loading()
+		&& !app.notebooks.images.loading(|host| app.files.reaches(host))
 }
 
 /// The editor id of cell `key` of block `block`.
@@ -2716,7 +2716,7 @@ pub(super) mod tests {
 				app.poll();
 			}
 			let (second, sent) = client::recording(wire::VERSION, None);
-			let (reused, pane) = image_host(&mut app, "second", second);
+			let (reused, pane) = image_host(&mut app, "second", second.clone());
 			assert_eq!(reused, host);
 			// Unlike the virtual transcript, the chat dock resolves its
 			// images during stage sync, before document bindings run.
@@ -2735,7 +2735,7 @@ pub(super) mod tests {
 			app.render();
 			assert_eq!(app.ui.query_all(".md-img").unwrap().len(), 2);
 			app.deliver_services();
-			let mut reads = sent
+			let reads = sent
 				.lock()
 				.iter()
 				.filter_map(|r| match r {
@@ -2743,9 +2743,60 @@ pub(super) mod tests {
 					_ => None,
 				})
 				.collect::<Vec<_>>();
-			reads.sort();
-			assert_eq!(reads, ["/srv/new.png", "/srv/private.png"]);
+			assert_eq!(reads, ["/srv/private.png", "/srv/new.png"]);
+			let pulsing = |app: &Tern| app.ui.query_all(".md-img.loading").unwrap().len();
+			assert_eq!(pulsing(&app), 2);
+			second.relink(false);
+			app.deliver_services();
+			assert_eq!(pulsing(&app), 0);
+			second.relink(true);
+			app.deliver_services();
+			assert_eq!(pulsing(&app), 2);
 		}
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn remote_images_take_read_slots_in_request_order() {
+		use std::path::Path;
+
+		use crate::{
+			daemon::{client, wire},
+			files::wire as files,
+			session::Session,
+			settings::Settings,
+		};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let (client, sent) = client::recording(wire::VERSION, None);
+		let (_, pane) = image_host(&mut app, "box", client.clone());
+		app.poll();
+		for name in ["z.png", "a.png", "b.png"] {
+			app.notebooks
+				.images
+				.lookup(&mut app.ui, pane, Path::new("/srv"), None, name);
+		}
+		assert!(!super::settled(&app));
+		let reads = |app: &mut Tern| {
+			app.deliver_services();
+			std::mem::take(&mut *sent.lock())
+				.into_iter()
+				.filter_map(|r| match r {
+					wire::Request::File(files::Request::Bytes { id, path, .. }) => Some((id, path)),
+					_ => None,
+				})
+				.collect::<Vec<_>>()
+		};
+		let [(id, first), (_, second)] = &reads(&mut app)[..] else {
+			panic!("expected two reads in flight")
+		};
+		assert_eq!(first, "/srv/z.png");
+		assert_eq!(second, "/srv/a.png");
+		client.hear(wire::Reply::File(files::Reply::Failed {
+			id:    *id,
+			error: files::Error::NotFound,
+		}));
+		assert!(matches!(&reads(&mut app)[..], [(_, path)] if path == "/srv/b.png"));
 	}
 
 	/// A picture whose read a dropped connection took with it is read over
@@ -2789,17 +2840,20 @@ pub(super) mod tests {
 		};
 
 		let path = "/srv/a.svg";
-		assert!(matches!(show(&mut app, pane, path), Picture::Loading { .. }));
+		assert_eq!(show(&mut app, pane, path), Picture::Queued);
 		assert_eq!(asked(&mut app).len(), 1);
 		app.session.new_space_on(host, None);
 		let other = app.session.focus_id().unwrap();
 		assert!(matches!(show(&mut app, other, path), Picture::Loading { .. }));
 		client.relink(false);
 		assert!(asked(&mut app).is_empty());
+		assert_eq!(show(&mut app, other, path), Picture::Queued);
+		assert!(super::settled(&app));
 		app.session.close_pane(pane);
 		assert!(app.session.pane(pane).is_none());
 		client.relink(true);
 		assert_eq!(asked(&mut app).len(), 1);
+		assert!(matches!(show(&mut app, other, path), Picture::Loading { .. }));
 		client.relink(false);
 		client.relink(true);
 		let [id] = asked(&mut app)[..] else {
@@ -2826,7 +2880,7 @@ pub(super) mod tests {
 		images.poll();
 		assert!(matches!(show(&mut app, other, path), Picture::Vector { .. }));
 		for (path, dropped) in [("/srv/b.png", false), ("/srv/c.png", true)] {
-			assert!(matches!(show(&mut app, other, path), Picture::Loading { .. }));
+			assert_eq!(show(&mut app, other, path), Picture::Queued);
 			let [id] = asked(&mut app)[..] else {
 				panic!("asked once")
 			};

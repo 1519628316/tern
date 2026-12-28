@@ -104,6 +104,15 @@ pub enum Origin {
 	Replace,
 }
 
+/// Only a request lost with its link can be retried on reconnect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+	/// The link dropped the request.
+	Interrupted,
+	/// A definitive error from the host or local validation.
+	Answered,
+}
+
 /// What the hubs said, for the app to apply.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FileEvent {
@@ -327,11 +336,11 @@ pub enum FileEvent {
 	/// Request `ticket` failed (an open: the document is gone).
 	Failed {
 		/// The request.
-		ticket:      u64,
+		ticket: u64,
 		/// Why ([`Error::Binary`]: read it with [`Files::bytes`]).
-		error:       Error,
-		/// The link dropped the request, rather than the host answering it.
-		interrupted: bool,
+		error:  Error,
+		/// Whether the link lost the request.
+		kind:   Failure,
 	},
 	/// Answer to [`Files::lsp_request`] `ticket`.
 	LspResponse {
@@ -813,7 +822,7 @@ impl Files {
 			.map(|(&id, _)| id)
 			.collect();
 		for ticket in lost {
-			self.fail(ticket, Error::Io(why.to_owned()), true);
+			self.fail(ticket, Error::Io(why.to_owned()), Failure::Interrupted);
 		}
 	}
 
@@ -930,7 +939,11 @@ impl Files {
 		if let Some(Link::Daemon { client, .. }) = self.links.get(&file.host)
 			&& client.level() < crate::daemon::wire::THUMBNAIL_LEVEL
 		{
-			self.fail(ticket, Error::Io(String::from("the host does not support thumbnails")), false);
+			self.fail(
+				ticket,
+				Error::Io(String::from("the host does not support thumbnails")),
+				Failure::Answered,
+			);
 		} else {
 			self.ask(file.host, ticket, Request::Thumbnail {
 				id:   ticket,
@@ -997,7 +1010,7 @@ impl Files {
 			&& !client.runs_search()
 		{
 			let why = "the host runs an older Tern that cannot search; update it";
-			self.fail(ticket, Error::Io(String::from(why)), false);
+			self.fail(ticket, Error::Io(String::from(why)), Failure::Answered);
 			return ticket;
 		}
 		let request =
@@ -1209,18 +1222,18 @@ impl Files {
 			Some(_) => self.fail(
 				ticket,
 				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_s_link_is_down").into_owned()),
-				true,
+				Failure::Interrupted,
 			),
 			None => self.fail(
 				ticket,
 				Error::Io(stencil_i18n::tr!("cli.files_client.the_host_is_not_connected").into_owned()),
-				true,
+				Failure::Interrupted,
 			),
 		}
 	}
 
 	/// Ends request `ticket` with `error`.
-	fn fail(&mut self, ticket: u64, error: Error, interrupted: bool) {
+	fn fail(&mut self, ticket: u64, error: Error, kind: Failure) {
 		let what = self.tickets.remove(&ticket);
 		if matches!(what, Some(Ticket::LspQuery(_))) {
 			self.events.push(FileEvent::LspQueryResponse {
@@ -1233,9 +1246,7 @@ impl Files {
 		if matches!(what, Some(Ticket::Open)) {
 			self.forget(ticket);
 		}
-		self
-			.events
-			.push(FileEvent::Failed { ticket, error, interrupted });
+		self.events.push(FileEvent::Failed { ticket, error, kind });
 		if matches!(what, Some(Ticket::Thumbnail(..))) {
 			// A disconnected or older host never sends a reply to wake the
 			// Files subscriber that delivers this thumbnail's callback.
@@ -1909,7 +1920,11 @@ impl Files {
 							|| end > size
 							|| last != (end == size)
 						{
-							self.fail(id, Error::Io(String::from("invalid thumbnail response")), false);
+							self.fail(
+								id,
+								Error::Io(String::from("invalid thumbnail response")),
+								Failure::Answered,
+							);
 							return;
 						}
 						*received = end;
@@ -2087,12 +2102,14 @@ impl Files {
 					Some(doc) => {
 						self.tickets.remove(&id);
 						self.forget(doc);
-						self
-							.events
-							.push(FileEvent::Failed { ticket: doc, error, interrupted: false });
+						self.events.push(FileEvent::Failed {
+							ticket: doc,
+							error,
+							kind: Failure::Answered,
+						});
 					},
 					None => {
-						self.fail(id, error, false);
+						self.fail(id, error, Failure::Answered);
 						// A failed read leaves room for another of the host's.
 						self.ask_reads(host);
 					},

@@ -30,13 +30,14 @@ use std::{
 	time::SystemTime,
 };
 
+use indexmap::IndexSet;
 use stencil_encoding::{
 	base64::{decode_forgiving, decode_head},
 	data_url::{DataUrl, strip_scheme},
 	percent,
 };
 use stencil_filetype::FileType;
-use stencil_hash::HashMap;
+use stencil_hash::{FixedState, HashMap};
 use stencil_i18n::tr;
 use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_markdown_view::{Answer, Hold, MarkdownView, OnImage, Picture};
@@ -87,8 +88,8 @@ pub enum Key {
 	Data(u64, usize),
 	/// A file and its modification time.
 	File(PathBuf, Option<SystemTime>),
-	/// A file on another host: slot, generation and path.
-	Host(HostId, u64, PathBuf),
+	/// A file on another host and the generation of its host slot.
+	Host(FileRef, u64),
 	/// A web address.
 	Url(String),
 }
@@ -232,8 +233,8 @@ struct State {
 	wake:        stencil_thread::Wake,
 	/// Use counter.
 	tick:        u64,
-	/// Other hosts' files to read through their hubs.
-	wanted:      Vec<FileRef>,
+	/// Other hosts' files in request order, oldest first.
+	wanted:      IndexSet<FileRef, FixedState>,
 	/// A decode may finish after another host took the same slot.
 	generations: HashMap<HostId, u64>,
 	/// An entry changed outside the decodes (bytes that never came).
@@ -265,14 +266,15 @@ impl Images {
 		self.0.borrow().revision
 	}
 
-	/// Whether an image is still out at a worker (its bytes or its decode).
-	pub fn loading(&self) -> bool {
-		self
-			.0
-			.borrow()
-			.entries
-			.values()
-			.any(|e| matches!(e.slot, Slot::Loading(_)))
+	/// A reachable read counts even before dispatch; an offline queue cannot
+	/// progress.
+	pub fn loading(&self, reaches: impl Fn(HostId) -> bool) -> bool {
+		let state = self.0.borrow();
+		state.wanted.iter().any(|file| reaches(file.host))
+			|| state
+				.entries
+				.iter()
+				.any(|(key, e)| matches!(e.slot, Slot::Loading(_)) && !state.queued(key))
 	}
 
 	/// Takes the images that landed since the last call; true when any did
@@ -320,7 +322,7 @@ impl Images {
 		state.wanted.retain(|file| file.host != host);
 		for (_, entry) in state
 			.entries
-			.extract_if(|key, _| matches!(key, Key::Host(id, ..) if *id == host))
+			.extract_if(|key, _| matches!(key, Key::Host(file, _) if file.host == host))
 		{
 			entry.release(doc);
 		}
@@ -328,23 +330,25 @@ impl Images {
 
 	/// Takes the reads that can go out now, leaving offline hosts' files queued.
 	pub fn wanted(&self, reaches: impl Fn(HostId) -> bool) -> Vec<FileRef> {
-		self
-			.0
-			.borrow_mut()
+		let mut state = self.0.borrow_mut();
+		let reads: Vec<_> = state
 			.wanted
 			.extract_if(.., |file| reaches(file.host))
-			.collect()
+			.collect();
+		state.changed |= !reads.is_empty();
+		reads
 	}
 
 	/// The link dropped this read before its host answered.
 	pub fn want(&self, file: FileRef) {
-		self.0.borrow_mut().wanted.push(file);
+		let mut state = self.0.borrow_mut();
+		state.changed |= state.wanted.insert(file);
 	}
 
 	/// The host's answer for a file from [`Self::wanted`].
 	pub fn arrived(&self, file: FileRef, bytes: Result<Arc<[u8]>, String>) {
 		let mut state = self.0.borrow_mut();
-		let key = state.host_key(file.host, file.path);
+		let key = state.host_key(file);
 		state.landed(key, bytes);
 	}
 
@@ -364,7 +368,7 @@ impl Images {
 				self
 					.0
 					.borrow()
-					.host_key(hosts::host_of(block), path.to_owned()),
+					.host_key(FileRef { host: hosts::host_of(block), path: path.to_owned() }),
 			),
 		}
 	}
@@ -399,6 +403,7 @@ impl Images {
 		let mut state = self.0.borrow_mut();
 		state.tick += 1;
 		let tick = state.tick;
+		let queued = state.queued(key);
 		let Some(entry) = state.entries.get_mut(key) else {
 			return (Picture::Missing, None);
 		};
@@ -407,6 +412,7 @@ impl Images {
 		let picture = match &entry.slot {
 			Slot::Ready(image, size, _) => Picture::Ready { key: *image, size: *size },
 			Slot::Vector(svg) => Picture::Vector { svg: svg.clone() },
+			Slot::Loading(_) if queued => Picture::Queued,
 			Slot::Loading(size) => Picture::Loading { size: *size },
 			Slot::Landed(..) | Slot::Missing => Picture::Missing,
 		};
@@ -436,7 +442,7 @@ impl Images {
 			Src::Host(block, path) => {
 				state
 					.wanted
-					.push(FileRef { host: hosts::host_of(block), path: path.to_owned() });
+					.insert(FileRef { host: hosts::host_of(block), path: path.to_owned() });
 				// Nothing else is sure to make the window read it
 				// ([`Self::wanted`]): a chat may be all that runs.
 				let wake = state.wake.clone();
@@ -611,8 +617,17 @@ fn read_from<R>(
 }
 
 impl State {
-	fn host_key(&self, host: HostId, path: PathBuf) -> Key {
-		Key::Host(host, self.generations.get(&host).copied().unwrap_or_default(), path)
+	fn host_key(&self, file: FileRef) -> Key {
+		let generation = self
+			.generations
+			.get(&file.host)
+			.copied()
+			.unwrap_or_default();
+		Key::Host(file, generation)
+	}
+
+	fn queued(&self, key: &Key) -> bool {
+		matches!(key, Key::Host(file, _) if self.wanted.contains(file))
 	}
 
 	/// Decodes `job` off the UI thread: in the shared user pool, or on a
@@ -957,8 +972,12 @@ mod tests {
 				.lookup(&mut doc, block, Path::new("/srv"), None, "/srv/.shots/a.png")
 				.1
 		};
-		assert!(matches!(ask(), Picture::Loading { .. }));
+		assert_eq!(ask(), Picture::Queued);
 		assert!(rx.try_recv().is_ok(), "the window hears of the file to read");
+		assert!(images.wanted(|_| false).is_empty());
+		assert!(!images.loading(|_| false));
+		assert!(images.loading(|host| host == 1));
+		assert_eq!(ask(), Picture::Queued);
 		assert_eq!(images.wanted(|_| true), [FileRef { host: 1, path: "/srv/.shots/a.png".into() }]);
 		// Asked for already: drawing it again is no news.
 		assert!(matches!(ask(), Picture::Loading { .. }));
@@ -976,7 +995,7 @@ mod tests {
 				.lookup(doc, block, Path::new("/srv"), None, "a.png")
 				.1
 		};
-		assert!(matches!(ask(&mut doc), Picture::Loading { .. }));
+		assert_eq!(ask(&mut doc), Picture::Queued);
 		let file = images.wanted(|_| true).pop().unwrap();
 		let (tx, rx) = flume::unbounded();
 		images.set_wake(stencil_thread::Wake::Channel(tx));
@@ -984,7 +1003,8 @@ mod tests {
 		images.set_wake(stencil_thread::Wake::Noop);
 		rx.recv().unwrap();
 		images.forget_host(&mut doc, 1);
-		assert!(matches!(ask(&mut doc), Picture::Loading { .. }));
+		assert_eq!(ask(&mut doc), Picture::Queued);
+		images.wanted(|_| true);
 		images.poll();
 		assert!(matches!(ask(&mut doc), Picture::Loading { .. }));
 	}
