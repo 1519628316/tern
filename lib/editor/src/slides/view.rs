@@ -17,7 +17,7 @@
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use stencil_code::work;
-use stencil_color::{Rgba, Rgba8};
+use stencil_color::{Rgb8, Rgba, Rgba8};
 use stencil_hash::HashSet;
 use stencil_icons::Icon;
 use stencil_kit::IconButton;
@@ -33,7 +33,7 @@ use stencil_ui::{
 
 use super::{
 	BoxPct, Bullet, Paragraph, PictureElement, Presentation, ShapeElement, ShapeKind, Slide,
-	SlideElement, TableElement, TextAlign, VerticalAlign, parse,
+	SlideElement, TableElement, TextAlign, TextRun, VerticalAlign, parse,
 };
 use crate::{host::with_state, pictures::Pictures};
 
@@ -46,6 +46,11 @@ const MIN_STAGE_PX: f32 = 120.0;
 const DEFAULT_BODY_PT: f32 = 16.0;
 /// Default title text font size in slide points when title runs omit `sz`.
 const DEFAULT_TITLE_PT: f32 = 32.0;
+/// Text color of runs that state none (`.ed-slides-page`'s `color`).
+const DEFAULT_INK: Rgb8 = Rgb8::from_u32(0x0f_17_2a);
+/// WCAG contrast [`DEFAULT_INK`] keeps with a slide or shape fill: near white
+/// on a dark one, as slide layouts color it.
+const INK_CONTRAST: f64 = 12.0;
 
 /// Painter for a raster or vector embedded slide picture inside
 /// `.ed-slides-pic`.
@@ -542,8 +547,8 @@ impl SlidesView {
 		}
 		self.fitted_size = Some((w, h));
 		ui.style(self.page).set(P::Width, w).set(P::Height, h);
-		let new_scale = (w / pres.width_pt).clamp(0.2, 4.0);
-		if (new_scale - self.drawn_scale).abs() > 0.04 {
+		let new_scale = (w / pres.width_pt).clamp(0.05, 4.0);
+		if (new_scale / self.drawn_scale - 1.0).abs() > 0.04 {
 			self.drawn_scale = new_scale;
 			self.render_current_slide(ui);
 		}
@@ -652,7 +657,9 @@ impl SlidesView {
 					</button>
 				);
 				if let Some(bg) = background {
-					ui.style(card).set(P::BackgroundColor, Rgba::from(*bg));
+					ui.style(card)
+						.set(P::BackgroundColor, Rgba::from(*bg))
+						.set(P::Color, ink_on(*bg));
 				}
 				thumbs.push(btn);
 				btn
@@ -679,9 +686,13 @@ impl SlidesView {
 		};
 
 		if let Some(bg) = slide.background {
-			ui.style(self.page).set(P::BackgroundColor, Rgba::from(bg));
+			ui.style(self.page)
+				.set(P::BackgroundColor, Rgba::from(bg))
+				.set(P::Color, ink_on(bg));
 		} else {
-			ui.style(self.page).clear(P::BackgroundColor);
+			ui.style(self.page)
+				.clear(P::BackgroundColor)
+				.clear(P::Color);
 		}
 
 		self.page_gen = self.page_gen.wrapping_add(1);
@@ -868,12 +879,21 @@ fn clear_notes(ui: &mut Document, notes_body: NodeId) {
 	);
 }
 
+/// [`DEFAULT_INK`], relit where needed to read on `ground`.
+fn ink_on(ground: Rgba8) -> Rgba {
+	Rgba::from(DEFAULT_INK.with_contrast(ground.rgb(), INK_CONTRAST))
+}
+
 /// Mounts one [`ShapeElement`] onto `parent`.
 fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f32) -> NodeId {
 	let shape_el = ui.create(Tag::Div);
 	ui.append(parent, shape_el);
 	ui!(patch ui, shape_el => <div class="ed-slides-shape"/>);
 	place_box(ui, shape_el, shape.bounds);
+	// A mostly clear fill leaves the slide's own background behind the text.
+	if let Some(fill) = shape.fill.filter(|fill| fill.0[3] >= 128) {
+		ui.style(shape_el).set(P::Color, ink_on(fill));
+	}
 
 	let is_vector_shape =
 		!matches!(shape.kind, ShapeKind::Rect | ShapeKind::RoundRect | ShapeKind::Ellipse);
@@ -934,7 +954,14 @@ fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f
 		VerticalAlign::Middle => K::Center,
 		VerticalAlign::Bottom => K::FlexEnd,
 	};
-	ui.style(body).set(P::JustifyContent, justify);
+	// The format's default insets, which leave room for text at any size.
+	let (block, inline) = (3.6 * scale, 7.2 * scale);
+	ui.style(body)
+		.set(P::JustifyContent, justify)
+		.set(P::PaddingTop, block)
+		.set(P::PaddingRight, inline)
+		.set(P::PaddingBottom, block)
+		.set(P::PaddingLeft, inline);
 	let default_pt = if shape.is_title {
 		DEFAULT_TITLE_PT
 	} else {
@@ -972,7 +999,8 @@ fn mount_picture(
 	pic_el
 }
 
-/// Mounts one [`TableElement`] onto `parent` using CSS Grid.
+/// Mounts one [`TableElement`] onto `parent` using CSS Grid. A row is at least
+/// its stated height and grows with its text, and the table with its rows.
 fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32) -> NodeId {
 	let tbl_el = ui.create(Tag::Div);
 	ui.append(parent, tbl_el);
@@ -984,8 +1012,13 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 		.iter()
 		.map(|&w| TrackSize::Fr(w.max(0.1)))
 		.collect();
+	// Sized by its cells alone: an `auto` track stops growing at the page's end.
+	let rows = vec![TrackSize::MaxContent; tbl.rows.len()];
 	ui.style(tbl_el)
-		.set(P::GridTemplateColumns, Value::GridTracks(tracks.into()));
+		.set(P::GridTemplateColumns, Value::GridTracks(tracks.into()))
+		.set(P::GridTemplateRows, Value::GridTracks(rows.into()))
+		.set(P::Height, K::Auto)
+		.set(P::MinHeight, Length::Percent(tbl.bounds.h));
 
 	for row in &tbl.rows {
 		for cell in &row.cells {
@@ -1004,6 +1037,13 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 			if let Some(fill) = cell.fill {
 				ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));
 			}
+			let [top, right, bottom, left] = cell.margins_pt.map(|pt| pt * scale);
+			ui.style(cell_el)
+				.set(P::PaddingTop, top)
+				.set(P::PaddingRight, right)
+				.set(P::PaddingBottom, bottom)
+				.set(P::PaddingLeft, left)
+				.set(P::MinHeight, row.height_pt * scale);
 			for para in &cell.paragraphs {
 				mount_paragraph(ui, cell_el, para, 13.0, scale);
 			}
@@ -1020,6 +1060,12 @@ fn place_box(ui: &mut Document, node: NodeId, bounds: BoxPct) {
 		.set(P::Top, Length::Percent(bounds.y))
 		.set(P::Width, Length::Percent(bounds.w))
 		.set(P::Height, Length::Percent(bounds.h));
+}
+
+/// Font size of `pt` slide points in px. Text keeps to the slide's scale even
+/// on a phone: held at a legible size, it would outgrow the shapes around it.
+fn text_px(pt: f32, scale: f32) -> f32 {
+	(pt * scale).clamp(1.0, 120.0)
 }
 
 /// Mounts one [`Paragraph`] inside a text body or table cell.
@@ -1052,25 +1098,27 @@ fn mount_paragraph(
 		let b_el = ui.create(Tag::Span);
 		ui.append(p, b_el);
 		ui!(patch ui, b_el => <span class="ed-slides-bullet">{marker}</span>);
-		let px = (default_pt * scale).clamp(8.0, 96.0);
+		let px = text_px(default_pt, scale);
 		ui.style(b_el).set(P::FontSize, px);
 	}
 	if para.runs.is_empty() {
 		let sp = ui.create(Tag::Span);
 		ui.append(p, sp);
 		ui!(patch ui, sp => <span class="ed-slides-run">"\u{a0}"</span>);
-		let px = (default_pt * scale).clamp(8.0, 96.0);
+		let px = text_px(default_pt, scale);
 		ui.style(sp).set(P::FontSize, px);
 		return;
 	}
+	let size = |run: &TextRun| text_px(run.font_size_pt.unwrap_or(default_pt), scale);
+	// Lines are spaced for the runs on them, not for the page's own font size.
+	let least = para.runs.iter().map(size).fold(f32::INFINITY, f32::min);
+	ui.style(p).set(P::FontSize, least);
 	for run in &para.runs {
 		let span = ui.create(Tag::Span);
 		ui.append(p, span);
 		ui!(patch ui, span => <span class="ed-slides-run">{run.text.clone()}</span>);
-		let pt = run.font_size_pt.unwrap_or(default_pt);
-		let px = (pt * scale).clamp(7.0, 120.0);
 		let mut st = ui.style(span);
-		st.set(P::FontSize, px);
+		st.set(P::FontSize, size(run));
 		if run.bold {
 			st.set(P::FontWeight, 700.0_f32);
 		}
@@ -1258,7 +1306,10 @@ mod tests {
 
 	use stencil_code::{Kind, Mode};
 
-	use super::{super::tests::synthetic_pptx, *};
+	use super::{
+		super::tests::{one_slide_pptx, solid_bg, synthetic_pptx, table_frame},
+		*,
+	};
 	use crate::{EditorSource, FileHandle, FileView};
 
 	struct Harness {
@@ -1273,10 +1324,14 @@ mod tests {
 	}
 
 	fn mount_slides(bytes: Arc<[u8]>) -> Harness {
+		mount_slides_at(1000.0, bytes)
+	}
+
+	fn mount_slides_at(width: f32, bytes: Arc<[u8]>) -> Harness {
 		let mut doc = Document::new();
 		stencil_kit::install(&mut doc, &[&stencil_theme_geist::GEIST]);
 		stencil_kit::add_sheets(&mut doc, crate::SHEETS);
-		doc.set_viewport(1000.0, 700.0, 1.0);
+		doc.set_viewport(width, 700.0, 1.0);
 		let body = doc.body();
 		doc.style(body)
 			.set(P::Display, K::Flex)
@@ -1366,6 +1421,68 @@ mod tests {
 			slides.toggle_nav(doc);
 			assert!(!slides.nav_open());
 		});
+	}
+
+	#[test]
+	fn table_rows_keep_their_height_and_grow_with_their_text() {
+		// Twelve 36 pt rows, then one stated 1 pt tall whose text runs the table
+		// past the slide's end, all in a 72 pt frame.
+		let long = "Total ".repeat(120);
+		let mut rows = vec![(457_200, "Region"); 12];
+		rows.push((12_700, &long));
+		let deck = one_slide_pptx(&table_frame(&rows), "", "");
+		// A window, and about the width a phone gives a slide.
+		for width in [1000.0, 560.0] {
+			let mut app = mount_slides_at(width, Arc::from(deck.clone()));
+			let page = app.doc.query_all(".ed-slides-page").unwrap()[0];
+			let scale = app.doc.rect(page).raw().h / 540.0;
+			let cells = app.doc.query_all(".ed-slides-cell").unwrap();
+			assert_eq!(cells.len(), 13);
+			let mut bottom = f32::MIN;
+			for (i, cell) in cells.into_iter().enumerate() {
+				let row = app.doc.rect(cell).raw();
+				let text = app.doc.children(cell)[0];
+				let text = app.doc.rect(text).raw();
+				let (row_pt, text_pt) = (row.h / scale, text.h / scale);
+				assert!(
+					row.y >= bottom - 0.5,
+					"{width}: row {i} starts above the end of the one before"
+				);
+				assert!(text.y + text.h <= row.y + row.h + 0.5, "{width}: row {i} cuts its text");
+				if i < 12 {
+					// The drawn scale may trail the fitted page's by 4%.
+					assert!((row_pt - 36.0).abs() < 2.0, "{width}: row {i} is {row_pt} pt");
+					assert!((text_pt - 15.0).abs() < 1.5, "{width}: row {i} has a {text_pt} pt line");
+				}
+				bottom = row.y + row.h;
+			}
+		}
+	}
+
+	#[test]
+	fn text_without_a_color_reads_on_what_is_behind_it() {
+		let shape = |y: u32, fill: &str| {
+			format!(
+				r#"<p:sp><p:spPr><a:xfrm><a:off x="0" y="{y}"/><a:ext cx="6096000" cy="914400"/></a:xfrm>{fill}</p:spPr><p:txBody><a:p><a:r><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp>"#
+			)
+		};
+		let light = r#"<a:solidFill><a:srgbClr val="F1F5F9"/></a:solidFill>"#;
+		let tree = shape(0, "") + &shape(1_828_800, light);
+		let app = mount_slides(Arc::from(one_slide_pptx(&tree, &solid_bg("1B2A49"), "")));
+		let runs = app.doc.query_all(".ed-slides-run").unwrap();
+		let thumb = app.doc.query_all(".ed-slides-thumb-preview").unwrap()[0];
+		for (node, ground) in [(runs[0], 0x1b_2a_49), (runs[1], 0xf1_f5_f9), (thumb, 0x1b_2a_49)] {
+			let ink = app
+				.doc
+				.node(node)
+				.style()
+				.computed
+				.color(P::Color)
+				.to_rgba8()
+				.rgb();
+			let ratio = ink.contrast(Rgb8::from_u32(ground));
+			assert!(ratio >= 7.0, "{ink:?} on {ground:06x} has contrast {ratio}");
+		}
 	}
 
 	#[test]
