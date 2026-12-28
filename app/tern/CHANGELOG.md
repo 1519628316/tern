@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- On iPad, iPhone and Android, plugin blocks ignored a hardware keyboard after you tapped them
+
 ## 1.0.6
 
 ### Added
