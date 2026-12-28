@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Comparing large rewrites could make diff views stall
+
 ## 1.0.6
 
 ### Added
