@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins & SDK
+
+- An avatar with a picture went back to its initials when anything else about it changed, such as its status
+
 ## 1.0.6
 
 ### Added
