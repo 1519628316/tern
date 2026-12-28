@@ -111,6 +111,17 @@ pub struct BoxPct {
 	pub h: f32,
 }
 
+impl BoxPct {
+	/// Whether `other` lies within these bounds, give or take rounding.
+	fn contains(self, other: Self) -> bool {
+		const SLACK: f32 = 0.1;
+		other.x >= self.x - SLACK
+			&& other.y >= self.y - SLACK
+			&& other.x + other.w <= self.x + self.w + SLACK
+			&& other.y + other.h <= self.y + self.h + SLACK
+	}
+}
+
 /// One drawable element on a [`Slide`].
 #[derive(Clone, Debug)]
 pub enum SlideElement {
@@ -209,6 +220,8 @@ pub struct Paragraph {
 	pub level:  u8,
 	/// Optional bullet or number marker.
 	pub bullet: Option<Bullet>,
+	/// Font size in points of a paragraph without runs, when explicitly set.
+	pub end_pt: Option<f32>,
 }
 
 impl Paragraph {
@@ -1129,12 +1142,17 @@ fn parse_text_body(tree: &Tree, body: usize, theme: &Theme) -> (Vec<Paragraph>, 
 					runs.push(run);
 				},
 				"br" => {
-					runs.push(TextRun { text: String::from("\n"), ..TextRun::default() });
+					let rpr = tree.child(child, "rPr");
+					runs.push(build_run(tree, rpr, def_style.as_ref(), theme, String::from("\n")));
 				},
 				_ => {},
 			}
 		}
-		paragraphs.push(Paragraph { runs, align, level, bullet });
+		let end_pt = tree
+			.child(kid, "endParaRPr")
+			.and_then(|r| parse_run_props(tree, r, theme).font_size_pt)
+			.or_else(|| def_style?.font_size_pt);
+		paragraphs.push(Paragraph { runs, align, level, bullet, end_pt });
 	}
 	(paragraphs, v_align)
 }

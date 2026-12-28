@@ -686,13 +686,9 @@ impl SlidesView {
 		};
 
 		if let Some(bg) = slide.background {
-			ui.style(self.page)
-				.set(P::BackgroundColor, Rgba::from(bg))
-				.set(P::Color, ink_on(bg));
+			ui.style(self.page).set(P::BackgroundColor, Rgba::from(bg));
 		} else {
-			ui.style(self.page)
-				.clear(P::BackgroundColor)
-				.clear(P::Color);
+			ui.style(self.page).clear(P::BackgroundColor);
 		}
 
 		self.page_gen = self.page_gen.wrapping_add(1);
@@ -710,8 +706,11 @@ impl SlidesView {
 				.cloned()
 				.enumerate()
 				.map(|(i, el)| (page, (g, i), PageChild::Element(el))),
-			|ui, parent, _, item| match item {
-				PageChild::Element(SlideElement::Shape(shape)) => mount_shape(ui, parent, shape, scale),
+			|ui, parent, &(_, i), item| match item {
+				PageChild::Element(SlideElement::Shape(shape)) => {
+					let ground = ground_of(&slide, i, shape);
+					mount_shape(ui, parent, shape, ground, scale)
+				},
 				PageChild::Element(SlideElement::Picture(pic)) => {
 					let node = mount_picture(ui, parent, pic, &pictures, &mut pending_pics);
 					pic_nodes.push((node, pic.src.clone()));
@@ -884,15 +883,46 @@ fn ink_on(ground: Rgba8) -> Rgba {
 	Rgba::from(DEFAULT_INK.with_contrast(ground.rgb(), INK_CONTRAST))
 }
 
-/// Mounts one [`ShapeElement`] onto `parent`.
-fn mount_shape(ui: &mut Document, parent: NodeId, shape: &ShapeElement, scale: f32) -> NodeId {
+/// Whether `fill` hides what is under it from the text on top.
+const fn is_ground(fill: Rgba8) -> bool {
+	fill.0[3] >= 128
+}
+
+/// Color behind the text of `shape`, the slide's element `index`: its own
+/// fill, else that of the topmost shape it lies on, else the slide's.
+fn ground_of(slide: &Slide, index: usize, shape: &ShapeElement) -> Option<Rgba8> {
+	let below = || {
+		slide.elements[..index]
+			.iter()
+			.rev()
+			.find_map(|el| match el {
+				SlideElement::Shape(under) if under.bounds.contains(shape.bounds) => {
+					under.fill.filter(|&fill| is_ground(fill))
+				},
+				_ => None,
+			})
+	};
+	shape
+		.fill
+		.filter(|&fill| is_ground(fill))
+		.or_else(below)
+		.or(slide.background)
+}
+
+/// Mounts one [`ShapeElement`] onto `parent`, its text to read on `ground`.
+fn mount_shape(
+	ui: &mut Document,
+	parent: NodeId,
+	shape: &ShapeElement,
+	ground: Option<Rgba8>,
+	scale: f32,
+) -> NodeId {
 	let shape_el = ui.create(Tag::Div);
 	ui.append(parent, shape_el);
 	ui!(patch ui, shape_el => <div class="ed-slides-shape"/>);
 	place_box(ui, shape_el, shape.bounds);
-	// A mostly clear fill leaves the slide's own background behind the text.
-	if let Some(fill) = shape.fill.filter(|fill| fill.0[3] >= 128) {
-		ui.style(shape_el).set(P::Color, ink_on(fill));
+	if let Some(ground) = ground {
+		ui.style(shape_el).set(P::Color, ink_on(ground));
 	}
 
 	let is_vector_shape =
@@ -1036,6 +1066,9 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 			}
 			if let Some(fill) = cell.fill {
 				ui.style(cell_el).set(P::BackgroundColor, Rgba::from(fill));
+				if is_ground(fill) {
+					ui.style(cell_el).set(P::Color, ink_on(fill));
+				}
 			}
 			let [top, right, bottom, left] = cell.margins_pt.map(|pt| pt * scale);
 			ui.style(cell_el)
@@ -1044,6 +1077,10 @@ fn mount_table(ui: &mut Document, parent: NodeId, tbl: &TableElement, scale: f32
 				.set(P::PaddingBottom, bottom)
 				.set(P::PaddingLeft, left)
 				.set(P::MinHeight, row.height_pt * scale);
+			// The cell merged into shows its own text; this one's stays hidden.
+			if cell.v_merge {
+				continue;
+			}
 			for para in &cell.paragraphs {
 				mount_paragraph(ui, cell_el, para, 13.0, scale);
 			}
@@ -1105,8 +1142,8 @@ fn mount_paragraph(
 		let sp = ui.create(Tag::Span);
 		ui.append(p, sp);
 		ui!(patch ui, sp => <span class="ed-slides-run">"\u{a0}"</span>);
-		let px = text_px(default_pt, scale);
-		ui.style(sp).set(P::FontSize, px);
+		let px = text_px(para.end_pt.unwrap_or(default_pt), scale);
+		ui.style(p).set(P::FontSize, px);
 		return;
 	}
 	let size = |run: &TextRun| text_px(run.font_size_pt.unwrap_or(default_pt), scale);
@@ -1460,6 +1497,38 @@ mod tests {
 	}
 
 	#[test]
+	fn blank_lines_take_the_size_the_file_gives_them() {
+		// 4 pt text in 16 pt rows, beside a blank cell, one merged into the cell
+		// above, and one with a line break, whose two lines need 17.2 pt. At the
+		// default size any of them would take its row past 23 pt.
+		let cell = |attrs: &str, text: &str| {
+			format!("<a:tc{attrs}><a:txBody><a:p>{text}</a:p></a:txBody></a:tc>")
+		};
+		let run = r#"<a:r><a:rPr sz="400"/><a:t>Region</a:t></a:r>"#;
+		let blank = cell("", r#"<a:endParaRPr sz="400"/>"#);
+		let merged = cell(r#" vMerge="1""#, "");
+		let broken = cell("", &format!(r#"{run}<a:br><a:rPr sz="400"/></a:br>{run}"#));
+		let rows: String = [&blank, &merged, &broken]
+			.map(|other| format!(r#"<a:tr h="203200">{}{other}</a:tr>"#, cell("", run)))
+			.concat();
+		let tree = format!(
+			r#"<p:graphicFrame><p:xfrm><a:off x="0" y="0"/><a:ext cx="6096000" cy="609600"/></p:xfrm><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol w="3048000"/><a:gridCol w="3048000"/></a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
+		);
+		let deck = one_slide_pptx(&tree, "", "");
+		for width in [1000.0, 560.0] {
+			let mut app = mount_slides_at(width, Arc::from(deck.clone()));
+			let page = app.doc.query_all(".ed-slides-page").unwrap()[0];
+			let scale = app.doc.rect(page).raw().h / 540.0;
+			let cells = app.doc.query_all(".ed-slides-cell").unwrap();
+			assert_eq!(cells.len(), 6);
+			for row in 0..3 {
+				let row_pt = app.doc.rect(cells[row * 2]).raw().h / scale;
+				assert!((15.0..19.0).contains(&row_pt), "{width}: row {row} is {row_pt} pt");
+			}
+		}
+	}
+
+	#[test]
 	fn text_without_a_color_reads_on_what_is_behind_it() {
 		let shape = |y: u32, fill: &str| {
 			format!(
@@ -1467,11 +1536,23 @@ mod tests {
 			)
 		};
 		let light = r#"<a:solidFill><a:srgbClr val="F1F5F9"/></a:solidFill>"#;
-		let tree = shape(0, "") + &shape(1_828_800, light);
+		// The last text box has no fill, but lies on the light shape before it.
+		let boxes = shape(0, "") + &shape(1_828_800, light) + &shape(1_828_800, "");
+		let table = table_frame(&[(457_200, "a")]).replace(
+			r#"<a:tcPr marT="12700"/>"#,
+			r#"<a:tcPr><a:solidFill><a:srgbClr val="1B2A49"/></a:solidFill></a:tcPr>"#,
+		);
+		let tree = boxes + &table;
 		let app = mount_slides(Arc::from(one_slide_pptx(&tree, &solid_bg("1B2A49"), "")));
 		let runs = app.doc.query_all(".ed-slides-run").unwrap();
 		let thumb = app.doc.query_all(".ed-slides-thumb-preview").unwrap()[0];
-		for (node, ground) in [(runs[0], 0x1b_2a_49), (runs[1], 0xf1_f5_f9), (thumb, 0x1b_2a_49)] {
+		for (node, ground) in [
+			(runs[0], 0x1b_2a_49),
+			(runs[1], 0xf1_f5_f9),
+			(runs[2], 0xf1_f5_f9),
+			(runs[3], 0x1b_2a_49),
+			(thumb, 0x1b_2a_49),
+		] {
 			let ink = app
 				.doc
 				.node(node)
