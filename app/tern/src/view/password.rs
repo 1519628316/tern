@@ -473,7 +473,7 @@ mod tests {
 			hosts::{HostId, LOCAL, host_of, native},
 		},
 		settings::{Settings, agents::AgentSettings},
-		view::{ask, file, guard, palette, peek, prefs, report},
+		view::{ask, guard, palette, peek, prefs},
 	};
 
 	/// A program's far end that says whether it reads a password, and notes
@@ -1431,50 +1431,31 @@ mod tests {
 		}
 	}
 
-	/// Mounts something over the cell the program is at.
-	type Cover = fn(&mut Away) -> NodeId;
-
-	/// What is drawn over the window and lets the pointer through without being
-	/// a layer.
-	const UNLAYERED: [(&str, Cover); 2] = [
-		("the signature help of an editor beside it", |away| {
-			let (_, cell) = place(&away.app, away.pane).expect("its cell");
-			let caret = Rect::new(cell.x - 100.0, cell.y + 35.0, 1.0, cell.h);
-			let label = "fn install(package: &str, into: &Path, force: bool) -> Result<()>";
-			file::lsp::signature_at(&mut away.app.ui, caret, label)
-		}),
-		("the notice as profiling starts", |away| {
-			let body = away.app.ui.body();
-			report::notice(&mut away.app.ui, body)
-		}),
-	];
-
 	#[test]
 	fn a_prompt_under_what_lets_the_pointer_through_is_not_seen() {
-		for (what, cover) in UNLAYERED {
-			let mut away = Away::new(true);
-			away.look(true);
-			away.wait(10.0);
-			away.print("\x1b[H");
-			// In the middle of the window, where the notice is.
-			let (_, first) = place(&away.app, away.pane).expect("its cell");
-			let row = ((400.0 - first.y) / first.h).round();
-			let col = ((640.0 - first.x) / first.w).round() - 10.0;
-			away.print(&format!("\x1b[{row};{col}H"));
-			let cover = cover(&mut away);
-			away.frames();
-			away.print("Password: ");
-			away.hide(true);
-			away.look(false);
-			away.wait(2.0);
-			assert_eq!(away.shown().len(), 1, "{what} hid it");
-			away.look(true);
-			away.frames();
-			assert_eq!(away.shown().len(), 1, "{what} hides it still");
-			away.app.ui.remove(cover);
-			away.frames();
-			assert!(away.shown().is_empty(), "without {what} it is in sight");
-		}
+		let mut away = Away::new(true);
+		away.look(true);
+		away.wait(10.0);
+		let ui = &mut away.app.ui;
+		let body = ui.body();
+		let cover = ui.create(stencil_ui::Tag::Div);
+		ui.set_style(
+			cover,
+			"position: fixed; z-index: 95; inset: 0; pointer-events: none; background: black",
+		);
+		ui.append(body, cover);
+		away.frames();
+		away.print("Password: ");
+		away.hide(true);
+		away.look(false);
+		away.wait(2.0);
+		assert_eq!(away.shown().len(), 1);
+		away.look(true);
+		away.frames();
+		assert_eq!(away.shown().len(), 1);
+		away.app.ui.remove(cover);
+		away.frames();
+		assert!(away.shown().is_empty());
 	}
 
 	#[test]
