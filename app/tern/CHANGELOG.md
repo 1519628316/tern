@@ -13,16 +13,6 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Added
-
-- Turn off **Settings › Files & Editor › Edit rendered Markdown** to read without making changes, open links with one click, and edit in Source
-
-### Fixed
-
-#### omp & agent chats
-
-- Clicking a web address in inline code copied it instead of opening it
-
 ## 1.0.6
 
 ### Added
@@ -109,6 +99,8 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Approve and execute** in plan reviews was unreadable in light themes
+- Folded thinking steps could briefly expand and jump while new work streamed in
+- Clicking a web address in inline code copied it instead of opening it
 - On touchscreens, dragging a text selection to a chat's edge didn't scroll it
 - Long chats could freeze or stutter
 - Text you just typed could briefly disappear while omp was busy
