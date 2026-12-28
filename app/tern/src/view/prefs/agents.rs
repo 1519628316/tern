@@ -252,6 +252,7 @@ fn default(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 #[derive(Default)]
 pub(super) struct VoiceDevices {
 	section: Option<NodeId>,
+	labels:  [NodeId; 2],
 	scan:    Scan,
 	devices: [Vec<AudioDevice>; 2],
 }
@@ -285,6 +286,31 @@ impl VoiceDevices {
 		}
 	}
 
+	fn label(&self, index: usize, saved: &str) -> String {
+		if saved.is_empty() {
+			return stencil_i18n::tr!("prefs.agents.live_system_default").into_owned();
+		}
+		if let Some(device) = self.devices[index].iter().find(|d| d.id == saved) {
+			return device.name.clone();
+		}
+		if self.scan == Scan::Ready {
+			saved.to_owned()
+		} else {
+			stencil_i18n::tr!("prefs.disasm.checking").into_owned()
+		}
+	}
+
+	fn options(&self, index: usize, saved: &str) -> Vec<(String, String)> {
+		let devices = &self.devices[index];
+		let mut choices = Vec::with_capacity(devices.len() + 1);
+		choices.push((String::new(), self.label(index, "")));
+		choices.extend(devices.iter().map(|d| (d.id.clone(), d.name.clone())));
+		if self.scan == Scan::Ready && !choices.iter().any(|(id, _)| id == saved) {
+			choices.push((saved.to_owned(), saved.to_owned()));
+		}
+		choices
+	}
+
 	fn start(
 		&mut self,
 		doc: &mut Document,
@@ -296,21 +322,18 @@ impl VoiceDevices {
 		}
 		let (tx, rx) = flume::bounded(1);
 		let wake = doc.receive(prefs.root(), rx, move |doc, devices| {
-			let refresh = super::with_model(doc, prefs, |model| {
-				let voice = &mut model.voice;
-				let mounted = prefs.is_open(doc) && voice.section.is_some_and(|s| doc.contains(s));
-				voice.scan = if mounted { Scan::Ready } else { Scan::Idle };
-				if voice.devices == devices {
-					return false;
-				}
-				voice.devices = devices;
-				// Search can reveal currently hidden rows without rebuilding them.
-				mounted
-			});
-			if refresh {
-				kit::refresh(doc, prefs);
-				kit::sync(doc, prefs);
+			let model = Rc::clone(super::model_cell(doc, prefs));
+			let model = &mut *model.borrow_mut();
+			let voice = &mut model.voice;
+			voice.devices = devices;
+			if !prefs.is_open(doc) || !voice.section.is_some_and(|s| doc.contains(s)) {
+				voice.scan = Scan::Idle;
+				return;
 			}
+			voice.scan = Scan::Ready;
+			// Search can reveal hidden rows without rebuilding them.
+			doc.set_text(voice.labels[0], &voice.label(0, &model.settings.live_input));
+			doc.set_text(voice.labels[1], &voice.label(1, &model.settings.live_output));
 		});
 		// Never occupy a shared worker with a potentially stuck audio driver.
 		let worker = stencil_thread::Builder::new("tern-voice-devices", stencil_thread::Qos::User)
@@ -350,40 +373,25 @@ fn live_voice(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 	if prefs.query(doc).is_empty() {
 		model.voice.start(doc, prefs, discover);
 	}
-	fn options<'a>(
-		devices: &'a [AudioDevice],
-		saved: &'a str,
-		default: &'a str,
-	) -> Vec<(String, &'a str)> {
-		let mut choices = Vec::with_capacity(devices.len() + 1);
-		choices.push((String::new(), default));
-		choices.extend(devices.iter().map(|d| (d.id.clone(), d.name.as_str())));
-		if !choices.iter().any(|(id, _)| id == saved) {
-			choices.push((saved.to_owned(), saved));
-		}
-		choices
-	}
-	let [inputs, outputs] = &model.voice.devices;
-	let default = stencil_i18n::tr!("prefs.agents.live_system_default");
-	super::databases::select(
+	model.voice.labels[0] = super::databases::select_with(
 		doc,
 		prefs,
-		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.live_microphone"),
 		&stencil_i18n::tr!("prefs.agents.live_microphone_detail"),
-		&options(inputs, &model.settings.live_input, &default),
+		model.voice.label(0, &model.settings.live_input),
+		|m| m.voice.options(0, &m.settings.live_input),
 		|s| s.live_input.clone(),
 		|s, v| s.live_input = v,
 	);
-	super::databases::select(
+	model.voice.labels[1] = super::databases::select_with(
 		doc,
 		prefs,
-		model,
 		sec,
 		&stencil_i18n::tr!("prefs.agents.live_speaker"),
 		&stencil_i18n::tr!("prefs.agents.live_speaker_detail"),
-		&options(outputs, &model.settings.live_output, &default),
+		model.voice.label(1, &model.settings.live_output),
+		|m| m.voice.options(1, &m.settings.live_output),
 		|s| s.live_output.clone(),
 		|s, v| s.live_output = v,
 	);
@@ -1595,6 +1603,7 @@ mod tests {
 		};
 
 		let settings = Settings {
+			agent_command: "my-agent --interactive".into(),
 			live_input: "mic-id".into(),
 			live_output: "unplugged".into(),
 			..Settings::default()
@@ -1613,7 +1622,12 @@ mod tests {
 				name:       "Studio mic".into(),
 				is_default: false,
 			};
-			[vec![mic], Vec::new()]
+			let other = AudioDevice {
+				id:         "other".into(),
+				name:       "USB mic".into(),
+				is_default: false,
+			};
+			[vec![mic, other], Vec::new()]
 		};
 		app.prefs
 			.model
@@ -1623,10 +1637,23 @@ mod tests {
 
 		let text = |app: &Tern| app.ui.text_content(kit.target(&app.ui));
 		prefs::open(&mut app, Some(prefs::Page::Agents));
-		assert!(text(&app).contains("mic-id"));
+		assert!(!text(&app).contains("mic-id"));
 		prefs::close(&mut app);
 		prefs::open(&mut app, Some(prefs::Page::Agents));
-		assert!(text(&app).contains("unplugged"));
+		assert!(!text(&app).contains("unplugged"));
+		let field = app
+			.ui
+			.query_all_in(kit.target(&app.ui), "input")
+			.unwrap()
+			.into_iter()
+			.find(|&n| app.ui.input_value(n) == "my-agent --interactive")
+			.expect("custom agent command");
+		app.ui.focus(field);
+		assert_eq!(app.ui.focused(), Some(field));
+		let mic = app
+			.ui
+			.parent(app.prefs.model.borrow().voice.labels[0])
+			.unwrap();
 		release.send(()).unwrap();
 
 		let deadline = Instant::now() + Duration::from_secs(5);
@@ -1634,9 +1661,15 @@ mod tests {
 			wakes.recv_deadline(deadline).expect("device list arrived");
 			app.ui.drain_work();
 		}
+		assert!(app.ui.contains(field));
+		assert_eq!(app.ui.focused(), Some(field));
 		assert!(text(&app).contains("unplugged"));
 		assert_eq!(app.session.settings.live_input, "mic-id");
 		assert_eq!(app.session.settings.live_output, "unplugged");
+		app.ui.click(mic);
+		app.drain_deferred();
+		assert!(menus::is_open(&app));
+		assert!(app.ui.text_content(app.ui.root()).contains("USB mic"));
 	}
 
 	#[cfg(desktop)]
