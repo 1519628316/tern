@@ -19,6 +19,12 @@ versions (`src/changelog.rs`).
 
 - Chat width (Settings › Appearance › Programs) now applies to the Console chat style too
 
+### Fixed
+
+#### omp & agent chats
+
+- Clicking a web address in inline code copied it instead of opening it
+
 ## 1.0.6
 
 ### Added
