@@ -1682,6 +1682,11 @@ pub(super) struct Held {
 impl Held {
 	/// Keeps `bytes` written to pane `pane`.
 	pub(super) fn keep(&mut self, pane: u64, bytes: &[u8]) {
+		// A completion belongs to the lost connection. Coalescing its
+		// replies with keystrokes would replay them as text on reconnect.
+		if stencil_term::completion::Reply::parse(bytes).is_some() {
+			return;
+		}
 		match self.panes.iter_mut().find(|(p, ..)| *p == pane) {
 			Some((_, kept, keys)) => {
 				kept.extend_from_slice(bytes);

@@ -13,6 +13,16 @@ use super::{
 	*,
 };
 
+#[test]
+fn reconnect_keeps_typing_without_replaying_shell_completion_replies() {
+	let mut held = shared::Held::default();
+	held.keep(7, b"cd ");
+	held.keep(7, &stencil_term::completion::ack(1));
+	held.keep(7, &stencil_term::completion::pick(1, "other", ""));
+	held.keep(7, b"alpha");
+	assert_eq!(held.panes, [(7, b"cd alpha".to_vec(), 2)]);
+}
+
 /// Requests within the byte budget arrive in the order sent, and `close`
 /// finishes the connection cleanly after them.
 #[cfg(unix)]
