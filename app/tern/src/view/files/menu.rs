@@ -10,7 +10,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern,
-	file::{FileRef, Where},
+	file::{FileRef, Where, send::SendPath},
 	input, ops,
 };
 use crate::{
@@ -153,16 +153,16 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 	} else {
 		rows
 	};
-	let kinds: Vec<bool> = rows
+	let paths: Rc<[SendPath]> = rows
 		.iter()
 		.filter_map(|&i| super::row_path(app, i))
-		.map(|(_, _, d)| d)
+		.map(|(host, path, folder)| SendPath { file: FileRef { host, path }, folder })
 		.collect();
-	let target = match kinds.as_slice() {
+	let target = match &*paths {
 		[] => return area(app, x, y),
-		[false] => Target::File,
-		[true] => Target::Folder,
-		many => Target::Many(many.iter().all(|d| !d)),
+		[SendPath { folder: false, .. }] => Target::File,
+		[SendPath { folder: true, .. }] => Target::Folder,
+		many => Target::Many(many.iter().all(|p| !p.folder)),
 	};
 	let local = local(app);
 	let paste = can_paste(app);
@@ -171,17 +171,13 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		.focused()
 		.is_some_and(|p| p.term.is_some() && p.file().is_none());
 	let one = !matches!(target, Target::Many(_));
-	let first = rows
-		.first()
-		.and_then(|&i| super::row_path(app, i))
-		.map(|(host, path, _)| FileRef { host, path });
 	let mut head = Vec::new();
 	let mut folder = Vec::new();
 	let mut hand = Vec::new();
 	if let Target::Many(_) = target {
 		head.push(MenuItem::section(stencil_i18n::tr!(
 			"files_carly.files_menu.n_items",
-			count = kinds.len()
+			count = paths.len()
 		)));
 	}
 	match target {
@@ -213,9 +209,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					],
 				),
 			]);
-			if target == Target::File
-				&& let Some(file) = &first
-			{
+			if let [SendPath { file, .. }] = &*paths {
 				let outside = local.then(|| {
 					let path = file.path.clone();
 					row(
@@ -228,7 +222,6 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 					)
 				});
 				head.extend(super::file::open_with_menu(app, file, outside));
-				hand.push(super::file::send_item(file));
 			}
 		},
 		Target::Folder => {
@@ -297,6 +290,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		},
 		Target::Many(false) => {},
 	}
+	hand.push(super::file::send_item(paths));
 	if terminal && target != Target::Folder {
 		let label = if one {
 			stencil_i18n::tr!("files_carly.files_menu.insert_path")

@@ -36,6 +36,10 @@ sibling to put it there, or move the selection with ⇧⌘↑ and ⇧⌘↓
 menu's **Move**. Tern keeps each folder's order; new files go after the ones
 you placed.
 
+Right-click a file, folder or selection and choose **Send to Agent…** to
+insert the paths into an agent's draft without submitting it. A folder
+adds its path, not its contents. If several agents are running, pick one.
+
 The Files pane also has Changes and Refs tabs for the repository; see
 [Git](git.md).
 
