@@ -543,28 +543,37 @@ fn ancestor_change_before_scope_pseudo_invalidates_scoped_subjects() {
 
 #[test]
 fn scope_change_restyles_many_rows_even_when_their_selector_starts_outside() {
-	// The plain rule shares its `.outer .row` lookup with the scoped one.
-	let mut doc = doc_with(
-		".on .outer .row { margin-right:7px }
-		@scope (.on) {
-			:scope.card { .row { margin-left:3px } }
-			.outer .row { margin-top:5px }
-		}",
-	);
-	let body = doc.body();
-	let outer = el(&mut doc, body, Tag::Div, "outer");
-	let card = el(&mut doc, outer, Tag::Div, "card");
-	let rows: Vec<_> = (0..33)
-		.map(|_| el(&mut doc, card, Tag::Div, "row"))
-		.collect();
-	restyle(&mut doc);
-	for on in [true, false] {
-		doc.toggle_class(card, "on", on);
+	// Past 32 rows the lookup asks the row index, past 1,024 the walk tests
+	// what is below the card.
+	for (boundary, count) in [(".on", 33), ("[data-on]", 33), (".on", 1025), ("[data-on]", 1025)] {
+		// The plain rule shares its `.outer .row` lookup with the scoped one.
+		let mut doc = doc_with(&format!(
+			"{boundary} .outer .row {{ margin-right:7px }}
+			@scope ({boundary}) {{
+				:scope.card {{ .row {{ margin-left:3px }} }}
+				.outer .row {{ margin-top:5px }}
+			}}",
+		));
+		let body = doc.body();
+		let outer = el(&mut doc, body, Tag::Div, "outer");
+		let card = el(&mut doc, outer, Tag::Div, "card");
+		let rows: Vec<_> = (0..count)
+			.map(|_| el(&mut doc, card, Tag::Div, "row"))
+			.collect();
 		restyle(&mut doc);
-		for &row in &rows {
-			let style = &doc.node(row).style.computed;
-			assert_eq!(px(style, Property::MarginLeft), if on { 3.0 } else { 0.0 });
-			assert_eq!(px(style, Property::MarginTop), if on { 5.0 } else { 0.0 });
+		for on in [true, false] {
+			match (boundary, on) {
+				(".on", _) => doc.toggle_class(card, "on", on),
+				(_, true) => doc.set_attr(card, "data-on", ""),
+				(_, false) => doc.remove_attr(card, "data-on"),
+			}
+			restyle(&mut doc);
+			for &row in &rows {
+				let style = &doc.node(row).style.computed;
+				let margins = [Property::MarginLeft, Property::MarginTop].map(|p| px(style, p));
+				let expected = if on { [3.0, 5.0] } else { [0.0, 0.0] };
+				assert_eq!(margins, expected, "{boundary}, {count} rows, on: {on}");
+			}
 		}
 	}
 }
