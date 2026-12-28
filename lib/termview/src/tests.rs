@@ -2681,6 +2681,63 @@ fn a_pinned_command_gives_the_keyboard_back_once_it_goes() {
 	}
 }
 
+/// A toolbar's button that goes while its block stays, as Fold does once an
+/// image is placed, or with every block as they are turned off, hands the
+/// keys back to the program; one that still shows keeps them.
+#[test]
+fn a_toolbar_button_gives_the_keyboard_back_once_it_goes() {
+	use stencil_ui::{InputEvent, Physical};
+	let image = "\x1b_Ga=T,q=2,f=32,s=1,v=1,c=4,r=1,C=1,i=1;AP8A/w==\x1b\\";
+	for (button, off, goes) in [(2, false, true), (1, false, false), (1, true, true)] {
+		let config =
+			stencil_term::Config { fold_long_output: true, ..stencil_term::Config::default() };
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		let fold_lines = std::num::NonZeroU32::new(1000);
+		screen.set_surface_env(stencil_term::SurfaceEnv { fold_lines, ..screen.surface_env() });
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let output =
+			format!("{}\x1b]133;D;0\x07{}", running("make", "make", 80), running("next", "next", 5));
+		let (mut doc, handle, term) = command_blocks_on(screen, Recorder(sent.clone()), &output);
+		let [line] = pinned_commands(&doc)[..] else {
+			panic!("the finished command leads the toolbar");
+		};
+		let bar = doc.ancestors(line).next().expect("its toolbar");
+		let buttons: Vec<_> = doc
+			.children(bar)
+			.iter()
+			.copied()
+			.filter(|&el| doc.has_class(el, "tv-cmd-btn"))
+			.collect();
+		assert!(!doc.has_class(buttons[2], "gone"), "its output can fold");
+		doc.focus(buttons[button]);
+		assert_eq!(doc.focused(), Some(buttons[button]));
+
+		if off {
+			handle.with_grid(&mut doc, |grid, doc| grid.set_options(doc, Options::default()));
+		} else {
+			term.borrow_mut().screen_mut().feed(image.as_bytes());
+		}
+		draw_settled(&mut doc, handle);
+		if !off {
+			assert_eq!(pinned_commands(&doc), [line], "its block stays");
+			assert!(doc.has_class(buttons[2], "gone"), "it can't fold beside an image");
+		}
+		if !goes {
+			assert_eq!(doc.focused(), Some(buttons[button]), "a button that shows keeps the keys");
+			continue;
+		}
+		sent.lock().clear();
+		doc.handle_input(InputEvent::Text("ls".into()));
+		doc.handle_input(InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Physical::default(),
+		});
+		assert_eq!(String::from_utf8_lossy(&sent.lock()), "ls\r", "button {button}, off: {off}");
+	}
+}
+
 /// A press on the command while a flick still coasts ends the flick and goes
 /// back to the prompt.
 #[test]

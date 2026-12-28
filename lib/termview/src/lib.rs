@@ -1945,7 +1945,9 @@ impl Grid {
 		ui.toggle_class(self.track.bar, "never", options.scrollbar == Scrollbar::Never);
 		if options.command_blocks != self.commands.is_some() {
 			if let Some(commands) = self.commands.take() {
-				commands.unmount(ui);
+				if commands.unmount(ui) {
+					self.focus(ui);
+				}
 			} else {
 				self.commands = Some(commands::Commands::mount(ui, self.body, self.surfaces.blocks_el));
 			}

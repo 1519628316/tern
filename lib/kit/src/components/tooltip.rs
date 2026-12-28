@@ -242,11 +242,12 @@ fn clear_of(tip: &Tooltip, banded: bool) -> (f32, f32) {
 }
 
 /// The most height `tip` has on either side of its anchor in a window
-/// `height` px tall, [`MIN_H`] at least where the window has that.
-fn room(tip: &Tooltip, banded: bool, height: f32) -> f32 {
+/// `height` px tall, [`MIN_H`] at the tooltip's `zoom` at least where the
+/// window has that.
+fn room(tip: &Tooltip, banded: bool, height: f32, zoom: f32) -> f32 {
 	let (top, bottom) = clear_of(tip, banded);
 	let whole = 2.0f32.mul_add(-EDGE, height);
-	(top.max(height - bottom) - GAP - EDGE).max(MIN_H.min(whole))
+	(top.max(height - bottom) - GAP - EDGE).max((MIN_H * zoom).min(whole))
 }
 
 fn position(doc: &mut Document, node: NodeId, tip: &Tooltip, side: Side, banded: bool) {
@@ -366,8 +367,9 @@ impl TooltipLayer {
 		if let Some(bar) = bar {
 			at.rect = band(tip.rect, doc.rect_now(bar).raw());
 		}
-		let room = room(&at, bar.is_some(), doc.viewport.h);
-		bound(doc, node, room);
+		let zoom = doc.current_zoom(node);
+		let room = room(&at, bar.is_some(), doc.viewport.h, zoom);
+		bound(doc, node, room.min(MAX_H * zoom));
 		position(doc, node, &at, side, bar.is_some());
 		self.node = Some(node);
 		self.shown = Some(tip);
@@ -401,11 +403,10 @@ fn fill(doc: &mut Document, node: NodeId, text: &str) {
 	}
 }
 
-/// Cuts the filled overlay to at most `room` px and [`MAX_H`], whole lines,
+/// Cuts the filled overlay, as laid out, to at most `limit` px, whole lines,
 /// one at least: the last one kept ends in "…". A tooltip that fits stays as
 /// it is.
-fn bound(doc: &mut Document, node: NodeId, room: f32) {
-	let limit = room.min(MAX_H * doc.current_zoom(node));
+fn bound(doc: &mut Document, node: NodeId, limit: f32) {
 	let layout = doc.node(node).layout();
 	if layout.height <= limit {
 		return;
@@ -639,23 +640,30 @@ mod tests {
 	}
 
 	/// A popover as tall as the window leaves no room beside it: an ordinary
-	/// tooltip in it still shows whole.
+	/// tooltip in it still shows whole, at the largest interface size too.
 	#[test]
 	fn a_short_tip_in_a_tall_container_is_not_cut() {
-		let mut doc = Document::new();
-		doc.set_viewport(400.0, 300.0, 1.0);
-		let (body, pop, button) = (doc.body(), doc.create(Tag::Div), doc.create(Tag::Button));
-		doc.add_class(pop, "pop");
-		doc.set_style(pop, "position:absolute;top:4px;width:300px;height:292px");
-		doc.append(body, pop);
-		doc.append(pop, button);
-		doc.update(0.0);
-		let at = doc.rect_now(button).raw();
-		let mut layer = TooltipLayer::default();
-		let text = String::from("Context 11% used\n105K of 1M tokens\nCache 80%");
-		layer.show(&mut doc, Some(Tooltip { text, anchor: button, rect: at, pointer: at.center() }));
-		let shown = doc.text_content(layer.node.expect("a tooltip"));
-		assert_eq!(shown, "Context 11% used105K of 1M tokensCache 80%");
+		for zoom in [1.0, 32.0 / 13.0] {
+			let mut doc = Document::new();
+			doc.set_viewport(400.0, 300.0, 1.0);
+			let errors = doc.add_sheet("zoom", &format!("body > .tooltip {{ zoom: {zoom} }}"));
+			assert!(errors.is_empty(), "{errors:?}");
+			let (body, pop, button) = (doc.body(), doc.create(Tag::Div), doc.create(Tag::Button));
+			doc.add_class(pop, "pop");
+			doc.set_style(pop, "position:absolute;top:4px;width:300px;height:292px");
+			doc.append(body, pop);
+			doc.append(pop, button);
+			doc.update(0.0);
+			let at = doc.rect_now(button).raw();
+			let mut layer = TooltipLayer::default();
+			let text = String::from("Context 11% used\n105K of 1M tokens\nCache 80%");
+			let tip = Tooltip { text, anchor: button, rect: at, pointer: at.center() };
+			layer.show(&mut doc, Some(tip));
+			let node = layer.node.expect("a tooltip");
+			assert_eq!(doc.current_zoom(node), zoom);
+			let shown = doc.text_content(node);
+			assert_eq!(shown, "Context 11% used105K of 1M tokensCache 80%", "at zoom {zoom}");
+		}
 	}
 
 	#[test]

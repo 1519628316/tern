@@ -223,8 +223,9 @@ impl Block {
 		}
 	}
 
-	/// Draws the block at `place` with toolbar `bar`.
-	fn show(&mut self, ui: &mut Document, place: Place, bar: Bar, first: bool) {
+	/// Draws the block at `place` with toolbar `bar`. Whether a button went
+	/// with the keyboard's focus on it.
+	fn show(&mut self, ui: &mut Document, place: Place, bar: Bar, first: bool) -> bool {
 		if self.place != Some(place) {
 			if self.place.is_none() {
 				ui.remove_class(self.el, "gone");
@@ -240,13 +241,14 @@ impl Block {
 			self.first = first;
 		}
 		if self.bar == bar {
-			return;
+			return false;
 		}
 		ui.toggle_class(self.el, "bare", !bar.ran);
 		if self.bar.meta != bar.meta {
 			ui.set_text(self.meta, &bar.meta);
 		}
 		ui.toggle_class(self.meta, "failed", bar.failed);
+		let mut focused = false;
 		for (el, shown) in [
 			(self.meta, !bar.meta.is_empty()),
 			(self.line, bar.line),
@@ -254,6 +256,7 @@ impl Block {
 			(self.fold, bar.fold.is_some()),
 		] {
 			ui.toggle_class(el, "gone", !shown);
+			focused |= !shown && ui.focused() == Some(el);
 		}
 		if let Some(fold) = bar.fold
 			&& self.bar.fold != Some(fold)
@@ -266,6 +269,7 @@ impl Block {
 			name(ui, self.fold, &label);
 		}
 		self.bar = bar;
+		focused
 	}
 
 	/// Leads the toolbar with `command`, or with nothing. Kept as it is while
@@ -434,9 +438,13 @@ impl Commands {
 		Self { host, blocks: Vec::new(), clip: None, above: None, generation: 0 }
 	}
 
-	/// Unmounts the blocks.
-	pub fn unmount(self, ui: &mut Document) {
+	/// Unmounts the blocks. Whether one had the keyboard's focus, which is
+	/// the grid's to take.
+	#[must_use]
+	pub fn unmount(mut self, ui: &mut Document) -> bool {
+		let focused = self.hide(ui);
 		ui.remove(self.host);
+		focused
 	}
 
 	/// Hides every block (a reset grid), another screen's rows to come.
@@ -511,7 +519,7 @@ impl Commands {
 				});
 			let block = &mut self.blocks[i];
 			block.prompt = Some(want.prompt);
-			block.show(ui, want.place, want.bar, want.first);
+			focused |= block.show(ui, want.place, want.bar, want.first);
 			focused |= block.lead(ui, want.lead);
 		}
 		focused
