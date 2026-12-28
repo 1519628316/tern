@@ -981,6 +981,72 @@ mod tests {
 		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)), "the drag goes on");
 	}
 
+	/// Opening another tab hides the source card. Canceling still puts
+	/// away the drop pocket and leaves the card in its original tab.
+	#[test]
+	fn canceling_a_parked_card_drag_after_another_tab_opens() {
+		use stencil_ui::{InputEvent, Modifiers, Pointer, input::DragKinds};
+
+		use crate::settings::{PileScope, Settings};
+
+		let settings = Settings {
+			shell: String::from("/bin/sh"),
+			park_pile_scope: PileScope::OwnTab,
+			..Default::default()
+		};
+		let session = crate::session::Session::new(settings, std::env::temp_dir(), true);
+		let mut app = Tern::new(session);
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		Command::NewTab.run(&mut app);
+		app.session.select_tab(0);
+		Command::SplitRight.run(&mut app);
+		app.render();
+		app.ui.update(1000.0);
+		let pane = app.session.focus_id().expect("the split");
+		Command::ParkPane.run(&mut app);
+		app.ui.update(2000.0);
+
+		let card = app.ui.query_all(".pk-card").expect("parses")[0];
+		let r = app.ui.rect(card).raw();
+		let (x, y) = (r.center().x, r.y + 12.0);
+		let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Primary);
+		let input = |app: &mut Tern, ev| {
+			app.ui.handle_input(ev);
+			app.drain_deferred();
+		};
+		input(&mut app, InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+		input(&mut app, InputEvent::PointerMove { x, y: y - 40.0, pointer, mods });
+		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)));
+
+		let tab = app.ui.query_all(".tb-tabs .tt").expect("parses")[1];
+		let Vec2 { x, y } = app.ui.rect(tab).raw().center();
+		let kinds = DragKinds { text: true, ..DragKinds::default() };
+		input(&mut app, InputEvent::DragEnter { x, y, kinds, allowed: DragOps::MOVE, mods });
+		app.ui.update(2000.0 + SPRING_MS + 1.0);
+		app.ui.run_callbacks();
+		app.drain_deferred();
+		app.render();
+		assert_eq!(app.session.nav.active, 1);
+		assert!(app.ui.query_all(".pk-card").expect("parses").is_empty());
+		assert_eq!(app.pane_drag.dragging(), Some(Dragged::Pane(pane)));
+
+		input(&mut app, InputEvent::DragEnd(None));
+		assert!(app.pane_drag.dragging().is_none());
+		assert!(!app.ui.has_class(app.ui.root(), "tn-dragging"));
+		assert!(app.session.parked(pane));
+		app.session.select_tab(0);
+		app.render();
+		assert_eq!(
+			app.ui
+				.query_all(".pk-card:not(.lifted)")
+				.expect("parses")
+				.len(),
+			1
+		);
+	}
+
 	/// A middle press on a block's grip closes the block, as on a tab.
 	#[test]
 	fn a_middle_click_on_the_grip_closes_its_block() {

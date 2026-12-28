@@ -15,9 +15,9 @@
 //!
 //! The document drags its own data out with [`Document::start_drag`]: the
 //! request waits in [`InputState`] for the host, and `DragEnd` reaches the
-//! source element when the host reports the outcome
-//! ([`InputEvent::DragEnd`]). A host that drags nothing out of the window
-//! (iOS, Android) has the document carry the drag itself instead
+//! source element (the body if the source is gone) when the host reports
+//! the outcome ([`InputEvent::DragEnd`]). A host that drags nothing out of the
+//! window (iOS, Android) has the document carry the drag itself instead
 //! ([`Document::drag_inside`]): the pressing pointer's moves, release and
 //! cancel turn into the events a system drag over the window would bring
 //! ([`carry`]).
@@ -120,8 +120,8 @@ impl Document {
 	/// press (or, on macOS and Windows, a move while the button is down):
 	/// the host starts the drag after the handler returns and reports the
 	/// outcome as `DragEnd` to the pressed element (the root without a
-	/// press), with the performed operation ([`Event::drop_operation`];
-	/// `None` when canceled or rejected).
+	/// press, the body if the element left the document), with the performed
+	/// operation ([`Event::drop_operation`]; `None` when canceled or rejected).
 	///
 	/// On the web only a drag from the primary `PointerDown` of a mouse or
 	/// pen leaves the page: the browser arms it at the press and starts it
@@ -337,7 +337,14 @@ pub(super) fn end(doc: &mut Document, op: Option<DropOp>) -> bool {
 	let Some(out) = doc.input.drag_out.take() else {
 		return false;
 	};
-	let mut end = Event::new(EventKind::DragEnd, out.source);
+	// A redraw can remove the pressed element during the drag. Document
+	// listeners still need the outcome to dismiss their drop targets.
+	let target = if doc.contains(out.source) && doc.is_attached(out.source) {
+		out.source
+	} else {
+		doc.body()
+	};
+	let mut end = Event::new(EventKind::DragEnd, target);
 	let p = doc.input.pointer.unwrap_or_default();
 	end.x = p.x;
 	end.y = p.y;
