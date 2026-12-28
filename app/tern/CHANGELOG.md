@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Pasting and running multiple commands at once in fish could print a shell error
+
 ## 1.0.6
 
 ### Added
