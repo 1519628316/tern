@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Rule counts and path checks no longer hang on a `.gitattributes` file whose macros nest or repeat heavily
+
 ## 1.0.6
 
 ### Added
