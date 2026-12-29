@@ -113,9 +113,11 @@ fn host_path(host: &str, path: &str) -> Option<String> {
 }
 
 /// The [`remote_key`] of the checkout holding `dir`: its `origin`'s, else its
-/// first remote's. Every worktree and subdirectory of a repository answers
-/// the same, and so do the addresses GitHub and GitLab give for SSH over the
-/// HTTPS port. Reads the repository's git config and runs no git.
+/// first remote's.
+///
+/// Every worktree and subdirectory of a repository answers the same, and so
+/// do the addresses GitHub and GitLab give for SSH over the HTTPS port. Reads
+/// the repository's git config and runs no git.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn remote_at(dir: &std::path::Path) -> Option<String> {
 	let info = stencil_vcs::git::discover_info(dir).ok()??;
