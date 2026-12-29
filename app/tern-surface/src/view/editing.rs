@@ -132,6 +132,8 @@ impl View {
 			edited.event = None;
 			st.editing.redraw.push(id.clone());
 			st.editing.waiting = true;
+		} else if kinds::editor::replay_finished(m) {
+			st.editing.redraw.push(id.clone());
 		}
 		if let Some(Value::Object(ev)) = &mut edited.event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
@@ -198,6 +200,25 @@ impl View {
 			|| st.out.iter().any(Output::is_input)
 	}
 
+	/// Shows the whole edit sent when a program woke, without sending it
+	/// again. Further typing uses the same expectation as ordinary input.
+	pub fn replayed(&mut self, draft: LocalDraft) -> bool {
+		let mut st = self.st.borrow_mut();
+		if st.editing.focus.as_deref() != Some(&draft.node)
+			|| !st.editing.replayable_composers.contains(&draft.node)
+		{
+			return false;
+		}
+		let Some(m) = st.nodes.get_mut(&draft.node) else {
+			return false;
+		};
+		let cursor = byte_to_utf16(&draft.text, draft.cursor);
+		kinds::editor::replayed(m, draft.text, cursor);
+		st.editing.redraw.push(draft.node);
+		st.dirty = true;
+		true
+	}
+
 	/// The host wrote `sent` to the program at the focused editor's caret
 	/// ([`kinds::editor::sent`]): the typing draws at the caret at once, and
 	/// native editing and [`View::host_text`] work on what its text and caret
@@ -217,6 +238,10 @@ impl View {
 		};
 		if kinds::editor::sent(ui, m, sent) {
 			st.refit.push(id.clone());
+			st.dirty = true;
+		}
+		if kinds::editor::replay_finished(m) {
+			st.editing.redraw.push(id.clone());
 			st.dirty = true;
 		}
 		// Typing while the draft waits for the link: it edits the draft.
@@ -1150,12 +1175,15 @@ pub(super) fn program_drew(cx: &mut Cx<'_>) {
 			return;
 		};
 		let st = &mut *st;
-		if st
-			.nodes
-			.get_mut(&id)
-			.is_some_and(|m| kinds::editor::lapse(ui, m))
-		{
-			st.refit.push(id);
+		let Some(m) = st.nodes.get_mut(&id) else {
+			return;
+		};
+		if kinds::editor::lapse(ui, m) {
+			st.refit.push(id.clone());
+			st.dirty = true;
+		}
+		if kinds::editor::replay_finished(m) {
+			st.editing.redraw.push(id);
 			st.dirty = true;
 		}
 	});

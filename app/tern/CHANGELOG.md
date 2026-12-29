@@ -46,6 +46,8 @@ versions (`src/changelog.rs`).
 
 - A chat started as `omp "PROMPT"` no longer gets its first prompt again when it wakes, reopens after a restart, or is forked
 - Hibernated omp panes timed out on wake with "The program did not resume" in fish
+- Text typed while an omp chat wakes no longer disappears briefly from the composer
+- An omp chat keeps your place in the conversation when it goes to sleep or wakes up
 - Hibernation no longer stops a chat when the pane switched to a shell Tern cannot resume it through
 - Running `/fork` from an omp chat in Bash could leave the new pane blank when ble.sh attached from `.bashrc`
 - The browser tool could list or open browser blocks in the first Tern window instead of the window containing the omp pane

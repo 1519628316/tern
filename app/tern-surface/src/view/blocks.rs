@@ -346,7 +346,80 @@ fn selected_cold<'a>(ui: &stencil_ui::Document, main: NodeId, cold: &'a [Cold]) 
 	&cold[first..end]
 }
 
+impl Reading {
+	/// Markdown estimates offscreen paragraphs. Their heights need not
+	/// agree across mounts, even at the same width. Remember the paragraph
+	/// and line inside it just before the old view goes.
+	pub fn paragraph(&self, ui: &stencil_ui::Document) -> Option<(usize, f32)> {
+		if !ui.contains(self.element) {
+			return None;
+		}
+		let chunks = ui.query_all_in(self.element, ".sf-md > .md").ok()?;
+		let at = chunks.partition_point(|&el| ui.offset_in(el, self.element)[1] <= self.offset);
+		let i = at.checked_sub(1)?;
+		let offset = self.offset - ui.offset_in(chunks[i], self.element)[1];
+		(offset < ui.box_size(chunks[i]).h).then_some((i, offset))
+	}
+}
+
 impl View {
+	/// Remember the mounted item at the viewport's top before the document
+	/// goes away. Read its text only on a change of item or content.
+	pub fn reading_at(
+		&self,
+		ui: &stencil_ui::Document,
+		surface: &Surface,
+		top: f32,
+		previous: Option<Box<Reading>>,
+	) -> Option<Box<Reading>> {
+		let main = self.main_region();
+		let origin = ui.offset_in(main, ui.parent(main)?)[1] + ui.node(main).layout().border.top;
+		let item = ui.item_at(main, top - origin)?;
+		let element = ui.item_element(main, item)?;
+		let id = ui.attr(element, "data-id")?.text()?;
+		let offset = top - origin - ui.item_top(main, item);
+		let doc = surface.doc();
+		let node = doc.get(&id)?;
+		let epoch = doc.subtree_epoch(node);
+		if let Some(mut reading) = previous.filter(|r| r.id == id && r.epoch == epoch) {
+			reading.offset = offset;
+			reading.element = element;
+			return Some(reading);
+		}
+		let index = self.st.borrow().transcript.blocks.sigs.get(id.as_ref())?.0;
+		Some(Box::new(Reading {
+			id: id.into_owned(),
+			epoch,
+			element,
+			index,
+			kind: node.kind(),
+			text: copy_text(doc, node),
+			offset,
+		}))
+	}
+
+	/// Prefer the same id, but only if it still names the same content.
+	/// Search outward once on wake, never through the entire conversation.
+	pub fn block_item(&self, surface: &Surface, reading: &Reading) -> Option<(usize, f32)> {
+		let st = self.st.borrow();
+		let blocks = &st.transcript.blocks;
+		let doc = surface.doc();
+		let ids = doc.get("main")?.children();
+		let at = blocks
+			.sigs
+			.get(reading.id.as_str())
+			.map_or(reading.index, |&(i, _)| i);
+		let index = std::iter::once(at)
+			.chain((1..=32).flat_map(|d| [at.checked_sub(d), at.checked_add(d)].into_iter().flatten()))
+			.find(|&i| {
+				ids.get(i).and_then(|id| doc.get(id)).is_some_and(|node| {
+					node.kind() == reading.kind && copy_text(doc, node) == reading.text
+				})
+			})?;
+		let item = blocks.unit(index)?;
+		Some((item, reading.offset))
+	}
+
 	/// Keeps a navigation target loaded until the host clears it with `None`.
 	pub fn pin_chunk(&mut self, chunk: Option<u32>) {
 		self.st.borrow_mut().transcript.blocks.pin = chunk;

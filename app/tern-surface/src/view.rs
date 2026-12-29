@@ -2158,6 +2158,18 @@ impl Scrolling {
 	}
 }
 
+/// The top of a chat transcript. A program may number its blocks by
+/// position and leave out transient notices when it redraws.
+pub struct Reading {
+	id:      String,
+	epoch:   EpochId,
+	index:   usize,
+	kind:    Kind,
+	text:    String,
+	offset:  f32,
+	element: NodeId,
+}
+
 /// Keyboard focus and the editors the host's text input draws into.
 #[derive(Default)]
 pub struct Editing {
@@ -2165,6 +2177,8 @@ pub struct Editing {
 	layered: RefCell<Derived<bool>>,
 	/// Focused node drawn.
 	pub focus: Option<String>,
+	/// A waking program's prompt while its host still holds the edit.
+	pub(crate) queued: Option<Box<(String, kinds::editing::Echo)>>,
 	/// The focus moved to a node since the last fit, which brings it into
 	/// view ([`reveal_focus`]).
 	focus_moved: bool,

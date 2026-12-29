@@ -247,6 +247,8 @@ pub struct Pane {
 	/// Local editing and subsequent input in delivery order, shared with the
 	/// frozen terminal.
 	pub(crate) wake_input:    Option<WakeQueue>,
+	/// The last replayed edit, for the first draw of that live editor only.
+	pub(crate) wake_draft: Option<Box<(stencil_term::surface::EpochId, tern_surface::LocalDraft)>>,
 	/// Input whose original chat cannot safely be identified, never sent to a
 	/// program.
 	pub(crate) unsent:        Option<String>,
@@ -362,6 +364,17 @@ impl stencil_term::DeferredInput for WakeQueue {
 }
 
 impl WakeQueue {
+	/// The draft still visible while the program starts. Input after an
+	/// edit can submit it or change it in ways the window cannot predict.
+	pub(crate) fn with_preview(&self, show: impl FnOnce(Option<(&str, usize)>)) {
+		let queue = self.0.read();
+		show(match queue.items.last() {
+			Some(WakeInput::Draft { submit: true, .. }) => Some(("", 0)),
+			Some(WakeInput::Draft { text, cursor, .. }) => Some((text, *cursor)),
+			_ => None,
+		});
+	}
+
 	pub(crate) fn pending(&self) -> bool {
 		let queue = self.0.read();
 		queue.restart.is_some() || !queue.items.is_empty()
@@ -727,6 +740,7 @@ impl Pane {
 	/// Joins keys and pastes sent to the new mirror to the same ordered queue
 	/// as input from the frozen one, without holding protocol acknowledgments.
 	pub(crate) fn install_mirror(&mut self, mut term: stencil_term::Terminal) {
+		self.wake_draft = None;
 		if let Some(queue) = self.wake_input.as_ref().filter(|q| q.pending()) {
 			if !queue.direct_input(&term) {
 				term.defer_input(Some(Box::new(queue.clone())));
@@ -741,6 +755,21 @@ impl Pane {
 	/// mirror arrived.
 	pub(crate) fn handing_over(&self) -> bool {
 		!self.hibernated && self.wake_input.as_ref().is_some_and(WakeQueue::pending)
+	}
+
+	/// Only the intended chat can show held input, never a prerequisite
+	/// dialog or a terminal login.
+	pub(crate) fn preview_queue(&self) -> Option<WakeQueue> {
+		let queue = self.wake_input.as_ref()?;
+		if self.hibernated || self.restarting || !self.term.as_ref()?.deferring_input() {
+			return None;
+		}
+		if let Some(target) = &queue.0.read().target
+			&& self.reported_chat().as_ref() != Some(target)
+		{
+			return None;
+		}
+		Some(queue.clone())
 	}
 
 	/// Arm one window timer while a replacement has not shown its first surface.
@@ -866,6 +895,7 @@ impl Pane {
 		let sf = surface.id().to_owned();
 		let send = surfaces.features().send;
 		let id = editor.map(|n| n.id().to_owned());
+		let epoch = editor.map(|n| doc.node_epoch(n));
 		let composer = editor.and_then(|field| {
 			std::iter::successors(Some(field), |node| node.parent().and_then(|id| doc.get(id)))
 				.find(|node| part::composer(node) == Some("composer") && !part::asks(node))
@@ -883,13 +913,19 @@ impl Pane {
 		}
 		let term = self.term.as_mut().expect("live editor");
 		term.defer_input(None);
-		for input in self.wake_input.take().expect("held input").take() {
+		let mut inputs = self
+			.wake_input
+			.take()
+			.expect("held input")
+			.take()
+			.into_iter();
+		while let Some(input) = inputs.next() {
 			match input {
-				WakeInput::Draft { text, cursor, submit, .. } => {
-					let cursor = text[..cursor].encode_utf16().count();
+				WakeInput::Draft { text, cursor, decor, submit, .. } => {
+					let caret = text[..cursor].encode_utf16().count();
 					let edit = json!({
 						"ev":"edit", "sf":sf, "id":id, "len":len, "from":0, "to":len,
-						"text":text, "cursor":cursor
+						"text":text, "cursor":caret
 					});
 					term.respond(|s| s.surface_event(&edit));
 					if submit {
@@ -902,6 +938,17 @@ impl Pane {
 						len = 0;
 					} else {
 						len = text.encode_utf16().count();
+					}
+					if inputs.len() == 0
+						&& let (Some(epoch), Some(node)) = (epoch, &id)
+					{
+						let (text, cursor) = if submit {
+							(String::new(), 0)
+						} else {
+							(text, cursor)
+						};
+						let draft = tern_surface::LocalDraft { node: node.clone(), text, cursor, decor };
+						self.wake_draft = Some(Box::new((epoch, draft)));
 					}
 				},
 				WakeInput::Action(mut event) => {
@@ -1243,6 +1290,7 @@ impl Pane {
 			hibernate_meta: None,
 			pending_chunks: stencil_hash::HashSet::default(),
 			wake_input: None,
+			wake_draft: None,
 			unsent: None,
 			show_unsent: false,
 			cold_search: None,

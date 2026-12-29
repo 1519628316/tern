@@ -544,6 +544,9 @@ struct Ed {
 	/// The text and caret expected once the program reads the input sent
 	/// to it ([`editing::Predict`]).
 	predict:    Predict,
+	/// A whole-field edit sent over a wake checkpoint. Unlike ordinary
+	/// typing this can replace any text and leave the caret anywhere.
+	replayed:   bool,
 	/// What the user edited while the program's link was lost
 	/// ([`go_offline`]), drawn in place of the program's text until the
 	/// program shows it ([`resend`]).
@@ -1253,13 +1256,35 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	let ui = &mut *cx.ui;
 	let p = Props(node.props());
-	// Edited while the program's link was lost: the draft draws in place of
-	// the program's text until the program shows it ([`resend`]).
-	let unsent = m
-		.get::<Ed>()
-		.and_then(|ed| ed.unsent.as_ref())
-		.map(|u| u.draft.clone());
-	let text = unsent
+	let ed = m.state::<Ed>();
+	// A wake replay draws in place of the checkpoint, but only while the
+	// program still reports that checkpoint. Match later typing against
+	// the real echo once it arrives, not against this local drawing.
+	let replay = if ed.replayed && focused && prompt {
+		let text = node.text();
+		let len = len16(text);
+		let cursor = utf16_boundary(text, p.count("cursor").unwrap_or(len).min(len));
+		ed.predict.first_over(text, cursor, ui.now)
+	} else {
+		None
+	};
+	ed.replayed = replay.is_some();
+	let unsent = ed.unsent.is_some();
+	let queued = cx
+		.st
+		.editing
+		.queued
+		.as_deref()
+		.filter(|(id, _)| id == node.id())
+		.map(|(_, e)| e);
+	let draft = ed
+		.unsent
+		.as_ref()
+		.map(|u| &u.draft)
+		.or(queued)
+		.or(replay)
+		.cloned();
+	let text = draft
 		.as_ref()
 		.map_or_else(|| node.text(), |d| d.text.as_str());
 	let readonly = p.flag("readonly");
@@ -1295,7 +1320,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	};
 	ui.toggle_class(el, "focused", focused);
 	ui.toggle_class(el, "readonly", readonly);
-	ui.toggle_class(el, "unsent", unsent.is_some());
+	ui.toggle_class(el, "unsent", unsent);
 	ui.set_attr(el, "role", "textbox");
 	ui.set_attr(el, "aria-multiline", if multi { "true" } else { "false" });
 	if readonly {
@@ -1320,13 +1345,13 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	} else {
 		ui.set_attr(el, "aria-placeholder", placeholder_text);
 	}
-	let cursor = unsent
+	let cursor = draft
 		.as_ref()
 		.map_or_else(|| p.count("cursor").unwrap_or(usize::MAX), |d| d.cursor);
-	let anchor = p.count("anchor").filter(|_| unsent.is_none());
+	let anchor = p.count("anchor").filter(|_| draft.is_none());
 	let len = len16(text);
 	// The program's decorations mark its own text, not a draft's.
-	let decor: Vec<_> = if unsent.is_some() {
+	let decor: Vec<_> = if draft.is_some() {
 		Vec::new()
 	} else {
 		p.arr("decor")
@@ -1383,7 +1408,7 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	// program focuses: input sent to this one went elsewhere.
 	if ed.masked() || !focused {
 		ed.clear_prediction();
-	} else {
+	} else if !ed.replayed {
 		ed.predict.reconcile(text, cursor, ui.now);
 	}
 	if edited {
@@ -1895,6 +1920,21 @@ pub fn resend(m: &mut Mounted, id: &str, program: &str, now: f64) -> Option<Valu
 	let len = len16(program);
 	let cursor = unsent.draft.cursor.min(len16(&unsent.draft.text));
 	Some(edit_event(id, program, (0, len), &unsent.draft.text, cursor))
+}
+
+/// Keep the replay in the normal echo queue, but draw it as a replacement
+/// (not a splice over the old caret, nor an offline draft to resend).
+pub fn replayed(m: &mut Mounted, text: String, cursor: usize) {
+	let ed = m.state::<Ed>();
+	ed.clear_prediction();
+	ed.expect(Echo { text, cursor }, None);
+	ed.replayed = true;
+}
+
+/// Submission or expiry retired the replay outside the render pass.
+pub fn replay_finished(m: &Mounted) -> bool {
+	m.get::<Ed>()
+		.is_some_and(|ed| ed.replayed && ed.predict.newest().is_none())
 }
 
 /// The host wrote `sent` to editor `m`'s program at its caret; whether the
