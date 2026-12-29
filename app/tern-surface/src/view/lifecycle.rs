@@ -873,6 +873,9 @@ impl View {
 		changed |= find::fit(&mut cx);
 		changed |= crate::notes::fit(&mut cx);
 		end_fill(&mut cx);
+		if !cx.st.transcript.fill.hidden {
+			kinds::web::settle(&mut cx);
+		}
 		let settled = (cx.ui.generation() == at && !cx.ui.needs_flush())
 			.then(|| Settled::of(&*cx.ui, cx.st.regions, surface.doc().epoch()));
 		cx.st.fit.settled = settled;
@@ -1049,7 +1052,7 @@ impl View {
 		f: impl FnOnce(&mut Self, &mut stencil_ui::Document) -> T,
 	) -> Result<T, bool> {
 		if self.reload.replace(false) {
-			self.remount(ui);
+			self.remount(ui, None);
 		}
 		let pending = {
 			let mut st = self.st.borrow_mut();
@@ -1073,7 +1076,8 @@ impl View {
 	/// Starts over on a document read anew (a snapshot restored it: the
 	/// window reattached or reconnected to the daemon): its stamps restart,
 	/// so the nodes' stamps the view drew by, and every kind's state kept
-	/// by them, say nothing about it, even at the exact same sequence.
+	/// by them, say nothing about it, even at the exact same sequence. The
+	/// pages of its `web` nodes go on ([`kinds::web::carry`]).
 	fn follow_doc(&mut self, ui: &mut stencil_ui::Document, doc: &Document) {
 		let now = doc.epoch().instance();
 		if self.read.is_some_and(|instance| instance != now) && self.crash.is_none() {
@@ -1084,7 +1088,7 @@ impl View {
 				let st = self.st.borrow();
 				!st.transcript.fill.hidden && !ui.mounted_items(st.regions[0]).is_empty()
 			};
-			if self.remount(ui) && shown {
+			if self.remount(ui, Some(doc)) && shown {
 				self.st.borrow_mut().replay(ui, doc.epoch());
 			}
 		}
@@ -1092,8 +1096,10 @@ impl View {
 	}
 
 	/// Remounts without keeping half-written drawing state. Only the host's
-	/// wire id, copy flag and outstanding media releases survive.
-	fn remount(&mut self, ui: &mut stencil_ui::Document) -> bool {
+	/// wire id, copy flag and outstanding media releases survive, and with a
+	/// document that goes on from the last one (`next`) the pages of the
+	/// `web` nodes it still holds.
+	fn remount(&mut self, ui: &mut stencil_ui::Document, next: Option<&Document>) -> bool {
 		let (regions, sf, copy, paced) = {
 			let st = self.st.borrow();
 			(st.regions, st.sf.clone(), st.host.copy, st.transcript.pacing)
@@ -1101,6 +1107,7 @@ impl View {
 		let [Some(main), Some(dock), Some(layer)] = regions.map(|el| ui.parent(el)) else {
 			return false;
 		};
+		let webs = next.map(|doc| kinds::web::carry(ui, &mut self.st.borrow_mut(), doc));
 		let old = std::mem::replace(self, Self::mount(ui, Hosts { main, dock, layer }));
 		let out = catch(|| old.unmount(ui)).unwrap_or_else(|_| {
 			for el in regions {
@@ -1114,6 +1121,7 @@ impl View {
 		st.sf = sf;
 		st.host.copy = copy;
 		st.transcript.pacing = paced;
+		st.resources.webs = webs.unwrap_or_default();
 		st.out = out;
 		true
 	}
@@ -1126,7 +1134,7 @@ impl View {
 			panic = why,
 			"a surface view panicked; it shows a crashed page instead"
 		);
-		if !self.remount(ui) {
+		if !self.remount(ui, None) {
 			self.st.borrow_mut().fault = Fault::Shown { told: true };
 			return;
 		}

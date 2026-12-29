@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### Plugins
+
+- A web page in a plugin's block could load again and lose its work when a phone or remote window caught up with its host
+
 ## 1.0.7
 
 ### Changed

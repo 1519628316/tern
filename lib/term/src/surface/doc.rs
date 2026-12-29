@@ -1098,6 +1098,14 @@ impl Document {
 		node.version <= self.restored
 	}
 
+	/// Whether this node came with a restored snapshot, however it changed
+	/// since: the program that drew it goes on. False for one the program
+	/// added as the host watched, or in a document it opened anew.
+	#[must_use]
+	pub const fn born_in_snapshot(&self, node: &Node) -> bool {
+		node.born <= self.restored
+	}
+
 	/// Records the snapshot provenance of the just-replayed nodes.
 	pub(crate) const fn mark_restored(&mut self) {
 		self.restored = self.version;
