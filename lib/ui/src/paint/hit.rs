@@ -150,8 +150,9 @@ pub(crate) fn hit_below(doc: &Document, x: f32, y: f32, strip: NodeId) -> Option
 	hit_past(doc, x, y, |probe| probe.skip = Some(strip))
 }
 
-/// [`hit_test`] passing over what opacity 0 keeps from being painted, which
-/// takes the pointer but covers nothing: what is seen at the point.
+/// [`hit_test`] passing over what opacity 0 keeps from being painted and
+/// gesture edges painting nothing, which take the pointer but cover nothing:
+/// what is seen at the point.
 pub(crate) fn hit_painted(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 	hit_past(doc, x, y, |probe| probe.painted = true)
 }
@@ -392,7 +393,8 @@ struct Probe<'a> {
 	inert:   Atom,
 	/// Passive strip ignored when resolving the tap underneath.
 	skip:    Option<NodeId>,
-	/// Passes over what opacity 0 keeps from being painted.
+	/// Passes over what opacity 0 keeps from being painted, and gesture edges
+	/// painting nothing.
 	painted: bool,
 	/// The topmost box only the wheel stops at, above the pointer's.
 	wheel:   Option<NodeId>,
@@ -449,6 +451,23 @@ impl<'a> Probe<'a> {
 	/// the root of, for its opacity ([`Self::painted`]).
 	fn unseen(&self, node: NodeId) -> bool {
 		self.painted && convert::opacity(&self.doc.node(node).style.computed) == 0.0
+	}
+
+	/// Whether the probe passes over box `node` alone, a `data-gesture-edge`
+	/// area (or a generated box enlarging one) painting nothing of its own
+	/// ([`Self::painted`]).
+	fn blank_edge(&self, node: NodeId) -> bool {
+		if !self.painted {
+			return false;
+		}
+		let n = self.doc.node(node);
+		let edge = if n.pseudo.is_some() {
+			self.doc.parent(node)
+		} else {
+			Some(node)
+		};
+		edge.is_some_and(|edge| self.doc.attr(edge, "data-gesture-edge").is_some())
+			&& !super::native_view::paints(n)
 	}
 
 	/// Whether the viewport point passes every clip of the chain starting at
@@ -663,7 +682,7 @@ impl<'a> Probe<'a> {
 			return None;
 		}
 		// A box folding its opacity into its color has no layer to pass over.
-		if self.unseen(node) {
+		if self.unseen(node) || self.blank_edge(node) {
 			return None;
 		}
 		let geo = plan.geos[geo as usize];

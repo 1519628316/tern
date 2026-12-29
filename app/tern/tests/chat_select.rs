@@ -1921,6 +1921,27 @@ fn only_a_chat_surface_has_the_menu() {
 	}
 }
 
+/// A word at the start of its line lies under the strip the drawer is pulled
+/// in from, which shows nothing: the handle there still takes the finger.
+#[test]
+fn a_handle_under_the_drawers_edge_can_be_dragged() {
+	let main = json!([{"id": "t", "k": "md", "p": {"text": "Before it\n\nAfter it"}}]);
+	let mut chat = Chat::opened("tool", false, &main);
+	let at = chat.word("t", "After");
+	chat.hold(at);
+	assert_eq!(chat.selected(), "After");
+	let grip = chat.grip(false);
+	let ui = &chat.session.app().ui;
+	let edge = ui.query_all("#tn-ph-edge").expect("selector")[0];
+	assert!(ui.rect_now(edge).raw().contains_inclusive(grip), "{grip:?} is beside the edge");
+	let to = chat.word("t", "Before");
+	chat.run(&format!("touch down 1 {} {}", grip.x, grip.y));
+	chat.run(&format!("touch move 1 {} {} steps 6", grip.x, to.y));
+	chat.run(&format!("touch up 1 {} {}", grip.x, to.y));
+	chat.run("wait 400");
+	assert_eq!(chat.selected(), "Before it\n\nAfter");
+}
+
 /// Turned into the phone shell, a selection inside one message stays and one
 /// across several ends: the shell selects inside one message only.
 #[test]

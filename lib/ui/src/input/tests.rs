@@ -6302,6 +6302,61 @@ fn a_handle_shows_under_transparent_chrome() {
 	}
 }
 
+/// A gesture edge painting nothing (a strip a drawer is pulled in from, the
+/// room around a drag handle) covers no text: a selection's end under it keeps
+/// its handle, which takes the finger's press, until the edge is painted or a
+/// bar lies there.
+#[test]
+fn a_handle_shows_under_an_unpainted_gesture_edge() {
+	for (value, class) in [("right", "strip"), ("left", "strip"), ("outset", "knob")] {
+		let mut app = app();
+		let errors = app.ui.add_sheet(
+			"select.css",
+			"html,body,p{ margin:0 } .list{ height:100px; overflow:auto } .strip{ position:fixed; \
+			 left:0; top:0; bottom:0; width:20px; z-index:2 } .knob{ position:fixed; left:0; top:0; \
+			 width:20px; height:2px; z-index:2 } .knob::before{ content:''; position:absolute; \
+			 left:0; top:0; width:20px; height:44px } .strip.solid, .knob.solid::before, .bar{ \
+			 background:#fff } .bar{ position:absolute; left:0; top:0; width:20px; height:50px }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = app.ui.body();
+		let list = el(&mut app, body, Tag::Div);
+		app.ui.add_class(list, "list");
+		let p = el(&mut app, list, Tag::P);
+		let text = app.ui.append_text(p, "hello brave new world");
+		let edge = el(&mut app, body, Tag::Div);
+		app.ui.add_class(edge, class);
+		app.ui.set_attr(edge, "data-gesture-edge", value);
+		app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+		app.ui.update(0.0);
+		let [from, to] = [0, 11].map(|at| super::TextPos::new(&app.ui, text, at));
+		app.ui.select_text(from, to);
+		super::handles::pressed(&mut app.ui, true);
+		let start = app.ui.caret_rect(from).expect("laid out").center();
+		let hit = app.ui.hit_test(start.x, start.y).expect("a hit");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == edge), "{value}: the edge is on top");
+		let shown = |app: &App| super::handles::ends_shown(&app.ui);
+		assert_eq!(shown(&app), [true, true], "{value}: unpainted");
+		app.ui.add_class(edge, "solid");
+		app.ui.update(16.0);
+		assert_eq!(shown(&app), [false, true], "{value}: painted");
+		app.ui.remove_class(edge, "solid");
+		let bar = el(&mut app, body, Tag::Div);
+		app.ui.add_class(bar, "bar");
+		app.ui.update(32.0);
+		assert_eq!(shown(&app), [false, true], "{value}: over a bar");
+		app.ui.remove(bar);
+		app.ui.update(48.0);
+		assert!(super::handles::grab(&mut app.ui, 1, start), "{value}: grabbed");
+		let to = app
+			.ui
+			.caret_rect(super::TextPos::new(&app.ui, text, 6))
+			.expect("laid out");
+		super::handles::moved(&mut app.ui, 1, to.center());
+		assert_eq!(super::selection_text(&app.ui), "brave", "{value}: dragged");
+	}
+}
+
 /// Text overflowing a box that clips only the other axis is painted, and
 /// keeps its handles; an end past the clipped edge has none.
 #[test]

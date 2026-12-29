@@ -362,7 +362,7 @@ fn occluders(
 /// Whether box `n` paints something of its own: a background, border or
 /// box shadow, an outline, a backdrop filter, text, painted or SVG content,
 /// or a list marker.
-fn paints(n: &Node) -> bool {
+pub(super) fn paints(n: &Node) -> bool {
 	let look = Look::of_node(n);
 	!look.hidden()
 		&& (look.decorated()

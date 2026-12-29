@@ -227,7 +227,8 @@ pub(super) fn ends_shown(doc: &Document) -> [bool; 2] {
 /// layer leaves the boxes it was opened from), and not under chrome
 /// over the nearest one it stands in (a bar, a docked composer). An accessory
 /// of the selection (`data-preserve-focus`) hides nothing, nor does chrome at
-/// opacity 0 (a toolbar only hover shows).
+/// opacity 0 (a toolbar only hover shows) or a gesture edge painting nothing
+/// (`data-gesture-edge`).
 fn in_sight(doc: &Document, node: NodeId, aim: gfx::Vec2) -> bool {
 	let mut nearest = None;
 	let mut inner = node;
