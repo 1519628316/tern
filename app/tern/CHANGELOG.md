@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### omp & agent chats
+
+- Reopening an Antigravity chat could reset its model and thinking level to Gemini Neon (High)
+
 ## 1.0.7
 
 ### Changed

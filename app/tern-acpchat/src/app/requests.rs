@@ -42,6 +42,8 @@ pub(super) enum Pending {
 	SetConfig {
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
+		/// Antigravity's pick, for an acknowledgement without options.
+		pick:   Option<crate::agy::Selection>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,

@@ -14,6 +14,7 @@ use super::{
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
+	agy::Selection,
 	model::{CardAction, Tone},
 	osc,
 	overlay::Feed,
@@ -220,17 +221,40 @@ impl App {
 			},
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { effort } => {
-				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
-					self.transcript.session.config = r.config_options;
-				}
-				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
+			Pending::SetConfig { effort, pick } => {
+				let confirmed = if result.as_object().is_some_and(serde_json::Map::is_empty) {
+					pick.clone()
+				} else if let Ok(r) =
+					serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result)
+				{
+					let confirmed = pick
+						.as_ref()
+						.and_then(|_| Selection::current(&r.config_options));
+					let transcript = self.session.kept.as_mut().unwrap_or(&mut self.transcript);
+					transcript.session.config = r.config_options;
+					confirmed
+				} else {
+					None
+				};
+				// Don't replace a saved level with the intermediate default
+				// while the follow-up request is still outstanding.
+				let switched = pick
+					.as_ref()
+					.is_none_or(|p| confirmed.as_ref().is_some_and(|c| c.model == p.model));
+				let pending = switched && effort.is_some_and(|level| self.apply_effort(&level.0));
+				if !pending
+					&& let Some(selection) = confirmed
+					&& let Some(id) = &self.session.id
+				{
+					selection.save(&self.launch.state_dir, id);
 				}
 				self.drain_queue(ui);
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
 			Pending::Delete(id) => {
+				if self.agy() {
+					Selection::remove(&self.launch.state_dir, &id);
+				}
 				if let Some(index) = &mut self.session.index
 					&& let Err(err) = index.remove(&id.0)
 				{
