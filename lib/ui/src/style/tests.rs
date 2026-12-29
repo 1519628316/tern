@@ -2238,7 +2238,7 @@ fn ancestor_filter_rejects_unrelated_chat_roles_but_rematches_dynamic_ones() {
 
 	let mut deps = AncestorDeps::default();
 	let list = crate::css::parse_selectors(SELECTOR).unwrap();
-	let selector = CompiledSelector::new(&list[0], &[], &mut deps);
+	let selector = CompiledSelector::new(&list[0]);
 	let filter = selector.ancestor_filter(&mut deps.bloom_values);
 	let mut bloom = Bloom::default();
 	bloom.ensure(deps.bloom_values);
@@ -2685,21 +2685,65 @@ fn removing_a_has_sheet_stops_invalidating_earlier_siblings() {
 }
 
 #[test]
-fn replacing_a_sheet_with_a_different_tested_attribute_invalidates_descendants() {
+fn replacing_a_has_sheet_with_a_different_tested_attribute_reindexes_elements() {
 	let mut doc = doc_with("");
-	doc.replace_sheet("attrs.css", "[data-a='on'] .item { margin-left: 5px }");
+	doc.replace_sheet("attrs.css", ".row:has(.x) [data-a='1'] { margin-left: 5px }");
 	let body = doc.body();
 	let host = el(&mut doc, body, Tag::Div, "host");
-	let item = el(&mut doc, host, Tag::Span, "item");
+	for _ in 0..20 {
+		el(&mut doc, host, Tag::Div, "plain");
+	}
+	let target = el(&mut doc, host, Tag::Span, "item");
+	doc.set_attr(target, "data-b", "1");
 	restyle(&mut doc);
-	doc.set_attr(host, "data-a", "on");
-	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 5.0);
 
-	doc.replace_sheet("attrs.css", "[data-b='on'] .item { margin-left: 7px }");
+	doc.replace_sheet("attrs.css", ".on [data-b='1'] { margin-left: 7px }");
 	restyle(&mut doc);
-	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 0.0);
-	doc.set_attr(host, "data-b", "on");
-	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 7.0);
+	assert_eq!(doc.styles.elements.value(crate::Atom::new("data-b"), "1"), Some(&[target][..]));
+
+	doc.flush_times = crate::FlushTimes::default();
+	doc.add_class(host, "on");
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 2);
+	assert_eq!(px(&style(&mut doc, target), Property::MarginLeft), 7.0);
+}
+
+#[test]
+fn removing_a_scoped_has_sheet_flushes_pending_has_changes_before_rebuild() {
+	let mut doc = doc_with("");
+	doc.replace_scoped_sheet("scoped.css", ".row:has(.a) { margin-left: 3px }", "s1");
+	doc.add_sheet("late.css", ".card:has(.hit) { margin-left: 9px }");
+	let body = doc.body();
+	let scope = el(&mut doc, body, Tag::Div, "host");
+	doc.set_attr(scope, "data-scope", "s1");
+	let card = el(&mut doc, body, Tag::Div, "card");
+	restyle(&mut doc);
+
+	let hit = doc.create(Tag::Div);
+	doc.append(card, hit);
+	doc.add_class(hit, "hit");
+	assert_eq!(doc.remove_sheet("scoped.css"), 1);
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, card), Property::MarginLeft), 9.0);
+}
+
+#[test]
+fn removing_a_non_has_sheet_does_not_mark_deps_stale() {
+	let mut doc = doc_with(".row:has(.a) { margin-left: 3px }");
+	doc.replace_scoped_sheet("plain.css", ".q { margin-left: 4px }", "s1");
+	restyle(&mut doc);
+	assert!(!doc.styles.deps_stale);
+
+	doc.replace_scoped_sheet("plain.css", ".q { margin-left: 6px }", "s1");
+	assert!(!doc.styles.deps_stale);
+	assert_eq!(doc.remove_sheet("plain.css"), 1);
+	assert!(!doc.styles.deps_stale);
+
+	// A sheet whose @scope boundary uses :has() still marks deps stale.
+	doc.add_sheet("scoped-has.css", "@scope (.wrap:has(.b)) { .q { margin-left: 8px } }");
+	restyle(&mut doc);
+	assert_eq!(doc.remove_sheet("scoped-has.css"), 1);
+	assert!(doc.styles.deps_stale);
 }
 
 #[test]
@@ -2709,9 +2753,8 @@ fn removing_a_scoped_has_sheet_drops_its_invalidation_before_full_restyle() {
 	let body = doc.body();
 	let scope = el(&mut doc, body, Tag::Div, "host");
 	doc.set_attr(scope, "data-scope", "s1");
-	let mut rows = Vec::new();
 	for _ in 0..20 {
-		rows.push(el(&mut doc, scope, Tag::Div, "row"));
+		el(&mut doc, scope, Tag::Div, "row");
 	}
 	restyle(&mut doc);
 	assert!(doc.styles.deps.tracks_has());
