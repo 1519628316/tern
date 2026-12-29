@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### macOS
+
+- Remote service logs no longer grow indefinitely in a duplicate unrotated file (run `tern remote install` again to update an older service)
+
 ## 1.0.6
 
 ### Added
