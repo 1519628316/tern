@@ -478,11 +478,11 @@ impl PdfView {
 			NodeId::default(),
 		);
 		let root = ui!(retain ui, parent =>
-			<div class="ed-pdf" tabindex="0" role="document" aria-label="PDF document">
+			<div class="ed-pdf" tabindex="0" role="document" aria-label={stencil_i18n::tr!("pdf.document")}>
 				<div ref={&mut shell} class="ed-pdf-shell">
-					<aside ref={&mut sidebar} class="ed-pdf-outline ed-off" aria-label="Document outline">
+					<aside ref={&mut sidebar} class="ed-pdf-outline ed-off" aria-label={stencil_i18n::tr!("pdf.document_outline")}>
 						<div class="ed-pdf-outline-head">
-							<span class="ed-pdf-outline-title">"Outline"</span>
+							<span class="ed-pdf-outline-title">{stencil_i18n::tr!("pdf.outline")}</span>
 						</div>
 						<div ref={&mut outline_list} class="ed-pdf-outline-list" role="tree"/>
 					</aside>
@@ -526,14 +526,14 @@ impl PdfView {
 				<span ref={&mut next_slot}/>
 				<span class="ed-pdf-sep" aria-hidden="true"/>
 				<span ref={&mut zoom_out_slot}/>
-				<button class="ed-pdf-zoom-btn" title="Cycle Fit Width / Fit Page / 100%" aria-label="Zoom"
+				<button class="ed-pdf-zoom-btn" title={stencil_i18n::tr!("pdf.cycle_zoom")} aria-label={stencil_i18n::tr!("media_image.zoom")}
 					on:pointerdown={|_, ev| ev.stop()}
 					on:click={move |ui, _| {
 						PdfHandle::from_root(root).with(ui, |ui, view| {
 							view.cycle_zoom(ui);
 						});
 					}}>
-					<span ref={&mut zoom_readout} class="ed-pdf-zoom-t">"Fit"</span>
+					<span ref={&mut zoom_readout} class="ed-pdf-zoom-t">{stencil_i18n::tr!("media_image.fit")}</span>
 				</button>
 				<span ref={&mut zoom_in_slot}/>
 				<span class="ed-pdf-sep" aria-hidden="true"/>
@@ -707,7 +707,7 @@ impl PdfView {
 			current_hit: None,
 			seek_hit: false,
 			shown_page_text: String::from("—"),
-			shown_zoom_text: String::from("Fit"),
+			shown_zoom_text: stencil_i18n::tr!("media_image.fit").into_owned(),
 			prev_disabled: true,
 			next_disabled: true,
 			last_cursor: None,
@@ -904,7 +904,7 @@ impl PdfView {
 				},
 				None if done => {
 					self.opening = None;
-					self.show_error(ui, "PDF open was cancelled.");
+					self.show_error(ui, &stencil_i18n::tr!("pdf.open_cancelled"));
 				},
 				None => busy = true,
 			}
@@ -1486,7 +1486,9 @@ impl PdfView {
 
 		let Some(doc) = self.doc.clone() else {
 			self.find.hits.done = true;
-			self.find.set_count(ui, "No results");
+			self
+				.find
+				.set_count(ui, &stencil_i18n::tr!("pdf.no_results"));
 			return;
 		};
 
@@ -1790,13 +1792,13 @@ impl PdfView {
 				let lock = ui.create(Tag::Div);
 				ui.append(parent, lock);
 				ui!(patch ui, lock =>
-					<div class="ed-pdf-lock" role="dialog" aria-label="Unlock encrypted PDF">
+					<div class="ed-pdf-lock" role="dialog" aria-label={stencil_i18n::tr!("pdf.unlock_encrypted")}>
 						<span class="ed-pdf-lock-ic"><i:lock/></span>
-						<div class="ed-pdf-lock-t">"This PDF is password protected"</div>
+						<div class="ed-pdf-lock-t">{stencil_i18n::tr!("pdf.password_protected")}</div>
 						<div class="ed-pdf-lock-s">"Enter the password to view this document."</div>
 						<div class="ed-pdf-lock-row">
-							<input ref={&mut pw} class="ed-pdf-pw" type="password" placeholder="Password" autocomplete="off"
-								aria-label="PDF password"
+							<input ref={&mut pw} class="ed-pdf-pw" type="password" placeholder={stencil_i18n::tr!("pdf.password_placeholder")} autocomplete="off"
+								aria-label={stencil_i18n::tr!("pdf.password_label")}
 								on:keydown={move |ui, ev| {
 									if ev.key == Some(Key::Enter) {
 										ev.prevent();
@@ -1804,7 +1806,7 @@ impl PdfView {
 										submit_password(ui, root);
 									}
 								}}/>
-							<button class="btn sm" on:click={move |ui, _| submit_password(ui, root)}>"Unlock"</button>
+							<button class="btn sm" on:click={move |ui, _| submit_password(ui, root)}>{stencil_i18n::tr!("pdf.unlock")}</button>
 						</div>
 						<div ref={&mut err} class="ed-pdf-lock-err" role="alert"/>
 					</div>
@@ -1816,7 +1818,7 @@ impl PdfView {
 			|_, _, _, _| {},
 		);
 		if invalid && let Some(err) = err_node {
-			ui.set_text(err, "Incorrect password. Please try again.");
+			ui.set_text(err, &stencil_i18n::tr!("pdf.incorrect_password"));
 		}
 		self.pw_input = pw_node;
 		if let Some(pw) = pw_node {
@@ -1844,7 +1846,7 @@ impl PdfView {
 				ui!(patch ui, err =>
 					<div class="ed-err" role="alert">
 						<span class="ed-err-ic"><i:file-pdf/></span>
-						<div class="ed-err-t">"Unable to open PDF"</div>
+						<div class="ed-err-t">{stencil_i18n::tr!("pdf.unable_to_open")}</div>
 						<div class="ed-err-s">{msg.clone()}</div>
 					</div>
 				);
@@ -2240,8 +2242,8 @@ impl PdfView {
 		}
 
 		let zoom_text = match self.zoom {
-			PdfZoom::FitWidth => String::from("Fit"),
-			PdfZoom::FitPage => String::from("Page"),
+			PdfZoom::FitWidth => stencil_i18n::tr!("media_image.fit").into_owned(),
+			PdfZoom::FitPage => stencil_i18n::tr!("pdf.page").into_owned(),
 			PdfZoom::Percent(_) => format!("{}%", (self.effective_scale() * 100.0).round() as i32),
 		};
 		if zoom_text != self.shown_zoom_text {

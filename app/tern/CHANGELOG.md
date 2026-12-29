@@ -29,6 +29,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Vietnamese covers the guided tour and demo, and the PDF, audio and video players, Inline AI, blame, lens badges, surface counts and the Android Allow session button now follow the chosen language
+
 #### omp & agent chats
 
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)

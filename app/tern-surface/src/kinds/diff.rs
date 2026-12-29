@@ -959,7 +959,7 @@ fn sep(ui: &mut stencil_ui::Document, gap: usize, head: &str) -> NodeId {
 fn gap_label(gap: usize) -> String {
 	match gap {
 		0 => String::from("⋯"),
-		1 => String::from("⋯ 1 unchanged line"),
+		1 => tr!("page.diff_gap", count = 1),
 		n => tr!("diff.unchanged_lines", count = n),
 	}
 }

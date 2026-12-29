@@ -1037,12 +1037,15 @@ zh-Hant = "切換主機視窗…"
 
 [core.commands.try_demo]
 en = "Try a demo"
+vi = "Thử bản demo"
 
 [core.commands.could_not_open_the_demo]
 en = "Could not open the demo"
+vi = "Không thể mở bản demo"
 
 [core.palette.a_pretend_computer_inside_the_app]
 en = "a pretend computer inside the app"
+vi = "một máy tính giả lập trong ứng dụng"
 
 [core.commands.add_remote_host]
 en = "Add remote host…"
@@ -7886,6 +7889,7 @@ zh-Hant = "複製聊天連結"
 
 [core.commands.copy_working_directory]
 en = "Copy working directory"
+vi = "Sao chép thư mục làm việc"
 
 [core.commands.copy_pane_id]
 en = "Copy pane ID"
@@ -38982,6 +38986,7 @@ zh-Hant = "設定時間的顯示格式。"
 
 [core.command_feedback.copied_working_directory]
 en = "Copied working directory"
+vi = "Đã sao chép thư mục làm việc"
 
 [core.command_feedback.copied_pane_id]
 en = "Copied pane ID"

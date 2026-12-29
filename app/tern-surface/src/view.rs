@@ -95,7 +95,6 @@ use std::{
 	any::Any,
 	borrow::Cow,
 	cell::{Cell, RefCell},
-	fmt::Write as _,
 	hash::{Hash, Hasher},
 	ops::Range,
 	panic::{AssertUnwindSafe, catch_unwind},
