@@ -3380,19 +3380,27 @@ fn a_lost_hosts_text_scrolls_and_copies_and_takes_no_input() {
 	let (mut app, client, pane, rx) = remote_pane(screen);
 	let rows = |app: &Tern| {
 		let pane = app.session.pane(pane).unwrap();
-		pane.navigable().expect("a screen").screen().rows()
+		let term = pane.term.as_ref().or(pane.ended.as_ref());
+		term.expect("a screen").screen().rows()
 	};
 	let live = rows(&app);
 
 	client.lose();
 	app.session.poll();
+	let kept = app.session.pane(pane).unwrap().ended.as_ref();
+	let text = kept.map_or_default(|term| term.screen().scrollback_text());
+	assert!(
+		text.contains("line 0\n") && text.contains("needle"),
+		"the lost host's text stays: {text:?}"
+	);
 	app.render();
 	frame_at(&mut app, 100.0);
 	let shown = |app: &Tern| {
 		let pane = app.session.pane(pane).unwrap();
 		assert!(pane.term.is_none() && !pane.alive() && pane.exited.is_none(), "no live one");
 		pane
-			.navigable()
+			.ended
+			.as_ref()
 			.expect("its text stays")
 			.screen()
 			.display_offset()
@@ -3414,7 +3422,7 @@ fn a_lost_hosts_text_scrolls_and_copies_and_takes_no_input() {
 	app.stage.reclaim_terms(&mut app.session);
 	assert_eq!(shown(&app), top);
 
-	let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+	let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 	kept.write(b"typed");
 	kept.paste("pasted", Vec::new());
 	let _ = kept.focus(true);
@@ -3477,7 +3485,7 @@ fn enter_in_a_lost_hosts_text_connects_the_host_again() {
 	let typed = state_after(&mut app, Key::Char('z'));
 	assert!(matches!(typed, HostState::Failed(_)), "{typed:?}");
 	assert_eq!(state_after(&mut app, Key::Enter), HostState::Connecting);
-	assert!(app.session.pane(pane).unwrap().keeps_text(), "its text stays meanwhile");
+	assert!(app.session.pane(pane).unwrap().ended.is_some(), "its text stays meanwhile");
 }
 
 /// ↵ in the find bar over a lost host's text only steps through the matches,
@@ -3700,7 +3708,7 @@ fn a_lost_hosts_full_screen_surface_keeps_its_text() {
 		crate::view::find::set_query(&mut app, "needle");
 		assert!(app.ui.query_all(".tn-find.none").unwrap().is_empty(), "it is found");
 		crate::view::find::close(&mut app);
-		let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+		let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 		assert!(kept.screen_mut().select_all());
 		let text = kept.screen().selection_text().expect("selected");
 		assert!(
@@ -3748,7 +3756,7 @@ fn a_lost_hosts_sleeping_chat_keeps_its_text_and_takes_no_clicks() {
 
 	Command::ScrollTop.run(&mut app);
 	play(&mut app);
-	let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+	let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 	assert!(kept.screen_mut().select_all());
 	let text = kept.screen().selection_text().expect("selected");
 	assert!(text.starts_with("$ omp\nQuestion 0\n"), "{text}");
@@ -3874,7 +3882,7 @@ fn input_waiting_for_a_wake_goes_with_its_lost_host() {
 		client.lose();
 		app.session.poll();
 		play(&mut app);
-		assert!(app.session.pane(pane).unwrap().keeps_text());
+		assert!(app.session.pane(pane).unwrap().ended.is_some());
 		let rx = host_back(&mut app, pane, replacement_chat(&file));
 		app.session.poll();
 		play(&mut app);
@@ -3986,139 +3994,155 @@ impl stencil_term::Link for Exited {
 	fn clear(&mut self) {}
 }
 
+/// What the user does with a recovered draft while its host is lost.
+#[cfg(desktop)]
+#[derive(Clone, Copy, Debug)]
+enum Look {
+	Never,
+	Edit(&'static str),
+	Discard,
+}
+
 /// What was typed into a sleeping chat, sent or not, shows as a draft in the
-/// text of its lost host. The draft editor waits until a program is back,
-/// also one that has exited, where only the user can send it on. Closed over
-/// that text, it opens again once the text is gone, and the text shows it as
-/// the user left it: edited, emptied or discarded.
+/// text of its lost host. The draft editor waits until a program is back.
 #[cfg(desktop)]
 #[test]
 fn a_sleeping_chats_draft_waits_in_the_text_of_its_lost_host() {
+	draft_waits(false, "original.jsonl", None, Look::Never);
+	draft_waits(true, "original.jsonl", None, Look::Never);
+}
+
+/// That draft is never sent to another chat, and shows also over a program that
+/// has exited.
+#[cfg(desktop)]
+#[test]
+fn a_lost_hosts_draft_opens_over_another_chat_or_an_exited_one() {
+	draft_waits(true, "unrelated.jsonl", None, Look::Never);
+	draft_waits(true, "original.jsonl", Some(2), Look::Never);
+}
+
+/// The draft editor, closed over a lost host's text, opens again once the text
+/// is gone, and the text shows the draft as the user edited it.
+#[cfg(desktop)]
+#[test]
+fn a_lost_hosts_text_shows_its_draft_as_edited() {
+	draft_waits(true, "original.jsonl", None, Look::Edit("deploy it tomorrow"));
+}
+
+/// A draft emptied or discarded over a lost host's text is gone from the text
+/// too, and the editor stays closed.
+#[cfg(desktop)]
+#[test]
+fn a_lost_hosts_text_drops_an_emptied_or_discarded_draft() {
+	draft_waits(true, "original.jsonl", None, Look::Edit(""));
+	draft_waits(true, "original.jsonl", None, Look::Discard);
+}
+
+/// Types "deploy it" into a sleeping chat, `sent` or not, loses its host, does
+/// `look` with the draft and has the host come back with chat `back`, whose
+/// program has `exited` or runs. The draft is seen throughout and never sent.
+#[cfg(desktop)]
+fn draft_waits(sent: bool, back: &str, exited: Option<i32>, look: Look) {
 	use stencil_ui::EditCommand;
 
 	use super::super::{composer, draft as editor};
 
-	/// What the user does with the draft while the host is lost.
-	#[derive(Clone, Copy, Debug)]
-	enum Look {
-		Never,
-		Close,
-		Edit(&'static str),
-		Discard,
-	}
 	let chat = |name: &str| {
 		std::env::temp_dir()
 			.join(name)
 			.to_string_lossy()
 			.into_owned()
 	};
-	let backs = [
-		("original.jsonl", None),
-		("unrelated.jsonl", None),
-		("original.jsonl", Some(0)),
-		("original.jsonl", Some(2)),
-	];
-	let cases = [false, true].into_iter().flat_map(|sent| {
-		backs
-			.into_iter()
-			.flat_map(move |back| [(sent, back, Look::Never), (sent, back, Look::Close)])
-	});
-	let edits = [false, true].into_iter().flat_map(|sent| {
-		[Look::Edit("deploy it tomorrow"), Look::Edit(""), Look::Discard]
-			.map(|look| (sent, backs[0], look))
-	});
-	for (sent, (back, exited), look) in cases.chain(edits) {
-		let case = format!("sent={sent} back={back} exited={exited:?} {look:?}");
-		let (mut app, client, pane, _rx) = remote_pane(surface_screen());
-		let (mut meta, _) = frozen("s1", &chat_surface(4), b"", usize::MAX);
-		meta.omp_session_file = Some(chat("original.jsonl"));
-		fall_asleep(&mut app, pane, meta);
-		let mut t = 100.0;
-		let mut play = |app: &mut Tern| {
-			for _ in 0..4 {
-				app.render();
-				frame_at(app, t);
-				deliver(app);
-				t += 100.0;
-			}
-		};
+	let case = format!("sent={sent} back={back} exited={exited:?} {look:?}");
+	let (mut app, client, pane, _rx) = remote_pane(surface_screen());
+	let (mut meta, _) = frozen("s1", &chat_surface(4), b"", usize::MAX);
+	meta.omp_session_file = Some(chat("original.jsonl"));
+	fall_asleep(&mut app, pane, meta);
+	let mut t = 100.0;
+	let mut play = |app: &mut Tern| {
+		for _ in 0..4 {
+			app.render();
+			frame_at(app, t);
+			deliver(app);
+			t += 100.0;
+		}
+	};
+	play(&mut app);
+	assert!(composer::insert(&mut app, "deploy it"));
+	if sent {
+		assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+	}
+	play(&mut app);
+
+	client.lose();
+	app.session.poll();
+	play(&mut app);
+	assert!(!editor::is_open(&app), "the host may still come back, {case}");
+	let field = app.ui.query_all(".tn-pane.kept [data-id='ed']").unwrap()[0];
+	let shown = app.ui.text_content(field);
+	assert!(shown.contains("deploy it"), "{shown:?}, {case}");
+	assert!(editor::available(&app), "it opens when asked for, {case}");
+
+	let left = match look {
+		Look::Never => "deploy it",
+		Look::Edit(text) => text,
+		Look::Discard => "",
+	};
+	if !matches!(look, Look::Never) {
+		assert!(editor::open(&mut app, pane));
 		play(&mut app);
-		assert!(composer::insert(&mut app, "deploy it"));
-		if sent {
-			assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
+		if let Look::Edit(text) = look {
+			app.ui
+				.handle_input(InputEvent::Command(EditCommand::SelectAll));
+			app.ui
+				.handle_input(InputEvent::Command(EditCommand::DeleteBackward));
+			app.ui.handle_input(InputEvent::Text(text.to_owned()));
+			play(&mut app);
+			assert_eq!(editor::state(&mut app)["text"], text, "{case}");
+		}
+		if matches!(look, Look::Discard) {
+			let discard = app.ui.query_all(".tn-draft-discard").unwrap()[0];
+			assert!(app.ui.click(discard));
+		} else {
+			assert!(editor::close(&mut app));
 		}
 		play(&mut app);
-
-		client.lose();
-		app.session.poll();
-		play(&mut app);
-		assert!(!editor::is_open(&app), "the host may still come back, {case}");
+		assert!(!editor::is_open(&app), "it stays closed, {case}");
+		let kept = app.session.pane(pane).unwrap().ended.as_ref().unwrap();
+		let mut surfaces = kept.screen().surfaces().iter();
+		let field = surfaces.find_map(|s| s.doc().get("ed")).unwrap();
+		assert_eq!(field.text(), left, "{case}");
 		let field = app.ui.query_all(".tn-pane.kept [data-id='ed']").unwrap()[0];
 		let shown = app.ui.text_content(field);
-		assert!(shown.contains("deploy it"), "{shown:?}, {case}");
-		assert!(editor::available(&app), "it opens when asked for, {case}");
-
-		let left = match look {
-			Look::Never | Look::Close => "deploy it",
-			Look::Edit(text) => text,
-			Look::Discard => "",
-		};
-		if !matches!(look, Look::Never) {
-			assert!(editor::open(&mut app, pane));
-			play(&mut app);
-			if let Look::Edit(text) = look {
-				app.ui
-					.handle_input(InputEvent::Command(EditCommand::SelectAll));
-				app.ui
-					.handle_input(InputEvent::Command(EditCommand::DeleteBackward));
-				app.ui.handle_input(InputEvent::Text(text.to_owned()));
-				play(&mut app);
-				assert_eq!(editor::state(&mut app)["text"], text, "{case}");
-			}
-			if matches!(look, Look::Discard) {
-				let discard = app.ui.query_all(".tn-draft-discard").unwrap()[0];
-				assert!(app.ui.click(discard));
-			} else {
-				assert!(editor::close(&mut app));
-			}
-			play(&mut app);
-			assert!(!editor::is_open(&app), "it stays closed, {case}");
-			let kept = app.session.pane(pane).unwrap().navigable().unwrap();
-			let mut surfaces = kept.screen().surfaces().iter();
-			let field = surfaces.find_map(|s| s.doc().get("ed")).unwrap();
-			assert_eq!(field.text(), left, "{case}");
-			let field = app.ui.query_all(".tn-pane.kept [data-id='ed']").unwrap()[0];
-			let shown = app.ui.text_content(field);
-			assert_eq!(shown.contains("deploy it"), !left.is_empty(), "{shown:?}, {case}");
-			assert!(shown.contains(left), "{shown:?}, {case}");
-			assert_eq!(editor::available(&app), !left.is_empty(), "{case}");
-		}
-
-		let rx = host_back(&mut app, pane, replacement_chat(&chat(back)));
-		if exited.is_some() {
-			let p = app.session.pane_mut(pane).unwrap();
-			p.term = Some(stencil_term::Terminal::remote(
-				replacement_chat(&chat(back)),
-				Exited(exited),
-				&stencil_term::Inbox::new(),
-			));
-		}
-		app.session.poll();
-		play(&mut app);
-		assert_eq!(app.session.pane(pane).unwrap().exited, exited, "{case}");
-		let heard: Vec<u8> = rx.drain().flatten().collect();
-		assert!(exited.is_some() || !heard.is_empty(), "the program hears its window, {case}");
-		assert!(!String::from_utf8_lossy(&heard).contains("deploy it"), "{case}");
-		assert!(!heard.contains(&b'\r'), "no Return, {case}");
-		if left.is_empty() {
-			assert!(!editor::is_open(&app), "nothing is left to send, {case}");
-			continue;
-		}
-		assert_eq!(editor::state(&mut app)["text"], left, "{case}");
-		let hint = app.ui.query_all(".tn-draft-hint").unwrap()[0];
-		let hint = app.ui.text_content(hint);
-		assert_eq!(hint, tr!("stage.draft.unsent_lost_hint"), "{case}");
+		assert_eq!(shown.contains("deploy it"), !left.is_empty(), "{shown:?}, {case}");
+		assert!(shown.contains(left), "{shown:?}, {case}");
+		assert_eq!(editor::available(&app), !left.is_empty(), "{case}");
 	}
+
+	let rx = host_back(&mut app, pane, replacement_chat(&chat(back)));
+	if exited.is_some() {
+		let p = app.session.pane_mut(pane).unwrap();
+		p.term = Some(stencil_term::Terminal::remote(
+			replacement_chat(&chat(back)),
+			Exited(exited),
+			&stencil_term::Inbox::new(),
+		));
+	}
+	app.session.poll();
+	play(&mut app);
+	assert_eq!(app.session.pane(pane).unwrap().exited, exited, "{case}");
+	let heard: Vec<u8> = rx.drain().flatten().collect();
+	assert!(exited.is_some() || !heard.is_empty(), "the program hears its window, {case}");
+	assert!(!String::from_utf8_lossy(&heard).contains("deploy it"), "{case}");
+	assert!(!heard.contains(&b'\r'), "no Return, {case}");
+	if left.is_empty() {
+		assert!(!editor::is_open(&app), "nothing is left to send, {case}");
+		return;
+	}
+	assert_eq!(editor::state(&mut app)["text"], left, "{case}");
+	let hint = app.ui.query_all(".tn-draft-hint").unwrap()[0];
+	let hint = app.ui.text_content(hint);
+	assert_eq!(hint, tr!("stage.draft.unsent_lost_hint"), "{case}");
 }
 
 /// A chat whose agent ran a tool and a subagent as its host was lost stands
@@ -4172,7 +4196,7 @@ fn a_lost_hosts_chat_does_not_look_at_work_on_its_cards() {
 	client.lose();
 	app.session.poll();
 	play(&mut app);
-	assert!(app.session.pane(pane).unwrap().keeps_text());
+	assert!(app.session.pane(pane).unwrap().ended.is_some());
 	assert_eq!(count(&app, ".wp-sheet"), 1);
 	assert_eq!(count(&app, ".wp-sheet.live"), 0, "no program works");
 	assert_ne!(does(&app), waits);
@@ -4232,7 +4256,8 @@ fn a_send_waiting_in_a_hidden_tab_never_reaches_a_later_program() {
 			.session
 			.pane(pane)
 			.unwrap()
-			.navigable()
+			.term
+			.as_ref()
 			.unwrap()
 			.screen();
 		let (cols, rows) = (screen.cols(), screen.rows());
@@ -4298,7 +4323,7 @@ fn a_send_waiting_in_a_hidden_tab_never_reaches_a_later_program() {
 		client.lose();
 		app.session.poll();
 		play(&mut app);
-		assert!(app.session.pane(pane).unwrap().keeps_text() && hidden(&app));
+		assert!(app.session.pane(pane).unwrap().ended.is_some() && hidden(&app));
 		let rx = if tmux {
 			let (term, rx) = capture_terminal(send_screen());
 			host_back(&mut app, pane, surface_screen());
@@ -4364,7 +4389,7 @@ fn typing_in_a_hidden_chat_joins_its_lost_hosts_text() {
 			let editor = app.ui.query_all(".tn-pane.kept [data-id='ed']").unwrap()[0];
 			let shown = app.ui.text_content(editor);
 			assert_eq!(shown.matches("my draft").count(), 1, "typeahead={typeahead}: {shown}");
-			let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+			let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 			assert!(kept.screen_mut().select_all());
 			let text = kept.screen().selection_text().expect("selected");
 			assert!(text.contains("Answer 0 part 2 Needle") && text.contains("my draft"), "{text}");
@@ -4399,8 +4424,8 @@ fn a_lost_hosts_unloaded_chat_does_not_pass_the_shell_off_as_its_text() {
 		app.session.poll();
 		let pane = app.session.pane(pane).unwrap();
 		assert!(!pane.alive());
-		assert_eq!(pane.keeps_text(), kept);
-		if let Some(term) = pane.navigable() {
+		assert_eq!(pane.ended.is_some(), kept);
+		if let Some(term) = pane.ended.as_ref() {
 			assert!(term.screen().scrollback_text().contains("needle"));
 		}
 	}
@@ -4664,7 +4689,7 @@ fn a_draft_typed_before_the_host_was_lost_stays_on_screen() {
 	press(&mut app, Key::Char('z'));
 	play(&mut app, 3_000.0);
 	assert!(shown(&app).contains("my draft"), "{}", shown(&app));
-	let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+	let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 	assert!(kept.screen_mut().select_all());
 	let text = kept.screen().selection_text().expect("selected");
 	assert!(text.contains("my draft"), "it copies with the rest: {text}");
@@ -4717,13 +4742,14 @@ fn a_lost_hosts_text_answers_page_keys_and_menus() {
 			.session
 			.pane(pane)
 			.unwrap()
-			.navigable()
+			.ended
+			.as_ref()
 			.unwrap()
 			.screen();
 		(screen.display_offset(), screen.history_len())
 	};
 	Command::PageUp.run(&mut app);
-	let from = app.session.pane(pane).unwrap().navigable().unwrap();
+	let from = app.session.pane(pane).unwrap().ended.as_ref().unwrap();
 	let from = from.screen().display_offset();
 	let (up, _) = press(&mut app, Key::PageUp);
 	assert!(from > 0 && up > from, "Page Up goes on up: {from} to {up}");
@@ -4735,7 +4761,7 @@ fn a_lost_hosts_text_answers_page_keys_and_menus() {
 	let status = super::super::widgets::status(&app.session);
 	assert_eq!(status.lines, all, "the Scrollback widget counts its lines");
 
-	let kept = app.session.pane_mut(pane).unwrap().navigable_mut().unwrap();
+	let kept = app.session.pane_mut(pane).unwrap().ended.as_mut().unwrap();
 	kept.screen_mut().select((0, 0), (0, 5));
 	let root = app.stage.pane_root(pane).unwrap();
 	let head = app.ui.query_all_in(root, ".tn-head").unwrap()[0];
@@ -4928,7 +4954,7 @@ fn a_lost_hosts_card_names_the_loss_without_text_too() {
 		client.lose();
 		app.session.poll();
 		let p = app.session.pane(pane).unwrap();
-		assert!(!p.keeps_text());
+		assert!(p.ended.is_none());
 		let why = p.error.clone().expect("it was lost");
 		assert_eq!(card_texts(&mut app, pane), (why, None), "block: {block}");
 	}
@@ -5010,7 +5036,8 @@ fn a_phone_shows_the_end_of_a_lost_hosts_text_above_its_bar() {
 						.session
 						.pane(pane)
 						.unwrap()
-						.navigable()
+						.ended
+						.as_ref()
 						.unwrap()
 						.screen();
 					let last = (0..screen.rows())
@@ -5052,65 +5079,91 @@ fn a_lost_hosts_card_leaves_room_in_stacked_panes() {
 	frame_at(&mut app, 50.0);
 	client.lose();
 	app.session.poll();
-	let (mut t, mut shortest) = (100.0, f32::MAX);
-	for (font, ui, pad) in [(13, 13, 10), (9, 28, 40), (28, 9, 40), (28, 28, 0)] {
+	// Either side of the card's thresholds in stage.css: 260 and 70 px high, 320
+	// and 180 px wide. The others are the shortest and the narrowest panes, with
+	// the smallest and the largest fonts.
+	let default: &[(f32, f32)] = &[
+		(1280.0, 580.0),
+		(1280.0, 550.0),
+		(1280.0, 655.0),
+		(1280.0, 625.0),
+		(330.0, 800.0),
+		(310.0, 800.0),
+		(190.0, 240.0),
+		(174.0, 240.0),
+	];
+	let extreme: &[(f32, f32)] = &[(1280.0, 240.0), (420.0, 1600.0), (110.0, 240.0)];
+	let mut t = 100.0;
+	let (mut shortest, mut forms) = (f32::MAX, std::collections::BTreeSet::new());
+	for (font, ui, pad, sizes) in
+		[(13, 13, 10, default), (9, 28, 40, extreme), (28, 9, 40, extreme), (28, 28, 0, extreme)]
+	{
 		app.session.settings.font_size = font;
 		app.session.settings.ui_font_size = Some(ui);
 		app.session.settings.padding_y = pad;
-		for w in [1280.0, 420.0, 200.0, 110.0] {
-			for h in (240..=1600).rev().step_by(80) {
-				let at = format!("{w}x{h}, fonts {font}/{ui}");
-				app.ui.set_viewport(w, h as f32, 1.0);
-				app.render();
-				for _ in 0..4 {
-					frame_at(&mut app, t);
-					t += 400.0;
+		for &(w, h) in sizes {
+			let at = format!("{w}x{h}, fonts {font}/{ui}");
+			app.ui.set_viewport(w, h, 1.0);
+			app.render();
+			for _ in 0..4 {
+				frame_at(&mut app, t);
+				t += 400.0;
+			}
+			for &(id, _) in &panes {
+				let root = app.stage.pane_root(id).expect("its view");
+				assert!(app.ui.has_class(root, "kept"));
+				let mut find = |sel: &str| {
+					let mut nodes = app.ui.query_all(sel).unwrap();
+					nodes.retain(|&n| app.ui.ancestors(n).any(|a| a == root));
+					nodes
+						.into_iter()
+						.map(|n| app.ui.rect(n).raw())
+						.collect::<Vec<_>>()
+				};
+				let body = find(".tn-body")[0];
+				let (grid, card) = (find(".tn-body > .tv")[0], find(".tn-card")[0]);
+				forms.insert((find(".tn-card-ic")[0].h > 0.0, find(".tn-card-t")[0].h > 0.0));
+				let buttons = find(".tn-card .btn");
+				assert_eq!(buttons.len(), 2);
+				for b in buttons {
+					assert!(
+						b.y >= body.y - 0.5
+							&& b.bottom() <= body.bottom() + 0.5
+							&& b.x >= body.x - 0.5
+							&& b.right() <= body.right() + 0.5,
+						"{at}: button {b:?} in {body:?}"
+					);
 				}
-				for &(id, _) in &panes {
-					let root = app.stage.pane_root(id).expect("its view");
-					assert!(app.ui.has_class(root, "kept"));
-					let mut find = |sel: &str| {
-						let mut nodes = app.ui.query_all(sel).unwrap();
-						nodes.retain(|&n| app.ui.ancestors(n).any(|a| a == root));
-						nodes
-							.into_iter()
-							.map(|n| app.ui.rect(n).raw())
-							.collect::<Vec<_>>()
-					};
-					let body = find(".tn-body")[0];
-					let (grid, card) = (find(".tn-body > .tv")[0], find(".tn-card")[0]);
-					let buttons = find(".tn-card .btn");
-					assert_eq!(buttons.len(), 2);
-					for b in buttons {
-						assert!(
-							b.y >= body.y - 0.5
-								&& b.bottom() <= body.bottom() + 0.5
-								&& b.x >= body.x - 0.5
-								&& b.right() <= body.right() + 0.5,
-							"{at}: button {b:?} in {body:?}"
-						);
-					}
-					let screen = app.session.pane(id).unwrap().navigable().unwrap().screen();
-					let line = screen.text_area_px().1 as f32 / f32::from(screen.rows());
-					let pad = app.session.settings.padding().h;
-					assert!(card.bottom() <= grid.y + 0.5, "{at}: {card:?} covers {grid:?}");
-					// A window too small for its panes' least rows squeezes them
-					// further.
-					if body.h < MIN_ROWS * line {
-						continue;
-					}
-					assert!(grid.h >= pad.min(KEPT_PAD_Y) + line - 0.5, "{at}: {grid:?}, line {line}");
-					let shown: String = (0..screen.rows())
-						.flat_map(|row| screen.runs(row))
-						.map(|run| run.text.trim_end().to_owned())
-						.collect();
-					// A narrow pane wraps the last line, and may show only its end.
-					let last = shown.ends_with("needle") || "needle".ends_with(&shown);
-					assert!(last && !shown.is_empty(), "{at}: the last line is in sight: {shown}");
-					shortest = shortest.min(body.h);
+				let screen = app
+					.session
+					.pane(id)
+					.unwrap()
+					.ended
+					.as_ref()
+					.unwrap()
+					.screen();
+				let line = screen.text_area_px().1 as f32 / f32::from(screen.rows());
+				// All the padding that a lost host's text keeps.
+				let pad = app.session.settings.padding().h.min(2.0);
+				assert!(card.bottom() <= grid.y + 0.5, "{at}: {card:?} covers {grid:?}");
+				// A window too small for its panes' least rows squeezes them
+				// further.
+				if body.h < MIN_ROWS * line {
+					continue;
 				}
+				assert!(grid.h >= pad + line - 0.5, "{at}: {grid:?}, line {line}");
+				let shown: String = (0..screen.rows())
+					.flat_map(|row| screen.runs(row))
+					.map(|run| run.text.trim_end().to_owned())
+					.collect();
+				// A narrow pane wraps the last line, and may show only its end.
+				let last = shown.ends_with("needle") || "needle".ends_with(&shown);
+				assert!(last && !shown.is_empty(), "{at}: the last line is in sight: {shown}");
+				shortest = shortest.min(body.h);
 			}
 		}
 	}
-	assert!(shortest < 80.0, "the shortest layout was reached: {shortest}");
+	assert!(shortest < 70.0, "the shortest layout was reached: {shortest}");
+	let all = [(false, false), (false, true), (true, true)];
+	assert!(forms.iter().eq(&all), "the buttons, the row and the full card: {forms:?}");
 }

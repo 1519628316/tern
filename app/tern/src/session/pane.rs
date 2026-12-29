@@ -2146,3 +2146,6 @@ impl Pane {
 		})
 	}
 }
+
+#[cfg(all(test, desktop))]
+pub(super) mod tests;

@@ -24,6 +24,11 @@ impl Client {
 	pub(crate) fn reconnects(&self, level: u32) {
 		self.shared.welcomed(2, level, None);
 	}
+
+	/// The daemon is gone for good (window tests).
+	pub(crate) fn lose(&self) {
+		self.shared.push(Update::Lost);
+	}
 }
 
 /// Requests within the byte budget arrive in the order sent, and `close`
