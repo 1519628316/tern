@@ -1265,10 +1265,7 @@ pub fn advanced(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 	#[cfg(desktop)]
 	if crate::background_profile::effective(model.settings.background_profiling) {
 		digest_endpoint(doc, prefs, model, sec);
-		// The token is tied to the endpoint, so it needs one first.
-		if crate::background_profile::digest::endpoint(&model.settings.profile_digest_url).is_some() {
-			super::secret::row(doc, prefs, model, sec, super::secret::Secret::DigestToken);
-		}
+		super::secret::row(doc, prefs, model, sec, super::secret::Secret::DigestToken);
 	}
 
 	if let Some(dir) = crate::themes::folder() {

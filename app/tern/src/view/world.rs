@@ -760,8 +760,8 @@ impl scenario::World for World {
 				app.session.by_hand(|s| s.resize(*d, floor));
 			},
 			Self::Tab(TabOp::New) => s.new_tab(),
-			Self::Tab(TabOp::Next) => s.cycle_tab(1),
-			Self::Tab(TabOp::Prev) => s.cycle_tab(-1),
+			Self::Tab(TabOp::Next) => super::vtabs::cycle(app, 1, false),
+			Self::Tab(TabOp::Prev) => super::vtabs::cycle(app, -1, false),
 			Self::Tab(TabOp::Close) => {
 				let active = s.nav.active;
 				s.close_tab(active);

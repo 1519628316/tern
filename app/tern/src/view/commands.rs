@@ -2397,12 +2397,12 @@ impl Command {
 			Self::NextTab | Self::PrevTab => {
 				let step = if self == Self::NextTab { 1 } else { -1 };
 				super::stage::head(app, step);
-				app.session.cycle_tab(step);
+				vtabs::cycle(app, step, false);
 			},
 			Self::NextTabAcross | Self::PrevTabAcross => {
 				let step = if self == Self::NextTabAcross { 1 } else { -1 };
 				super::stage::head(app, step);
-				app.session.cycle_tab_across(step);
+				vtabs::cycle(app, step, true);
 			},
 			Self::MoveTabRight => s.move_tab(1),
 			Self::MoveTabLeft => s.move_tab(-1),

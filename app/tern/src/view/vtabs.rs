@@ -32,8 +32,8 @@
 //! dropping a pane on a head and ⌥↑↓.
 //!
 //! **Sorting** ([`TabSorting`], in the same places): each group's tabs keep
-//! their sessions' order, or go by status or title; sorted, they aren't
-//! dragged either.
+//! their sessions' order, or go by status or title; sorted, a tab is dragged
+//! to another session or out of the window, but not among its own.
 //!
 //! A tab whose group, status or title changes moves by itself in a list that
 //! goes by it, so it moves only once the change held for [`HOLD_MS`] (a title
@@ -126,7 +126,7 @@ use crate::{
 	limits::Limits,
 	session::{
 		Session, Tab, TabColor,
-		grouping::{GroupKey, TabStatus},
+		grouping::{GroupKey, SideGroup, TabStatus},
 		hosts::{self, HostId, HostState, host_of},
 	},
 	settings::{Layout, TabGrouping, TabOrientation, TabSorting},
@@ -346,14 +346,18 @@ pub fn mount_list(app: &mut Tern, side: NodeId) {
 	// The changes held back while the list was pointed at show together.
 	for kind in [EventKind::PointerLeave, EventKind::FocusOut] {
 		ui.on_event(list, kind, |doc, _| {
-			super::defer_tracked(doc, |app| {
-				if app.vtabs.shown.values().any(Listed::waits) {
-					sync(app);
-				}
-			});
+			super::defer_tracked(doc, let_go);
 		});
 	}
 	app.vtabs.list = list;
+}
+
+/// Something that held rows where they were went (the pointer, the focus, a
+/// menu): lists again the tabs whose change waits.
+pub fn let_go(app: &mut Tern) {
+	if app.vtabs.shown.values().any(Listed::waits) {
+		sync(app);
+	}
 }
 
 /// Mounts the filter row into the sidebar: the field, and a Preferences
@@ -469,8 +473,8 @@ pub const fn list(app: &Tern) -> NodeId {
 }
 
 /// Whether the list keeps tabs in their sessions' own order, which dragging
-/// and Move up and down change: it does unless it is grouped another way or
-/// sorted.
+/// among them and Move up and down change: it does unless it is grouped
+/// another way or sorted.
 pub fn ordered(app: &Tern) -> bool {
 	let settings = &app.session.settings;
 	!vertical(app)
@@ -556,6 +560,33 @@ pub fn listed_in(app: &Tern, space: u64) -> Vec<u64> {
 		.filter(|tab| tab.space == space)
 		.map(|tab| tab.id)
 		.collect()
+}
+
+/// The tab `step` places along from the active one, wrapping, among the
+/// current session's or, `across`, all of them: in the order the side tabs
+/// show them, filter and folds aside.
+pub fn cycled(app: &Tern, step: isize, across: bool) -> Option<usize> {
+	let s = &app.session;
+	if ordered(app) {
+		return if across {
+			s.cycled_tab_across(step)
+		} else {
+			s.cycled_tab(step)
+		};
+	}
+	let tabs: Vec<usize> = arranged(s, &app.vtabs)
+		.into_iter()
+		.flat_map(|group| group.tabs)
+		.filter(|&i| across || s.tabs[i].space == s.space)
+		.collect();
+	s.along(&tabs, step)
+}
+
+/// Activates the tab [`cycled`] names.
+pub fn cycle(app: &mut Tern, step: isize, across: bool) {
+	if let Some(index) = cycled(app, step, across) {
+		app.session.select_tab(index);
+	}
 }
 
 /// The list's groups, filter aside.
@@ -668,21 +699,14 @@ fn arrange(app: &mut Tern, faces: &HashMap<u64, Face>) {
 	if by == (TabGrouping::Session, TabSorting::Manual) {
 		return;
 	}
-	let menu = super::menus::is_open(app);
-	let held =
-		menu || app.ui.hovered_within(list).is_some() || app.ui.focused_within(list).is_some();
+	let held = super::menus::is_open(app)
+		|| app.ui.hovered_within(list).is_some()
+		|| app.ui.focused_within(list).is_some();
 	let now = app.ui.now;
 	let mut wait: Option<f64> = None;
 	let mut look_in = |left: Option<f64>| {
-		// The pointer and the focus say when they leave; a menu is looked at
-		// again.
-		let left = left.and_then(|left| {
-			if left > 0.0 {
-				Some(left)
-			} else {
-				menu.then_some(HOLD_MS)
-			}
-		});
+		// What holds a row longer says when it goes ([`let_go`]).
+		let left = left.filter(|&left| left > 0.0);
 		wait = wait.into_iter().chain(left).reduce(f64::min);
 	};
 	for tab in &s.tabs {
@@ -720,16 +744,36 @@ fn arrange(app: &mut Tern, faces: &HashMap<u64, Face>) {
 	});
 }
 
+/// The session's groups with the tabs listed in each, in the list's order:
+/// where [`arrange`] listed them, unless the grouping or sorting changed
+/// since.
+fn arranged(s: &Session, vtabs: &Vtabs) -> Vec<SideGroup> {
+	let current = vtabs.by == (s.settings.tab_grouping, s.settings.tab_sorting);
+	let listed = |tab: &Tab| vtabs.shown.get(&tab.id).filter(|_| current);
+	let mut groups = s.side_groups(|tab| {
+		listed(tab).map_or_else(|| s.group_key(tab), |listed| listed.group.shown.clone())
+	});
+	let sort = |i: usize| listed(&s.tabs[i]).map(|listed| &listed.sort.shown);
+	for group in &mut groups {
+		// Stable: equals keep their sessions' order.
+		group.tabs.sort_by(|&a, &b| match (sort(a), sort(b)) {
+			(Some(a), Some(b)) => a.cmp(b),
+			_ => Ordering::Equal,
+		});
+	}
+	groups
+}
+
 /// The groups for the session and `query`, in the list's order
 /// ([`Session::side_groups`]): the order stays put as sessions are
 /// switched. `faces`: every tab's. `picked`: the tabs picked together
-/// ([`tabbar::picked`]). `shown`: where the tabs are listed ([`arrange`]).
+/// ([`tabbar::picked`]). `vtabs`: where the tabs are listed ([`arranged`]).
 fn groups(
 	s: &Session,
 	mut faces: HashMap<u64, Face>,
 	query: &str,
 	picked: &[u64],
-	shown: &HashMap<u64, Listed>,
+	vtabs: &Vtabs,
 ) -> Vec<Group> {
 	// The numbers follow the sessions' order in every grouping: a shortcut
 	// keeps its tab when a status moves the row.
@@ -739,25 +783,14 @@ fn groups(
 		.enumerate()
 		.map(|(nth, i)| (i, nth))
 		.collect();
-	let sort = |i: usize| shown.get(&s.tabs[i].id).map(|listed| &listed.sort.shown);
-	let key = |tab: &Tab| {
-		shown
-			.get(&tab.id)
-			.map_or_else(|| s.group_key(tab), |listed| listed.group.shown.clone())
-	};
-	s.side_groups(key)
+	arranged(s, vtabs)
 		.into_iter()
-		.filter_map(|mut group| {
+		.filter_map(|group| {
 			let session = group.key.session();
 			let total = group.tabs.len();
 			let shown = |i: usize| s.tabs[i].space == s.space && i == s.nav.active;
 			let current =
 				session.map_or_else(|| group.tabs.iter().any(|&i| shown(i)), |space| space == s.space);
-			// Stable: equals keep their sessions' order.
-			group.tabs.sort_by(|&a, &b| match (sort(a), sort(b)) {
-				(Some(a), Some(b)) => a.cmp(b),
-				_ => Ordering::Equal,
-			});
 			let rows: Vec<Row> = group
 				.tabs
 				.into_iter()
@@ -849,7 +882,7 @@ fn sync(app: &mut Tern) {
 		.collect();
 	arrange(app, &faces);
 	let query = app.ui.input_value(input).trim();
-	let mut groups = groups(&app.session, faces, query, &tabbar::picked(app), &app.vtabs.shown);
+	let mut groups = groups(&app.session, faces, query, &tabbar::picked(app), &app.vtabs);
 	let heads = heads(&app.session);
 	let empty = groups.is_empty().then(|| {
 		if query.is_empty() {
@@ -2262,6 +2295,49 @@ pub(in crate::view) mod tests {
 		assert!(app.vtabs.timer.is_none());
 		point(&mut app, 900.0, 400.0);
 		groups_are(&app, &[("Blocked", &[b]), ("Failed", &[c]), ("No status", &[a])]);
+	}
+
+	/// A menu keeps rows where they are as the pointer does, with no timer
+	/// running for it; as it closes they move.
+	#[test]
+	fn rows_stay_while_a_menu_is_open() {
+		let (mut app, [a, b, c]) = by_status();
+		let items = arrange_items(&app);
+		super::super::menus::open_at(&mut app, 400.0, 300.0, items);
+		app.render();
+		report(&mut app, b, "blocked");
+		pass(&mut app, 4000.0);
+		pass(&mut app, 5000.0);
+		groups_are(&app, &[("No status", &[a, b, c])]);
+		assert!(app.vtabs.timer.is_none());
+		super::super::menus::close(&mut app);
+		app.render();
+		groups_are(&app, &[("Blocked", &[b]), ("No status", &[a, c])]);
+	}
+
+	/// Next and previous tab step through the rows as they show: within the
+	/// session, and on through every one of them.
+	#[test]
+	fn next_tab_follows_the_rows() {
+		let (mut app, [a, b, c]) = by_status();
+		report(&mut app, c, "blocked");
+		report(&mut app, b, "working");
+		pass(&mut app, 4000.0);
+		pass(&mut app, 5000.0);
+		groups_are(&app, &[("Blocked", &[c]), ("Working", &[b]), ("No status", &[a])]);
+		let index = app.session.tab_index(c).expect("the tab");
+		app.session.select_tab(index);
+		let mut step = |step: isize, across: bool| {
+			cycle(&mut app, step, across);
+			app.session.tab().expect("a tab").id
+		};
+		assert_eq!([step(1, true), step(1, true), step(1, true)], [b, a, c]);
+		assert_eq!(step(-1, true), a, "round the end");
+		assert_eq!([step(1, false), step(1, false)], [b, a], "`c` is another session's");
+
+		// Another grouping's order counts at once, before the list shows it.
+		app.session.settings.tab_grouping = TabGrouping::Directory;
+		assert_eq!(cycled(&app, 1, true), app.session.tab_index(b));
 	}
 
 	/// A `cd` in another tab waits as a status does, and leaves the row where

@@ -85,8 +85,10 @@ held for a moment, and never while the pointer is over the list.
 
 A split tab goes by its most urgent block's status, and by its first block's
 directory. Tabs keep their sessions and their numbers however they are
-listed, and each remote host keeps its own groups; to rearrange tabs by
-dragging them, group by session and sort by Manual.
+listed, and each remote host keeps its own groups. **Next tab** and **Previous
+tab** go through the tabs in the order shown. Grouped by session, a tab can be
+dragged to another session or out of the window; to rearrange a session's tabs
+by dragging, sort by Manual too.
 
 **Peek at tabs** ⌃⌥↓ (Ctrl+Alt+↓) and **Mission Control** ⌃⌥↑ (Ctrl+Alt+↑)
 show your tabs at a glance. On a Mac trackpad, Settings › Terminal ›

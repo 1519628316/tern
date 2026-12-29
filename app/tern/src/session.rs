@@ -3263,22 +3263,20 @@ impl Session {
 		(tabs, at)
 	}
 
-	/// The index of the current space's tab `step` places along from the
-	/// active one, wrapping: what [`Self::cycle_tab`] activates (the tab swipe
-	/// names it before it does).
-	pub fn cycled_tab(&self, step: isize) -> Option<usize> {
-		let (tabs, at) = self.space_position();
+	/// The one of `tabs` (indices) `step` places along from the active tab,
+	/// wrapping.
+	pub fn along(&self, tabs: &[usize], step: isize) -> Option<usize> {
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
+		let at = tabs.iter().position(|&i| i == self.nav.active);
 		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
 		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
 		tabs.get(to).copied()
 	}
 
-	/// Activates the current space's tab `step` places along, wrapping.
-	pub fn cycle_tab(&mut self, step: isize) {
-		if let Some(index) = self.cycled_tab(step) {
-			self.select_tab(index);
-		}
+	/// The index of the current space's tab `step` places along from the
+	/// active one, wrapping, in the space's own order.
+	pub fn cycled_tab(&self, step: isize) -> Option<usize> {
+		self.along(&self.space_tabs(self.space), step)
 	}
 
 	/// The index of the tab `step` places along from the active one across
@@ -3296,19 +3294,7 @@ impl Session {
 			.into_iter()
 			.flat_map(|space| self.space_tabs(space.id))
 			.collect();
-		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
-		let at = tabs.iter().position(|&i| i == self.nav.active);
-		let from = at.and_then(|a| isize::try_from(a).ok()).unwrap_or(0);
-		let to = usize::try_from((from + step).rem_euclid(n)).unwrap_or(0);
-		tabs.get(to).copied()
-	}
-
-	/// Activates the tab `step` places along across sessions, wrapping
-	/// ([`Self::cycled_tab_across`]): switches session at either end of one.
-	pub fn cycle_tab_across(&mut self, step: isize) {
-		if let Some(index) = self.cycled_tab_across(step) {
-			self.select_tab(index);
-		}
+		self.along(&tabs, step)
 	}
 
 	/// Moves the active tab `step` places along its space's tabs, wrapping.

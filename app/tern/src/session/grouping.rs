@@ -591,6 +591,23 @@ mod tests {
 		Session::refresh_remotes(&mut s.side_groups, id, &dir);
 		settle(&mut s);
 		assert_eq!(listed(&s), want(&[("git.example.com/team/lib", 1), ("me/app", 3)]));
+
+		// `git remote set-url` at a checkout's root moves the tab in a
+		// directory below it too.
+		s.new_tab();
+		let below = s.focus_id().expect("a pane");
+		std::fs::create_dir(dir.join("src")).expect("dir");
+		s.pane_mut(below).expect("the pane").dir.path = dir.join("src");
+		settle(&mut s);
+		assert_eq!(listed(&s), want(&[("git.example.com/team/lib", 1), ("me/app", 4)]));
+		std::fs::write(dir.join(".git/config"), "[remote \"x\"]\n\turl = github.com:me/new\n")
+			.expect("config");
+		Session::refresh_remotes(&mut s.side_groups, id, &dir);
+		settle(&mut s);
+		assert_eq!(
+			listed(&s),
+			want(&[("git.example.com/team/lib", 1), ("me/app", 2), ("me/new", 2)])
+		);
 	}
 
 	#[test]
