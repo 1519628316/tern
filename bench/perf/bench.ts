@@ -376,11 +376,16 @@ function darwinEnvironment(): DarwinEnvironment {
 	const main = displays.find(d => d.spdisplays_main === 'spdisplays_yes');
 	const width = (size: string | undefined) => Number(/^(\d+)/.exec(size ?? '')?.[1] ?? 0);
 	const scale = width(main?._spdisplays_pixels) / width(main?._spdisplays_resolution);
+	if (!Number.isFinite(scale) || scale <= 0) {
+		throw new Error(
+			"cannot read the main display's scale from system_profiler SPDisplaysDataType, which every run is checked against",
+		);
+	}
 	const lowPower = /lowpowermode\s+(\d)/.exec(sh('pmset', ['-g']))?.[1] ?? '?';
 	return {
 		platform: 'darwin',
 		refreshHz: Number(/@ ([\d.]+)\s*Hz/.exec(main?._spdisplays_resolution ?? '')?.[1] ?? 0),
-		scale: Number.isFinite(scale) ? scale : 1,
+		scale,
 		host: hostname(),
 		os: ['productName', 'productVersion', 'buildVersion']
 			.map(k => sh('sw_vers', [`-${k}`]).trim())
