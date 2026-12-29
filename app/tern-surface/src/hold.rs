@@ -496,7 +496,8 @@ fn held_block(ui: &UiDocument, el: NodeId) -> Option<NodeId> {
 }
 
 /// A prompt's or reply's menu. Its preview is the turn's markdown and plain
-/// text, its thoughts left out.
+/// text, its thoughts and the output of its tools and command blocks left
+/// out, as a selection of the whole turn leaves them.
 fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let (n, of) = turn_number(doc, node);
 	// The turn's own list for a long press, else (an omp before it) its
@@ -507,7 +508,7 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let mut usage = None;
 	let mut texts = Vec::new();
 	walk(doc, node, &mut |n| {
-		if view::is_thought(n) {
+		if view::is_thought(n) || matches!(n.kind(), Kind::Tool | Kind::Block) {
 			return false;
 		}
 		let p = Props(n.props());
@@ -557,7 +558,8 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	if node.kind() == Kind::Md || select::says(node, node) {
 		texts.push(node);
 	}
-	// Without a copy action, or a program left to run it, its text copies.
+	// Without a copy action, or a program left to run it, its text copies;
+	// without text either, nothing does.
 	let copy = rows
 		.iter()
 		.position(|r| matches!(&r.choice, Choice::Act { act, .. } if act.starts_with("copy")));
@@ -568,16 +570,21 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 		};
 		let mut parts: Vec<_> = texts.iter().map(text).collect();
 		parts.retain(|part| !part.is_empty());
-		let choice = Choice::Copy(parts.join("\n\n"));
-		if let Some(i) = copy {
-			rows[i].choice = choice;
-		} else if !parts.is_empty() {
-			let label = if user {
-				tr!("hold.copy_message")
-			} else {
-				tr!("hold.copy_reply")
-			};
-			rows.insert(0, row(Icon::Copy, &label, None, choice));
+		let text = (!parts.is_empty()).then(|| Choice::Copy(parts.join("\n\n")));
+		match (copy, text) {
+			(Some(i), Some(text)) => rows[i].choice = text,
+			(Some(i), None) => {
+				rows.remove(i);
+			},
+			(None, Some(text)) => {
+				let label = if user {
+					tr!("hold.copy_message")
+				} else {
+					tr!("hold.copy_reply")
+				};
+				rows.insert(0, row(Icon::Copy, &label, None, text));
+			},
+			(None, None) => {},
 		}
 	}
 	rows.push(row(Icon::AlignJustify, &tr!("hold.select_text"), None, Choice::Select));

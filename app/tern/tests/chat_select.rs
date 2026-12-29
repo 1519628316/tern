@@ -1751,6 +1751,64 @@ fn a_message_of_plain_text_selects_and_copies() {
 	assert_eq!((chat.selected(), chat.count(".sf-hold")), (String::new(), 1));
 }
 
+/// A prompt of only a picture has no text to copy: once its program exited,
+/// the message menu offers no copy that would empty the clipboard.
+#[test]
+fn a_message_without_text_offers_no_copy_once_its_program_exited() {
+	let main = json!([
+		{"id": "u", "k": "card", "p": {"role": "omp.user", "tone": "user"}, "c": [
+			{"id": "u.tools", "k": "row", "p": {"role": "omp.user.tools"}, "c": [
+				{"id": "u.copy", "k": "icon", "p": {"name": "copy", "role": "omp.user.tool", "actions": {"click": "copy-message"}}},
+			]},
+			{"id": "u.body", "k": "md", "p": {"text": ""}},
+			{"id": "u.pic", "k": "image", "p": {"alt": "Meadow"}},
+		]},
+	]);
+	for (exited, rows) in
+		[(false, &["Copy message", "Select text…"][..]), (true, &["Select text…"][..])]
+	{
+		let mut chat = Chat::of("agent.session", &main);
+		if exited {
+			chat.exit();
+		}
+		let at = chat.word("u.pic", "Meadow");
+		chat.hold(at);
+		assert_eq!(chat.rows(), rows, "{exited}");
+	}
+}
+
+/// The message menu's copy of a reply, without the program's own or in place
+/// of an exited one's, leaves out the output of its tools and command blocks.
+#[test]
+fn copy_reply_leaves_tool_output_out() {
+	let copy = json!({"id": "r.copy", "k": "icon", "p": {"name": "copy", "role": "omp.turn.copy", "actions": {"click": "copy-answer"}}});
+	for exited in [false, true] {
+		let mut parts = vec![
+			json!({"id": "r.a", "k": "md", "p": {"text": "Before it"}}),
+			json!({"id": "r.t", "k": "tool", "p": {"name": "web_search", "title": "Search", "status": "done"}, "c": [
+				{"id": "r.m", "k": "md", "p": {"text": "[1] search result"}},
+			]}),
+			json!({"id": "r.k", "k": "block", "p": {"cmd": "ls", "state": "done"}, "c": [
+				{"id": "r.l", "k": "md", "p": {"text": "listed"}},
+			]}),
+			json!({"id": "r.b", "k": "md", "p": {"text": "After it"}}),
+		];
+		if exited {
+			parts.push(copy.clone());
+		}
+		let main = json!([{"id": "r", "k": "col", "p": {"chatPart": "reply"}, "c": parts}]);
+		let mut chat = Chat::of("agent.session", &main);
+		if exited {
+			chat.exit();
+		}
+		let at = chat.word("r.b", "After");
+		chat.hold(at);
+		assert_eq!(chat.selected(), "After", "{exited}");
+		chat.choose("Copy reply");
+		assert_eq!(chat.copied().as_deref(), Some("Before it\n\nAfter it"), "{exited}");
+	}
+}
+
 /// A selection across a tool in a reply copies none of its output, drawn or
 /// out of sight, as it highlights none.
 #[test]
@@ -1762,6 +1820,7 @@ fn copying_across_a_tool_leaves_its_output_out() {
 			{"id": "r.a", "k": "md", "p": {"text": "Before it"}},
 			{"id": "r.t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done"}, "c": [
 				{"id": "r.c", "k": "code", "p": {"text": output.join("\n")}},
+				{"id": "r.m", "k": "md", "p": {"text": "[1] search result"}},
 			]},
 			{"id": "r.b", "k": "md", "p": {"text": "After it"}},
 		]},
