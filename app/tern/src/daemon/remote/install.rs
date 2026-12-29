@@ -1099,20 +1099,6 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(exe) => exe,
 		Err(error) => return fail(&error.to_string()),
 	};
-	if exe.to_string_lossy().chars().any(char::is_control) {
-		return fail(&format!("executable path contains control characters: {:?}", exe));
-	}
-	let root = stencil_os::user::is_root();
-	// The system service proper (not staged, not a user's): it runs as root.
-	let system = !args.user && !staging && root;
-	let exe = if system {
-		match service_program(&exe) {
-			Ok(exe) => exe,
-			Err(why) => return fail(&why),
-		}
-	} else {
-		exe
-	};
 	let account = if args.user {
 		match Account::current() {
 			Some(account) => Some(account),
@@ -1124,15 +1110,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let Some(state) = serve::state_dir(args.user, args.state.as_deref()) else {
 		return fail("no config directory for the host key; pass --state-dir DIR");
 	};
-	if !state.is_absolute() {
-		return fail(&stencil_i18n::tr!(
-			"daemon.remote_install.state_directory_give_absolute_path",
-			state = stencil_i18n::Arg::display(&state.display()),
-		));
+	if let Err(why) = validate_service_paths(&exe, &state) {
+		return fail(&why);
 	}
-	if state.to_string_lossy().chars().any(char::is_control) {
-		return fail(&format!("state directory contains control characters: {:?}", state));
-	}
+	let root = stencil_os::user::is_root();
 	if !args.user
 		&& !staging
 		&& root
@@ -1140,6 +1121,16 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	{
 		return fail(&why);
 	}
+	// The system service proper (not staged, not a user's): it runs as root.
+	let system = !args.user && !staging && root;
+	let exe = if system {
+		match service_program(&exe) {
+			Ok(exe) => exe,
+			Err(why) => return fail(&why),
+		}
+	} else {
+		exe
+	};
 	let access = state.join(policy::POLICY_FILE);
 	let existing = under(&prefix, &access).exists();
 	let mut allow = args.allow.clone();
@@ -1482,6 +1473,25 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 ///
 /// # Errors
 /// What failed, for people.
+/// Validates paths written into the installed service unit so `systemd_quote`
+/// and `installed_in` agree on the executable and state directory.
+#[cfg(unix)]
+fn validate_service_paths(exe: &Path, state: &Path) -> Result<(), String> {
+	if !state.is_absolute() {
+		return Err(stencil_i18n::tr!(
+			"daemon.remote_install.state_directory_give_absolute_path",
+			state = stencil_i18n::Arg::display(&state.display()),
+		));
+	}
+	if exe.to_string_lossy().chars().any(char::is_control) {
+		return Err(format!("executable path contains control characters: {:?}", exe));
+	}
+	if state.to_string_lossy().chars().any(char::is_control) {
+		return Err(format!("state directory contains control characters: {:?}", state));
+	}
+	Ok(())
+}
+
 #[cfg(unix)]
 pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
@@ -1498,6 +1508,7 @@ pub(super) fn enable_user() -> Result<(), String> {
 	})?;
 	let state = serve::state_dir(true, None)
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_config_directory_host_key"))?;
+	validate_service_paths(&exe, &state)?;
 	let env = proxy_env();
 	let service = Service {
 		exe:   &exe,
@@ -2563,9 +2574,50 @@ mod tests {
 		let rendered = rule(injected_user, true);
 		let (policy, _) = access::parse(&rendered).expect("rendered rule must remain valid TOML");
 		assert!(
-			!policy.allows(Method::SshKey, "SHA256:k", "root", Privilege::Root),
-			"injected [[allow]] rule escalated access:\n{rendered}"
+			!policy.allows(Method::SshKey, "SHA256:k", "bob", Privilege::User),
+			"injected [[allow]] rule escalated access to unrelated user:\n{rendered}"
 		);
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:k", "root", Privilege::Root),
+			"injected [[allow]] rule escalated access to root:\n{rendered}"
+		);
+		assert!(
+			policy.allows(Method::SshKey, "SHA256:k", injected_user, Privilege::User),
+			"rendered rule must round-trip the literal user:\n{rendered}"
+		);
+		let (normal_policy, _) =
+			access::parse(&rule("alice", true)).expect("normal rule must remain valid TOML");
+		assert!(normal_policy.allows(Method::SshKey, "SHA256:k", "alice", Privilege::User));
+		assert!(!normal_policy.allows(Method::SshKey, "SHA256:k", "bob", Privilege::User));
+
+		assert!(validate_service_paths(Path::new("/opt/tern"), Path::new("/etc/tern")).is_ok());
+		assert!(validate_service_paths(Path::new("/opt/tern"), Path::new("relative/tern")).is_err());
+		for bad in ["/tmp/a\tb", "/tmp/a\nb", "/tmp/a\rb", "/tmp/a\0b"] {
+			assert!(
+				validate_service_paths(Path::new("/opt/tern"), Path::new(bad)).is_err(),
+				"state path with control char must be rejected: {bad:?}"
+			);
+			assert!(
+				validate_service_paths(Path::new(bad), Path::new("/etc/tern")).is_err(),
+				"exe path with control char must be rejected: {bad:?}"
+			);
+		}
+		let valid_state = Path::new("/home/alice/.config/tern");
+		let valid_service = Service {
+			exe:   Path::new("/opt/tern"),
+			state: valid_state,
+			pass:  true,
+			allow: &[],
+			env:   &[],
+			user:  Some((Path::new("/home/alice"), 501)),
+		};
+		let rendered_unit = unit(USER_UNIT, &valid_service, &[
+			String::from("--user"),
+			String::from("--state-dir"),
+			valid_state.to_string_lossy().into_owned(),
+		]);
+		assert_eq!(installed_in(&rendered_unit).state_dir, Some(valid_state.to_path_buf()));
+
 		assert_eq!(toml_string("a\nb\rc\td\0"), "\"a\\nb\\rc\\td\\u0000\"");
 		assert_eq!(systemd_quote("a\tb\0", false), "\"a\\tb\\x00\"");
 		assert!(valid_env_user("alice"));
