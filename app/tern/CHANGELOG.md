@@ -15,9 +15,22 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Each tab remembers its own Files pane width
+- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+
+#### Carly
+
+- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+
 #### iOS & Android
 
 - **Select text in chats**: hold a word in a message on a phone to select it, with Copy, Select Paragraph and Select Message; ⋯ opens the message menu, now also with Quote, Ask Aside, Find and more for the selected text
+
+### Fixed
+
+#### omp & agent chats
+
+- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
 ## 1.0.7
 
