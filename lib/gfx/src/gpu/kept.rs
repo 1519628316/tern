@@ -57,7 +57,9 @@ fn store_validated(source: SourceId, dir: &Path) {
 	});
 }
 
-/// `constants` as a key holds them: by name, a later value of a name wins.
+/// `constants` as a key holds them: by name, a later value of a name wins, as
+/// in [`Wgsl::stage`]. Values are keyed by their exact bits, so `-0.0`, `0.0`
+/// and distinct NaNs stay apart.
 pub fn effective<'a>(constants: &[(&'a str, f64)]) -> Vec<(&'a str, u64)> {
 	let mut effective: Vec<_> = constants
 		.iter()

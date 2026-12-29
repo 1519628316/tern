@@ -17,15 +17,15 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+#### macOS
+
+- Tern opens with less CPU and memory from the second launch of a version on
+
 ## 1.0.7
 
 ### Changed
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
-
-#### macOS
-
-- Tern opens with less CPU and memory from the second launch of a version on
 
 ### Fixed
 
