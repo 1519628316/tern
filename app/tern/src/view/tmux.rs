@@ -403,7 +403,7 @@ pub(super) fn fit(
 					.find(|m| m.id == overlay.id)
 					.and_then(|m| m.term.as_mut());
 				if let Some(term) = hidden {
-					surface::hide(&mut overlay.surfaces, term);
+					surface::hide(&mut overlay.surfaces, term, ui.now);
 				}
 			}
 			continue;
@@ -490,9 +490,17 @@ pub(super) fn tick(
 	frames
 }
 
-/// Host pane `pane` went out of sight: the programs of its shown overlays
-/// hear it once ([`surface::hide`]).
-pub(super) fn hide(layer: &mut Layer, pane: &mut Pane) {
+impl Layer {
+	/// Whether an overlay's views hold input their program does not have
+	/// ([`surface::Views::holds_input`]).
+	pub(super) fn holds_input(&self) -> bool {
+		self.overlays.iter().any(|o| o.surfaces.holds_input())
+	}
+}
+
+/// Host pane `pane` went out of sight at `now`: the programs of its shown
+/// overlays hear it once ([`surface::hide`]).
+pub(super) fn hide(layer: &mut Layer, pane: &mut Pane, now: f64) {
 	let Some(tmux) = pane.tmux.as_mut() else {
 		return;
 	};
@@ -501,7 +509,7 @@ pub(super) fn hide(layer: &mut Layer, pane: &mut Pane) {
 		if overlay.shown
 			&& let Some(term) = tmux.mirror_mut(overlay.id).and_then(|m| m.term.as_mut())
 		{
-			surface::hide(&mut overlay.surfaces, term);
+			surface::hide(&mut overlay.surfaces, term, now);
 		}
 	}
 }
