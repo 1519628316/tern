@@ -12,7 +12,7 @@ use std::{
 use stencil_textbuf::{Bias, ChangeSet, Rope};
 
 use super::{
-	client::{FileEvent, Files, Origin},
+	client::{FileEvent, Files, Origin, Work},
 	hub::{Access, Hub, Sink, WATCH_SETTLE},
 	wire::{DiskChange, Error, Reply, Request},
 };
@@ -1986,7 +1986,7 @@ fn project_replace_updates_open_buffer_via_ot_and_writes_unopened_atomically() {
 				changes,
 				origin: Origin::Replace,
 				ack: false,
-				asked: true,
+				work: Work::Ours,
 			} if *d == doc => {
 				changes.apply(&mut rope);
 				saw_ot_edit = true;

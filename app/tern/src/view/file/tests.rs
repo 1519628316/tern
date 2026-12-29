@@ -703,6 +703,57 @@ fn a_glimpse_of_another_windows_unsaved_text_is_not_this_windows_work() {
 	}
 }
 
+/// The same when the other window starts editing under the look; text this
+/// window changed too, before or after, is its own.
+#[test]
+fn a_glimpse_another_window_starts_editing_under_stays_a_look() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let file = file_in(dir.path(), "notes.txt", "old\n");
+	let other = file_in(dir.path(), "other.txt", "other\n");
+	let (mut app, _) = window_on(&hub, dir.path());
+	let (mut theirs, _) = window_on(&hub, dir.path());
+	let look = open_row(&mut app, &file, Where::Glimpse);
+	until_text(&mut app, look, "old\n");
+	let editing = open(&mut theirs, Open::new(file.clone(), Where::Beside)).expect("a block");
+	until_text(&mut theirs, editing, "old\n");
+	let h = open_document(&mut theirs, editing, &file, false);
+	let type_there = |theirs: &mut Tern, text: &str| {
+		replace_document(theirs, h, text);
+		// The hub has it, and has said so.
+		hub.flush().expect("flushed");
+		poll(theirs);
+	};
+	for text in ["theirs\n", "theirs still\n"] {
+		type_there(&mut theirs, text);
+		until_text(&mut app, look, text);
+		assert!(!loses_text(&app, look), "nothing here to lose");
+	}
+	assert_eq!(open_row(&mut app, &other, Where::Glimpse), look, "the next look takes the card");
+	until_text(&mut app, look, "other\n");
+	assert_eq!(open_row(&mut app, &file, Where::Glimpse), look);
+	until_text(&mut app, look, "theirs still\n");
+	assert!(crate::view::glimpse::escape(&mut app));
+	assert_eq!(app.system.dialogs().count(), 0, "Esc asks nothing");
+	assert!(app.session.glimpse().is_none());
+	app.render();
+	hub.flush().expect("flushed");
+	until_text(&mut theirs, editing, "theirs still\n");
+	assert!(loses_text(&theirs, editing), "still theirs to save");
+
+	let look = open_row(&mut app, &file, Where::Glimpse);
+	until_text(&mut app, look, "theirs still\n");
+	let mine = open_document(&mut app, look, &file, false);
+	replace_document(&mut app, mine, "mine\n");
+	hub.flush().expect("flushed");
+	poll(&mut app);
+	assert!(loses_text(&app, look), "changed here too");
+	until_text(&mut theirs, editing, "mine\n");
+	type_there(&mut theirs, "both\n");
+	until_text(&mut app, look, "both\n");
+	assert!(loses_text(&app, look), "and still, whoever types next");
+}
+
 /// Replacing across the project changes a file another window opened first and
 /// has since closed: that is this window's work, so its glimpse asks.
 #[test]

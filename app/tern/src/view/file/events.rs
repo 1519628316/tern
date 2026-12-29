@@ -373,7 +373,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			crate::view::termlinks::answer(app, ticket, stat.ok().map(|s| s.kind))
 		},
-		FileEvent::Edited { doc, changes, origin, ack, asked } => {
+		FileEvent::Edited { doc, changes, origin, ack, work } => {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
@@ -405,8 +405,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				d.updated = Some(now);
 				d.disk_seq += 1;
 			}
-			if asked {
-				d.theirs = false;
+			match work {
+				client::Work::Ours => d.theirs = false,
+				client::Work::Theirs => d.theirs = true,
+				client::Work::Unchanged => {},
 			}
 			let dirty = app.files.client.dirty(doc);
 			mark_dirty(app, doc, dirty);

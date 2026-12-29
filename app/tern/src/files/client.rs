@@ -90,6 +90,18 @@ pub enum Inbound {
 /// Where a link delivers what it hears (called on the link's thread).
 pub type LinkSink = Arc<dyn Fn(Inbound) + Send + Sync>;
 
+/// Whose unsaved work a [`FileEvent::Edited`] leaves in its document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+	/// This window's: the hub made the change for it (its project replace, or
+	/// its language server's edit).
+	Ours,
+	/// Another window's: nothing here was unsaved before it.
+	Theirs,
+	/// Whose it was, or nobody's: the file's own change on disk.
+	Unchanged,
+}
+
 /// Who made a change the window receives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -224,9 +236,8 @@ pub enum FileEvent {
 		origin:  Origin,
 		/// It acknowledges the window's own change.
 		ack:     bool,
-		/// The hub made it for this window: its project replace, or its
-		/// language server's edit.
-		asked:   bool,
+		/// Whose unsaved work it leaves in the document.
+		work:    Work,
 	},
 	/// `doc` was written.
 	Saved {
@@ -1981,12 +1992,13 @@ impl Files {
 							changes: ChangeSet::default(),
 							origin: Origin::Local,
 							ack: true,
-							asked: false,
+							work: Work::Unchanged,
 						});
 						self.pump(doc);
 					}
 					return;
 				}
+				let clean = !d.dirty();
 				let Some(changes) = d.sync.remote(version, &changes) else {
 					self.resync(doc);
 					return;
@@ -2004,9 +2016,16 @@ impl Files {
 					Ticket::LspHost(on) => origin == Origin::Disk && *on == host,
 					_ => false,
 				});
+				let work = if asked {
+					Work::Ours
+				} else if clean && origin != Origin::Disk {
+					Work::Theirs
+				} else {
+					Work::Unchanged
+				};
 				self
 					.events
-					.push(FileEvent::Edited { doc, changes, origin, ack: false, asked });
+					.push(FileEvent::Edited { doc, changes, origin, ack: false, work });
 			},
 			Reply::Saved { handle, version, disk } => {
 				let Some(doc) = self.doc_of(host, handle) else {
