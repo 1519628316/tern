@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Some PDFs could crash on open when a table or image row was shorter than the file claimed
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
