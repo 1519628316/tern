@@ -613,6 +613,15 @@ pub(super) fn binding_wins(doc: &Document, mode: Mode, keys: &[Shortcut], action
 	})
 }
 
+/// Whether `keys` switch a Markdown file between its views, ahead of any
+/// editor chord they also name. Keyboard settings read this for their hints.
+pub(super) fn switches_markdown_view(keys: &[Shortcut]) -> bool {
+	let toggle = Action::Run(Command::ToggleSource);
+	wins(&keymap::current(), keys, &toggle, |other| {
+		*other == toggle || editor_claim(Mode::Rendered, other) == Some(true)
+	})
+}
+
 /// Claims determined by the target editor alone. An inactive split must
 /// not inherit a notebook, browser or terminal's local shortcuts.
 fn editor_claim(mode: Mode, action: &Action) -> Option<bool> {
