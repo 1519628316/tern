@@ -2422,6 +2422,12 @@ impl Session {
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
+		let glimpsed: Vec<u64> = self
+			.tabs
+			.iter()
+			.filter(|t| host_of(t.id) == host)
+			.filter_map(|t| t.glimpse.map(|g| g.pane))
+			.collect();
 		self.tabs.retain(|t| host_of(t.id) != host);
 		self.files.pins.retain(|&id, _| host_of(id) != host);
 		for t in &s.tabs {
@@ -2456,6 +2462,10 @@ impl Session {
 				files_width: t.files_width.map(crate::settings::clamp_files_width),
 			}
 		}));
+		// One holding work came back as a lasting block.
+		for id in glimpsed {
+			self.leave_private(id);
+		}
 		let closed = self.drop_missing_leaves(host);
 		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));

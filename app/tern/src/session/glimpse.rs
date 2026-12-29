@@ -137,7 +137,7 @@ impl Session {
 	/// Moves block `id`'s private pages, and the one its source goes back to,
 	/// to the store a new page starts in; one the user moved to another store
 	/// stays there.
-	fn leave_private(&mut self, id: u64) {
+	pub(super) fn leave_private(&mut self, id: u64) {
 		let Some(pane) = self.pane(id) else {
 			return;
 		};
@@ -243,6 +243,7 @@ impl Session {
 				self.end(&[gone]);
 			} else {
 				tracing::debug!(id = gone, "glimpse holding work outlived its tab");
+				self.leave_private(gone);
 				let focus = self.focus_id();
 				self.open_beside(focus, gone);
 			}

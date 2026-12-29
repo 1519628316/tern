@@ -93,8 +93,9 @@ pub type LinkSink = Arc<dyn Fn(Inbound) + Send + Sync>;
 /// Whose unsaved work a [`FileEvent::Edited`] leaves in its document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Work {
-	/// This window's: the hub made the change for it (its project replace, or
-	/// its language server's edit).
+	/// This window's: the hub made the change for it (its language server's
+	/// edit), or it is a project replace, anyone's. The window that asked for
+	/// one may not show the file, so each that does keeps it.
 	Ours,
 	/// Another window's: nothing here was unsaved before it.
 	Theirs,
@@ -2012,13 +2013,12 @@ impl Files {
 				};
 				// The hub edits the open files before it answers the request.
 				let asked = self.tickets.values().any(|t| match t {
-					Ticket::Replace(on) => origin == Origin::Replace && *on == host,
 					Ticket::LspHost(on) => origin == Origin::Disk && *on == host,
 					_ => false,
 				});
-				let work = if asked {
+				let work = if asked || origin == Origin::Replace {
 					Work::Ours
-				} else if clean && origin != Origin::Disk {
+				} else if clean && origin == Origin::Remote {
 					Work::Theirs
 				} else {
 					Work::Unchanged

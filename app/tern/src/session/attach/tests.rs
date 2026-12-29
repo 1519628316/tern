@@ -373,6 +373,13 @@ fn a_viewer_bound_since_outlives_a_structure_from_before() {
 	let mine = s.structure(LOCAL);
 	s.adopt(LOCAL, rebase(&kept, &mine, kept.clone()), Adopt::Update);
 	assert_eq!(bound(&s), (true, Some(html.clone())));
+	// Nor does one where the other window only scrolled the source.
+	let mut scrolled = kept.clone();
+	for file in scrolled.panes.iter_mut().filter_map(|p| p.file.as_mut()) {
+		file.top = 5;
+	}
+	s.adopt(LOCAL, rebase(&kept, &mine, scrolled), Adopt::Update);
+	assert_eq!(bound(&s), (true, Some(html.clone())));
 	// Even as it is, it turns no viewer back.
 	s.adopt(LOCAL, kept, Adopt::Update);
 	assert!(bound(&s).0);

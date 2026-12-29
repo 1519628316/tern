@@ -17,7 +17,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::Serialize;
 
-use super::attach::{SavedTab, Structure};
+use super::attach::{SavedPane, SavedTab, Structure};
 use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
@@ -176,8 +176,9 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 	for pane in &mut theirs.panes {
 		if let Some(shown) = mine.panes.iter().find(|p| p.id == pane.id)
 			&& let Some(was) = base.panes.iter().find(|p| p.id == pane.id)
-			// Only the window changed it.
-			&& same(was, pane)
+			// Only the window changed it; or it made a viewer or page of the
+			// file, where the other one merely moved its caret or scrolled.
+			&& (same(was, pane) || (shown.file.is_none() && same_file(was, pane)))
 		{
 			*pane = shown.clone();
 		}
@@ -214,6 +215,11 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		}
 	}
 	theirs
+}
+
+/// Whether `a` and `b` are file blocks of one file.
+fn same_file(a: &SavedPane, b: &SavedPane) -> bool {
+	matches!((&a.file, &b.file), (Some(a), Some(b)) if a.path == b.path)
 }
 
 /// Whether `a` and `b` say the same.

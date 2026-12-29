@@ -754,29 +754,32 @@ fn a_glimpse_another_window_starts_editing_under_stays_a_look() {
 	assert!(loses_text(&app, look), "and still, whoever types next");
 }
 
-/// Replacing across the project changes a file another window opened first and
-/// has since closed: that is this window's work, so its glimpse asks.
+/// Replacing across the project changes a file only this window shows: its
+/// glimpse holds the one copy and asks, whichever window replaced.
 #[test]
 fn a_project_replace_makes_a_glimpsed_text_this_windows_work() {
-	let dir = tempfile::tempdir().expect("tmp");
-	let hub = hub();
-	let file = file_in(dir.path(), "notes.txt", "old\n");
-	let (mut theirs, _) = window_on(&hub, dir.path());
-	let shown = open(&mut theirs, Open::new(file.clone(), Where::Beside)).expect("a block");
-	until_text(&mut theirs, shown, "old\n");
-	let (mut app, _) = window_on(&hub, dir.path());
-	let look = open_row(&mut app, &file, Where::Glimpse);
-	until_text(&mut app, look, "old\n");
-	assert!(close_pane(&mut theirs, shown));
-	theirs.render();
-	hub.flush().expect("flushed");
+	for by_other in [false, true] {
+		let dir = tempfile::tempdir().expect("tmp");
+		let hub = hub();
+		let file = file_in(dir.path(), "notes.txt", "old\n");
+		let (mut other, _) = window_on(&hub, dir.path());
+		let shown = open(&mut other, Open::new(file.clone(), Where::Beside)).expect("a block");
+		until_text(&mut other, shown, "old\n");
+		let (mut app, _) = window_on(&hub, dir.path());
+		let look = open_row(&mut app, &file, Where::Glimpse);
+		until_text(&mut app, look, "old\n");
+		assert!(close_pane(&mut other, shown));
+		other.render();
+		hub.flush().expect("flushed");
 
-	let options = stencil_files::search::SearchOptions::default();
-	fetch::replace(&mut app, LOCAL, dir.path(), "old", "new", options, Vec::new());
-	until_text(&mut app, look, "new\n");
-	assert!(crate::view::glimpse::escape(&mut app));
-	assert_eq!(app.system.dialogs().count(), 1, "Esc asks");
-	assert!(app.session.pane(look).is_some());
+		let options = stencil_files::search::SearchOptions::default();
+		let replacing = if by_other { &mut other } else { &mut app };
+		fetch::replace(replacing, LOCAL, dir.path(), "old", "new", options, Vec::new());
+		until_text(&mut app, look, "new\n");
+		assert!(crate::view::glimpse::escape(&mut app));
+		assert_eq!(app.system.dialogs().count(), 1, "Esc asks, by_other: {by_other}");
+		assert!(app.session.pane(look).is_some());
+	}
 }
 
 /// A glimpsed page loads in the private store, its source and back and the
