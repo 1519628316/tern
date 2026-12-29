@@ -667,6 +667,26 @@ impl Screen {
 		self.surface_buffer_switched();
 	}
 
+	/// Leaves the alternate screen a killed program left on, and undoes what
+	/// else it set that would keep the shell's prompt from working: the scroll
+	/// region, a hidden cursor, mouse reporting and the alternate screen's
+	/// keyboard flags. The cursor's shape stays: the shell may have set its
+	/// prompt's already.
+	pub(super) fn leave_killed_program(&mut self) {
+		let (shape, shape_set, blink) =
+			(self.look.cursor_shape, self.look.cursor_shape_set, self.modes.cursor_blink);
+		self.vt.top = 0;
+		self.vt.bottom = self.rows - 1;
+		self.toggle_alt(true);
+		self.look.cursor_shape = shape;
+		self.look.cursor_shape_set = shape_set;
+		self.modes.cursor_blink = blink;
+		self.modes.show_cursor = true;
+		self.modes.mouse_tracking = MouseTracking::Off;
+		self.modes.mouse_encoding = MouseEncoding::Legacy;
+		self.vt.key_flags[1] = KeyFlagStack::new();
+	}
+
 	/// No pen, the default shape, blinking, at the origin.
 	pub(super) fn cursor_reset(&mut self) {
 		self.cursor = Cursor::default();
