@@ -365,7 +365,7 @@ impl RetainedComponent for FilesPane {
 					<span class="ft-count">{props.filter_count.as_str()}</span>
 				</div>
 				<div class="ft-main" retain={retention}>
-					<div class="ft-body" role="tree"
+					<div class="ft-body" role="tree" tabindex="-1"
 						aria-multiselectable="true" aria-label={body_aria}>
 						<div class="rows" style="position:relative;flex:none;width:100%"/>
 					</div>

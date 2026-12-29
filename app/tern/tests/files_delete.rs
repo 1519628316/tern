@@ -365,6 +365,35 @@ fn a_new_entry_past_the_last_row_scrolls_into_view() {
 	assert!(bottom <= last + 0.5, "field ends at {bottom}, last file at {last}");
 }
 
+/// The blank part of the tree targets the root, even with a folder selected.
+#[test]
+fn new_entries_from_blank_space_go_in_the_root() {
+	let mut folder = Folder::open("files-new-root");
+	let tree = folder.show(&[]);
+	folder.run("files touch parent/inside.txt");
+	folder.run("files wait");
+
+	for (button, name) in [("last", "new-folder"), ("first", "new.txt")] {
+		folder.run("files cursor parent");
+		folder.run("click .ft-body right");
+		folder.run("wait 300");
+		folder.run(&format!("click .tn-mi-btn:{button}-child"));
+		folder.run(&format!("type {name}"));
+		folder.press("Enter");
+	}
+	assert!(tree.join("new-folder").is_dir());
+	assert!(tree.join("new.txt").is_file());
+
+	folder.run("files select parent new-folder");
+	folder.run("click .ft-body");
+	let selection = folder.session.app().session.files.root().unwrap().shown().2;
+	assert!(selection.is_empty() && selection.cursor().is_none());
+	folder.press("cmd+shift+n");
+	folder.run("type keyboard");
+	folder.press("Enter");
+	assert!(tree.join("keyboard").is_dir());
+}
+
 /// ⇧⌘N makes a folder while a row of Files has the focus, though it starts a
 /// session elsewhere. PCs start one with a key Files has no use for.
 #[test]
