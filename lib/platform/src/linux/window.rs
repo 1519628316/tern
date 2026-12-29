@@ -1311,8 +1311,7 @@ impl Win {
 			Some((text, begin, end)) => {
 				self.composing.set(true);
 				text.clone_into(&mut self.preedit.borrow_mut());
-				let clamp = |v: i32| usize::try_from(v).ok().map(|v| v.min(text.len()));
-				let cursor = clamp(begin).zip(clamp(end));
+				let cursor = preedit_cursor(&text, begin, end);
 				self.dispatch(Event::Preedit { text, cursor });
 			},
 			None => self.end_composition(),
@@ -1722,6 +1721,13 @@ pub fn outward(rect: &DRect, scale: f64) -> Option<[i32; 4]> {
 	])
 }
 
+/// Negative offsets hide the preedit cursor; otherwise both ends are byte
+/// offsets into the text, including for a backwards selection.
+fn preedit_cursor(text: &str, begin: i32, end: i32) -> Option<(usize, usize)> {
+	let offset = |v| usize::try_from(v).ok().map(|v| text.floor_char_boundary(v));
+	Some((offset(begin)?, offset(end)?))
+}
+
 /// Wheel notches of a scroll axis: its high-resolution steps (120 per
 /// notch), else its value in the server's units (10 per notch).
 fn notches(steps: i32, value: f64) -> f64 {
@@ -1748,6 +1754,15 @@ const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn preedit_cursor_respects_character_boundaries_and_hidden_offsets() {
+		let text = "にほん";
+		assert_eq!(preedit_cursor(text, 1, 5), Some((0, 3)));
+		assert_eq!(preedit_cursor(text, 12, 6), Some((text.len(), 6)));
+		assert_eq!(preedit_cursor(text, -1, 3), None);
+		assert_eq!(preedit_cursor(text, 3, -1), None);
+	}
 
 	#[test]
 	fn high_resolution_wheel_steps_scroll_their_fraction_of_a_notch() {
