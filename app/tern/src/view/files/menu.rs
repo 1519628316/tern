@@ -148,21 +148,35 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		return;
 	};
 	let rows = filetree::top_most(root);
+	let (_, flat, sel) = root.shown();
+	let include_children = !rows.is_empty() && sel.len() > rows.len();
 	let rows = if rows.is_empty() {
 		input::cursor(app).into_iter().collect()
 	} else {
 		rows
 	};
-	let paths: Rc<[SendPath]> = rows
-		.iter()
-		.filter_map(|&i| super::row_path(app, i))
-		.map(|(host, path, folder)| SendPath { file: FileRef { host, path }, folder })
-		.collect();
-	let target = match &*paths {
-		[] => return area(app, x, y),
-		[SendPath { folder: false, .. }] => Target::File,
-		[SendPath { folder: true, .. }] => Target::Folder,
-		many => Target::Many(many.iter().all(|p| !p.folder)),
+	// Sending a folder sends no contents. Include explicitly selected children
+	// in tree order, but keep the other actions on the top-most rows.
+	let send_path = |i| {
+		let (host, path, folder) = super::row_path(app, i)?;
+		Some(SendPath { file: FileRef { host, path }, folder })
+	};
+	let paths: Rc<[SendPath]> = if include_children {
+		flat
+			.rows()
+			.iter()
+			.enumerate()
+			.filter(|(_, row)| sel.contains(&row.tail))
+			.filter_map(|(i, _)| send_path(i))
+			.collect()
+	} else {
+		rows.iter().copied().filter_map(send_path).collect()
+	};
+	let target = match paths.first() {
+		None => return area(app, x, y),
+		Some(_) if rows.len() > 1 => Target::Many(paths.iter().all(|p| !p.folder)),
+		Some(path) if path.folder => Target::Folder,
+		Some(_) => Target::File,
 	};
 	let local = local(app);
 	let paste = can_paste(app);
@@ -177,7 +191,7 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 	if let Target::Many(_) = target {
 		head.push(MenuItem::section(stencil_i18n::tr!(
 			"files_carly.files_menu.n_items",
-			count = paths.len()
+			count = rows.len()
 		)));
 	}
 	match target {

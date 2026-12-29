@@ -36,7 +36,10 @@ use crate::{
 /// A file or folder as selected, without inspecting the agent's filesystem.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SendPath {
+	/// The selected entry's host and path.
 	pub file:   FileRef,
+	/// Whether the tree showed a folder when selected, not a check on the
+	/// agent's host.
 	pub folder: bool,
 }
 
@@ -61,11 +64,16 @@ impl Snippet {
 				let mut text = String::new();
 				for SendPath { file, folder } in paths.iter() {
 					let path = shown(&file.path, file.host, host, cwd).to_string_lossy();
-					let quote = paths.len() > 1 && path.contains(char::is_whitespace);
+					// A raw newline can act as Enter without bracketed paste.
+					let quote = path.contains(|c: char| {
+						c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '\'')
+					});
 					if quote {
 						text.push('"');
+						text.extend(path.escape_debug());
+					} else {
+						text.push_str(&path);
 					}
-					text.push_str(&path);
 					if *folder {
 						text.push('/');
 					}
@@ -340,6 +348,21 @@ mod tests {
 		assert_eq!(files.prompt(hosts::LOCAL, cwd), "\"Read me.md\" main.rs ");
 		let mixed = Snippet::Paths(Rc::new([src, readme]));
 		assert_eq!(mixed.prompt(hosts::LOCAL, cwd), "src/ \"Read me.md\" ");
+	}
+
+	#[test]
+	fn paths_are_distinct_single_line_tokens_even_without_bracketed_paste() {
+		let prompt = |names: &[&str]| {
+			let paths = names
+				.iter()
+				.map(|&name| SendPath { file: FileRef::local(name), folder: false })
+				.collect();
+			Snippet::Paths(paths).prompt(hosts::LOCAL, Path::new("/repo"))
+		};
+		assert_eq!(prompt(&["a b", "c"]), r#""a b" c "#);
+		assert_eq!(prompt(&["\"a", "b\"", "c"]), r#""\"a" "b\"" c "#);
+		assert_eq!(prompt(&["a b"]), r#""a b" "#);
+		assert_eq!(prompt(&["a\r\nb\t\u{1b}", r"a\nb"]), r#""a\r\nb\t\u{1b}" "a\\nb" "#);
 	}
 
 	#[test]
