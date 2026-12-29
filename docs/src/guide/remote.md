@@ -19,6 +19,10 @@ tern remote setup [user@]HOST[:SSH-PORT]
 Tern then connects over UDP port 8376, or through Stencil's relay when that
 port can't be reached.
 
+When a Linux systemd user service runs with `--authorized-keys`, setup adds
+the key there instead of to `~/.ssh/authorized_keys`. If that file isn't
+writable, setup prints the path and the line to add.
+
 On macOS, nobody needs to sign in at the desktop, and closing SSH or signing
 out of the desktop doesn't stop the service. Run **Add remote host…** again
 to move an older installation out of the desktop session; its host key stays
@@ -188,3 +192,7 @@ tests each step between this machine and the host on its own (the address,
 your keys, UDP to the port, the relay, the pinned host key and logging in)
 and prints `ok`, `warn`, `FAIL` with the fix, or `skip` for each. On the
 host, `tern remote doctor --host` checks the service's side.
+For a user service, run `tern remote doctor --host --mode user` as the user
+running it. On Linux, it checks the running systemd user service's key file
+and access policy, and `journalctl --user -u tern-remote` shows its log.
+For a system service, use `sudo tern remote doctor --host --mode system`.
