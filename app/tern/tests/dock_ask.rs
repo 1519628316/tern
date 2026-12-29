@@ -20,7 +20,10 @@
 //!
 //! An extension's yes/no question with 80 lines under its title
 //! (`omp-panel-confirm-long.jsonl`) used to put its answers below the
-//! window: its text scrolls, and the answers stay in the pane.
+//! window: its text scrolls, and the answers stay in the pane. A pick with
+//! more options than its card holds (`omp-panel-pick-long.jsonl`) scrolls to
+//! its last one under a title that stays, and a text prompt with a long
+//! explanation (`omp-panel-hook-input-long.jsonl`) keeps its field and buttons.
 
 use stencil_harness::{Session, Viewport};
 use stencil_math::DRect;
@@ -189,6 +192,58 @@ fn a_long_confirm_scrolls_with_its_answers_in_reach() {
 			"{style}: the last line ends at {}, below the question's foot {question:?}",
 			end.y + end.h
 		);
+	}
+}
+
+/// Asserts `inner` lies within `outer`, top to bottom.
+fn assert_within(outer: DRect, inner: DRect, what: &str) {
+	assert!(
+		inner.h > 0.0 && inner.y >= outer.y - 0.5 && inner.y + inner.h <= outer.y + outer.h + 0.5,
+		"{what} at {inner:?} leaves {outer:?}"
+	);
+}
+
+#[test]
+fn a_long_pick_scrolls_to_its_last_option_under_its_title() {
+	const CARD: &str = "[data-role='omp.overlay.hook-select']";
+	let mut session = boot("dock-pick");
+	for line in ["size 760 500", "ready", &play("omp-panel-pick-long.jsonl", 1), "wait 500"] {
+		run(&mut session, line);
+	}
+	let pane = rects(&mut session, ".tv")[0];
+	let card = rects(&mut session, CARD)[0];
+	assert_within(pane, card, "the card");
+	let head = rects(&mut session, &format!("{CARD} > [data-role='omp.hook-select.head']"))[0];
+	for part in ["title", "detail"] {
+		let text = rects(&mut session, &format!("{CARD} [data-role='omp.hook-select.{part}']"))[0];
+		assert_within(head, text, part);
+	}
+	let list = rects(&mut session, &format!("{CARD} > .sf-list"))[0];
+	assert_within(card, list, "the list");
+	run(&mut session, &format!("move {} {}", list.x + 40.0, list.y + 40.0));
+	run(&mut session, "wheel 0 5000");
+	run(&mut session, "wait 500");
+	let last = *rects(&mut session, &format!("{CARD} .sf-item"))
+		.last()
+		.expect("options");
+	assert_within(list, last, "the last option");
+}
+
+#[test]
+fn a_long_text_prompt_keeps_its_field_and_buttons() {
+	const CARD: &str = "[data-role='omp.overlay.hook-input']";
+	let mut session = boot("dock-prompt");
+	for line in ["size 760 300", "ready", &play("omp-panel-hook-input-long.jsonl", 1), "wait 500"] {
+		run(&mut session, line);
+	}
+	let pane = rects(&mut session, ".tv")[0];
+	let head = rects(&mut session, &format!("{CARD} > [data-role='omp.hook-input.head']"))[0];
+	let title = rects(&mut session, &format!("{CARD} [data-role='omp.hook-input.title']"))[0];
+	assert_within(head, title, "the title");
+	for part in ["[data-role='omp.hook-input.field']", "[data-role='omp.btn']"] {
+		for rect in rects(&mut session, &format!("{CARD} {part}")) {
+			assert_within(pane, rect, part);
+		}
 	}
 }
 

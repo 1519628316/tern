@@ -4941,7 +4941,7 @@
 		gap: 0;
 		padding: 0;
 		border-radius: 16px;
-		/* a long question scrolls, title and all; its answers stay in sight */
+		/* a long question scrolls, title and all, and so do more options than fit: the answers stay in sight */
 		max-height: 60vh;
 		overflow: hidden;
 		> * {
@@ -4954,10 +4954,14 @@
 			gap: 3px;
 			min-width: 0;
 			padding: 14px var(--hi-x) 12px;
-			flex: 0 1 auto;
-			min-height: 0;
+			/* gives way before the options do, down to its title and a line of what it asks */
+			flex: 0 1000 auto;
+			min-height: min(33px, 100%);
 			overflow-y: auto;
 			overscroll-behavior-y: contain;
+			&:has(> :is([data-role='omp.hook-input.detail'], [data-role='omp.hook-select.detail'])) {
+				min-height: min(55px, 100%);
+			}
 			box-shadow: inset 0 -1px 0 var(--l1);
 		}
 		.sf-text:is([data-role='omp.hook-input.title'], [data-role='omp.hook-select.title']) {
@@ -4982,6 +4986,11 @@
 		/* the options: the palette's rows, inset by the sheet's own 6px */
 		> .sf-list[data-role='omp.hook-select.options'] {
 			padding: 6px;
+			flex: 0 1 auto;
+			min-height: 3em;
+			> .sf-list-scroll {
+				min-height: 0;
+			}
 			.sf-list-slot {
 				gap: 1px;
 			}
