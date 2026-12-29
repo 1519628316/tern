@@ -17,15 +17,15 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+#### macOS
+
+- Windows open with their content already drawn, instead of showing up empty first
+
 ## 1.0.7
 
 ### Changed
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
-
-#### macOS
-
-- Windows open with their content already drawn, instead of showing up empty first
 
 ### Fixed
 
