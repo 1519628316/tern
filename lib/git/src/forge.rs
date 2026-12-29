@@ -61,6 +61,10 @@ pub fn remotes(config: &str) -> Vec<(String, String)> {
 /// Credentials, scheme, port and `.git` are dropped, the host is in lowercase
 /// (a github.com path too, which ignores case). `None` for local paths and
 /// `file://` remotes, which name no repository elsewhere.
+///
+/// A host's other name is another key, as `ssh.github.com` for GitHub:
+/// Tern's cloud keys stored environments by it, so a key never changes.
+/// [`remote_at`] names those alike.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn remote_key(remote: &str) -> Option<String> {
 	if remote.is_empty() || remote.chars().any(char::is_whitespace) {
@@ -110,7 +114,8 @@ fn host_path(host: &str, path: &str) -> Option<String> {
 
 /// The [`remote_key`] of the checkout holding `dir`: its `origin`'s, else its
 /// first remote's. Every worktree and subdirectory of a repository answers
-/// the same. Reads the repository's git config and runs no git.
+/// the same, and so do the addresses GitHub and GitLab give for SSH over the
+/// HTTPS port. Reads the repository's git config and runs no git.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn remote_at(dir: &std::path::Path) -> Option<String> {
 	let info = stencil_vcs::git::discover_info(dir).ok()??;
@@ -120,7 +125,6 @@ pub fn remote_at(dir: &std::path::Path) -> Option<String> {
 		.iter()
 		.find(|(name, _)| name == "origin")
 		.or_else(|| remotes.first())?;
-	// The addresses GitHub and GitLab give for SSH over the HTTPS port.
 	let key = remote_key(url)?;
 	Some(match key.split_once('/') {
 		Some(("ssh.github.com", path)) => format!("github.com/{}", path.to_lowercase()),

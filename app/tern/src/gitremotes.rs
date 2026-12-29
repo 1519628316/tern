@@ -80,9 +80,17 @@ impl GitRemotes {
 			.any(|known| known.asked)
 	}
 
-	/// Reads `dir` on `host` again, if the list shows it.
+	/// Reads `dir` on `host` again, if the list shows it, and with it what
+	/// else shows its remote: another directory or worktree of the same
+	/// repository changes with it.
 	pub fn refresh(&mut self, host: HostId, dir: &Path) {
-		if let Some(known) = self.known.get_mut(&host).and_then(|dirs| dirs.get_mut(dir)) {
+		let Some(dirs) = self.known.get_mut(&host) else {
+			return;
+		};
+		let Some(remote) = dirs.get(dir).map(|known| known.remote.clone()) else {
+			return;
+		};
+		for known in dirs.values_mut().filter(|known| known.remote == remote) {
 			known.due = true;
 		}
 	}
