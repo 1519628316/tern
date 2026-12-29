@@ -1167,6 +1167,10 @@ struct Replica {
 	/// The connection its text is on the way to ([`State::attach`]), unless
 	/// that may have closed it since ([`State::close`]).
 	opening: Option<u64>,
+	/// The version of the first text sent to it, and whether that was clean
+	/// ([`State::attach`]): its window may lack any later change until it is
+	/// live.
+	sent:    Option<(u64, bool)>,
 	/// The last sequence number applied.
 	seq:     u64,
 }
@@ -2787,6 +2791,7 @@ impl State {
 				id:      replica,
 				conn:    None,
 				opening: Some(conn),
+				sent:    None,
 				seq:     0,
 			});
 			entry.idle_since = None;
@@ -2814,6 +2819,7 @@ impl State {
 				id:      replica,
 				conn:    Some(conn),
 				opening: None,
+				sent:    None,
 				seq:     0,
 			});
 			let meta = entry.meta(access);
@@ -2838,6 +2844,7 @@ impl State {
 			id:      replica,
 			conn:    Some(conn),
 			opening: None,
+			sent:    None,
 			seq:     0,
 		});
 		let public = entry.public();
@@ -3023,6 +3030,10 @@ impl State {
 			return;
 		};
 		entry.attaching += 1;
+		let sent = (entry.version(), entry.is_clean());
+		if let Some(r) = entry.replicas.iter_mut().find(|r| r.id == replica) {
+			r.sent.get_or_insert(sent);
+		}
 		let meta = entry.meta(c.access);
 		let (rope, version, sink, tx) =
 			(entry.rope.snapshot(), entry.version(), c.sink.clone(), self.tx.clone());
@@ -4059,8 +4070,9 @@ impl State {
 			let Some(at) = entry.replicas.iter().position(own) else {
 				return;
 			};
-			// Not live yet, it lacks the changes made as its text went out.
-			early |= entry.replicas.remove(at).conn.is_none();
+			// Not live yet, it lacks what changed since its text was sent.
+			let gone = entry.replicas.remove(at);
+			early |= gone.conn.is_none() && gone.sent != Some((entry.version(), entry.is_clean()));
 			if let Some(waiters) = &mut entry.loading {
 				waiters.retain(|w| w.replica != replica);
 			}
@@ -4815,9 +4827,13 @@ mod tests {
 		entry.clean = Some(0);
 		entry.saved_since = true;
 		entry.unsaid = true;
-		entry
-			.replicas
-			.push(Replica { id: 7, conn: Some(1), opening: None, seq: 0 });
+		entry.replicas.push(Replica {
+			id:      7,
+			conn:    Some(1),
+			opening: None,
+			sent:    None,
+			seq:     0,
+		});
 		state.files.insert(42, entry);
 		state.paths.insert(path.clone(), 42);
 		state.renames.push_back(Rename {
@@ -5122,6 +5138,41 @@ mod tests {
 		}
 	}
 
+	/// The buffer changes as its text goes out to window 2, or is unsaved from
+	/// then on, or changed too much to catch up, so that a newer text goes out:
+	/// window 2 showed no such changes, and they stay as it closes the file,
+	/// the last to do so.
+	#[test]
+	fn unsaved_text_made_as_a_window_opens_the_file_stays() {
+		let changes: [fn(&mut State, &flume::Receiver<Msg>); 3] = [
+			|state, _| {
+				let changes = ChangeSet::insert(0, 0, "x");
+				state.request(1, Request::Edit { handle: SHOWN, base: 0, seq: 1, changes });
+			},
+			|state, _| state.files.get_mut(&SHOWN).expect("shown").clean = None,
+			|state, told| {
+				let entry = state.files.get_mut(&SHOWN).expect("shown");
+				entry.server.commit(ChangeSet::insert(0, 0, "x"));
+				entry.rope = Rope::from("x");
+				arrives(state, told);
+				assert_eq!(state.files[&SHOWN].attaching, 1, "a newer text is on its way");
+			},
+		];
+		let kept = changes.map(|change| {
+			let (mut state, told, path) = unshown();
+			let first = opens(&mut state, 1, &path);
+			arrives(&mut state, &told);
+			let replica = opens(&mut state, 2, &path);
+			change(&mut state, &told);
+			state.request(1, Request::Close { handle: SHOWN, replica: first, unseen: false });
+			state.request(2, Request::Close { handle: SHOWN, replica, unseen: false });
+			arrives(&mut state, &told);
+			lingers(&mut state);
+			state.files.contains_key(&SHOWN)
+		});
+		assert_eq!(kept, [true; 3]);
+	}
+
 	/// The text on its way to a copy closed since is not sent again, though it
 	/// is too old to catch up: a later copy would take it for its own.
 	#[test]
@@ -5271,16 +5322,21 @@ mod tests {
 		}
 
 		/// The `copies` of a file `window` closed come, the one asked for first
-		/// last, and close: whether its unsaved text, held as `handle`, stays.
-		fn keeps(&mut self, window: &mut Files, copies: usize, handle: u64) -> bool {
+		/// last, and close, once `live` or before: whether its unsaved text, held
+		/// as `handle`, stays.
+		fn keeps(&mut self, window: &mut Files, copies: usize, handle: u64, live: bool) -> bool {
 			for open in self.hold(copies, resolved).into_iter().rev() {
 				self.handle(open);
 			}
-			for text in self.hold(copies, attached) {
-				self.handle(text);
-			}
+			let texts = self.hold(copies, attached);
 			window.poll().for_each(drop);
-			for msg in self.hold(copies, close) {
+			let closes = self.hold(copies, close);
+			let (first, then) = if live {
+				(texts, closes)
+			} else {
+				(closes, texts)
+			};
+			for msg in first.into_iter().chain(then) {
 				self.handle(msg);
 			}
 			lingers(&mut self.state);
@@ -5476,34 +5532,37 @@ mod tests {
 
 	/// The hub restarts with a file's unsaved text, and the window closes the
 	/// file before it hears of it there: text it had shown, and so asked about,
-	/// goes, also when it was reading the file again; text that had not all
-	/// come stays.
+	/// goes, also when it was reading the file again, and whether the hub hears
+	/// of the close before it knows the text went out or after; text that had
+	/// not all come stays.
 	#[test]
 	fn unsaved_text_discarded_as_the_hub_restarts_goes() {
 		let cases =
 			[(true, false, false), (true, false, true), (true, true, false), (false, false, false)];
-		let kept = cases.map(|(heard, cut, again)| {
-			let (_dir, file) = five_bytes();
-			let mut before = Stepped::new(true);
-			before.cut = cut;
-			before.restores(&file, SHOWN);
-			let mut window = before.window();
-			let doc = window.open(&file, true);
-			if heard {
-				before.hold(1, attached);
-				window.poll().for_each(drop);
-			}
-			let mut hub = Stepped::new(true);
-			hub.restores(&file, SHOWN + 1);
-			window.in_process(LOCAL, &hub.hub);
-			if again {
-				window.resync(doc);
-			}
-			window.revert(doc);
-			window.close(doc);
-			hub.keeps(&mut window, 1 + usize::from(again), SHOWN + 1)
-		});
-		assert_eq!(kept, [false, false, true, true]);
+		for live in [true, false] {
+			let kept = cases.map(|(heard, cut, again)| {
+				let (_dir, file) = five_bytes();
+				let mut before = Stepped::new(true);
+				before.cut = cut;
+				before.restores(&file, SHOWN);
+				let mut window = before.window();
+				let doc = window.open(&file, true);
+				if heard {
+					before.hold(1, attached);
+					window.poll().for_each(drop);
+				}
+				let mut hub = Stepped::new(true);
+				hub.restores(&file, SHOWN + 1);
+				window.in_process(LOCAL, &hub.hub);
+				if again {
+					window.resync(doc);
+				}
+				window.revert(doc);
+				window.close(doc);
+				hub.keeps(&mut window, 1 + usize::from(again), SHOWN + 1, live)
+			});
+			assert_eq!(kept, [false, false, true, true], "live: {live}");
+		}
 	}
 
 	/// The hub restarts with text another window left unsaved, and the window
@@ -5511,7 +5570,8 @@ mod tests {
 	/// so it asked nothing, and the text stays.
 	#[test]
 	fn unsaved_text_a_window_never_showed_stays_as_the_hub_restarts() {
-		let kept = [false, true].map(|again| {
+		let cases = [(false, true), (true, true), (false, false), (true, false)];
+		let kept = cases.map(|(again, live)| {
 			let (_dir, file) = five_bytes();
 			let mut before = Stepped::new(true);
 			let mut window = before.window();
@@ -5524,9 +5584,9 @@ mod tests {
 				window.resync(doc);
 			}
 			window.close(doc);
-			hub.keeps(&mut window, 1 + usize::from(again), SHOWN)
+			hub.keeps(&mut window, 1 + usize::from(again), SHOWN, live)
 		});
-		assert_eq!(kept, [true; 2]);
+		assert_eq!(kept, [true; 4]);
 	}
 
 	/// A window reads a file with unsaved text again as the hub restarts: the
