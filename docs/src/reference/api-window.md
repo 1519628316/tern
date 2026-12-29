@@ -2717,6 +2717,7 @@ type TabSpec = {
 	split: Dir?,
 	ratio: number?,
 	launch: Launch?,
+	focus: boolean?,
 	[number]: TabSpec,
 }
 ```
@@ -2727,7 +2728,13 @@ setting the first side's share (default half); a node without
 them is a leaf that runs its `launch`. `cwd` is inherited downward until a
 node names its own, and a leaf's `launch.cwd` wins over both. `name` on the
 root names the tab, whether or not it is the active one when the build
-ends. A `launch` on a node that has children is ignored.
+ends. A `launch` or `focus` on a node that has children is ignored.
+
+A leaf with `focus = true` has the tab's focus once the tab is built; when
+several ask, the first does (`[1]` before `[2]`). When none asks, or the one
+that does can't start, the last pane opened has it. With
+`cx.layout:tab(spec, { focus = false })` the window stays where it is, and
+the leaf has the focus when the tab is next shown.
 
 The leftmost leaf opens the tab; the tree is then filled by splitting, `[1]`
 before `[2]` at each level. `tab` returns two values: the tab's id, and an
