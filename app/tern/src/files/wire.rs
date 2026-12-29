@@ -440,8 +440,9 @@ pub enum Request {
 		/// The replica id [`Reply::Meta`] gave it (0: an older window names
 		/// none).
 		replica: u64,
-		/// The copy's text had not all come: nobody was asked about unsaved
-		/// changes, so they stay.
+		/// The hub may hold unsaved changes the window never showed (the text
+		/// had not all come, or the window was catching up with the hub):
+		/// nobody was asked about them, so they stay.
 		unseen:  bool,
 	},
 	/// What `path` is: [`Reply::Stat`].
@@ -618,15 +619,19 @@ pub enum Reply {
 	/// again).
 	Chunk {
 		/// The file.
-		handle: u64,
+		handle:  u64,
 		/// Where it goes in the text.
-		offset: u64,
+		offset:  u64,
 		/// The text: a piece of the hub's rope (cloning shares its leaves).
-		text:   Rope,
+		text:    Rope,
 		/// How much of `size` ([`Reply::Meta`]) is loaded.
-		done:   u64,
+		done:    u64,
 		/// The last piece: the text is complete.
-		last:   bool,
+		last:    bool,
+		/// The replica it is for, as [`Reply::Meta`] named it: a window that
+		/// closed the file and opened it again may be sent both texts at once
+		/// (0: an older hub does not say).
+		replica: u64,
 	},
 	/// A piece of what [`Request::Bytes`] or [`Request::Thumbnail`] asked for.
 	Bytes {
@@ -1053,17 +1058,18 @@ impl From<&Reply> for pb::Reply {
 				version: *version,
 				size:    *size,
 			}),
-			Reply::Chunk { handle, offset, text, done, last } => {
+			Reply::Chunk { handle, offset, text, done, last, replica } => {
 				let mut bytes = Vec::with_capacity(text.len());
 				for piece in text.chunks() {
 					bytes.extend_from_slice(piece.as_bytes());
 				}
 				Kind::Chunk(w::Chunk {
-					handle: *handle,
-					offset: *offset,
-					text:   Bytes::from(bytes),
-					done:   *done,
-					last:   *last,
+					handle:  *handle,
+					offset:  *offset,
+					text:    Bytes::from(bytes),
+					done:    *done,
+					last:    *last,
+					replica: *replica,
 				})
 			},
 			Reply::Bytes { id, offset, bytes, size, last } => Kind::Bytes(w::Bytes {
@@ -1205,11 +1211,12 @@ impl TryFrom<pb::Reply> for Reply {
 				size:    m.size,
 			},
 			Kind::Chunk(m) => Self::Chunk {
-				handle: m.handle,
-				offset: m.offset,
-				text:   Rope::from(std::str::from_utf8(&m.text).map_err(|_| DecodeError::Malformed)?),
-				done:   m.done,
-				last:   m.last,
+				handle:  m.handle,
+				offset:  m.offset,
+				text:    Rope::from(std::str::from_utf8(&m.text).map_err(|_| DecodeError::Malformed)?),
+				done:    m.done,
+				last:    m.last,
+				replica: m.replica,
 			},
 			Kind::Bytes(m) => Self::Bytes {
 				id:     m.id,
@@ -1937,11 +1944,12 @@ mod tests {
 				size:    5,
 			},
 			Reply::Chunk {
-				handle: 6,
-				offset: 7,
-				text:   Rope::from("héllo"),
-				done:   8,
-				last:   true,
+				handle:  6,
+				offset:  7,
+				text:    Rope::from("héllo"),
+				done:    8,
+				last:    true,
+				replica: 36,
 			},
 			Reply::Bytes {
 				id:     9,

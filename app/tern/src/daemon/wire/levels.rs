@@ -229,8 +229,9 @@ use super::*;
 /// middle of ([`SURFACE_CHUNKS_LEVEL`]).
 /// 104: git sessions name the github.com repository of a directory's
 /// checkout (`daemon::git::GitRequest::GitHub`, [`GITHUB_REPO_LEVEL`]).
-/// 105: a window closing a file names its copy, and says whether the text
-/// had come (`crate::files::wire::Request::Close`).
+/// 105: a window closing a file names its copy, and says whether it may lack
+/// unsaved changes (`crate::files::wire::Request::Close`); a piece of a text
+/// names the copy it is for (`crate::files::wire::Reply::Chunk`).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve

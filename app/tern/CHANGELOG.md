@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 - A file opened in one window just as another closed it could stop updating two minutes later, and what you typed there was no longer saved
 - A file closed while it was still opening and then opened again could stay empty or never finish saving
-- Closing a file while it was still opening could delete unsaved changes to it that Tern had kept
+- Closing a file while it was still opening, or as its host came back, could delete unsaved changes to it that Tern had kept
 
 ## 1.0.7
 

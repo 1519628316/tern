@@ -2825,6 +2825,7 @@ impl State {
 				text: Rope::new(),
 				done: 0,
 				last: true,
+				replica,
 			});
 			// Untracked, but `git add` after its first save changes that.
 			self.read_git([handle]);
@@ -3035,7 +3036,7 @@ impl State {
 			if let Some(outside) = outside {
 				sink.send(outside.reply(handle, version));
 			}
-			stream(&rope, handle, &sink);
+			stream(&rope, handle, replica, &sink);
 			let _ = tx.send(Msg::Attached { handle, conn, replica, version, path });
 		});
 	}
@@ -4042,8 +4043,8 @@ impl State {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;
 		};
-		// Closed before all of its text came: nobody was asked about unsaved
-		// changes, so the buffer lingers.
+		// Nobody was asked about unsaved changes the window did not show, so the
+		// buffer lingers.
 		let mut early = unseen;
 		if replica == 0 {
 			entry.replicas.retain(|r| r.conn != Some(conn));
@@ -4418,9 +4419,9 @@ fn edited(handle: u64, logged: &Logged) -> Reply {
 	}
 }
 
-/// Streams `rope` to `sink` in [`CHUNK`]s, the last marked: slices that
-/// share the buffer's leaves (no copy for in-process windows).
-fn stream(rope: &Rope, handle: u64, sink: &Sink) {
+/// Streams `rope` to `replica`'s `sink` in [`CHUNK`]s, the last marked: slices
+/// that share the buffer's leaves (no copy for in-process windows).
+fn stream(rope: &Rope, handle: u64, replica: u64, sink: &Sink) {
 	let size = rope.len();
 	let mut offset = 0;
 	loop {
@@ -4432,7 +4433,14 @@ fn stream(rope: &Rope, handle: u64, sink: &Sink) {
 		};
 		let last = end >= size;
 		let text = rope.slice(offset..end);
-		sink.send(Reply::Chunk { handle, offset: offset as u64, text, done: end as u64, last });
+		sink.send(Reply::Chunk {
+			handle,
+			offset: offset as u64,
+			text,
+			done: end as u64,
+			last,
+			replica,
+		});
 		if last {
 			return;
 		}
@@ -4526,7 +4534,7 @@ fn load(path: &Path, public: &str, handle: u64, opener: &Opener) -> Result<Loade
 			});
 		}
 		let len = text.len() as u64;
-		let chunk = Reply::Chunk { handle, offset, text, done: read, last };
+		let chunk = Reply::Chunk { handle, offset, text, done: read, last, replica: opener.replica };
 		offset += len;
 		if last {
 			let lossy = decoder.lossy();
@@ -4778,6 +4786,8 @@ mod tests {
 		sync::{Arc, atomic::AtomicU64},
 		time::Duration,
 	};
+
+	use parking_lot::Mutex;
 
 	use super::{
 		Access, ChangeSet, Check, CheckKind, Disk, Entry, Error, Going, Hub, Landed, Msg, Notes,
@@ -5158,6 +5168,8 @@ mod tests {
 		named: bool,
 		/// The end of a text does not reach the windows that join.
 		cut:   bool,
+		/// Two texts reach the windows that join piece by piece in turn.
+		mixed: bool,
 	}
 
 	impl Stepped {
@@ -5165,7 +5177,7 @@ mod tests {
 			let (tx, rx) = flume::unbounded();
 			let hub = Hub { tx: tx.clone(), thread: None, next_conn: AtomicU64::new(1) };
 			let state = State::new(tx, Pool::start(1).unwrap(), None, None, Notes::new(None));
-			Self { hub: Arc::new(hub), state, rx, named, cut: false }
+			Self { hub: Arc::new(hub), state, rx, named, cut: false, mixed: false }
 		}
 
 		fn window(&self) -> Files {
@@ -5198,6 +5210,29 @@ mod tests {
 						}
 					};
 					Msg::Join(conn, access, Sink::Values(Arc::new(cut)))
+				},
+				Msg::Join(conn, access, sink) if self.mixed => {
+					let texts = Mutex::new(Some(Vec::new()));
+					let mix = move |reply| {
+						let mut texts = texts.lock();
+						let Some(held) = texts.as_mut() else {
+							return sink.send(reply);
+						};
+						held.push(reply);
+						let ended = |r: &&Reply| matches!(r, Reply::Chunk { last: true, .. });
+						if held.iter().filter(ended).count() == 2 {
+							held.sort_by_key(|r| match r {
+								Reply::Chunk { offset, .. } => Some(*offset),
+								_ => None,
+							});
+							texts
+								.take()
+								.into_iter()
+								.flatten()
+								.for_each(|r| sink.send(r));
+						}
+					};
+					Msg::Join(conn, access, Sink::Values(Arc::new(mix)))
 				},
 				msg => msg,
 			};
@@ -5235,10 +5270,27 @@ mod tests {
 			}
 		}
 
-		/// Whether what `window` types at the start of `doc`, five bytes long,
+		/// The `copies` of a file `window` closed come, the one asked for first
+		/// last, and close: whether its unsaved text, held as `handle`, stays.
+		fn keeps(&mut self, window: &mut Files, copies: usize, handle: u64) -> bool {
+			for open in self.hold(copies, resolved).into_iter().rev() {
+				self.handle(open);
+			}
+			for text in self.hold(copies, attached) {
+				self.handle(text);
+			}
+			window.poll().for_each(drop);
+			for msg in self.hold(copies, close) {
+				self.handle(msg);
+			}
+			lingers(&mut self.state);
+			self.state.files.contains_key(&handle)
+		}
+
+		/// Whether what `window` types at the start of `doc`, `len` bytes long,
 		/// is saved.
-		fn saves(&mut self, window: &mut Files, doc: u64) -> bool {
-			window.edit(doc, &ChangeSet::insert(5, 0, "new "));
+		fn saves(&mut self, window: &mut Files, doc: u64, len: usize) -> bool {
+			window.edit(doc, &ChangeSet::insert(len, 0, "new "));
 			window.save(doc, None, None);
 			self.until(
 				window,
@@ -5265,11 +5317,16 @@ mod tests {
 
 	/// A file of five bytes.
 	fn five_bytes() -> (tempfile::TempDir, FileRef) {
+		holding("text\n")
+	}
+
+	/// A file holding `text`.
+	fn holding(text: &str) -> (tempfile::TempDir, FileRef) {
 		let dir = tempfile::tempdir().expect("temp dir");
 		let path = dunce::canonicalize(dir.path())
 			.expect("canonical")
 			.join("a.txt");
-		std::fs::write(&path, "text\n").expect("write");
+		std::fs::write(&path, text).expect("write");
 		(dir, FileRef::local(&path))
 	}
 
@@ -5303,9 +5360,50 @@ mod tests {
 			for msg in hub.hold(1, close).into_iter().chain(texts) {
 				hub.handle(msg);
 			}
-			hub.saves(&mut window, doc)
+			hub.saves(&mut window, doc, 5)
 		});
 		assert_eq!(saved, [true; 3]);
+	}
+
+	/// The texts of a closed copy and of the one opened since, longer than a
+	/// piece, come at once, and another window types before the hub hears of
+	/// the close: the later copy takes only its own text, and the change once.
+	#[test]
+	fn a_file_reopened_as_its_first_text_comes_shows_it_once() {
+		let whole = "a line\n".repeat(super::CHUNK / 7 + 2);
+		let (_dir, file) = holding(&whole);
+		let mut hub = Stepped::new(true);
+		let mut other = hub.window();
+		let typing = other.open(&file, true);
+		assert!(hub.until(&mut other, |e| matches!(e, FileEvent::Loaded { .. })));
+		hub.mixed = true;
+		let mut window = hub.window();
+		let gone = window.open(&file, true);
+		window.close(gone);
+		let doc = window.open(&file, true);
+		for open in hub.hold(2, resolved) {
+			hub.handle(open);
+		}
+		for text in hub.hold(2, attached) {
+			hub.handle(text);
+		}
+		other.edit(typing, &ChangeSet::insert(whole.len(), 0, "typed "));
+		for msg in hub.hold(1, |msg| matches!(msg, Msg::Request(_, Request::Edit { .. }))) {
+			hub.handle(msg);
+		}
+		let mut pieces = 0;
+		let mut typed = 0;
+		for event in window.poll() {
+			match event {
+				FileEvent::Chunk { text, .. } => pieces += text.len(),
+				FileEvent::Edited { .. } => typed += 1,
+				_ => {},
+			}
+		}
+		assert_eq!((pieces, typed), (whole.len(), 1), "the text, and the change");
+		assert!(hub.saves(&mut window, doc, whole.len() + "typed ".len()));
+		let saved = std::fs::read_to_string(&file.path).expect("the file");
+		assert!(saved == format!("new typed {whole}"), "saved {} bytes", saved.len());
 	}
 
 	/// A copy closed before its text came, by a window that names it or not,
@@ -5338,7 +5436,7 @@ mod tests {
 			assert!(hub.state.files.is_empty(), "named: {named}");
 			let doc = window.open(&file, true);
 			assert!(hub.until(&mut window, |e| matches!(e, FileEvent::Loaded { .. })));
-			assert!(hub.saves(&mut window, doc), "named: {named}");
+			assert!(hub.saves(&mut window, doc, 5), "named: {named}");
 		}
 	}
 
@@ -5403,22 +5501,60 @@ mod tests {
 			}
 			window.revert(doc);
 			window.close(doc);
-			let copies = 1 + usize::from(again);
-			// The copy asked for first comes, and closes, last.
-			for open in hub.hold(copies, resolved).into_iter().rev() {
-				hub.handle(open);
-			}
-			for text in hub.hold(copies, attached) {
-				hub.handle(text);
-			}
-			window.poll().for_each(drop);
-			for msg in hub.hold(copies, close) {
-				hub.handle(msg);
-			}
-			lingers(&mut hub.state);
-			hub.state.files.contains_key(&(SHOWN + 1))
+			hub.keeps(&mut window, 1 + usize::from(again), SHOWN + 1)
 		});
 		assert_eq!(kept, [false, false, true, true]);
+	}
+
+	/// The hub restarts with text another window left unsaved, and the window
+	/// closes the file before it hears of that: it showed no unsaved changes,
+	/// so it asked nothing, and the text stays.
+	#[test]
+	fn unsaved_text_a_window_never_showed_stays_as_the_hub_restarts() {
+		let kept = [false, true].map(|again| {
+			let (_dir, file) = five_bytes();
+			let mut before = Stepped::new(true);
+			let mut window = before.window();
+			let doc = window.open(&file, true);
+			assert!(before.until(&mut window, |e| matches!(e, FileEvent::Loaded { .. })));
+			let mut hub = Stepped::new(true);
+			hub.restores(&file, SHOWN);
+			window.in_process(LOCAL, &hub.hub);
+			if again {
+				window.resync(doc);
+			}
+			window.close(doc);
+			hub.keeps(&mut window, 1 + usize::from(again), SHOWN)
+		});
+		assert_eq!(kept, [true; 2]);
+	}
+
+	/// A window reads a file with unsaved text again as the hub restarts: the
+	/// copy it asked for first goes before the next one opens, the file still
+	/// shown, and the text stays.
+	#[test]
+	fn unsaved_text_stays_as_a_window_reads_the_file_again() {
+		let (_dir, file) = five_bytes();
+		let mut before = Stepped::new(true);
+		before.restores(&file, SHOWN);
+		let mut window = before.window();
+		let doc = window.open(&file, true);
+		before.hold(1, attached);
+		window.poll().for_each(drop);
+		let mut hub = Stepped::new(true);
+		hub.restores(&file, SHOWN + 1);
+		window.in_process(LOCAL, &hub.hub);
+		window.resync(doc);
+		let mut opens = hub.hold(2, resolved).into_iter();
+		hub.handle(opens.next().expect("the first"));
+		for text in hub.hold(1, attached) {
+			hub.handle(text);
+		}
+		window.poll().for_each(drop);
+		for msg in hub.hold(1, close) {
+			hub.handle(msg);
+		}
+		assert!(hub.state.files.contains_key(&(SHOWN + 1)), "nobody was asked");
 	}
 
 	/// Closing a file as it loads leaves the text to the copy asked for since.
@@ -5442,6 +5578,6 @@ mod tests {
 			hub.until(&mut window, |e| matches!(e, FileEvent::Loaded { doc: d } if *d == doc)),
 			"its text never came"
 		);
-		assert!(hub.saves(&mut window, doc));
+		assert!(hub.saves(&mut window, doc, 5));
 	}
 }
