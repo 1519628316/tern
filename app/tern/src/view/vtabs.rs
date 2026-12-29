@@ -962,7 +962,7 @@ fn patch_head(ui: &mut Document, root: NodeId, head: &Head) {
 	let host = head.host;
 	let (class, state) = match &head.state {
 		HostState::Connected if head.local => {
-			("tn-vt-host", hosts::this_machine_label().into_owned())
+			("tn-vt-host local", hosts::this_machine_label().into_owned())
 		},
 		HostState::Connected => ("tn-vt-host", String::new()),
 		HostState::Connecting | HostState::Resuming | HostState::Reconnecting { .. } => {

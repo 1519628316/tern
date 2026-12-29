@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### Tabs
+
+- Side tabs no longer show stray dots beside a long computer name when the local label doesn’t fit
+
 ## 1.0.7
 
 ### Changed

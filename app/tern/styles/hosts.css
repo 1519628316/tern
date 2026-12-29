@@ -956,8 +956,19 @@
 			margin-top: 0;
 		}
 	}
-	/* the name never gives way to the state, which shortens instead; a failure
-   is its red dot (the reason in the name's title) */
+	/* Keep the name on the first line. If the local label doesn't fit in
+	   full, let it wrap below the visible row, in any language. */
+	:scope.local {
+		flex-wrap: wrap;
+		align-content: flex-start;
+		overflow: clip;
+		.tn-vt-host-name {
+			height: 100%;
+		}
+		.tn-vt-host-st {
+			flex: none;
+		}
+	}
 	.tn-vt-host-name {
 		flex: none;
 		max-width: 100%;
