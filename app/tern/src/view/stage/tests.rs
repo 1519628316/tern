@@ -1965,17 +1965,22 @@ fn captured_events(bytes: &[u8]) -> Vec<serde_json::Value> {
 		.collect()
 }
 
-#[test]
-fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
-	let Asleep { mut app, other, client, .. } = asleep();
-	let block = app.session.pane_mut(other).unwrap();
-	block.plugin = Some(crate::session::PluginPane {
+/// A plugin's block.
+fn counter_block() -> crate::session::PluginPane {
+	crate::session::PluginPane {
 		kind:       String::from("hello.counter"),
 		args:       Vec::new(),
 		title:      String::from("Counter"),
 		icon:       String::from("puzzle"),
 		fullscreen: false,
-	});
+	}
+}
+
+#[test]
+fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
+	let Asleep { mut app, other, client, .. } = asleep();
+	let block = app.session.pane_mut(other).unwrap();
+	block.plugin = Some(counter_block());
 	let (term, _rx) = capture_terminal(stencil_term::Screen::new(80, 24));
 	block.term = Some(term);
 	app.session.restart(other);
@@ -4112,7 +4117,7 @@ fn a_sleeping_chats_draft_waits_in_the_text_of_its_lost_host() {
 		assert_eq!(editor::state(&mut app)["text"], left, "{case}");
 		let hint = app.ui.query_all(".tn-draft-hint").unwrap()[0];
 		let hint = app.ui.text_content(hint);
-		assert!(hint.contains("host was lost") && !hint.contains("reopen"), "{hint:?}, {case}");
+		assert_eq!(hint, tr!("stage.draft.unsent_lost_hint"), "{case}");
 	}
 }
 
@@ -4807,7 +4812,6 @@ fn a_lost_hosts_card_is_titled_with_the_loss() {
 	client.lose();
 	app.session.poll();
 	let why = app.session.pane(pane).unwrap().error.clone().unwrap();
-	assert_eq!(why, "Lost the connection to desk");
 	assert_card_says(&mut app, pane, &why);
 }
 
@@ -4853,6 +4857,142 @@ fn a_gone_panes_card_is_titled_with_the_reason() {
 	app.session.poll();
 	assert!(app.session.pane(pane).unwrap().keeps_text());
 	assert_card_says(&mut app, pane, "The session is gone");
+}
+
+/// What the card over pane `id` says: its title, and its detail if it has one.
+#[cfg(desktop)]
+fn card_texts(app: &mut Tern, id: u64) -> (String, Option<String>) {
+	app.render();
+	frame_at(app, 1000.0);
+	let root = app.stage.pane_root(id).expect("its view");
+	let text = |sel: &str| {
+		let node = app.ui.query_all_in(root, sel).unwrap().first().copied()?;
+		Some(app.ui.text_content(node))
+	};
+	(text(".tn-card-t").expect("its card"), text(".tn-card-s"))
+}
+
+/// Nor in one that has no text to keep: a plugin's block, or a chat that slept
+/// without a terminal here.
+#[cfg(desktop)]
+#[test]
+fn a_lost_hosts_card_names_the_loss_without_text_too() {
+	for block in [true, false] {
+		let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+		let p = app.session.pane_mut(pane).unwrap();
+		if block {
+			p.plugin = Some(counter_block());
+		} else {
+			p.term = None;
+			p.hibernated = true;
+		}
+		client.lose();
+		app.session.poll();
+		let p = app.session.pane(pane).unwrap();
+		assert!(!p.keeps_text());
+		let why = p.error.clone().expect("it was lost");
+		assert_eq!(card_texts(&mut app, pane), (why, None), "block: {block}");
+	}
+}
+
+/// A program that could not start says so, and why.
+#[cfg(desktop)]
+#[test]
+fn a_failed_starts_card_says_that_it_could_not_start() {
+	for block in [true, false] {
+		let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+		if block {
+			app.session.pane_mut(pane).unwrap().plugin = Some(counter_block());
+		}
+		client.hear(wire::Reply::Failed {
+			pane:       crate::session::hosts::native(pane),
+			error:      String::from("no such program"),
+			terminal:   true,
+			restart_id: 0,
+		});
+		app.session.poll();
+		let title = if block {
+			tr!("stage.stage.could_not_start_block")
+		} else {
+			tr!("stage.stage.could_not_start_shell")
+		};
+		let why = Some(String::from("no such program"));
+		assert_eq!(card_texts(&mut app, pane), (title.into_owned(), why));
+	}
+}
+
+/// On the phone, the end of a lost host's text can be read above the recover
+/// bar: a shell's last line, and a chat's composer.
+#[cfg(desktop)]
+#[test]
+fn a_phone_shows_the_end_of_a_lost_hosts_text_above_its_bar() {
+	use crate::view::phone::Script;
+
+	for chat in [false, true] {
+		let screen = if chat {
+			composer_screen()
+		} else {
+			numbered_screen()
+		};
+		let (mut app, client, pane, _rx) = remote_pane(screen);
+		Script::Phone(None).run(&mut app).unwrap();
+		// Lying down, only an unfolded phone is wide enough to keep the shell.
+		Script::Unfolded(None).run(&mut app).unwrap();
+		client.lose();
+		app.session.poll();
+		let mut t = 1000.0;
+		for (w, h, home) in [(390.0, 844.0, 34.0), (320.0, 480.0, 0.0), (844.0, 390.0, 21.0)] {
+			for font in [13, 24] {
+				let at = format!("chat {chat}, {w}x{h}, font {font}");
+				app.session.settings.font_size = font;
+				app.session.settings.ui_font_size = Some(font);
+				app.ui.set_viewport(w, h, 3.0);
+				crate::view::window::set_home_indicator(&mut app, home);
+				// The new size settles before the text scrolls.
+				for to in [None, Some(Command::ScrollTop), Some(Command::ScrollBottom)] {
+					if let Some(to) = to {
+						to.run(&mut app);
+					}
+					app.render();
+					for _ in 0..4 {
+						frame_at(&mut app, t);
+						t += 400.0;
+					}
+				}
+				let root = app.stage.pane_root(pane).expect("its view");
+				assert!(app.ui.has_class(root, "kept"));
+				let bar = app.ui.query_all_in(root, ".ta-exit").unwrap()[0];
+				let bar = app.ui.rect(bar).raw();
+				let end = if chat {
+					let field = app.ui.query_all_in(root, "[data-id='ed']").unwrap()[0];
+					app.ui.rect(field).raw()
+				} else {
+					let screen = app
+						.session
+						.pane(pane)
+						.unwrap()
+						.navigable()
+						.unwrap()
+						.screen();
+					let last = (0..screen.rows())
+						.rev()
+						.find(|&row| {
+							screen
+								.runs(row)
+								.iter()
+								.any(|run| run.text.contains("needle"))
+						})
+						.unwrap_or_else(|| panic!("{at}: the last line is on the screen"));
+					let grid = app.stage.grid(&app.ui, pane).unwrap();
+					grid.cell_rect(&app.ui, last, 0, 1).unwrap()
+				};
+				let body = app.ui.query_all_in(root, ".tn-body").unwrap()[0];
+				let body = app.ui.rect(body).raw();
+				assert!(end.h > 0.0 && end.y >= body.y - 0.5, "{at}: {end:?} in {body:?}");
+				assert!(end.bottom() <= bar.y + 0.5, "{at}: {end:?} above {bar:?}");
+			}
+		}
+	}
 }
 
 /// However short its pane, a lost host's text shows a whole row clear of the

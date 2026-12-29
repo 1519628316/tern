@@ -3194,7 +3194,7 @@ impl Session {
 							if !p.keeps_text() {
 								p.ended = None;
 							}
-							p.error = Some(error.clone());
+							p.fail_start(error.clone());
 						}
 					}
 					self.tell_not_started(tag(pane), error);

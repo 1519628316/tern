@@ -207,8 +207,12 @@ pub struct Pane {
 	pub commands:             PaneCommands,
 	/// The program exited with this status (the pane stays to show it).
 	pub exited:               Option<i32>,
-	/// Why the program could not start.
+	/// Why no program runs: it could not start, or it was lost
+	/// ([`Self::program_lost`]).
 	pub error:                Option<String>,
+	/// Whether `error` says that the program was lost, not that it could not
+	/// start.
+	pub program_lost:         bool,
 	/// What its program signalled ([`PaneSignals`]).
 	pub signals:              PaneSignals,
 	/// Its agent and the prompt handed to it ([`AgentTurn`]).
@@ -627,6 +631,18 @@ impl Pane {
 		}
 	}
 
+	/// Shows `error`: why its program could not start.
+	pub(super) fn fail_start(&mut self, error: String) {
+		self.error = Some(error);
+		self.program_lost = false;
+	}
+
+	/// Shows `error`: how its program, which had started, was lost.
+	pub(super) fn lose_program(&mut self, error: String) {
+		self.error = Some(error);
+		self.program_lost = true;
+	}
+
 	/// Keep all input for the surviving program if replacement did not commit.
 	pub(super) fn cancel_restart(&mut self) -> bool {
 		if !std::mem::take(&mut self.restarting) {
@@ -676,7 +692,7 @@ impl Pane {
 			self.cold_search = None;
 			self.pending_chunks.clear();
 			if self.term.is_none() {
-				self.error = Some(error.to_owned());
+				self.lose_program(error.to_owned());
 			}
 		}
 		if self.term.as_ref().is_some_and(Terminal::is_remote) {
@@ -687,7 +703,7 @@ impl Pane {
 			}
 			self.commands.running = None;
 			self.signals.progress = None;
-			self.error = Some(error.to_owned());
+			self.lose_program(error.to_owned());
 		}
 		if let Some(draft) = draft {
 			self.keep_lost_draft(draft);
@@ -1370,6 +1386,7 @@ impl Pane {
 			surfaced: false,
 			exited: None,
 			error: None,
+			program_lost: false,
 			signals: PaneSignals {
 				alert:        None,
 				bells:        0,

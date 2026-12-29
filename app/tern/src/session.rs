@@ -1032,7 +1032,7 @@ impl Session {
 			} else if self.redialling(id) {
 				self.attached.deferred.insert(id);
 				if let Some(pane) = self.pane_mut(id) {
-					pane.error = Some(
+					pane.lose_program(
 						stencil_i18n::tr!("cli.session_attach.the_session_daemon_stopped").into_owned(),
 					);
 				}
@@ -1743,7 +1743,7 @@ impl Session {
 				crate::view::commands::Command::AddRemoteHost,
 			));
 			let base = "Shells run on your hosts: add a machine running `tern remote serve`";
-			pane.error = Some(if keys.is_empty() {
+			pane.fail_start(if keys.is_empty() {
 				base.to_owned()
 			} else {
 				format!("{base} ({keys})")
@@ -1751,7 +1751,7 @@ impl Session {
 			return;
 		}
 		if unreachable {
-			pane.error = Some(stencil_i18n::tr!(
+			pane.fail_start(stencil_i18n::tr!(
 				"cli.session.not_connected_to",
 				name = stencil_i18n::Arg::display(&name),
 			));
@@ -1763,7 +1763,7 @@ impl Session {
 			&& let Some(daemon) = daemon
 			&& !daemon.runs_limits()
 		{
-			pane.error = Some(if here {
+			pane.fail_start(if here {
 				stencil_i18n::tr!("cli.session.this_tab_s_resource_limits_need_a").into_owned()
 			} else {
 				let old = crate::view::hosts::too_old(&name, "run this tab under its resource limits");
@@ -1929,7 +1929,7 @@ impl Session {
 			Err(error) => {
 				let pane = self.panes.iter_mut().find(|p| p.id == id);
 				if let Some(pane) = pane {
-					pane.error = Some(error);
+					pane.fail_start(error);
 				}
 				return;
 			},
@@ -1994,7 +1994,7 @@ impl Session {
 				tracing::error!(id, program, error = %error, "cannot start pane program");
 				self.prompts.close(id);
 				let text = error.to_string();
-				pane.error = Some(text.clone());
+				pane.fail_start(text.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  stencil_i18n::tr!("cli.session.could_not_start_the_shell").into_owned(),
