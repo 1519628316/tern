@@ -2229,20 +2229,17 @@ pub(in crate::session) mod failures {
 		},
 		inbox::{Entry, Kind},
 		plugins::{Event, TurnEnd, cx::agents},
-		session::{
-			Alert, Pane, Session, hosts,
-			pane::tests::{holds_prompt, shows_prompt},
-		},
+		session::{Alert, Pane, Session, hosts},
 		settings::Settings,
 	};
 
 	/// A host's daemon as a window hears it: run `run`, with a pane out of
 	/// sight, whose program fails, and one in front.
 	pub(in crate::session) struct Host {
-		client: Client,
-		run:    u64,
+		pub(in crate::session) client: Client,
+		run: u64,
 		/// The daemon's id of the pane out of sight.
-		pane:   u64,
+		pub(in crate::session) pane: u64,
 		layout: String,
 	}
 
@@ -2504,12 +2501,12 @@ pub(in crate::session) mod failures {
 	}
 
 	/// A window on a remote host whose requests are kept.
-	struct Watched {
-		s:    Session,
-		host: Host,
+	pub(in crate::session) struct Watched {
+		pub(in crate::session) s: Session,
+		pub(in crate::session) host: Host,
 		sent: Arc<Mutex<Vec<Request>>>,
 		/// The window's id of the host's pane.
-		id:   u64,
+		pub(in crate::session) id: u64,
 	}
 
 	impl Watched {
@@ -2524,7 +2521,7 @@ pub(in crate::session) mod failures {
 		}
 
 		/// Its pane is in sync and shows `still here`.
-		fn synced() -> Self {
+		pub(in crate::session) fn synced() -> Self {
 			let mut w = Self::attached();
 			w.host.connects(&mut w.s, 1, None);
 			w.answer(false);
@@ -2534,7 +2531,7 @@ pub(in crate::session) mod failures {
 		}
 
 		/// The daemon answers a sync of the pane: in sync, or `gone`.
-		fn answer(&self, gone: bool) {
+		pub(in crate::session) fn answer(&self, gone: bool) {
 			self.host.client.hear(Reply::Synced {
 				pane: self.host.pane,
 				seq: 0,
@@ -2571,7 +2568,7 @@ pub(in crate::session) mod failures {
 
 		/// The dropped link reaches a daemon that does not run the pane, and
 		/// the window asks for it.
-		fn reconnects_without_it(&self) {
+		pub(in crate::session) fn reconnects_without_it(&self) {
 			self.host.client.reconnects(VERSION);
 			self.asked();
 			self.lists_none(8);
@@ -2579,14 +2576,14 @@ pub(in crate::session) mod failures {
 		}
 
 		/// Whether the window asked for the pane's screen since the last call.
-		fn asked(&self) -> bool {
+		pub(in crate::session) fn asked(&self) -> bool {
 			std::mem::take(&mut *self.sent.lock())
 				.iter()
 				.any(|r| matches!(r, Request::Sync { pane, .. } if *pane == self.host.pane))
 		}
 
 		/// The user restarts the pane; the request's id.
-		fn restarts(&mut self) -> u64 {
+		pub(in crate::session) fn restarts(&mut self) -> u64 {
 			self.s.restart(self.id);
 			let restart = self.sent.lock().iter().find_map(|r| match r {
 				Request::RestartPane { id, .. } => Some(*id),
@@ -2606,7 +2603,7 @@ pub(in crate::session) mod failures {
 			assert!(self.sent.lock().iter().any(woken), "the daemon is asked to wake it");
 		}
 
-		fn pane(&self) -> &Pane {
+		pub(in crate::session) fn pane(&self) -> &Pane {
 			self.s.pane(self.id).expect("it stays")
 		}
 
@@ -2624,14 +2621,14 @@ pub(in crate::session) mod failures {
 
 		/// [`Self::ended`], and its last text stays to be read.
 		#[track_caller]
-		fn ended_with_text(&mut self) {
+		pub(in crate::session) fn ended_with_text(&mut self) {
 			self.ended();
 			self.keeps_its_text();
 		}
 
 		/// Its last text is there to be read.
 		#[track_caller]
-		fn keeps_its_text(&mut self) {
+		pub(in crate::session) fn keeps_its_text(&mut self) {
 			assert!(self.pane().keeps_text());
 			let kept = self.s.pane_mut(self.id).and_then(|p| p.navigable_mut());
 			let text = kept.expect("its text").screen().scrollback_text();
@@ -2640,7 +2637,7 @@ pub(in crate::session) mod failures {
 
 		/// The new program of restart `restart_id` runs, and the window takes
 		/// its screen.
-		fn restarted(&mut self, restart_id: u64) {
+		pub(in crate::session) fn restarted(&mut self, restart_id: u64) {
 			self.screen(restart_id);
 			self.answer(false);
 			for _ in 0..200 {
@@ -2883,63 +2880,6 @@ pub(in crate::session) mod failures {
 		w.host.client.drops();
 		w.s.poll();
 		w.ended_with_text();
-	}
-
-	/// A prompt sent to a chat whose pane turns out to be gone stays as an
-	/// unsent draft in its last text, also while a Retry waits or fails. It is
-	/// due in the editor once a program took the place of that text, which does
-	/// not hear it, and at once when the text has no composer to show it.
-	#[test]
-	fn a_prompt_waiting_for_a_gone_pane_stays_a_draft() {
-		for dropped in [None, Some(true), Some(false)] {
-			let mut w = Watched::synced();
-			holds_prompt(&mut w.s, w.id, true);
-			w.host.client.drops();
-			w.reconnects_without_it();
-			w.answer(true);
-			w.s.poll();
-			w.ended_with_text();
-			shows_prompt(&w.s, w.id, true);
-
-			let mut restart = w.restarts();
-			w.s.poll();
-			shows_prompt(&w.s, w.id, true);
-			if let Some(dropped) = dropped {
-				if dropped {
-					w.host.client.drops();
-				} else {
-					w.host.client.hear(Reply::Failed {
-						pane:       w.host.pane,
-						error:      String::from("no such program"),
-						terminal:   false,
-						restart_id: restart,
-					});
-				}
-				w.s.poll();
-				w.keeps_its_text();
-				shows_prompt(&w.s, w.id, true);
-				if dropped {
-					w.reconnects_without_it();
-				}
-				w.answer(true);
-				w.s.poll();
-				shows_prompt(&w.s, w.id, true);
-				w.asked();
-				restart = w.restarts();
-			}
-			w.restarted(restart);
-			assert!(w.pane().term.is_some());
-			shows_prompt(&w.s, w.id, false);
-		}
-
-		let mut w = Watched::synced();
-		holds_prompt(&mut w.s, w.id, false);
-		w.host.client.drops();
-		w.reconnects_without_it();
-		w.answer(true);
-		w.s.poll();
-		w.ended_with_text();
-		shows_prompt(&w.s, w.id, false);
 	}
 
 	/// An older daemon counts the programs of a pane started again under a
