@@ -250,6 +250,24 @@ pub enum Restart {
 	Restored,
 }
 
+/// How the daemon the window is waiting for was started.
+#[cfg(native)]
+enum DaemonStart {
+	Launch,
+	Restart(Restart),
+}
+
+#[cfg(native)]
+impl DaemonStart {
+	fn budget(self) -> Duration {
+		match self {
+			Self::Launch => STARTUP,
+			Self::Restart(Restart::HandedOver) => UPGRADE,
+			Self::Restart(Restart::Restored) => RESTORE_STARTUP,
+		}
+	}
+}
+
 /// What [`Client::restart_local`] may do to the programs the daemon runs:
 /// the consent its caller has from its user.
 #[cfg(native)]
@@ -412,6 +430,36 @@ impl From<io::Error> for ConnectError {
 #[cfg(native)]
 fn unanswered(error: &io::Error) -> bool {
 	matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
+}
+
+/// Tries to attach until the daemon welcomes the window or its startup
+/// budget expires. A hello can already be in progress at the deadline.
+#[cfg(native)]
+fn retry_daemon_start<T>(
+	start: DaemonStart,
+	mut connect: impl FnMut() -> io::Result<T>,
+	mut elapsed: impl FnMut() -> Duration,
+	mut sleep: impl FnMut(Duration),
+) -> Result<T, ConnectError> {
+	let budget = start.budget();
+	loop {
+		match connect() {
+			Ok(attached) => return Ok(attached),
+			Err(error) if elapsed() >= budget => {
+				return Err(match error.kind() {
+					io::ErrorKind::NotFound => {
+						ConnectError::Failed("the session daemon did not start".into())
+					},
+					_ if unanswered(&error) => ConnectError::Silent,
+					_ => ConnectError::Failed(stencil_i18n::tr!(
+						"daemon.client.session_did_answer",
+						error = stencil_i18n::Arg::display(&error),
+					)),
+				});
+			},
+			Err(_) => sleep(Duration::from_millis(5)),
+		}
+	}
 }
 
 /// A timeout on the socket or pipe alone applies separately to every
@@ -935,7 +983,7 @@ impl Client {
 	pub fn connect_launched(window: &str, attach: Attach) -> Result<(Self, Welcome), ConnectError> {
 		let path = super::socket_path()
 			.ok_or_else(|| ConnectError::Failed("no directory for the daemon's socket".into()))?;
-		Self::await_daemon(&path, window, STARTUP, attach)
+		Self::await_daemon(&path, window, DaemonStart::Launch, attach)
 	}
 
 	/// Stops the stale daemon `stale` names and starts `exe`'s daemon on
@@ -998,8 +1046,9 @@ impl Client {
 			return Err(RestartError::Failed(String::from("no directory for the daemon's socket")));
 		};
 		let how = self.restart_unattached(version, programs)?;
-		let (client, welcome) = Self::await_restarted(&path, window, Attach::Restore, how)
-			.map_err(|e| RestartError::Failed(e.to_string()))?;
+		let (client, welcome) =
+			Self::await_daemon(&path, window, DaemonStart::Restart(how), Attach::Restore)
+				.map_err(|e| RestartError::Failed(e.to_string()))?;
 		Ok((client, welcome, how))
 	}
 
@@ -1193,7 +1242,8 @@ impl Client {
 		start_daemon(exe, socket).map_err(|e| {
 			stencil_i18n::tr!("daemon.client.start", e = stencil_i18n::Arg::display(&e),)
 		})?;
-		Self::await_restarted(socket, window, attach, Restart::Restored).map_err(|e| e.to_string())
+		Self::await_daemon(socket, window, DaemonStart::Restart(Restart::Restored), attach)
+			.map_err(|e| e.to_string())
 	}
 
 	/// [`Client::replace`] with this executable and this machine's socket
@@ -1213,24 +1263,8 @@ impl Client {
 		Self::replace(&exe, &path, stale, window, attach)
 	}
 
-	/// Attaches after a restart, allowing a cold replacement time to restore
-	/// the session before it answers.
-	#[cfg(native)]
-	fn await_restarted(
-		socket: &Path,
-		window: &str,
-		attach: Attach,
-		how: Restart,
-	) -> Result<(Self, Welcome), ConnectError> {
-		let within = match how {
-			Restart::HandedOver => UPGRADE,
-			Restart::Restored => RESTORE_STARTUP,
-		};
-		Self::await_daemon(socket, window, within, attach)
-	}
-
 	/// Connects window key `window` to a daemon just started on `socket`,
-	/// giving it `within` to answer, taking the key as `attach` says.
+	/// using the budget for `start` and taking the key as `attach` says.
 	///
 	/// # Errors
 	/// When it never answers: no socket (the daemon never started), a
@@ -1240,28 +1274,16 @@ impl Client {
 	fn await_daemon(
 		socket: &Path,
 		window: &str,
-		within: Duration,
+		start: DaemonStart,
 		attach: Attach,
 	) -> Result<(Self, Welcome), ConnectError> {
-		let deadline = Instant::now() + within;
-		loop {
-			match Self::connect_window(socket, window, attach) {
-				Ok(attached) => return Ok(attached),
-				Err(error) if Instant::now() >= deadline => {
-					return Err(match error.kind() {
-						io::ErrorKind::NotFound => {
-							ConnectError::Failed("the session daemon did not start".into())
-						},
-						_ if unanswered(&error) => ConnectError::Silent,
-						_ => ConnectError::Failed(stencil_i18n::tr!(
-							"daemon.client.session_did_answer",
-							error = stencil_i18n::Arg::display(&error),
-						)),
-					});
-				},
-				Err(_) => thread::sleep(Duration::from_millis(5)),
-			}
-		}
+		let began = Instant::now();
+		retry_daemon_start(
+			start,
+			|| Self::connect_window(socket, window, attach),
+			|| began.elapsed(),
+			thread::sleep,
+		)
 	}
 
 	/// Connects the first window (window key empty) to the daemon on

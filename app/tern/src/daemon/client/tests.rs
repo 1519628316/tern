@@ -229,7 +229,7 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 	let launches = [(); 2].map(|()| {
 		let socket = socket.clone();
 		stencil_thread::Builder::new("test-launch", stencil_thread::Qos::User)
-			.spawn(move || Client::await_daemon(&socket, "", Duration::from_secs(10), Attach::Fresh))
+			.spawn(move || Client::await_daemon(&socket, "", DaemonStart::Launch, Attach::Fresh))
 			.expect("spawn")
 	});
 	stencil_thread::Builder::new("test-daemon", stencil_thread::Qos::User)
@@ -244,34 +244,100 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 	assert_eq!(keys, [Some(""), Some("2")]);
 }
 
+/// Runs the startup loop with a shared clock for attempts and retry sleeps.
+/// Each scripted attempt reports how long it took, including hello timeouts.
 #[cfg(native)]
-#[test]
-fn a_cold_restart_attaches_after_the_normal_startup_deadline() {
-	let dir = tempfile::tempdir().expect("tmp");
-	let socket = super::super::private_socket(dir.path());
-	let successor = socket.clone();
-	let daemon = stencil_thread::Builder::new("test-cold-restart", stencil_thread::Qos::User)
-		.spawn(move || {
-			thread::sleep(STARTUP + Duration::from_secs(1));
-			super::super::serve(&successor).expect("serves");
-		})
-		.expect("spawn");
-	let (client, welcome) = Client::await_restarted(&socket, "", Attach::Restore, Restart::Restored)
-		.expect("the window attaches to the slow successor");
-	assert_eq!(welcome.window.as_deref(), Some(""));
-	client.shared.send(&Request::Stop);
-	daemon.join().expect("stops");
+fn scripted_daemon_start<T>(
+	start: DaemonStart,
+	mut connect: impl FnMut(Duration) -> (Duration, io::Result<T>),
+) -> (Duration, Result<T, ConnectError>) {
+	let elapsed = std::cell::Cell::new(Duration::ZERO);
+	let result = retry_daemon_start(
+		start,
+		|| {
+			let (spent, result) = connect(elapsed.get());
+			elapsed.set(elapsed.get() + spent);
+			result
+		},
+		|| elapsed.get(),
+		|sleep| {
+			assert!(elapsed.get() < Duration::from_secs(17), "the retry budget did not expire");
+			elapsed.set(elapsed.get() + sleep);
+		},
+	);
+	(elapsed.get(), result)
 }
 
 #[cfg(native)]
 #[test]
-fn a_missing_daemon_reports_startup_failure_when_the_wait_expires() {
-	let dir = tempfile::tempdir().expect("tmp");
-	let socket = super::super::private_socket(dir.path());
-	let error = Client::await_daemon(&socket, "", Duration::from_millis(30), Attach::Restore)
-		.map(drop)
-		.expect_err("no daemon starts");
-	assert!(matches!(error, ConnectError::Failed(_)));
+fn a_cold_restart_waits_for_the_socket_then_for_the_welcome() {
+	for timeout in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+		let mut saw_hello_timeout = false;
+		let (elapsed, result) =
+			scripted_daemon_start(DaemonStart::Restart(Restart::Restored), |now| {
+				if now < Duration::from_secs(5) {
+					return (Duration::ZERO, Err(io::ErrorKind::NotFound.into()));
+				}
+				if !saw_hello_timeout {
+					saw_hello_timeout = true;
+					return (HANDSHAKE, Err(timeout.into()));
+				}
+				(
+					Duration::ZERO,
+					Ok(Welcome {
+						ids:      1 << 20,
+						layout:   None,
+						identity: Identity::local(),
+						conn:     7,
+						build:    None,
+						version:  wire::VERSION,
+						plugins:  None,
+						window:   Some("restored".into()),
+					}),
+				)
+			});
+		assert!((Duration::from_secs(5)..Duration::from_secs(15)).contains(&elapsed));
+		assert_eq!(
+			result
+				.expect("the successor welcomes the window")
+				.window
+				.as_deref(),
+			Some("restored")
+		);
+	}
+}
+
+#[cfg(native)]
+#[test]
+fn a_missing_socket_reports_startup_failure_at_each_start_modes_deadline() {
+	for (start, seconds) in [
+		(DaemonStart::Launch, 5),
+		(DaemonStart::Restart(Restart::HandedOver), 10),
+		(DaemonStart::Restart(Restart::Restored), 15),
+	] {
+		let (elapsed, result) = scripted_daemon_start(start, |_| {
+			(Duration::ZERO, Err::<(), _>(io::ErrorKind::NotFound.into()))
+		});
+		assert_eq!(elapsed, Duration::from_secs(seconds));
+		assert!(
+			matches!(result, Err(ConnectError::Failed(message)) if message == "the session daemon did not start")
+		);
+	}
+}
+
+#[cfg(native)]
+#[test]
+fn unanswered_hellos_report_silent_after_the_cold_restart_budget_expires() {
+	for timeout in [io::ErrorKind::WouldBlock, io::ErrorKind::TimedOut] {
+		let deadline = Duration::from_secs(15);
+		let (elapsed, result) =
+			scripted_daemon_start(DaemonStart::Restart(Restart::Restored), |now| {
+				assert!(now < deadline, "the final hello was already in progress at the deadline");
+				(HANDSHAKE, Err::<(), _>(timeout.into()))
+			});
+		assert!((deadline..deadline + HANDSHAKE).contains(&elapsed));
+		assert!(matches!(result, Err(ConnectError::Silent)));
+	}
 }
 
 /// The wait for a welcome the hand-over tests give a hello, briefer than
