@@ -124,6 +124,7 @@ impl Reaction for Vtabs {
 }
 use crate::{
 	limits::Limits,
+	program,
 	session::{
 		Session, Tab, TabColor,
 		grouping::{GroupKey, SideGroup, TabStatus},
@@ -271,6 +272,7 @@ enum SortKey {
 	/// Its place in its session.
 	Own,
 	Status(TabStatus),
+	/// Its title past the glyph a program animates ([`program::past_glyph`]).
 	Title(String),
 }
 
@@ -714,7 +716,7 @@ fn arrange(app: &mut Tern, faces: &HashMap<u64, Face>) {
 		let sort = match by.1 {
 			TabSorting::Manual => SortKey::Own,
 			TabSorting::Status => SortKey::Status(s.tab_status(tab)),
-			TabSorting::Name => SortKey::Title(faces[&tab.id].title.clone()),
+			TabSorting::Name => SortKey::Title(program::past_glyph(&faces[&tab.id].title).to_owned()),
 		};
 		let listed = match before.remove(&tab.id) {
 			Some(mut was) => {
@@ -2456,6 +2458,29 @@ pub(in crate::view) mod tests {
 		sort_by(&mut app, TabSorting::Manual);
 		groups_are(&app, own);
 		assert!(ordered(&app));
+	}
+
+	/// The glyph a program heads its title with is no part of its name, and
+	/// however slowly it turns, the row stays.
+	#[test]
+	fn a_status_glyph_does_not_sort() {
+		let (mut app, [a, b, _]) = by_status();
+		group_by(&mut app, TabGrouping::Session);
+		app.session.name_tab(a, Some("beta"));
+		app.session.name_tab(b, Some("✳ alpha"));
+		sort_by(&mut app, TabSorting::Name);
+		assert_eq!(shown(&app)[0].1, [b, a]);
+		let mut now = 3000.0;
+		for (one, other) in [("⠂ b", "⠐ a"), ("⠐ b", "⠂ a"), ("✳ b", "⠂ a")] {
+			app.session.name_tab(a, Some(one));
+			app.session.name_tab(b, Some(other));
+			app.render();
+			for _ in 0..2 {
+				now += 700.0;
+				pass(&mut app, now);
+			}
+			assert_eq!(shown(&app)[0].1, [b, a], "{one}, {other}");
+		}
 	}
 
 	/// A title a program keeps changing moves no row; one that stays does.
