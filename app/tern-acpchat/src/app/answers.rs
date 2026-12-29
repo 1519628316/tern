@@ -223,6 +223,7 @@ impl App {
 			Pending::SetConfig { effort } => {
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
+					self.refresh_config_overlay();
 				}
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);

@@ -674,6 +674,7 @@ impl App {
 		if let Some(config) = config {
 			self.transcript.session.config = config;
 		}
+		self.refresh_config_overlay();
 		if let Some(token) = &self.resume_token {
 			if let Some(seq) = osc::resume(
 				self.launch.exe.as_deref(),
@@ -890,6 +891,7 @@ impl App {
 				_ => {},
 			}
 		}
+		self.refresh_config_overlay();
 		let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_set_config_option,

@@ -18,7 +18,7 @@ use crate::{
 	overlays::{
 		auth::SignOut,
 		help::Help,
-		picker::{Level, Picker},
+		picker::{self, Level, Picker},
 		roster::Roster,
 		traffic::Traffic,
 	},
@@ -364,6 +364,19 @@ impl App {
 			return Level::antigravity(effort, models, legacy);
 		}
 		effort.and_then(Level::of)
+	}
+
+	/// Feeds updated config options to an open `/config` picker so its rows
+	/// and sub-pickers stay current.
+	pub(super) fn refresh_config_overlay(&mut self) {
+		if !self.overlays.contains(picker::CONFIG) {
+			return;
+		}
+		let options = self.transcript.session.config.clone();
+		let level = self.thinking_slider();
+		self
+			.overlays
+			.feed(picker::CONFIG, Feed::Config { options, level });
 	}
 
 	/// The model switcher over the `category: model` option's values, else
