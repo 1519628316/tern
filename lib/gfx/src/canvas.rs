@@ -554,10 +554,21 @@ pub struct View {
 }
 
 impl View {
-	/// The size class of the plan's frame texture, even before it is allocated.
-	pub(crate) fn frame_dims(self, sh: &Shared) -> [u32; 2] {
+	/// The size class of the plan's frame texture, even before it is
+	/// allocated, for a canvas whose texture is `held` texels now. Most
+	/// windows keep the size they open at, so their first texture leaves
+	/// less unused than those a resize takes ([`Shared::frame_bucket`]).
+	pub(crate) fn frame_dims(self, sh: &Shared, held: Option<[u32; 2]>) -> [u32; 2] {
+		let Some(window) = self.window else {
+			let first = sh.bucket(self.px);
+			return if held.is_none_or(|held| held == first) {
+				first
+			} else {
+				sh.frame_bucket(self.px)
+			};
+		};
 		let [w, h] = self.px;
-		let [cw, ch] = self.window.map_or(self.px, |v| v.cap);
+		let [cw, ch] = window.cap;
 		sh.frame_bucket([w.max(cw), h.max(ch)])
 	}
 }
