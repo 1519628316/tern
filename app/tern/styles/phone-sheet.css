@@ -299,7 +299,8 @@
 		&.lg {
 			min-height: var(--tp-row-lg, 56px);
 		}
-		> .ico {
+		/* a plugin's own icon may be off the 16px grid, without .ico */
+		> svg {
 			flex: none;
 			width: 20px;
 			height: 20px;
@@ -316,11 +317,11 @@
 			background: var(--l1);
 		}
 		&.bad,
-		&.bad > .ico {
+		&.bad > svg {
 			color: var(--bad);
 		}
 		&[disabled],
-		&[disabled] > .ico {
+		&[disabled] > svg {
 			color: var(--t4);
 		}
 	}

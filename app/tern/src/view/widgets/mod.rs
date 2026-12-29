@@ -45,6 +45,7 @@ use stencil_ui::{
 	Atom, Document, Event, EventKind, Key, NodeId, PointerButton, Retention, Sheet, Tag, sheet, ui,
 };
 
+pub(in crate::view) use self::draw::FittedIcon;
 #[cfg(native)]
 pub use self::script::{Script, state};
 use self::{

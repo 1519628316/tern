@@ -22,10 +22,12 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use stencil_icons::AnyIcon;
 use stencil_kit::ToastLevel;
 #[cfg(desktop)]
 use stencil_term::{Inbox, Terminal};
 use stencil_term::{Screen, SurfaceId, SurfaceMode};
+use tern_icons::Icon;
 use tern_plugins::{
 	catalog::{Catalog, Status},
 	effect::Effect,
@@ -45,6 +47,19 @@ use super::{
 };
 #[cfg(desktop)]
 use super::{hosts::LOCAL, profile};
+
+/// A plugin block type the current host offers to create
+/// ([`Session::block_offers`]).
+pub struct BlockOffer<'a> {
+	/// Its kind (`plugin.block`), for [`Session::new_plugin_block`].
+	pub kind:   String,
+	/// Its title in the active locale.
+	pub title:  &'a str,
+	/// Its plugin's name in the active locale.
+	pub plugin: &'a str,
+	/// Its icon, a puzzle piece when it names none Tern can draw.
+	pub icon:   AnyIcon,
+}
 
 pub(super) struct Replica {
 	bundle:    String,
@@ -162,6 +177,26 @@ impl Session {
 			icon: block.icon.clone(),
 			fullscreen: block.fullscreen,
 		})
+	}
+
+	/// The block types the current host's Ready plugins offer to create, in
+	/// catalog order, without those declared `palette = false`: the rows of
+	/// the palette, the chooser and the phone's New.
+	pub fn block_offers(&self) -> impl Iterator<Item = BlockOffer<'_>> {
+		self
+			.host(self.current_host())
+			.into_iter()
+			.flat_map(|host| host.plugins.catalog.ready())
+			.flat_map(|entry| {
+				let offered = entry.blocks.iter().filter(|block| block.palette);
+				offered.map(move |block| BlockOffer {
+					kind:   format!("{}.{}", entry.id, block.id),
+					title:  block.localized_title(),
+					plugin: entry.localized_name(),
+					icon:   tern_surface::icons::resolve(&block.icon)
+						.unwrap_or_else(|| Icon::Puzzle.any()),
+				})
+			})
 	}
 
 	/// Opens a block of plugin type `kind` with `args` on host `host`, in
