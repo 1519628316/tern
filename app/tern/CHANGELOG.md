@@ -15,6 +15,8 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Picture-in-picture and other floating blocks stand off the panes under them in dark themes, with a lighter edge and a raised picture-in-picture title strip
+- Linux: with Tern's own title bar, a window in a dark theme has a light edge, so it no longer melts into a dark window behind it
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 

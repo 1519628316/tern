@@ -566,7 +566,16 @@ impl Win {
 
 	/// The corner radius of the window in points.
 	pub const fn radius(&self) -> f64 {
-		native!(&self.native, part => part.radius(self))
+		match self.edge_radius() {
+			Some(radius) => radius,
+			None => 0.0,
+		}
+	}
+
+	/// The corner radius of the edge the app draws around the window
+	/// ([`Host::edge_radius`]).
+	pub const fn edge_radius(&self) -> Option<f64> {
+		native!(&self.native, part => part.edge_radius(self))
 	}
 
 	/// Sets what the window shows behind its content.

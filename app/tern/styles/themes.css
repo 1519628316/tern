@@ -88,6 +88,16 @@
 			light-dark(rgb(255 255 255/30%), rgb(255 255 255/2.5%)) 140px,
 			light-dark(rgb(255 255 255/55%), rgb(255 255 255/3%))
 		);
+		/* a solid card floating over panes (a PiP, a glimpse) wears its pane's own fill: over near-black
+	   its shadow shows nothing, so in the dark the rim alone parts it from what it covers */
+		--float-rim: linear-gradient(
+			180deg,
+			light-dark(rgb(255 255 255/95%), rgb(255 255 255/22%)),
+			light-dark(rgb(255 255 255/30%), rgb(255 255 255/16%)) 140px,
+			light-dark(rgb(255 255 255/55%), rgb(255 255 255/18%))
+		);
+		/* the edge of a window without the system's (style.css .win-edge); a light one reads by its page */
+		--win-edge: light-dark(transparent, rgb(255 255 255/18%));
 		--pop-edge: light-dark(rgb(0 0 0/17%), rgb(0 0 0/60%));
 		--pop-shadow:
 			0 0 0 0.5px var(--pop-edge), 0 1px 2px light-dark(rgb(0 0 0/1.5%), rgb(0 0 0/35%)),

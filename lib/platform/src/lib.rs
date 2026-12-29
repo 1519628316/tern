@@ -127,31 +127,32 @@
 //!   ones get a GTK-like frame while they float: libadwaita's shadow outside
 //!   the window on subsurfaces, resize handles in a band outside the edges, and
 //!   rounded corners (`Host::window_radius`) the app clips its content to;
-//!   maximized, tiled and full-screen windows are square without a shadow.
-//!   Frameless, tiled and X11's client-decorated windows resize from a band
-//!   inside their edges and are square. Windows with a material are translucent
-//!   (the desktop shows through unblurred; on X11 only where a compositing
-//!   manager runs), blurred behind by compositors with
-//!   `ext_background_effect_v1` or `KWin` on X11 (`Host::set_backdrop`).
-//!   Desktop accessories: [`Chrome::Bare`] windows show only the app's pixels
-//!   (no frame, decorations or host-drawn shadow; translucent on Wayland and on
-//!   X11 where a compositing manager runs, opaque X11 windows elsewhere), and
-//!   where a window takes the pointer (`Host::set_input_region`: rects, or none
-//!   for click-through windows) is its input region (Wayland) or input shape
-//!   (X11). On Wayland compositors with `zwlr_layer_shell_v1` (KDE, wlroots
-//!   compositors, Hyprland, COSMIC) [`Level::Status`] windows are overlay layer
-//!   surfaces: above every window on every workspace, placed at their
-//!   `position` (and `Window::set_frame`) within the output they opened on,
-//!   taking the keyboard only on demand while `Window::make_key` holds;
-//!   elsewhere (GNOME, Weston) they are ordinary toplevels the compositor
-//!   places, neither above nor sticky. On X11 the window manager is asked
-//!   through the EWMH: `_NET_WM_STATE_ABOVE` for the floating and status
-//!   levels, sticky on every desktop for `all_spaces`, out of the taskbar and
-//!   pager and never focused (ICCCM's No Input model) for `non_activating`
-//!   until `Window::make_key` sets the input focus, `position` and
-//!   `Window::set_frame` as `USPosition` with static gravity. The global input
-//!   monitor (`Host::set_input_monitor`) reports raw `XInput` 2 key and wheel
-//!   presses on X11 and nothing on Wayland, which shows no client others'
+//!   maximized, tiled and full-screen windows are square without a shadow. No
+//!   host draws a line around them: over a dark window behind, the app's own
+//!   edge parts the two (`Host::edge_radius`). Frameless, tiled and X11's
+//!   client-decorated windows resize from a band inside their edges and are
+//!   square. Windows with a material are translucent (the desktop shows through
+//!   unblurred; on X11 only where a compositing manager runs), blurred behind
+//!   by compositors with `ext_background_effect_v1` or `KWin` on X11
+//!   (`Host::set_backdrop`). Desktop accessories: [`Chrome::Bare`] windows show
+//!   only the app's pixels (no frame, decorations or host-drawn shadow;
+//!   translucent on Wayland and on X11 where a compositing manager runs, opaque
+//!   X11 windows elsewhere), and where a window takes the pointer
+//!   (`Host::set_input_region`: rects, or none for click-through windows) is
+//!   its input region (Wayland) or input shape (X11). On Wayland compositors
+//!   with `zwlr_layer_shell_v1` (KDE, wlroots compositors, Hyprland, COSMIC)
+//!   [`Level::Status`] windows are overlay layer surfaces: above every window
+//!   on every workspace, placed at their `position` (and `Window::set_frame`)
+//!   within the output they opened on, taking the keyboard only on demand while
+//!   `Window::make_key` holds; elsewhere (GNOME, Weston) they are ordinary
+//!   toplevels the compositor places, neither above nor sticky. On X11 the
+//!   window manager is asked through the EWMH: `_NET_WM_STATE_ABOVE` for the
+//!   floating and status levels, sticky on every desktop for `all_spaces`, out
+//!   of the taskbar and pager and never focused (ICCCM's No Input model) for
+//!   `non_activating` until `Window::make_key` sets the input focus, `position`
+//!   and `Window::set_frame` as `USPosition` with static gravity. The global
+//!   input monitor (`Host::set_input_monitor`) reports raw `XInput` 2 key and
+//!   wheel presses on X11 and nothing on Wayland, which shows no client others'
 //!   input. The pointer's screen position is the X server's, on Wayland known
 //!   only over layer surfaces; idle time is `MIT-SCREEN-SAVER`'s, unknown on
 //!   Wayland. The server's close button arrives as `Event::CloseRequested`

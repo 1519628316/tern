@@ -743,10 +743,14 @@ impl Toplevel {
 			&& !states.tiled
 	}
 
-	/// The corner radius of the window in points: [`frame::RADIUS`] while
-	/// [`framed`](Self::framed), else 0 (square).
-	pub const fn radius(&self, win: &Win) -> f64 {
-		if self.framed(win) { frame::RADIUS } else { 0.0 }
+	/// The corner radius of the window's edge in points: [`frame::RADIUS`]
+	/// while [`framed`](Self::framed), else none.
+	pub const fn edge_radius(&self, win: &Win) -> Option<f64> {
+		if self.framed(win) {
+			Some(frame::RADIUS)
+		} else {
+			None
+		}
 	}
 
 	/// Brings the window geometry (the content, without the shadow), the
@@ -798,7 +802,7 @@ impl Toplevel {
 			frame::rounded_slices(
 				size.w.round() as i32,
 				size.h.round() as i32,
-				self.radius(win).round() as i32,
+				win.radius().round() as i32,
 			)
 		});
 		let mut blurred = self.blurred.borrow_mut();
