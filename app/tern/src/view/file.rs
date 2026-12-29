@@ -113,6 +113,7 @@ pub(in crate::view) static FACTORY: super::block::Factory = super::block::Factor
 			FileHandle::mount(ui, cx.slots.body, block.kind, block.mode, rendered, source.clone());
 		let root = handle.root();
 		editor_host::wire(ui, root, id);
+		comments::install(ui, handle, id);
 		data::watch_access(ui, root);
 		reactive::install::<bind::FilePane>(ui, root, (id, source));
 		let close = handle
@@ -163,6 +164,7 @@ mod bind;
 mod blame;
 mod close;
 pub(in crate::view) mod code_host;
+pub mod comments;
 mod content;
 mod context_menu;
 mod data;
@@ -421,6 +423,8 @@ pub struct Files {
 	jumps:                nav::JumpHistory,
 	/// Off-thread git blame loader and per-document cache.
 	blame:                blame::BlameManager,
+	/// Comments on rendered documents ([`comments`]).
+	comments:             comments::Comments,
 	/// Per-document `.editorconfig` overrides (cached on first lookup).
 	editorconfigs:        HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
 }

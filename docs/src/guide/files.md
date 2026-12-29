@@ -123,6 +123,28 @@ changed on disk is never saved over.
 session, beside the focused block. **Session note** shows the session's own
 note, which every tab of the session reaches.
 
+## Commenting on documents
+
+Review a PDF or rendered Markdown where it is drawn, then hand all your
+comments to an agent at once.
+
+- **On text**: select it and choose **Comment on selection** ⌥⌘M
+  (Ctrl+Alt+Shift+M), also in the context menu, or press the comment button
+  in the PDF's toolbar or in the bar over selected Markdown.
+- **On a figure, equation or table in a PDF**: press the comment button with
+  nothing selected and drag a box around it, or ⌥-drag (Alt-drag) at any time.
+
+⌘↩ (Ctrl+Enter) saves a comment. What you commented on stays marked, and a
+bar at the foot counts the comments: click the count to go back to one,
+change it or delete it. They stay with the file, across restarts, until you
+send them.
+
+**Send to agent** sends every comment on the document to an agent block as
+one message; with several agent blocks you pick one. The agent gets each
+comment with its page or source lines and the text it is on. For a PDF it also
+gets a picture of the passage as drawn. If a PDF changes on disk first, the
+agent is told those comments are on an earlier version, without pictures.
+
 ## Language servers
 
 Open a source file to start an installed language server on **the host that owns the file**.

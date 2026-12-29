@@ -950,6 +950,7 @@ fn applies_at(
 			| Command::NavigateBack
 			| Command::NavigateForward,
 		) => file.is_some(),
+		Action::Run(Command::CommentOnSelection) => super::file::comments::available(app),
 		Action::Run(Command::InsertPath) => {
 			file.is_none_or(Mode::is_text) && draft.is_none() && !browser && !git && !screen
 		},

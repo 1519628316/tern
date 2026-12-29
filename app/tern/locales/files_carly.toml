@@ -7110,6 +7110,24 @@ vi = "Tạo một khối bằng Khối tác nhân mới, rồi gửi lại lựa
 zh-Hans = "请通过“新建智能体块”创建一个，再发送所选内容"
 zh-Hant = "請透過「新增智慧代理區塊」建立一個，再傳送所選內容"
 
+[files_carly.file_send.start_one_with_new_agent_block_then_send_the_comments]
+en = "Start one with New agent block, then send the comments again"
+
+[files_carly.file_comments.leave_a_comment]
+en = "What should change here?"
+
+[files_carly.file_comments.delete]
+en = "Delete"
+
+[files_carly.file_comments.page]
+en = "Page {page}"
+
+[files_carly.file_comments.outdated]
+en = "Outdated"
+
+[files_carly.file_comments.send_to_agent]
+en = "Send to agent"
+
 [files_carly.file_send.start_one_with_new_agent_block_then_send_the_file]
 en = "Start one with New agent block, then send the file again"
 ar = "أنشئ واحدة باستخدام «كتلة وكيل جديدة»، ثم أعد إرسال الملف"

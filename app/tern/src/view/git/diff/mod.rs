@@ -204,7 +204,7 @@ pub fn mount(app: &mut Tern, id: u64) {
 				</div>
 			</div>
 			<div class="kd-foot"/>
-			<div ref={&mut cmt} class="kd-cmt"/>
+			<div ref={&mut cmt} class="cmt"/>
 		</div>
 	);
 	let scrollbar = Scrollbar::attach(ui, view, scroll)

@@ -152,6 +152,7 @@ mod pane;
 #[cfg_attr(not(hosts), allow(dead_code, reason = "hosted sessions park only where they run"))]
 mod park;
 mod paste;
+pub(crate) use paste::save as save_image;
 mod persist;
 mod plugins;
 mod prompt;

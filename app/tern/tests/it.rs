@@ -15,6 +15,8 @@ mod cloud;
 mod cross_session;
 mod daemon;
 mod dock_ask;
+#[cfg(unix)]
+mod document_comments;
 mod draft;
 mod files_delete;
 mod files_open_folder;

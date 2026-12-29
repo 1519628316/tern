@@ -34,6 +34,8 @@ pub enum Did {
 	Wiki(String, bool),
 	/// Ask the host for the notes a wikilink can name.
 	WikiNotes,
+	/// Ask the host for a comment on the selection.
+	Comment,
 	/// Show the context menu at viewport point.
 	Menu(Vec2),
 	/// Ask the host policy for a clipboard image.
@@ -97,6 +99,9 @@ pub fn report(ui: &mut stencil_ui::Document, root: NodeId, dids: Vec<Did>) {
 			},
 			Did::WikiNotes => {
 				ui.emit(root, EditorAction::WikiNotes);
+			},
+			Did::Comment => {
+				ui.emit(root, EditorAction::Comment);
 			},
 			Did::Menu(..) => {},
 			Did::PasteImage => {

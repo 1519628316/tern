@@ -90,6 +90,7 @@ stencil-pdf = { path = "lib/pdf" }
 stencil-pdf-gfx = { path = "lib/pdf-gfx" }
 stencil-platform = { path = "lib/platform" }
 stencil-procs = { path = "lib/procs" }
+stencil-raster = { path = "lib/raster" }
 stencil-screen = { path = "lib/screen" }
 stencil-secrets = { path = "lib/secrets" }
 stencil-settings = { path = "lib/settings" }

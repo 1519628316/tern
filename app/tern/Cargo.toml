@@ -71,6 +71,8 @@ stencil-markdown-view.workspace = true
 stencil-math = { workspace = true, features = ["serde"] }
 stencil-media.workspace = true
 stencil-path.workspace = true
+# The passages of PDFs commented on (`view::file::comments`).
+stencil-pdf.workspace = true
 stencil-platform = { workspace = true, features = ["associations", "audio", "camera", "locale", "tray"] }
 tern-lens.workspace = true
 stencil-lsp.workspace = true
@@ -153,6 +155,9 @@ mimalloc.workspace = true
 noq.workspace = true
 rustls.workspace = true
 stencil-net.workspace = true
+# The pictures of PDF passages comments send to an agent
+# (`view::file::comments`).
+stencil-raster.workspace = true
 stencil-sshkey.workspace = true
 tokio.workspace = true
 # Remote links: what a host sends a client, compressed (`remote::proto`).

@@ -11486,6 +11486,12 @@ vi = "Sao chép đường dẫn tệp"
 zh-Hans = "复制文件路径"
 zh-Hant = "複製檔案路徑"
 
+[core.commands.comment_on_selection]
+en = "Comment on selection"
+
+[core.commands.send_comments_to_agent]
+en = "Send comments to agent"
+
 [core.commands.send_selection_to_agent]
 en = "Send selection to agent"
 ar = "إرسال التحديد إلى الوكيل"

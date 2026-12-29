@@ -62,6 +62,7 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 		views_diagrams: true,
 		opens_disassembler: true,
 		adds_languages: cfg!(native),
+		comments: true,
 		save_keys: |doc, kind, mode| {
 			if !can_save(kind, mode) {
 				return Vec::new();
@@ -192,6 +193,8 @@ pub(in crate::view) fn dispatch(app: &mut Tern, id: u64, action: EditorAction) {
 		EditorAction::Open { target, mods } => super::code_host::open(app, id, &target, mods),
 		EditorAction::OpenWiki { target, beside } => super::wiki::open(app, id, &target, beside),
 		EditorAction::WikiNotes => super::wiki::notes(app, id),
+		EditorAction::Comment => super::comments::write(app, id),
+		EditorAction::OpenComment(comment) => super::comments::edit(app, id, comment),
 		EditorAction::Menu { x, y, at } => menu(app, id, x, y, &at),
 		EditorAction::Feel(f) => super::code_host::feel(app, f),
 		EditorAction::Undoable(what) => super::code_host::undoable(app, id, 0, what),

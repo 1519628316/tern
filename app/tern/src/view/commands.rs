@@ -1397,6 +1397,14 @@ pub enum Command {
 	/// ([`super::file::send`]).
 	#[key(label = "core.commands.send_selection_to_agent", icon = Icon::Send)]
 	SendSelectionToAgent,
+	/// Comment on the passage picked in the focused rendered document
+	/// ([`super::file::comments`]).
+	#[key(label = "core.commands.comment_on_selection", icon = Icon::Message)]
+	CommentOnSelection,
+	/// Send every comment on the focused rendered document to an agent as one
+	/// message ([`super::file::comments`]).
+	#[key(label = "core.commands.send_comments_to_agent", icon = Icon::Send)]
+	SendCommentsToAgent,
 	/// Open the Inline AI Edit prompt bar anchored to the current selection or
 	/// caret in the focused code view ([`super::file::inline_ai`]).
 	#[key(label = "core.commands.inline_ai_edit", icon = Icon::Sparkle)]
@@ -1736,6 +1744,8 @@ impl Command {
 			},
 			Self::FocusChanges | Self::FocusBranches => super::files::in_repo(app),
 			Self::SendSelectionToAgent => super::file::send::available(app),
+			Self::CommentOnSelection => super::file::comments::available(app),
+			Self::SendCommentsToAgent => super::file::comments::sendable(app),
 			Self::InlineAiEdit | Self::TriggerEditPrediction => super::file::inline_ai::available(app),
 			Self::ToggleEditPredictions => true,
 			Self::MacosPermissions => cfg!(target_os = "macos"),
@@ -3075,6 +3085,16 @@ impl Command {
 			Self::SendSelectionToAgent => {
 				palette::close(app);
 				super::file::send::send(app);
+				return;
+			},
+			Self::CommentOnSelection => {
+				palette::close(app);
+				super::file::comments::comment(app);
+				return;
+			},
+			Self::SendCommentsToAgent => {
+				palette::close(app);
+				super::file::comments::send(app);
 				return;
 			},
 			Self::InlineAiEdit => {

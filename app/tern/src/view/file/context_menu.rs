@@ -183,6 +183,9 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				if send::snippet(app, id).is_some() {
 					code.push(item(Command::SendSelectionToAgent));
 				}
+				if is_block && comments::available(app) {
+					code.push(item(Command::CommentOnSelection));
+				}
 			}
 			if is_block {
 				code.push(item(Command::GoToLine));

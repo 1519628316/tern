@@ -314,6 +314,8 @@ pub struct MarkdownEditor {
 	find_host:   NodeId,
 	/// The text find searches, as last made ([`find`]).
 	haystack:    Option<find::Haystack>,
+	/// The passages the host has comments on ([`Self::set_notes`]).
+	notes:       Vec<(Range<usize>, bool)>,
 	/// The key strip a finger's keyboard rides with (`div.ed-keys.mde-keys`,
 	/// beside the scroller), while a finger drives the view
 	/// ([`Self::set_touch`]).
@@ -427,6 +429,7 @@ impl MarkdownEditor {
 			find,
 			find_host,
 			haystack: None,
+			notes: Vec::new(),
 			keys: None,
 			folded: None,
 			wrapped: Vec::new(),
@@ -493,6 +496,30 @@ impl MarkdownEditor {
 	/// The find bar's host element (shown and hidden with [`Self::root`]).
 	pub const fn find_host(&self) -> NodeId {
 		self.find_host
+	}
+
+	/// Marks the passages the host has comments on: their source ranges, each
+	/// with whether its comment is open. The host moves them with edits.
+	pub fn set_notes(&mut self, notes: Vec<(Range<usize>, bool)>) {
+		if self.notes != notes {
+			self.notes = notes;
+			self.dirty = true;
+		}
+	}
+
+	/// The tree positions drawn on the viewport's first and last lines.
+	fn shown_positions(&self, ui: &mut stencil_ui::Document) -> Range<usize> {
+		let view = ui.rect_now(self.root).raw();
+		let column = ui.rect_now(self.editor.root()).raw();
+		let x = column.x + 1.0;
+		let editor = self.editor.view();
+		let first = editor
+			.pos_at_coords(ui, x, view.y.max(column.y) + 1.0)
+			.map_or_default(|p| p.pos);
+		let last = editor
+			.pos_at_coords(ui, x, (view.y + view.h).min(column.y + column.h) - 1.0)
+			.map_or_else(|| self.editor.state().doc.content().size(), |p| p.pos);
+		first..last.max(first)
 	}
 
 	/// The selection (document offsets): a text range starts at the first

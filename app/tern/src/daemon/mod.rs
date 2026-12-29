@@ -771,6 +771,8 @@ mod scope;
 pub mod script;
 #[cfg(native)]
 mod server;
+#[cfg(native)]
+pub(crate) use server::save_image;
 pub mod sqlite;
 #[cfg(native)]
 mod state;
