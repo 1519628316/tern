@@ -33,6 +33,7 @@ versions (`src/changelog.rs`).
 
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
+- Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
 
 ## 1.0.7
 

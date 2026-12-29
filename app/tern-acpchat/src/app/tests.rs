@@ -33,7 +33,7 @@ use super::{
 	*,
 };
 use crate::{
-	model::{Block, Tone},
+	model::{Block, CardAction, Tone},
 	transcript::End,
 	view::dock::{self, Delivery, Dock},
 };
@@ -789,6 +789,25 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 	);
 	assert_eq!(advertised_name(&agent("Mine", Source::Custom), &info), None);
 	assert_eq!(advertised_name(&agent("my-agent", Source::BuiltIn), &info), None);
+}
+
+#[test]
+fn restart_installs_a_missing_adapter_once() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	chat.app.launch.agent.launch = Via::Npm {
+		package: "@scope/fake-acp".to_owned(),
+		version: "1.0.0".to_owned(),
+		cli_env: "FAKE_CLI",
+	};
+	chat.app.stop_agent();
+	chat.app.card(CardAction::Restart);
+	assert!(chat.app.agent.install.is_some());
+	let setup = chat.app.agent.setup;
+	// The card keeps its button while the install runs.
+	chat.app.card(CardAction::Restart);
+	assert_eq!(chat.app.agent.setup, setup);
+	// The session the chat had reopens once the adapter is there.
+	assert!(matches!(&chat.app.launch.start, crate::Start::Resume(id) if id == "s1"));
 }
 
 #[test]

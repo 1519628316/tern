@@ -24,6 +24,8 @@ stencil-deps.workspace = true
 stencil-i18n.workspace = true
 stencil-os.workspace = true
 stencil-thread = { workspace = true, features = ["ureq"] }
+# The staging directories adapters install in.
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -34,9 +36,6 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true
