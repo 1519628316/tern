@@ -34,6 +34,10 @@ versions (`src/changelog.rs`).
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### iOS & Android
+
+- iPhone: server-rendered React pages in a browser block no longer report a hydration mismatch, such as Next.js's "1 Issue" badge
+
 ## 1.0.7
 
 ### Changed
