@@ -510,31 +510,7 @@
    tiles, studio) the fill takes the color, as does the fill gliding between
    tabs (layouts.css .tb-fill), without the ring. Rail's active tab is joined
    to the terminal, so it keeps its fill. */
-	/* the colors are the theme's data hues (themes.css: its ANSI colors and hues between them) */
-	[data-tc='red'] {
-		--tc: var(--data-5);
-	}
-	[data-tc='orange'] {
-		--tc: var(--data-2);
-	}
-	[data-tc='yellow'] {
-		--tc: var(--data-6);
-	}
-	[data-tc='green'] {
-		--tc: var(--data-1);
-	}
-	[data-tc='teal'] {
-		--tc: var(--data-4);
-	}
-	[data-tc='blue'] {
-		--tc: var(--data-0);
-	}
-	[data-tc='purple'] {
-		--tc: var(--data-7);
-	}
-	[data-tc='pink'] {
-		--tc: var(--data-3);
-	}
+	/* the eight [data-tc] -> --tc mappings live once in themes.css */
 	.tn-tc {
 		display: none;
 		flex: none;

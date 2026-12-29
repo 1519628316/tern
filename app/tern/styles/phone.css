@@ -40,7 +40,7 @@
 		   its session wears a color (html[data-sc], themes.css), with iOS's
 		   scroll-edge effect: a soft band under the bar fades in as content
 		   scrolls under it (the scroller names --ph-edge below) */
-			background: var(--sc-bar-solid, var(--bg-3));
+			background: var(--tn-sc-bar-solid, var(--bg-3));
 			transition: background-color 0.2s var(--ease);
 			&::after {
 				content: '';
