@@ -1234,12 +1234,13 @@ impl Tern {
 		let settings = &self.session.settings;
 		let host = stencil_ui::HostConfig {
 			prefs: stencil_ui::HostPrefs {
-				rubber_band:   settings.overscroll,
-				finger_swipes: !self.is_embed() && settings.three_finger_swipes,
-				smooth_scroll: settings.smooth_scroll,
-				wheel_scale:   settings.wheel_scale(),
-				middle_paste:  settings.middle_paste.pref(),
-				pc_keys:       settings.keyboard() == stencil_termview::Keyboard::Swapped,
+				rubber_band:             settings.overscroll,
+				finger_swipes:           !self.is_embed() && settings.three_finger_swipes,
+				smooth_scroll:           settings.smooth_scroll,
+				wheel_scale:             settings.wheel_scale(),
+				middle_paste:            settings.middle_paste.pref(),
+				pc_keys:                 settings.keyboard() == stencil_termview::Keyboard::Swapped,
+				right_option_as_control: settings.right_option_as_ctrl,
 			},
 			..*self.ui.host_config()
 		};

@@ -1186,6 +1186,10 @@ pub struct Settings {
 	pub swap_ctrl_cmd:           bool,
 	/// Which Option keys send Alt on macOS.
 	pub option_as_alt:           OptionKey,
+	/// macOS: the right Option key acts as Control, overriding
+	/// [`Settings::option_as_alt`] for that key. The left Option is unchanged.
+	/// Off by default.
+	pub right_option_as_ctrl:    bool,
 	/// Input methods (IME: Japanese, Chinese, Korean…) compose in terminal
 	/// panes, programs' composers included; off, keys there type what the
 	/// keyboard layout has on them (on macOS the last Roman layout, such as

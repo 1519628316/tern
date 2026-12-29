@@ -1004,8 +1004,8 @@ impl HostSync {
 	/// Pushes the document's cursor (when `cursor` is set; drivers skip it for
 	/// injected pointer events), on iOS its touch slop
 	/// ([`InputTuning::touch_slop`](stencil_ui::InputTuning::touch_slop)),
-	/// on macOS whether text editing keys mean what they do on a PC
-	/// ([`HostPrefs::pc_keys`](stencil_ui::HostPrefs::pc_keys)), whether the
+	/// on macOS its modifier preferences
+	/// ([`HostPrefs`](stencil_ui::HostPrefs)), whether the
 	/// focused text input takes the input method ([`Document::set_ime`]),
 	/// its caret (with the focused field's text and glyphs for a host that
 	/// reads fields), then carries out its [`HostRequest`]s. On iOS the text
@@ -1045,7 +1045,11 @@ impl HostSync {
 			}
 		}
 		#[cfg(target_os = "macos")]
-		host.set_pc_keys(doc.host_config().prefs.pc_keys);
+		{
+			let prefs = doc.host_config().prefs;
+			host.set_pc_keys(prefs.pc_keys);
+			host.set_right_option_as_control(prefs.right_option_as_control);
+		}
 		// Before the caret: text input coming on takes the input's choice
 		// from its first key.
 		if self.ime != Some(ime) {

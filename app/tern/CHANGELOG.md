@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### macOS
+
+- Use the right Option key as Control with Settings › Keyboard › Modifiers › Right Option as Control
+
 ### Changed
 
 - Each tab remembers its own Files pane width

@@ -45315,6 +45315,12 @@ vi = "Phím Option nào gửi Alt tới chương trình; các phím còn lại g
 zh-Hans = "选择哪些 Option 键向程序发送 Alt，其余 Option 键用于输入键盘布局中的字符。自动：美式布局下两个 Option 键都用作 Alt，其他布局下均不用。· option_as_alt"
 zh-Hant = "選擇哪些 Option 鍵向程式傳送 Alt，其餘 Option 鍵用於輸入鍵盤版面配置中的字元。自動：美式版面配置下兩個 Option 鍵都用作 Alt，其他版面配置下均不用。· option_as_alt"
 
+[prefs.keyboard.right_option_as_control]
+en = "Right Option as Control"
+
+[prefs.keyboard.right_option_as_control_hint]
+en = "Use right Option for Control shortcuts, such as Ctrl+C to interrupt a program. Overrides Option as Alt for that key; left Option is unchanged. · right_option_as_ctrl"
+
 [prefs.keyboard.ctrl_and_swapped]
 en = "Ctrl and ⌘ swapped"
 ar = "عكس وظيفتَي Ctrl و⌘"
