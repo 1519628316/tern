@@ -1777,6 +1777,55 @@ fn a_message_without_text_offers_no_copy_once_its_program_exited() {
 	}
 }
 
+/// Once its program exited, a message's own copy copies its text and code in
+/// its place, as does the row a message without one gets. The built-in `copy`
+/// goes on working, and any other copy action never copies the message.
+#[test]
+fn a_message_with_code_copies_once_its_program_exited() {
+	let md = |id: &str, text: &str| json!({"id": id, "k": "md", "p": {"text": text}});
+	let code = json!({"id": "r.c", "k": "code", "p": {"text": "  make deploy\n  make check\n"}});
+	let around = json!([md("r.a", "Run this:"), code, md("r.b", "Then wait")]);
+	let alone = json!([code]);
+	let own = json!({"id": "copy-answer", "label": "Copy reply"});
+	let link = json!({"id": "copy-link=https://example.com", "label": "Copy link"});
+	let shown = &["Run this:", "  make deploy\n  make check", "Then wait"][..];
+	let cases = [
+		(json!(["copy"]), &around, "Copy", shown),
+		(json!([link]), &around, "Copy link", shown),
+		(json!([link, own]), &around, "Copy reply", shown),
+		(json!([own]), &alone, "Copy reply", &shown[1..2]),
+		(json!([]), &alone, "Copy reply", &shown[1..2]),
+	];
+	// What each row copies (no row: `None`), under a preview of the message.
+	let copied = cases.map(|(hold, parts, label, shown)| {
+		let main = json!([
+			{"id": "r", "k": "col", "p": {"chatPart": "reply", "actions": {"hold": hold}}, "c": parts},
+		]);
+		let mut chat = Chat::of("agent.session", &main);
+		chat.exit();
+		let at = chat.word("r.c", "make");
+		chat.hold(at);
+		let ui = &chat.session.app().ui;
+		let held = ui.query_all(".sf-hold-b").expect("selector");
+		let held: Vec<_> = held.iter().map(|&b| ui.text_content(b)).collect();
+		let row = chat.rows().iter().position(|row| row == label)?;
+		chat.tap(&format!(".sf-hold-row:nth-child({})", row + 1));
+		Some((held == shown, chat.copied()))
+	});
+	let copied = copied.each_ref().map(|row| {
+		row.as_ref()
+			.map(|(previewed, text)| (*previewed, text.as_deref()))
+	});
+	let whole = "Run this:\n\n  make deploy\n  make check\n\nThen wait";
+	assert_eq!(copied, [
+		Some((true, Some("Run this:\n  make deploy\n  make check\n\nThen wait"))),
+		Some((true, None)),
+		Some((true, Some(whole))),
+		Some((true, Some("  make deploy\n  make check"))),
+		Some((true, Some("  make deploy\n  make check"))),
+	]);
+}
+
 /// The message menu's copy of a reply, without the program's own or in place
 /// of an exited one's, leaves out the output of its tools and command blocks.
 #[test]

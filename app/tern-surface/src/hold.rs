@@ -495,9 +495,9 @@ fn held_block(ui: &UiDocument, el: NodeId) -> Option<NodeId> {
 	None
 }
 
-/// A prompt's or reply's menu. Its preview is the turn's markdown and plain
-/// text, its thoughts and the output of its tools and command blocks left
-/// out, as a selection of the whole turn leaves them.
+/// A prompt's or reply's menu. Its preview is the turn's markdown, plain
+/// text and code, its thoughts and the output of its tools and command
+/// blocks left out.
 fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let (n, of) = turn_number(doc, node);
 	// The turn's own list for a long press, else (an omp before it) its
@@ -507,6 +507,7 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 	let mut time = None;
 	let mut usage = None;
 	let mut texts = Vec::new();
+	let says = |n: &Node| matches!(n.kind(), Kind::Md | Kind::Code) || select::says(node, n);
 	walk(doc, node, &mut |n| {
 		if view::is_thought(n) || matches!(n.kind(), Kind::Tool | Kind::Block) {
 			return false;
@@ -548,24 +549,31 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 			}));
 			return false;
 		}
-		if n.kind() == Kind::Md || select::says(node, n) {
+		if says(n) {
 			texts.push(n);
 			return false;
 		}
 		// Into the toolbars too: their icons are the rows (above).
 		true
 	});
-	if node.kind() == Kind::Md || select::says(node, node) {
+	if says(node) {
 		texts.push(node);
 	}
-	// Without a copy action, or a program left to run it, its text copies;
-	// without text either, nothing does.
+	// Without a copy action its text copies, as it does in place of the
+	// program's copy of the message with no program left to run that;
+	// without text either, nothing does. Other copy actions stay as they are.
+	let act =
+		|r: &Row, is: fn(&str) -> bool| matches!(&r.choice, Choice::Act { act, .. } if is(act));
+	let copies = rows.iter().any(|r| act(r, |a| a.starts_with("copy")));
 	let copy = rows
 		.iter()
-		.position(|r| matches!(&r.choice, Choice::Act { act, .. } if act.starts_with("copy")));
-	if copy.is_none() || !(cx.surface.listens() || cx.surface.is_hibernated()) {
+		.position(|r| act(r, |a| matches!(a, "copy-message" | "copy-answer")))
+		.filter(|_| !(cx.surface.listens() || cx.surface.is_hibernated()));
+	if copy.is_some() || !copies {
 		let text = |n: &&Node| match n.kind() {
 			Kind::Md => n.text().trim().to_owned(),
+			// Its first line keeps its indent.
+			Kind::Code => view::copy_text(doc, n).trim_end().to_owned(),
 			_ => view::copy_text(doc, n).trim().to_owned(),
 		};
 		let mut parts: Vec<_> = texts.iter().map(text).collect();
@@ -599,7 +607,12 @@ fn turn(cx: &Cx<'_>, doc: &Document, node: &Node, user: bool) -> Menu {
 			let el = cx.st.nodes.get(n.id()).map(|m| m.el);
 			md_blocks(cx.ui, el, n, &mut blocks);
 		} else {
-			blocks.push(Block { text: view::copy_text(doc, n), look: Look::Prose, src: None });
+			let look = if n.kind() == Kind::Code {
+				Look::Code
+			} else {
+				Look::Prose
+			};
+			blocks.push(Block { text: view::copy_text(doc, n), look, src: None });
 		}
 	}
 	let lift = Lift { blocks, class: user.then_some("user") };
