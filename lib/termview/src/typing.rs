@@ -480,14 +480,14 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			if doc.after_menus({
 				let pressed = pressed.clone();
 				move |doc| {
-					perform(doc, root, &pressed, press);
+					perform(doc, root, pressed.us_char(), press);
 				}
 			}) =>
 		{
 			ev.stop();
 		},
 		Some(press) => {
-			if perform(doc, root, &pressed, press) {
+			if perform(doc, root, pressed.us_char(), press) {
 				ev.prevent();
 				ev.stop();
 			}
@@ -495,12 +495,20 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	}
 }
 
-/// Does what key press `pressed` means to grid `root` ([`press`]): sends or
-/// holds it for the program, copies, or pages the scrollback. Whether that
-/// used the key up ([`Press::App`] and [`Press::Text`] never do).
-fn perform(doc: &mut Document, root: NodeId, pressed: &KeyPress, press: Press) -> bool {
+/// Sends `key` to grid `root`'s program as pressed there, past the host's
+/// shortcuts and [`TermPolicy::take_text`]: for a host standing it in for
+/// what was typed.
+pub fn press_key(doc: &mut Document, root: NodeId, key: TermKey) {
+	perform(doc, root, None, Press::Send(key, Mods::EMPTY));
+}
+
+/// Does what a key press means to grid `root` ([`press`]): sends or holds it
+/// for the program, copies, or pages the scrollback. `base` is its US key
+/// ([`KeyPress::us_char`]). Whether that used the key up ([`Press::App`] and
+/// [`Press::Text`] never do).
+fn perform(doc: &mut Document, root: NodeId, base: Option<char>, press: Press) -> bool {
 	if let Press::Send(key, mods) = press {
-		let sending = Sending::Key(key, mods, pressed.us_char());
+		let sending = Sending::Key(key, mods, base);
 		if hold(doc, root, sending) {
 			show_held(doc, root);
 			return true;
@@ -531,7 +539,6 @@ fn perform(doc: &mut Document, root: NodeId, pressed: &KeyPress, press: Press) -
 							.key(stroke(key, mods), term.screen(), ui.now);
 						// A plain Return follows the live end even from the composer.
 						let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-						let base = pressed.us_char();
 						grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
 					}
 				}

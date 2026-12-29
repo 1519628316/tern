@@ -1705,7 +1705,7 @@ fn grid_holds(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
 /// not the program's: dropped while a chat's web page has the keyboard,
 /// one character the extra keys hold modifiers for, a Space accepting the
 /// composer's suggestion on a phone, or the composer's.
-fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
+fn grid_text(doc: &mut Document, root: NodeId, text: &str) -> bool {
 	let Some(ctx) = keys::KeyContext::current(doc) else {
 		return false;
 	};
@@ -1721,10 +1721,6 @@ fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 		});
 		return true;
 	}
-	if text == " " && ctx.suggests() {
-		defer(doc, extrakeys::space);
-		return true;
-	}
 	if ctx.composer_inserts() {
 		let text = text.to_owned();
 		defer(doc, move |app| {
@@ -1732,7 +1728,27 @@ fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 		});
 		return true;
 	}
-	false
+	text == " " && extrakeys::shown(doc) && accept_suggestion(doc, root)
+}
+
+/// Accepts the suggestion omp's empty prompt shows in grid `root` by the
+/// `→` omp takes it with; false when there is none, or a key accepting it
+/// went already ([`tern_surface::View::take_suggestion`]).
+fn accept_suggestion(doc: &mut Document, root: NodeId) -> bool {
+	let Some(&GridOwner { grid, .. }) = doc.state::<GridOwner>(root) else {
+		return false;
+	};
+	let taken = grid
+		.with(doc, |_, doc, term| {
+			term
+				.and_then(|term| composer::omp_prompt(term.screen()))
+				.is_some_and(|live| tern_surface::View::take_suggestion(doc, root, live))
+		})
+		.unwrap_or(false);
+	if taken {
+		stencil_termview::press_key(doc, root, stencil_term::Key::Right);
+	}
+	taken
 }
 
 /// TermPolicy calls this while the terminal is lent to the document and

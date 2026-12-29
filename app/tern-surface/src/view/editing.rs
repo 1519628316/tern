@@ -348,6 +348,21 @@ impl View {
 		Self::drain_kept(&mut state.borrow_mut())
 	}
 
+	/// Takes the suggestion the focused editor of `live` shows while empty,
+	/// for a key that accepts it ([`kinds::editor::take_suggestion`]).
+	pub fn take_suggestion(ui: &stencil_ui::Document, grid: NodeId, live: &Surface) -> bool {
+		let Some(state) = Self::grid_state(ui, grid, live) else {
+			return false;
+		};
+		let st = &mut *state.borrow_mut();
+		st.editing
+			.focus
+			.as_ref()
+			.and_then(|id| st.nodes.get_mut(id))
+			.filter(|m| m.kind == Kind::Editor)
+			.is_some_and(kinds::editor::take_suggestion)
+	}
+
 	/// Takes the typing the program has yet to get (typeahead): the text a
 	/// field sent as its prop cleared that the host has not taken
 	/// ([`Output::Typed`], which [`View::take`] hands over only after the
@@ -391,17 +406,6 @@ impl View {
 			.is_some_and(|m| {
 				matches!(m.kind, Kind::Editor | Kind::Input) && kinds::editor::is_secret(m)
 			})
-	}
-
-	/// Whether the focused editor is empty and shows its program's suggestion
-	/// ([`kinds::editor::suggests`]).
-	pub fn suggests(&self) -> bool {
-		let st = self.st.borrow();
-		st.editing
-			.focus
-			.as_ref()
-			.and_then(|id| st.nodes.get(id))
-			.is_some_and(|m| m.kind == Kind::Editor && kinds::editor::suggests(m))
 	}
 
 	/// Whether a plain Return in the focused editor keeps the view where it

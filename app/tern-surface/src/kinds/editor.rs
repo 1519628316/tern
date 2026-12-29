@@ -541,6 +541,9 @@ struct Ed {
 	/// The program's ghost (a suffix it suggests at its caret) as last
 	/// sent; none for a secret.
 	ghost:      String,
+	/// A key accepting the ghost went to the program, which has changed
+	/// neither it nor the text since ([`take_suggestion`]).
+	accepted:   bool,
 	/// The text and caret expected once the program reads the input sent
 	/// to it ([`editing::Predict`]).
 	predict:    Predict,
@@ -1411,10 +1414,12 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	ed.anchor = anchor.map(|_| shown_sel.anchor);
 	ed.modal = mode.is_some() || readonly;
 	ed.prompt = prompt;
-	ed.ghost.clear();
-	if !secret {
-		ed.ghost.push_str(p.str("ghost").unwrap_or_default());
+	let ghost = p.str("ghost").filter(|_| !secret).unwrap_or_default();
+	if edited || ed.ghost != ghost {
+		ed.accepted = false;
 	}
+	ed.ghost.clear();
+	ed.ghost.push_str(ghost);
 	// Atom boundaries can change without changing the styled runs.
 	let atom = |d: &Decor| (d.atom == Some(true)).then_some((d.from, d.to));
 	if ed.geom.is_some()
@@ -1592,16 +1597,23 @@ pub fn is_blank(ui: &Document, m: &Mounted) -> bool {
 	})
 }
 
-/// Whether editor `m` draws a suggestion in an empty field: no text of the
-/// program's or typed ahead of it, no composition, and the program's ghost.
-/// Never in a field edited modally or not at all.
-pub fn suggests(m: &Mounted) -> bool {
-	m.get::<Ed>()
-		.filter(|ed| !ed.modal)
-		.and_then(|ed| ed.drawn.as_ref())
-		.is_some_and(|d| {
+/// Takes the suggestion editor `m` draws in an empty field, for a key that
+/// accepts it: true once, until the program changes its text or ghost.
+///
+/// Never over text (the program's, typed ahead of it or composed), nor in a
+/// field edited modally or not at all.
+pub fn take_suggestion(m: &mut Mounted) -> bool {
+	if m.get::<Ed>().is_none() {
+		return false;
+	}
+	let ed = m.state::<Ed>();
+	let shown = !ed.modal
+		&& !ed.accepted
+		&& ed.drawn.as_ref().is_some_and(|d| {
 			d.text.is_empty() && d.ahead.is_empty() && d.preedit.is_none() && !d.ghost.is_empty()
-		})
+		});
+	ed.accepted |= shown;
+	shown
 }
 
 /// Whether editor `m` keeps `op` from its program ([`Ahead`]): text typed
