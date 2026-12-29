@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Typing an answer could crash an agent chat when one Ask form replaced another with fewer fields
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters

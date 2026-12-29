@@ -1084,7 +1084,10 @@ impl Overlay for Ask {
 				Step::Stay
 			},
 			Action::Focus(key) => {
-				if let Some(i) = Self::field_of(&key) {
+				// A focus event can still name a field from the previous Ask.
+				if let Some(i) = Self::field_of(&key)
+					&& i < self.fields.len()
+				{
 					self.at = i;
 				}
 				Step::Stay
@@ -1313,6 +1316,19 @@ mod tests {
 			},
 			_ => panic!("the sheet submits"),
 		}
+	}
+
+	#[test]
+	fn stale_focus_keeps_typing_in_the_current_ask_field() {
+		let mut ask = form(json!({
+			"type": "object",
+			"properties": {"city": {"type": "string"}, "country": {"type": "string"}},
+		}));
+		ask.action(Action::Focus("f1".into()));
+		type_text(&mut ask, "Ja");
+		ask.action(Action::Focus("f2".into()));
+		type_text(&mut ask, "pan");
+		assert_eq!(accepted(ask.key_press(&Key::named("enter"))), json!({"country": "Japan"}));
 	}
 
 	#[test]
