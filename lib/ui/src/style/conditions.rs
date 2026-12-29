@@ -6,7 +6,7 @@ use std::{
 };
 
 use smallvec::SmallVec;
-use stencil_hash::HashMap;
+use stencil_hash::{HashMap, HashSet};
 
 use super::{
 	Styles,
@@ -645,6 +645,59 @@ fn host_boundary(styles: &mut Styles) -> CompiledSelector {
 		pseudo_element: None,
 	};
 	CompiledSelector::new(&HOST, &[], &mut styles.deps)
+}
+
+fn record_selector(styles: &mut Styles, selector: &CompiledSelector, roots: &[CompiledSelector]) {
+	selector.record_deps(roots, &mut styles.deps);
+	styles.uses_position = styles.uses_position || selector.uses_position();
+	styles.uses_siblings = styles.uses_siblings || selector.uses_siblings();
+}
+
+/// Replays a compiled rule's dependency registration into `styles` when
+/// [`Styles::ensure_deps`] rebuilds invalidation tables after sheet removal.
+pub(super) fn record_rule_deps(
+	styles: &mut Styles,
+	selectors: &[CompiledSelector],
+	conditions: Option<&Rc<Conditions>>,
+	host: &mut Option<CompiledSelector>,
+	seen_groups: &mut HashSet<usize>,
+) {
+	if let Some(group) = conditions
+		&& seen_groups.insert(Rc::as_ptr(group) as usize)
+	{
+		for condition in &group.chain {
+			match condition {
+				Condition::Container(_) => styles.uses_containers = true,
+				Condition::Scope { roots, limits, .. } => {
+					for selector in roots.iter().chain(limits) {
+						record_selector(styles, selector, &[]);
+					}
+				},
+			}
+		}
+	}
+	let roots = conditions.map_or_default(|group| group.scope_roots());
+	for selector in selectors {
+		record_selector(styles, selector, roots);
+		if !selector.never_matches() {
+			let _ = selector.ancestor_filter(&mut styles.deps.bloom_values);
+		}
+	}
+	if conditions.is_some_and(|group| group.component.is_some())
+		|| selectors.iter().any(CompiledSelector::uses_part)
+	{
+		let host = host.get_or_insert_with(|| host_boundary(styles));
+		boundary(styles, host, selectors);
+	}
+	if let Some(group) = conditions {
+		for condition in &group.chain {
+			if let Condition::Scope { roots, limits, .. } = condition {
+				for root in roots.iter().chain(limits) {
+					boundary(styles, root, selectors);
+				}
+			}
+		}
+	}
 }
 
 fn boundary(styles: &mut Styles, root: &CompiledSelector, subjects: &[CompiledSelector]) {

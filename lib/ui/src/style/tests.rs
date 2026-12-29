@@ -2636,6 +2636,96 @@ fn removing_a_child_re_matches_only_its_next_sibling_for_a_leading_plus_selector
 }
 
 #[test]
+fn removing_a_has_sheet_stops_invalidating_earlier_siblings() {
+	let mut doc = doc_with(".row > .inner { margin-left: 1px }");
+	doc.add_sheet(
+		"plugin.css",
+		".row:has(~ .hit):not(:has(~ .row ~ .hit)) > .inner { margin-left: 4px }",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "list");
+	let mut inners = Vec::new();
+	for _ in 0..30 {
+		let row = el(&mut doc, list, Tag::Div, "row");
+		inners.push(el(&mut doc, row, Tag::Span, "inner"));
+	}
+	let hit = el(&mut doc, list, Tag::Div, "hit");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, *inners.last().unwrap()), Property::MarginLeft), 4.0);
+	assert_eq!(px(&style(&mut doc, inners[0]), Property::MarginLeft), 1.0);
+
+	assert_eq!(doc.remove_sheet("plugin.css"), 1);
+	restyle(&mut doc);
+	assert!(!doc.styles.deps.tracks_has());
+	assert_eq!(px(&style(&mut doc, *inners.last().unwrap()), Property::MarginLeft), 1.0);
+
+	doc.flush_times = crate::FlushTimes::default();
+	let extra = el(&mut doc, list, Tag::Div, "extra");
+	restyle(&mut doc);
+	assert_eq!(
+		doc.flush_times.restyled, 1,
+		"removed :has() sheet must not keep invalidating earlier siblings"
+	);
+	doc.remove(hit);
+	doc.remove(extra);
+	restyle(&mut doc);
+
+	// Reintroducing a different :has() sheet after a rebuild must still
+	// invalidate anchors without colliding with prior per-node :has() cache
+	// generations.
+	doc.add_sheet("plugin2.css", ".row:has(~ .other) > .inner { margin-right: 6px }");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, inners[0]), Property::MarginRight), 0.0);
+	let other = el(&mut doc, list, Tag::Div, "other");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, inners[0]), Property::MarginRight), 6.0);
+	doc.remove(other);
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, inners[0]), Property::MarginRight), 0.0);
+}
+
+#[test]
+fn replacing_a_sheet_with_a_different_tested_attribute_invalidates_descendants() {
+	let mut doc = doc_with("");
+	doc.replace_sheet("attrs.css", "[data-a='on'] .item { margin-left: 5px }");
+	let body = doc.body();
+	let host = el(&mut doc, body, Tag::Div, "host");
+	let item = el(&mut doc, host, Tag::Span, "item");
+	restyle(&mut doc);
+	doc.set_attr(host, "data-a", "on");
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 5.0);
+
+	doc.replace_sheet("attrs.css", "[data-b='on'] .item { margin-left: 7px }");
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 0.0);
+	doc.set_attr(host, "data-b", "on");
+	assert_eq!(px(&style(&mut doc, item), Property::MarginLeft), 7.0);
+}
+
+#[test]
+fn removing_a_scoped_has_sheet_drops_its_invalidation_before_full_restyle() {
+	let mut doc = doc_with("");
+	doc.replace_scoped_sheet("scoped.css", ".row:has(~ .hit) { margin-left: 3px }", "s1");
+	let body = doc.body();
+	let scope = el(&mut doc, body, Tag::Div, "host");
+	doc.set_attr(scope, "data-scope", "s1");
+	let mut rows = Vec::new();
+	for _ in 0..20 {
+		rows.push(el(&mut doc, scope, Tag::Div, "row"));
+	}
+	restyle(&mut doc);
+	assert!(doc.styles.deps.tracks_has());
+
+	assert_eq!(doc.remove_sheet("scoped.css"), 1);
+	restyle(&mut doc);
+	assert!(!doc.styles.deps.tracks_has());
+	doc.flush_times = crate::FlushTimes::default();
+	let _extra = el(&mut doc, scope, Tag::Div, "hit");
+	restyle(&mut doc);
+	assert_eq!(doc.flush_times.restyled, 1);
+}
+
+#[test]
 fn nth_child_of_selector_follows_sibling_class_changes() {
 	let mut doc = doc_with(".i{margin-left:1px} .i:nth-child(1 of .on){margin-left:5px}");
 	let body = doc.body();

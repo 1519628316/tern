@@ -1367,7 +1367,7 @@ impl HasAnchors {
 			return;
 		}
 		list.push(anchor);
-		self.revision += 1;
+		self.revision = self.revision.wrapping_add(1).max(1);
 		self.any = true;
 		self.groups |= group;
 		self.states |= states;
@@ -1649,7 +1649,7 @@ impl HasArgs {
 			self.file(compound.clone(), group);
 		}
 		self.sets.push((compounds, group));
-		self.generation += 1;
+		self.generation = self.generation.wrapping_add(1).max(1);
 		group
 	}
 
@@ -1827,8 +1827,19 @@ pub(super) struct AncestorDeps {
 
 impl AncestorDeps {
 	/// The attributes selectors test (`id` included).
-	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> {
+	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> + Clone {
 		self.selector_attrs.keys()
+	}
+
+	/// Fresh dependency tables carrying forward the monotonic `:has()`
+	/// revisions so cached per-node fingerprints never collide across a
+	/// rebuild.
+	pub(super) fn cleared_for_rebuild(&self) -> Self {
+		let mut deps = Self::default();
+		deps.has_args.generation = self.has_args.generation.wrapping_add(1).max(1);
+		deps.has_inside.revision = self.has_inside.revision.wrapping_add(1).max(1);
+		deps.has_beside.revision = self.has_beside.revision.wrapping_add(1).max(1);
+		deps
 	}
 
 	#[cfg(test)]
@@ -2091,6 +2102,8 @@ impl AncestorDeps {
 		};
 		let cx = MatchCx::new(doc);
 		let mut hasher = stencil_hash::hasher();
+		self.has_inside.revision.hash(&mut hasher);
+		self.has_beside.revision.hash(&mut hasher);
 		for (index, entry) in self.descendant_has.iter().enumerate() {
 			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
 				continue;
@@ -2158,7 +2171,7 @@ impl AncestorDeps {
 	/// change which groups it was in before ([`AncestorDeps::has_anchors`]).
 	pub(super) fn has_groups(&self, doc: &Document, node: NodeId) -> (u32, u32) {
 		let args = &self.has_args;
-		if args.generation == 0 {
+		if args.sets.is_empty() {
 			return (0, 0);
 		}
 		(args.generation, args.groups(&MatchCx::new(doc), node))
@@ -2190,7 +2203,7 @@ impl AncestorDeps {
 	/// The `:has()` argument groups some element below `node` is in; every
 	/// group when there are too many elements to look at.
 	pub(super) fn has_below(&self, doc: &Document, node: NodeId) -> u32 {
-		if self.has_args.generation == 0 {
+		if self.has_args.sets.is_empty() {
 			return 0;
 		}
 		self.has_args.below(doc, node)
@@ -2584,15 +2597,22 @@ impl CompiledSelector {
 		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
-			.map(|(combinator, compound)| {
-				let compiled = CompiledCompound::new(compound);
-				compiled.record_names(&compiled, deps);
-				compiled.each_state(&Relaxed::default(), &mut |i, source| {
-					deps.state_compounds[i].insert(source);
-				});
-				(*combinator, compiled)
-			})
+			.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
 			.collect();
+		let compiled =
+			Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity };
+		compiled.record_deps(roots, deps);
+		compiled
+	}
+
+	/// Records this compiled selector's invalidation dependencies into `deps`.
+	pub(super) fn record_deps(&self, roots: &[Self], deps: &mut AncestorDeps) {
+		for (_, compiled) in &self.parts {
+			compiled.record_names(compiled, deps);
+			compiled.each_state(&Relaxed::default(), &mut |i, source| {
+				deps.state_compounds[i].insert(source);
+			});
+		}
 		let mut roots = roots.iter().filter(|root| !root.never_matches());
 		let scope = match (roots.next(), roots.next()) {
 			(Some(Self { parts, .. }), None) => parts
@@ -2600,8 +2620,7 @@ impl CompiledSelector {
 				.map_or_default(|(_, root)| Relaxed::default().with(root)),
 			_ => Relaxed::default(),
 		};
-		Self::record_path(&parts, parts.len(), &scope, deps);
-		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+		Self::record_path(&self.parts, self.parts.len(), &scope, deps);
 	}
 
 	/// Records how changes to this scope boundary can affect `subject`.
@@ -2749,6 +2768,11 @@ impl CompiledSelector {
 		self.parts.iter().any(|(combinator, c)| {
 			combinator.is_sibling() || c.uses(&CompiledPseudo::is_indexed) || c.links_siblings()
 		})
+	}
+
+	/// Whether the selector crosses a component boundary with `::part()`.
+	pub(super) fn uses_part(&self) -> bool {
+		self.parts.iter().any(|(link, _)| *link == Combinator::Part)
 	}
 
 	/// Whether this selector has only a single compound (no combinators).

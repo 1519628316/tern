@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Disabling or reloading a plugin with stylesheets could leave scrolling and toggling slow until Tern restarted
+
 ## 1.0.6
 
 ### Added

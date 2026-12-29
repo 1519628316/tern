@@ -819,6 +819,9 @@ pub struct Styles {
 	sheet_reader: Option<sheet::SheetReader>,
 	/// What selectors test, for invalidation.
 	deps: AncestorDeps,
+	/// A sheet was removed or replaced; rebuild `deps` and the selector-level
+	/// flags from the remaining sheets before the next invalidation or walk.
+	deps_stale: bool,
 	/// The elements by what `deps` finds its subjects with.
 	elements: ElementIndex,
 	/// Longhands some rule sets to `inherit` explicitly (a compiled sheet's
@@ -904,6 +907,7 @@ impl Default for Styles {
 			component_sheets: HashSet::default(),
 			sheet_reader: None,
 			deps: AncestorDeps::default(),
+			deps_stale: false,
 			elements: ElementIndex::default(),
 			explicit_inherit: Cell::new([0; WORDS]),
 			uses_position: false,
@@ -1032,8 +1036,10 @@ impl Styles {
 	/// Drops every sheet named `name`, its rules from the index and the
 	/// `@keyframes` it introduced; returns how many sheets went.
 	///
-	/// Accumulated flags (`explicit_inherit`, `uses_position`, `deps`) are
-	/// left set: a restyle does extra work, never the wrong work.
+	/// Selector invalidation tables (`deps`, `uses_position`, `uses_siblings`,
+	/// `uses_containers`) are rebuilt lazily from the remaining sheets so
+	/// removed `:has()` rules do not keep running; `explicit_inherit` and
+	/// `declared` stay conservatively set.
 	fn remove_sheets(&mut self, name: &str) -> usize {
 		let removed: Vec<SheetRecord> = self.sheets.extract_if(.., |s| &*s.name == name).collect();
 		self.forget(&removed);
@@ -1079,9 +1085,40 @@ impl Styles {
 			}
 		}
 		self.index.remove_rules(&rules);
+		if !rules.is_empty() {
+			self.deps_stale = true;
+		}
 		if removed.iter().any(|s| !s.layers.is_empty()) {
 			sheet::order_layers(self);
 		}
+	}
+
+	/// Rebuilds selector invalidation dependencies from the remaining sheets
+	/// after one or more sheets were removed or replaced.
+	pub(super) fn ensure_deps(&mut self) {
+		if !self.deps_stale {
+			return;
+		}
+		self.deps_stale = false;
+		self.deps = self.deps.cleared_for_rebuild();
+		self.uses_position = false;
+		self.uses_siblings = false;
+		self.uses_containers = false;
+		let sheets = std::mem::take(&mut self.sheets);
+		let mut host = None;
+		let mut seen_groups = HashSet::default();
+		for sheet in &sheets {
+			for rule in &sheet.rules {
+				conditions::record_rule_deps(
+					self,
+					&rule.selectors,
+					rule.conditions.as_ref(),
+					&mut host,
+					&mut seen_groups,
+				);
+			}
+		}
+		self.sheets = sheets;
 	}
 }
 
@@ -1594,6 +1631,7 @@ fn begin_walk(doc: &mut Document, full: bool) -> Walk {
 
 fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	sync_length_fonts(doc);
+	doc.styles.ensure_deps();
 	flush_has_changes(doc);
 	let previous_demand = std::mem::replace(&mut doc.styles.demand_resolution, resolve.is_some());
 	doc.styles.dirty = false;
@@ -2678,6 +2716,9 @@ pub(crate) fn leaving(doc: &mut Document, node: NodeId, index: Option<usize>) {
 /// Keep ordinary tree edits out of anchor invalidation until a sheet uses
 /// `:has()`.
 fn has_event(doc: &mut Document, node: NodeId, event: HasEvent, index: Option<usize>) {
+	if !doc.styles.full {
+		doc.styles.ensure_deps();
+	}
 	if doc.styles.deps.tracks_has() {
 		invalidate_has(doc, node, event, index);
 	}
@@ -2826,6 +2867,9 @@ fn flush_has_changes(doc: &mut Document) {
 /// tests the state of any element but only its anchors need a re-match;
 /// the element itself changes in the DOM whether or not CSS tests it.
 pub(crate) fn state_changed(doc: &mut Document, node: NodeId, flag: ElementState) {
+	if !doc.styles.full {
+		doc.styles.ensure_deps();
+	}
 	let n = &doc.nodes[node];
 	let own = doc.styles.tests_state(n, flag);
 	let states = doc.styles.deps.has_state_inputs(n, flag);
