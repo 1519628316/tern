@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### iOS & Android
+
+- Choosing Rename on a host, tab or session now raises the keyboard right away and keeps the field above it
+
 ## 1.0.7
 
 ### Changed
