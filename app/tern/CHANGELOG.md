@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Opening a USD model with instances that referred back to themselves could crash the viewer
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
