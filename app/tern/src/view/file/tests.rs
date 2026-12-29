@@ -779,6 +779,76 @@ fn a_project_replace_makes_a_glimpsed_text_this_windows_work() {
 	assert!(app.session.pane(look).is_some());
 }
 
+/// A glimpsed page loads in the private store, its source and back and the
+/// next page in the card too; kept, it goes to the store new pages start in,
+/// where one opened to stay starts.
+#[test]
+fn a_glimpsed_page_is_private_until_it_is_kept() {
+	use stencil_webview::WebProfile;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	app.session.settings.browser_data = crate::settings::BrowserData::Profile(String::from("Work"));
+	let work = app.session.new_page_profile(dir.path(), LOCAL);
+	let store = |app: &Tern, id: u64| {
+		let page = app.session.pane(id).and_then(Pane::page);
+		page.map(|page| page.profile.clone())
+	};
+	let file = |name: &str| file_in(dir.path(), name, HTML);
+	let (one, two) = (file("one.html"), file("two.html"));
+
+	let look = open_row(&mut app, &one, Where::Glimpse);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(WebProfile::Private));
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_text(&mut app, look, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(WebProfile::Private), "back from its source");
+	assert_eq!(open_row(&mut app, &two, Where::Glimpse), look);
+	until_page(&mut app, look, &two);
+	assert_eq!(store(&app, look), Some(WebProfile::Private), "the next look");
+	assert_eq!(open_row(&mut app, &two, Where::Default), look);
+	assert_eq!(store(&app, look), Some(work.clone()), "kept");
+
+	// Kept as source, the page it goes back to is no look either.
+	let look = open_row(&mut app, &one, Where::Glimpse);
+	until_page(&mut app, look, &one);
+	show_source(&mut app, look);
+	until_text(&mut app, look, HTML);
+	assert_eq!(open_row(&mut app, &one, Where::Default), look);
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(work.clone()), "kept as source");
+
+	// The user's own pick stays, through the source too.
+	let three = file("three.html");
+	let look = open_row(&mut app, &three, Where::Glimpse);
+	until_page(&mut app, look, &three);
+	let mine = WebProfile::Named(String::from("mine"));
+	crate::view::webdata::switch(&mut app, look, mine.clone());
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_text(&mut app, look, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &three);
+	crate::view::glimpse::keep(&mut app, Where::Tab);
+	assert_eq!(store(&app, look), Some(mine), "picked");
+
+	// Opened to stay, or kept before its page came.
+	let four = file("four.html");
+	let direct = open_row(&mut app, &four, Where::Tab);
+	until_page(&mut app, direct, &four);
+	assert_eq!(store(&app, direct), Some(work.clone()));
+	let five = file("five.html");
+	let quick = open_row(&mut app, &five, Where::Glimpse);
+	assert_eq!(open_row(&mut app, &five, Where::Default), quick);
+	until_page(&mut app, quick, &five);
+	assert_eq!(store(&app, quick), Some(work));
+}
+
 /// Save As moves the text to another file, not the page of the first.
 #[test]
 fn save_as_leaves_the_page_of_the_file_it_was() {

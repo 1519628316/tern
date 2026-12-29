@@ -9,11 +9,16 @@
 //! when the owner has its tab to itself, [`Session::indivisible`]). Kept
 //! ([`Session::keep_glimpse`]), it goes where a block opened that way
 //! would; dropped on a pane ([`Session::land_glimpse`]), where a moved pane
-//! would land. Restarts forget a glimpse, except one holding work, which
+//! would land. A page loads in the private store while it is a glimpse and
+//! in the one a new page starts in once it is not ([`Session::take_glimpse`]):
+//! a look runs its scripts where nothing the user is signed in to is.
+//! Restarts forget a glimpse, except one holding work, which
 //! comes back as a `PiP` over its owner (`session::attach`).
 //!
 //! The view (`view::glimpse`) draws it centered over the stage, dims the
 //! blocks under it, and closes it on a press outside it.
+
+use stencil_webview::WebProfile;
 
 use super::{Session, Tab, file::Where, hosts, pip};
 use crate::layout::{Axis, Corner, Pip, Place};
@@ -117,14 +122,45 @@ impl Session {
 	}
 
 	/// Takes pane `pane` out of tab `at` when it is that tab's glimpse,
-	/// giving focus back to its owner.
+	/// giving focus back to its owner. However a glimpse becomes a lasting
+	/// block, it goes through here: its page leaves the private store.
 	pub(super) fn take_glimpse(&mut self, at: usize, pane: u64) -> Option<Glimpse> {
 		let tab = self.tabs.get_mut(at)?;
 		let g = tab.glimpse.take_if(|g| g.pane == pane)?;
 		if tab.focus == pane {
 			tab.focus = g.owner;
 		}
+		self.leave_private(pane);
 		Some(g)
+	}
+
+	/// Moves block `id`'s private pages, and the one its source goes back to,
+	/// to the store a new page starts in; one the user moved to another store
+	/// stays there.
+	fn leave_private(&mut self, id: u64) {
+		let Some(pane) = self.pane(id) else {
+			return;
+		};
+		let private = |profile: &WebProfile| *profile == WebProfile::Private;
+		let page = pane.file().and_then(|b| b.page.as_ref());
+		if !page.is_some_and(|(profile, _)| private(profile))
+			&& !pane
+				.tabs()
+				.is_some_and(|tabs| tabs.iter().any(|(_, page)| private(&page.profile)))
+		{
+			return;
+		}
+		let profile = self.new_page_profile(&pane.dir.path, hosts::host_of(id));
+		let Some(pane) = self.pane_mut(id) else {
+			return;
+		};
+		if let Some((look, _)) = pane.file_mut().and_then(|b| b.page.as_mut()) {
+			*look = profile;
+		} else if let Some(tabs) = pane.tabs_mut() {
+			for page in tabs.pages_mut().filter(|page| private(&page.profile)) {
+				page.move_to(profile.clone());
+			}
+		}
 	}
 
 	/// Ends tab `at`'s glimpse; one holding work ([`Self::disposable`]) is
@@ -393,6 +429,49 @@ mod tests {
 		let tabbed = look(&mut s, "file:///tmp/one.html");
 		s.edit_tabs(tabbed, TabEdit::New);
 		assert_ne!(glimpse(&mut s, "two.rs"), tabbed);
+	}
+
+	/// A page is private while glimpsed, no restart brings it back, and each
+	/// way to a lasting block takes its tabs to the store new pages start in,
+	/// but one the user moved elsewhere.
+	#[test]
+	fn a_kept_page_leaves_the_private_store_with_its_tabs() {
+		use stencil_kit::browser::{Page, Tabs};
+
+		let (mut s, a, b) = two();
+		let named = |name: &str| WebProfile::Named(name.to_owned());
+		s.settings.browser_data = crate::settings::BrowserData::Profile(String::from("Work"));
+		let work = s.new_page_profile(std::path::Path::new("/tmp"), hosts::LOCAL);
+		assert_ne!(work, WebProfile::Default);
+		let keep: [&dyn Fn(&mut Session, u64); 4] = [
+			&|s, _| assert!(s.keep_glimpse(Where::Tab).is_some()),
+			&|s, g| assert!(s.move_pane(g, a, Place::Edge(Dir::Left))),
+			&|s, g| assert!(s.move_pane(g, b, Place::Float(Corner::TopLeft))),
+			&|s, g| assert!(s.move_pane(g, b, Place::Swap)),
+		];
+		let first = s.nav.active;
+		for keep in keep {
+			s.select_tab(first);
+			let g = glimpse(&mut s, "one.html");
+			let page =
+				Page { profile: WebProfile::Private, ..Page::new("file:///tmp/one.html".into()) };
+			s.bind_file_body(g, crate::session::Body::Browser(Tabs::new(page)));
+			assert!(s.open_web_tab(g, "file:///tmp/two.html", 0));
+			assert!(s.open_web_tab(g, "https://example.com/", 0));
+			let last = s.pane_mut(g).and_then(Pane::tabs_mut).expect("a page");
+			last
+				.pages_mut()
+				.last()
+				.expect("a tab")
+				.move_to(named("mine"));
+			let saved = s.structure(hosts::LOCAL);
+			assert!(saved.panes.iter().all(|p| p.id != g), "a restart forgets it");
+			keep(&mut s, g);
+			let tabs = s.pane(g).and_then(Pane::tabs).expect("a page");
+			let stores: Vec<_> = tabs.iter().map(|(_, page)| page.profile.clone()).collect();
+			assert_eq!(stores.iter().filter(|p| **p == work).count(), 2, "{stores:?}");
+			assert!(stores.contains(&named("mine")), "{stores:?}");
+		}
 	}
 
 	#[test]

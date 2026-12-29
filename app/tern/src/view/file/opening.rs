@@ -513,9 +513,14 @@ fn bind_target(app: &mut Tern, id: u64, file: FileRef, route: Route, head: Optio
 			return;
 		};
 		use stencil_kit::browser::{Page, Tabs};
-		let profile = app
-			.session
-			.new_page_profile(path.parent().unwrap_or(&path), file.host);
+		// A look runs the page's scripts away from the user's sign-ins, until
+		// it is kept.
+		let profile = if app.session.is_glimpse(id) {
+			stencil_webview::WebProfile::Private
+		} else {
+			app.session
+				.new_page_profile(path.parent().unwrap_or(&path), file.host)
+		};
 		Body::Browser(Tabs::new(Page { profile, ..Page::new(url) }))
 	} else if !route.at_line
 		&& route.how != Where::Glimpse

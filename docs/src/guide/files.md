@@ -26,7 +26,9 @@ An HTML file on this machine shows as its page when you open it from Files, a
 link or `tern open`. **Source** in the page's toolbar, or ⌘E (Ctrl+E), shows
 its text in the same place, and **Rendered** goes back to the page. The page is
 the file as saved: with unsaved edits, **Rendered** opens it beside the text. A
-link to a line opens the source, and so does a file on a remote host.
+link to a line opens the source, and so does a file on a remote host. In the
+card, the page loads in a private profile, away from your sign-ins, until you
+keep it open.
 
 Settings › General › Files also sets:
 
