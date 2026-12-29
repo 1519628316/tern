@@ -1,6 +1,6 @@
 # Files, Processes, and Storage
 
-Both halves share the same I/O API: synchronous file access, a small
+Both halves share the same I/O API: file access, a small
 key-value store, child processes and HTTP requests with callbacks, timers,
 JSON, the environment and the log. Each call acts on the machine its
 context runs on: the host half's on the machine whose panes it serves, the
@@ -23,7 +23,7 @@ end)
 | Budget per call | 2 s of Lua time. | 50 ms of Lua time (4 ms in chrome formatters and `available`). |
 | Callback `cx` | None. | A fresh window `cx`. |
 
-`tern.fs` and `tern.kv` are synchronous: the call returns when the disk does.
+Except for `tern.fs.write`, `tern.fs` and `tern.kv` are synchronous: the call returns when the disk does.
 That time is native, so it doesn't count against the calling handler's Lua
 budget, only against its wall limit of ten budgets; in the window half it is
 still the UI thread's, and the window draws nothing meanwhile. Reading a
@@ -39,7 +39,7 @@ not be a regular file.
 | Function | Does |
 | --- | --- |
 | `tern.fs.read(path) -> string` | The file's bytes as a Lua string. |
-| `tern.fs.write(path, text)` | Writes `text`, replacing the file (not atomically). |
+| `tern.fs.write(path, text) -> Awaitable<nil>` | Writes `text` off-thread, replacing the file (not atomically). |
 | `tern.fs.list(path) -> {string}` | Entry names of a directory, sorted. |
 | `tern.fs.exists(path) -> boolean` | Whether the path exists. Never raises. |
 | `tern.fs.mkdir(path)` | Creates a directory and its parents. |
@@ -49,7 +49,9 @@ Relative paths resolve against the plugin's directory (`tern.plugin.dir`), so
 `tern.fs.read("templates/row.txt")` reads a file shipped with the plugin.
 Absolute paths go anywhere the user can. Failures raise with the verb and
 path: `tern.fs.read /etc/nope: No such file or directory (os error 2)`.
-Wrap calls that may fail in `pcall`.
+Wrap synchronous calls that may fail in `pcall`. For writes, handle the error
+in `:next(function(_, err, cx) … end)`, and do any dependent reads or writes
+there. In Carly's Lua, use `await(tern.fs.write(path, text))`.
 
 Don't write into the plugin directory. Tern watches it and reloads the
 plugin on every change there, and `tern plugin install --force` replaces it.

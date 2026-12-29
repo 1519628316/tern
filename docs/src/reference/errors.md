@@ -154,7 +154,7 @@ Raised by `tern` members; the member pages give each in context.
 | `tern.secrets.set: the value is <n> bytes, more than 65536` | `tern.secrets.set` (the awaitable fails) | The value is over 64 KiB |
 | `tern.secrets.get: <store error>`, `tern.secrets.set: <store error>` | `tern.secrets.get`, `set` (the awaitable fails) | The system keychain is unavailable or locked and the user refused to unlock it |
 | `tern.kv.set: <io error>` | `tern.kv.set` | `kv.json` cannot be written |
-| `tern.fs.<verb> <path>: <io error>` | `tern.fs.read`, `write`, `list`, `mkdir`, `remove` | The operation failed |
+| `tern.fs.<verb> <path>: <io error>` | `tern.fs.read`, `list`, `mkdir`, `remove`; `write` (the awaitable fails) | The operation failed |
 | `tern.process.run: argv is empty` | `tern.process.run` | |
 | `tern.process.run <program>: <io error>` | `tern.process.run` | The program could not start (not found, not executable) |
 | `tern.process.run(argv, opts?, cb): bad arguments` | `tern.process.run` | The arguments after `argv` are not `cb` or `opts, cb` |
