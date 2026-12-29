@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
+- Newly opened windows use less video memory at many sizes, until they are enlarged
 
 ### Fixed
 
