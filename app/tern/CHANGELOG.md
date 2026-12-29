@@ -13,9 +13,22 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+- Each tab remembers its own Files pane width
+- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+
+#### Carly
+
+- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+
 ### Fixed
 
 - Pasting and running multiple commands at once in fish could print a shell error
+
+#### omp & agent chats
+
+- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
 ## 1.0.7
 
