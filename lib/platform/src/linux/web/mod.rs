@@ -972,8 +972,9 @@ impl WebViews {
 	}
 
 	/// A pointer frame's scroll over a page (`dx`, `dy` in points, positive
-	/// towards the bottom right). Wheel-only views take it too.
-	pub fn scroll(&self, win: &Win, dx: f64, dy: f64) -> bool {
+	/// towards the bottom right), as one `step`. Wheel-only views take it
+	/// too.
+	pub fn scroll(&self, win: &Win, dx: f64, dy: f64, step: WheelStep) -> bool {
 		let Some(over) = self.over.get() else {
 			return false;
 		};
@@ -987,14 +988,7 @@ impl WebViews {
 		let d = web.density();
 		let held = win.shared.seat.held.get();
 		web.with_page(|page| {
-			page.input(&Input::Scroll {
-				x: at.x,
-				y: at.y,
-				dx: dx * d.x,
-				dy: dy * d.y,
-				held,
-				step: WheelStep::Gesture,
-			});
+			page.input(&Input::Scroll { x: at.x, y: at.y, dx: dx * d.x, dy: dy * d.y, held, step });
 		});
 		true
 	}

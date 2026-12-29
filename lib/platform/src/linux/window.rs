@@ -21,7 +21,7 @@ use super::{
 	now,
 	shared::{Axes, Shared, Touch},
 	wayland,
-	web::WebViews,
+	web::{WebViews, engine::WheelStep},
 	x11,
 };
 #[cfg(feature = "tray")]
@@ -1520,15 +1520,10 @@ impl Win {
 	}
 
 	/// The end of a pointer frame over a page: the page takes the scroll it
-	/// carried (wheel notches as the app would scroll them) when it takes
-	/// the wheel, else the app.
+	/// carried ([`page_scroll`]) when it takes the wheel, else the app.
 	pub fn web_pointer_frame(&self, axes: Axes) {
-		let (dx, dy) = if axes.wheel {
-			(notches(axes.steps.0, axes.dx) * NOTCH, notches(axes.steps.1, axes.dy) * NOTCH)
-		} else {
-			(axes.dx, axes.dy)
-		};
-		if !self.webviews.scroll(self, dx, dy) {
+		let (dx, dy, step) = page_scroll(axes);
+		if !self.webviews.scroll(self, dx, dy, step) {
 			self.pointer_frame(axes);
 		}
 	}
@@ -1732,6 +1727,21 @@ fn notches(steps: i32, value: f64) -> f64 {
 	}
 }
 
+/// The scroll of a pointer frame over a page, in points: a wheel's notches,
+/// as far as the app would scroll them, for the engine to animate; any other
+/// source's travel as it came, a gesture the page follows directly.
+fn page_scroll(axes: Axes) -> (f64, f64, WheelStep) {
+	if axes.wheel {
+		(
+			notches(axes.steps.0, axes.dx) * NOTCH,
+			notches(axes.steps.1, axes.dy) * NOTCH,
+			WheelStep::Notch,
+		)
+	} else {
+		(axes.dx, axes.dy, WheelStep::Gesture)
+	}
+}
+
 /// The [`Pointer`] of touch point `id`.
 const fn touch_pointer(id: i32, primary: bool, pressure: f32) -> Pointer {
 	Pointer {
@@ -1759,6 +1769,17 @@ mod tests {
 		assert!((notches(-240, -20.0) + 2.0).abs() < 1e-9);
 		// No steps in the frame (an axis value alone): 10 a notch.
 		assert!((notches(0, 10.0) - 1.0).abs() < 1e-9);
+	}
+
+	#[test]
+	fn pages_get_wheels_as_notches_and_touchpads_as_gestures() {
+		let wheel = Axes { dy: 10.0, steps: (0, 120), wheel: true, ..Axes::default() };
+		assert_eq!(page_scroll(wheel), (0.0, NOTCH, WheelStep::Notch));
+		let finger = Axes { dx: -1.5, dy: 3.25, finger: true, ..Axes::default() };
+		assert_eq!(page_scroll(finger), (-1.5, 3.25, WheelStep::Gesture));
+		// A knob or X11 touchpad: neither a wheel nor a finger.
+		let continuous = Axes { dy: 3.25, ..Axes::default() };
+		assert_eq!(page_scroll(continuous), (0.0, 3.25, WheelStep::Gesture));
 	}
 
 	#[test]
