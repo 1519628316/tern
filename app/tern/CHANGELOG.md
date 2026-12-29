@@ -15,6 +15,12 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Each tab remembers its own Files pane width
+
+## 1.0.7
+
+### Changed
+
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
 - Newly opened windows use less video memory at many sizes, until they are enlarged
 
@@ -50,6 +56,10 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - **Hibernate idle panes** could show the host's old setting after reconnecting
+
+#### macOS
+
+- Icons, SVGs and Mermaid diagrams were blank on Macs with Intel HD Graphics 530
 
 #### Windows
 
