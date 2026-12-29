@@ -507,6 +507,9 @@ pub struct TernPrefsModel {
 	/// Agent discovery revision for rebuild key.
 	#[cfg(desktop)]
 	pub(super) agents_rev: u64,
+	/// Local microphone and speaker choices for Live voice.
+	#[cfg(desktop)]
+	voice: agents::VoiceDevices,
 	/// Which of the secrets the pages edit are saved.
 	#[cfg(desktop)]
 	pub(super) secrets: secret::Statuses,
