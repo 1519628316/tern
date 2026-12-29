@@ -947,14 +947,18 @@ fn kept_shell_replaced(shell: &Terminal, started: Option<u64>, program: &str) ->
 			&& !is_same_shell(shell.child_pid(), started, program))
 }
 
-/// Whether a retained shell is still the original integrated shell waiting at
-/// its OSC 133 prompt.
-fn kept_shell_ready(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
+/// Whether a retained shell is still the original integrated shell, with no
+/// job in the foreground.
+fn kept_shell_idle(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
 	shell.integrated()
 		&& !shell.output_closed()
 		&& is_same_shell(shell.child_pid(), started, program)
 		&& !shell_busy(shell)
-		&& state::at_prompt(shell.screen())
+}
+
+/// Whether a retained shell, [`kept_shell_idle`], waits at its OSC 133 prompt.
+fn kept_shell_ready(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
+	kept_shell_idle(shell, started, program) && state::at_prompt(shell.screen())
 }
 
 /// CPU time delta (ns) between two consecutive per-process samples.
@@ -2340,8 +2344,9 @@ impl Daemon {
 				.load_hibernated_surface(&header, &chunks);
 		}
 		if let Some(line) = typed_now {
-			// Re-verify the retained shell's identity and prompt state right
-			// before typing into it. Never type into a replacement job.
+			// Re-verify the retained shell's identity right before typing into
+			// it. Never type into a replacement job. Its prompt was checked
+			// before the frozen surface, which can take the row marked as one.
 			if kept_shell_replaced(&staging, kept_started, &program) {
 				let h = self
 					.panes
@@ -2353,8 +2358,8 @@ impl Daemon {
 				self.cancel_sleep(pane, KEPT_SHELL_BUSY);
 				return Err(JOB_CHANGED.into());
 			}
-			if !kept_shell_ready(&staging, kept_started, &program) {
-				return Err("Retained shell is no longer at its prompt".into());
+			if !kept_shell_idle(&staging, kept_started, &program) {
+				return Err("Retained shell is no longer running".into());
 			}
 			staging.write(format!("{line}\r").as_bytes());
 		} else if !staging.integrated()
