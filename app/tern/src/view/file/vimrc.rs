@@ -17,10 +17,16 @@ use crate::settings::FileSettings;
 const MAX_BYTES: u64 = 1 << 20;
 
 fn source(files: &FileSettings, ephemeral: bool) -> Option<&str> {
-	if ephemeral || !files.vim_mode || !files.use_vimrc {
+	if !files.vim_mode || !files.use_vimrc {
 		return None;
 	}
-	Some(match files.vimrc_path.trim() {
+	let path = files.vimrc_path.trim();
+	// Only tests may opt a headless window into an explicit fixture. Never
+	// let a headless window resolve a default or home-relative path.
+	if ephemeral && !(cfg!(test) && Path::new(path).is_absolute()) {
+		return None;
+	}
+	Some(match path {
 		"" if cfg!(windows) => "~/_vimrc",
 		"" => "~/.vimrc",
 		path => path,
@@ -135,10 +141,11 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn requires_both_switches_and_a_persistent_session() {
+	fn requires_both_switches_and_never_reads_home_headless() {
 		let mut files = FileSettings { vim_mode: true, ..FileSettings::default() };
 		assert_eq!(source(&files, false), None);
 		files.use_vimrc = true;
+		assert_eq!(source(&files, true), None);
 		let default = source(&files, false).unwrap();
 		assert_eq!(
 			default,
@@ -168,14 +175,19 @@ mod tests {
 
 	#[test]
 	fn an_open_file_pastes_external_text_and_saves_with_the_leader() {
-		use stencil_harness::{Session, Viewport};
+		use std::time::Instant;
+
+		use stencil_harness::{Harness as _, Session, Viewport};
 		use stencil_window::App as _;
+
+		use crate::view::draft;
 
 		stencil_platform::set_app_identity(Tern::identity());
 		let dir = tempfile::tempdir().unwrap();
-		let path = dir.path().join("message.txt");
-		let rc = dir.path().join("test.vimrc");
-		fs::write(&path, "ab").unwrap();
+		let root = std::path::absolute(dir.path()).unwrap();
+		let path = root.join("message.txt");
+		let rc = root.join("test.vimrc");
+		fs::write(&path, "aab").unwrap();
 		fs::write(
 			&rc,
 			r#"
@@ -188,9 +200,7 @@ inoremap jk <Esc>
 		.unwrap();
 		let mut session = Session::<Tern>::new(Vec::new()).unwrap();
 		let size = Viewport { width: 1120.0, height: 760.0, scale: 1.0 };
-		session
-			.open("vimrc", dir.path().to_owned(), size, false, "")
-			.unwrap();
+		session.open("vimrc", root, size, false, "").unwrap();
 		let run = |session: &mut Session<Tern>, line: &str| {
 			session
 				.control(line)
@@ -201,17 +211,35 @@ inoremap jk <Esc>
 		run(&mut session, &format!("file open {:?} split", path.to_string_lossy()));
 		run(&mut session, "file wait");
 		let app = session.app();
+		let pane = focused(app).unwrap();
 		app.session.settings.files.vim_mode = true;
+		app.session.settings.files.vimrc_path = rc.into_os_string().into_string().unwrap();
+		app.render();
+
+		// Space w must leave an actual edit unsaved until the user opts in.
+		for line in ["file goto 1:1", "key x", "key Space", "key w", "file wait saved"] {
+			run(&mut session, line);
+		}
+		assert_eq!(text(session.app(), pane).as_deref(), Some("ab"));
+		assert_eq!(fs::read_to_string(&path).unwrap(), "aab");
+
+		let app = session.app();
 		app.session.settings.files.use_vimrc = true;
-		// Headless windows never consult HOME. Deliver the selected fixture
-		// through the same path as a completed background read.
-		apply(app, load(rc.to_str().unwrap()));
+		app.session.save_settings();
+		app.render();
+		let start = Instant::now();
+		while session.app().files.vimrc.is_none() {
+			assert!(start.elapsed() < Tern::TIMEOUT, "timed out importing the selected vimrc");
+			session.idle();
+			std::thread::yield_now();
+		}
+		let app = session.app();
+		assert_eq!(focused(app), Some(pane));
 		let root = app.ui.root();
 		app.ui.set_state(root, stencil_window::ClipboardData {
 			text: Some("external".into()),
 			..Default::default()
 		});
-		app.render();
 		for line in [
 			"file goto 1:1",
 			"key i",
@@ -225,6 +253,26 @@ inoremap jk <Esc>
 			run(&mut session, line);
 		}
 		assert_eq!(fs::read_to_string(path).unwrap(), "aexternalb");
+
+		// Both the literal command and the imported mapping must apply the
+		// edited draft back to its owner, not just dismiss the overlay.
+		let app = session.app();
+		app.session
+			.pane_mut(pane)
+			.unwrap()
+			.keep_unsent("draft".into());
+		for (write, expected) in
+			[(&["key :", "key w", "key Enter"][..], "raft"), (&["key Space", "key w"][..], "aft")]
+		{
+			assert!(draft::open(session.app(), pane));
+			run(&mut session, "key x");
+			for line in write {
+				run(&mut session, line);
+			}
+			let app = session.app();
+			assert!(!draft::is_open(app));
+			assert_eq!(app.session.pane(pane).unwrap().unsent.as_deref(), Some(expected));
+		}
 	}
 
 	#[test]

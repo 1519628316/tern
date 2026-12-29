@@ -543,6 +543,10 @@ fn dispatch_editor(app: &mut Tern, action: EditorAction) {
 
 fn dispatch_code(app: &mut Tern, action: CodeAction) {
 	match action {
+		CodeAction::VimEx(stencil_vim::ExCommand::Write { path: None }) => {
+			// Like EditorAction::Save, apply the draft to its owner, not a file.
+			close(app);
+		},
 		CodeAction::Edited(_) => edited(app),
 		CodeAction::FontSize(px) => file::code_host::set_font_size(app, 0, px),
 		CodeAction::ToggleWrap => self::action(app, FileAction::ToggleWrap),

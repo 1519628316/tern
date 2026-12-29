@@ -20,12 +20,18 @@ impl<'a> Blocks<'a> {
 			return false;
 		}
 
-		// A separator can hide an opener. Never import a fragment, or let
-		// something like `echo "x|endif"` close an enclosing block.
-		let nested = !self.ends.is_empty();
-		let standalone = !line.starts_with('\\') && !line.contains('|');
-		for part in line.trim_start_matches('\\').split('|') {
-			let (cmd, args) = command(part);
+		// Track every command in a chain, but never import a fragment of it.
+		let mut skip = !self.ends.is_empty();
+		let mut rest = Some(line);
+		while let Some(part) = rest {
+			let continued = part.starts_with('\\');
+			let (cmd, args) = command(part.trim_start_matches('\\'));
+			if cmd.is_empty() && args.starts_with('"') {
+				break;
+			}
+			let (args, next) = arguments(cmd, args);
+			rest = next;
+			skip |= next.is_some();
 			if let Some((end, trim)) = heredoc(cmd, args) {
 				let indent = if trim {
 					&raw[..raw.len() - raw.trim_start().len()]
@@ -53,21 +59,21 @@ impl<'a> Blocks<'a> {
 						.next()
 						.is_some_and(|s| s.eq_ignore_ascii_case("END"))
 					{
-						if standalone && self.ends.last() == Some(&"augroup") {
+						if !continued && self.ends.last() == Some(&"augroup") {
 							self.ends.pop();
 						}
 						continue;
 					}
 					"augroup"
 				},
-				"vim9script" | "finish" | "loadkeymap" if !nested => "EOF",
+				"vim9script" | "finish" | "loadkeymap" if self.ends.is_empty() => "EOF",
 				"" | "au" | "autocmd" | "command" | "let" | "var" | "const" | "final"
-					if part.trim_end().ends_with('{') =>
+					if args.ends_with('{') =>
 				{
 					"}"
 				},
 				_ => {
-					if (standalone || (cmd == "}" && line.starts_with('\\')))
+					if (!continued || cmd == "}")
 						&& (args.is_empty() || args.starts_with('"'))
 						&& let Some(end) = self.ends.last()
 						&& closes(cmd, end)
@@ -79,7 +85,7 @@ impl<'a> Blocks<'a> {
 			};
 			self.ends.push(end);
 		}
-		nested || !self.ends.is_empty()
+		skip || !self.ends.is_empty()
 	}
 }
 
@@ -104,11 +110,46 @@ fn command(mut line: &str) -> (&str, &str) {
 		let cmd = &line[..line.len() - rest.len()];
 		let args = rest.trim_start_matches('!').trim_start();
 		match cmd {
-			"sil" | "sile" | "silen" | "silent" | "noautocmd" | "keepjumps" | "sandbox"
-			| "verbose" | "debug" | "legacy" | "vim9cmd" | "export" | "abstract" | "static" => line = args,
+			"sil" | "sile" | "silen" | "silent" | "unsilent" | "noautocmd" | "noswapfile"
+			| "keepa" | "keepal" | "keepalt" | "keepjumps" | "keepmarks" | "keeppatterns"
+			| "lockmarks" | "sandbox" | "verbose" | "debug" | "legacy" | "vim9cmd" | "export"
+			| "abstract" | "static" | "aboveleft" | "belowright" | "botright" | "browse"
+			| "confirm" | "hide" | "horizontal" | "leftabove" | "rightbelow" | "tab" | "topleft"
+			| "vertical" => line = args,
 			_ => return (cmd, args),
 		}
 	}
+}
+
+// Find the next Ex separator without interpreting an expression. Quotes in
+// mappings are literal keys (e.g. `"_d`), not string delimiters.
+fn arguments<'a>(cmd: &str, args: &'a str) -> (&'a str, Option<&'a str>) {
+	if !args.contains('|') || matches!(cmd, "normal" | "norm" | "au" | "autocmd" | "command") {
+		return (args, None);
+	}
+	let mapping = cmd.ends_with("map") || cmd.ends_with("abbrev");
+	let mut chars = args.char_indices().peekable();
+	while let Some((i, c)) = chars.next() {
+		match c {
+			'\\' | '\x16' => {
+				chars.next();
+			},
+			'"' if cmd == "set" || (i == 0 && cmd.starts_with("en")) => break,
+			'"' | '\'' if !mapping => {
+				while let Some((_, ch)) = chars.next() {
+					if c == '"' && ch == '\\' {
+						chars.next();
+					} else if ch == c && (c != '\'' || chars.next_if(|&(_, ch)| ch == '\'').is_none()) {
+						break;
+					}
+				}
+			},
+			'|' if !mapping && chars.next_if(|&(_, ch)| ch == '|').is_some() => {},
+			'|' => return (args[..i].trim_end(), Some(&args[i + 1..])),
+			_ => {},
+		}
+	}
+	(args, None)
 }
 
 fn heredoc<'a>(cmd: &str, args: &'a str) -> Option<(&'a str, bool)> {

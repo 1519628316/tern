@@ -28,10 +28,7 @@ impl VimController {
 	}
 
 	pub(super) fn cancel_pending(&mut self, ui: &mut Document, root: NodeId) {
-		if let Some(read) = &mut self.reading {
-			read.put = None;
-			read.next.clear();
-		}
+		self.cancel_read();
 		if let Some(pending) = self.pending.take() {
 			ui.cancel_timer_for(root, pending.timer);
 		}
@@ -44,10 +41,7 @@ pub(crate) fn interrupt(ui: &mut Document, root: NodeId) {
 	let Some(node) = ui.state_mut::<CodeNode>(root) else {
 		return;
 	};
-	if let Some(read) = &mut node.view.vim.reading {
-		read.put = None;
-		read.next.clear();
-	}
+	node.view.vim.cancel_read();
 	let Some(pending) = node.view.vim.pending.take() else {
 		return;
 	};
@@ -89,9 +83,12 @@ pub(super) fn feed(
 	let mut handled = true;
 	let mut rest = &keys[..];
 	'sequence: while let Some(&key) = rest.first() {
-		let Some(node) = ui.state::<CodeNode>(root) else {
+		let Some(node) = ui.state_mut::<CodeNode>(root) else {
 			break;
 		};
+		// A shorter match may have started a put. The unmatched suffix is
+		// physical input, not part of that mapping's output.
+		node.view.vim.cancel_read();
 		let state = &node.view.vim.state;
 		let mut matched = None;
 		if state.can_map(key) {
@@ -121,11 +118,7 @@ pub(super) fn feed(
 			}
 		}
 		if let Some((n, rhs)) = matched {
-			for &mapped in rhs {
-				if !dispatch(ui, root, mapped, copied, true) {
-					insert(ui, root, mapped);
-				}
-			}
+			output(ui, root, rhs, copied);
 			rest = &rest[n..];
 		} else {
 			let consumed = dispatch(ui, root, key, copied, false);
@@ -141,9 +134,23 @@ pub(super) fn feed(
 	handled
 }
 
+/// Play a mapping's right-hand side, or resume it after a clipboard read.
+pub(super) fn output(
+	ui: &mut Document,
+	root: NodeId,
+	keys: &[KeyStroke],
+	copied: &mut Option<String>,
+) {
+	for &key in keys {
+		if !dispatch(ui, root, key, copied, true) {
+			insert(ui, root, key);
+		}
+	}
+}
+
 /// Synthetic keys have no platform text event. Use the same edit commands
 /// as physical typing, never send a shortcut back through the host.
-pub(super) fn insert(ui: &mut Document, root: NodeId, key: KeyStroke) {
+fn insert(ui: &mut Document, root: NodeId, key: KeyStroke) {
 	if !ui
 		.state::<CodeNode>(root)
 		.is_some_and(|node| matches!(node.view.vim.state.mode(), VimMode::Insert | VimMode::Replace))

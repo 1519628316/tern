@@ -964,35 +964,35 @@ impl Asked {
 /// clipboard; an offscreen document can supply its own in-memory clipboard.
 #[cfg(desktop)]
 #[derive(Default)]
-struct VimPuts(VecDeque<stencil_ui::NodeId>);
+struct VimPuts(VecDeque<stencil_code::vim::ClipboardRead>);
 
 #[cfg(desktop)]
-pub(super) fn vim_clipboard(ui: &mut Document, root: stencil_ui::NodeId) {
+pub(super) fn vim_clipboard(ui: &mut Document, read: stencil_code::vim::ClipboardRead) {
 	let window = ui.root();
 	if let Some(puts) = ui.state_mut::<VimPuts>(window) {
-		puts.0.push_back(root);
+		puts.0.push_back(read);
 	} else {
 		let text = ui
 			.state::<ClipboardData>(window)
 			.and_then(|data| data.text.clone());
-		stencil_code::vim::clipboard_ready(ui, root, text);
+		stencil_code::vim::clipboard_ready(ui, read, text);
 	}
 }
 
 #[cfg(desktop)]
 fn read_vim_puts(ui: &mut Document, host: &Host) {
 	let window = ui.root();
-	while let Some(root) = ui
+	while let Some(read) = ui
 		.state_mut::<VimPuts>(window)
 		.and_then(|puts| puts.0.pop_front())
 	{
-		if ui.contains(root) {
+		if ui.contains(read.root) {
 			stencil_window::read_clipboard(
 				ui,
-				root,
+				read.root,
 				host.clipboard_reader(),
 				|clipboard| clipboard.text(),
-				move |ui, text| stencil_code::vim::clipboard_ready(ui, root, text),
+				move |ui, text| stencil_code::vim::clipboard_ready(ui, read, text),
 			);
 		}
 	}

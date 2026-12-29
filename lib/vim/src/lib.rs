@@ -1985,7 +1985,7 @@ impl VimState {
 					mode,
 					&operator_ranges(rope, mode, &self.visual),
 					entry,
-					(ch == 'p').then_some(&mut self.registers),
+					(ch == 'p' || !self.registers.share_clipboard).then_some(&mut self.registers),
 					&ctx.eol,
 				) {
 				return self.emit_op_result(result);

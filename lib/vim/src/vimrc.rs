@@ -64,7 +64,6 @@ impl Vimrc {
 			// A leading backslash continues the *previous* command. Do not
 			// import even a seemingly complete first line in isolation.
 			if blocked
-				|| line.contains('|')
 				|| lines.peek().is_some_and(|(_, s)| {
 					let s = s.trim_start();
 					s.starts_with('\\') || s.starts_with("\"\\ ")
@@ -339,6 +338,39 @@ nnoremap <C-u> <Leader>λ"#,
 		assert_eq!(rc.skipped, (1..=11).collect::<Vec<_>>());
 		assert_eq!(rc.resolve(Insert, &chars("jk")), Resolution::None);
 		assert_eq!(rc.resolve(Normal, &chars("a")), Exact(&chars("b")));
+	}
+
+	#[test]
+	fn modified_and_chained_blocks_skip_only_their_bodies() {
+		for opener in [
+			"keepalt if 0",
+			"silent! keepalt if 0 | echo 'x|endif|y'",
+			r"if 0 | echo x\|endif",
+			r#"echo "a\"|endif" | keepalt if 0"#,
+			r#"nnoremap x "_d | if 0"#,
+		] {
+			let rc = Vimrc::parse(&format!("{opener}\nnnoremap a b\nendif\nnnoremap c d"));
+			assert_eq!(rc.skipped, [1, 2, 3], "{opener}");
+			assert_eq!(rc.resolve(Normal, &chars("a")), Resolution::None, "{opener}");
+			assert_eq!(rc.resolve(Normal, &chars("c")), Exact(&chars("d")), "{opener}");
+		}
+	}
+
+	#[test]
+	fn inline_blocks_and_literal_bars_do_not_hide_following_mappings() {
+		for line in [
+			"if 0 | endif",
+			"if 0 | if 1 | endif | endif",
+			"if 0 | echo 1 | endif",
+			"echo 'it''s | if 0'",
+			r#"echo "x|if 0""#,
+			r"echo x\|if 0",
+			r#"echo 1 | " comment | if 0"#,
+		] {
+			let rc = Vimrc::parse(&format!("{line}\nnnoremap a b"));
+			assert_eq!(rc.skipped, [1], "{line}");
+			assert_eq!(rc.resolve(Normal, &chars("a")), Exact(&chars("b")), "{line}");
+		}
 	}
 
 	#[test]

@@ -40,6 +40,7 @@ pub(crate) struct VimController {
 	pub(crate) state:   VimState,
 	config:             Option<Arc<Vimrc>>,
 	pending:            Option<mapping::Pending>,
+	read_id:            u64,
 	reading:            Option<Box<Reading>>,
 	/// Slim bottom glass command bar, mounted lazily when Vim is enabled.
 	bar:                Option<VimBar>,
@@ -308,7 +309,7 @@ pub(crate) fn handle_keydown(
 	root: NodeId,
 	press: &KeyPress,
 ) -> bool {
-	let Some(node) = ui.state::<host::CodeNode>(root) else {
+	let Some(node) = ui.state_mut::<host::CodeNode>(root) else {
 		return false;
 	};
 	if !node.view.vim.enabled {
@@ -318,69 +319,74 @@ pub(crate) fn handle_keydown(
 		mapping::interrupt(ui, root);
 		return false;
 	};
+	// A new physical key supersedes a put that hasn't landed. In particular,
+	// Insert must get its ordinary platform text events without waiting.
+	node.view.vim.cancel_read();
 	let mut copied = None;
-	let handled = handle_stroke(ui, root, stroke, &mut copied);
+	let handled = if node.view.vim.maps(stroke) {
+		mapping::feed(ui, root, Some(stroke), &mut copied)
+	} else {
+		dispatch(ui, root, stroke, &mut copied, false)
+	};
 	if let Some(text) = copied {
 		ui.copy(text);
 	}
 	handled
 }
 
-/// A clipboard read waits on another process, not the UI thread. Keep the
-/// following keys in order, distinguishing mapped output from physical input.
+/// Identifies one asynchronous Vim clipboard read, even if a later put in
+/// the same view supersedes it before the host answers.
+#[derive(Clone, Copy, Debug)]
+pub struct ClipboardRead {
+	/// The code view that owns the request.
+	pub root: NodeId,
+	id:       u64,
+}
+
+/// Only the remainder of the same non-recursive mapping waits for the put.
 struct Reading {
-	put:  Option<(KeyStroke, bool)>,
-	next: Vec<Queued>,
+	put:    KeyStroke,
+	mapped: bool,
+	next:   Vec<KeyStroke>,
 }
 
-enum Queued {
-	Input(KeyStroke),
-	Output(KeyStroke, bool),
+impl VimController {
+	fn cancel_read(&mut self) {
+		if self.reading.take().is_some() && self.state.mode() == VimMode::Normal {
+			// Don't let a count, register or `@` prefix bind to the next key.
+			// Visual mode still owns its selection until e.g. Escape.
+			self.state.reset_to_normal();
+		}
+	}
 }
 
-fn handle_stroke(
+/// Complete a [`CodePolicy::clipboard_text`] request. A cancelled read
+/// cannot consume the reply slot of a newer put.
+pub fn clipboard_ready(
 	ui: &mut stencil_ui::Document,
-	root: NodeId,
-	stroke: KeyStroke,
-	copied: &mut Option<String>,
-) -> bool {
+	request: ClipboardRead,
+	text: Option<String>,
+) {
+	let root = request.root;
+	let focused = ui.focused() == Some(root) && ui.window_focused();
 	let Some(node) = ui.state_mut::<host::CodeNode>(root) else {
-		return false;
+		return;
 	};
-	if let Some(read) = &mut node.view.vim.reading
-		&& (read.put.is_some() || !read.next.is_empty())
-	{
-		read.next.push(Queued::Input(stroke));
-		return true;
+	let vim = &mut node.view.vim;
+	if request.id != vim.read_id {
+		return;
 	}
-	if node.view.vim.maps(stroke) {
-		return mapping::feed(ui, root, Some(stroke), copied);
+	// Blur notifications can still be queued when the host answers.
+	if !focused {
+		vim.cancel_read();
+		return;
 	}
-	dispatch(ui, root, stroke, copied, false)
-}
-
-/// Complete the outstanding [`CodePolicy::clipboard_text`] request. If focus
-/// or settings changed, discard that read, not a newer put.
-pub fn clipboard_ready(ui: &mut stencil_ui::Document, root: NodeId, text: Option<String>) {
-	let Some(read) = ui
-		.state_mut::<host::CodeNode>(root)
-		.and_then(|node| node.view.vim.reading.take())
-	else {
+	let Some(read) = vim.reading.take() else {
 		return;
 	};
 	let mut copied = None;
-	if let Some((stroke, mapped)) = read.put {
-		apply_stroke(ui, root, stroke, &mut copied, mapped, text);
-	}
-	for queued in read.next {
-		let (key, handled) = match queued {
-			Queued::Input(key) => (key, handle_stroke(ui, root, key, &mut copied)),
-			Queued::Output(key, mapped) => (key, dispatch(ui, root, key, &mut copied, mapped)),
-		};
-		if !handled {
-			mapping::insert(ui, root, key);
-		}
-	}
+	apply_stroke(ui, root, read.put, &mut copied, read.mapped, text);
+	mapping::output(ui, root, &read.next, &mut copied);
 	if let Some(text) = copied {
 		ui.copy(text);
 	}
@@ -399,25 +405,22 @@ fn dispatch(
 		return false;
 	};
 	let vim = &mut node.view.vim;
-	let needs_text = vim.state.needs_clipboard(stroke);
-	if let Some(read) = &mut vim.reading
-		&& (read.put.is_some() || !read.next.is_empty() || needs_text)
-	{
-		read.next.push(Queued::Output(stroke, mapped));
+	if mapped && let Some(read) = &mut vim.reading {
+		read.next.push(stroke);
 		return true;
 	}
+	let needs_text = vim.state.needs_clipboard(stroke);
 	if needs_text
 		&& copied.is_none()
 		&& let Some(request) = ui
 			.context::<CodePolicy>(root)
 			.and_then(|p| p.clipboard_text.clone())
 	{
-		ui.state_mut::<host::CodeNode>(root)
-			.unwrap()
-			.view
-			.vim
-			.reading = Some(Box::new(Reading { put: Some((stroke, mapped)), next: Vec::new() }));
-		request(ui, root);
+		let vim = &mut ui.state_mut::<host::CodeNode>(root).unwrap().view.vim;
+		vim.read_id += 1;
+		vim.reading = Some(Box::new(Reading { put: stroke, mapped, next: Vec::new() }));
+		let read = ClipboardRead { root, id: vim.read_id };
+		request(ui, read);
 		return true;
 	}
 	let text = if needs_text { copied.clone() } else { None };

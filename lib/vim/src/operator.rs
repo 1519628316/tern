@@ -632,8 +632,8 @@ pub fn put(
 	}
 }
 
-/// Visual put replaces the selection. `p` saves the displaced text in the
-/// unnamed register, whereas `P` leaves the registers alone.
+/// Both Visual puts save the displaced text in the unnamed register by
+/// default. With clipboard sharing enabled, `P` preserves the clipboard.
 pub(super) fn put_visual(
 	rope: &Rope,
 	mode: VimMode,

@@ -509,6 +509,22 @@ fn visual_changes_share_only_when_enabled_and_not_using_the_black_hole() {
 }
 
 #[test]
+fn visual_puts_save_the_replaced_selection_for_the_next_normal_put() {
+	for (put, expected) in [("p", "abbc"), ("P", "abbc"), ("\"aP", "abac")] {
+		let mut h = Harness::new("abc");
+		h.ctx.clipboard = Some("outside".into());
+		h.keys("\"ayl"); // named a = "a"
+		h.keys("lyl"); // unnamed = "b"
+		h.keys("lv"); // select "c"
+		h.keys(put);
+		h.keys("p");
+		assert_eq!(h.text(), expected, "{put}");
+		assert_eq!(h.vim.registers().read(Some('a'), None).unwrap().text, "a");
+		assert_eq!(h.ctx.clipboard.as_deref(), Some("outside"));
+	}
+}
+
+#[test]
 fn shared_clipboard_visual_puts_keep_block_rows_and_exchange_only_on_lowercase_p() {
 	let mut h = Harness::new("ab\ncd");
 	h.vim.set_clipboard(true);
