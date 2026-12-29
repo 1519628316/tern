@@ -3109,13 +3109,13 @@ zh-Hant = "在預設瀏覽器開啟後關閉"
 en = "Proxy"
 
 [prefs.pages.browser_proxy_hint]
-en = "The HTTP proxy web pages load through; empty follows the system."
+en = "The HTTP or SOCKS5 proxy web pages load through; empty follows the system."
 
 [prefs.pages.browser_proxy_note]
-en = "Takes http://host:port or http://user:password@host:port, kept in settings.json. Addresses on this computer and the pages of remote hosts load without it."
+en = "Takes http://host:port or socks5://host:port, with user:password@ before the host for one that asks for a login, kept in settings.json. Addresses on this computer and the pages of remote hosts load without it."
 
 [prefs.pages.browser_proxy_unread]
-en = "Not an HTTP proxy address, so nothing changed. Type http://host:port or http://user:password@host:port."
+en = "Not an HTTP or SOCKS5 proxy address, so nothing changed. Type http://host:port or socks5://host:port."
 
 [prefs.pages.open_in_default_browser_also_closes]
 en = "Open in default browser also closes the browser block, or just its tab when it has more."

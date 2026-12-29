@@ -229,9 +229,10 @@ const PROXY_CUSTOM: c_uint = 2;
 
 /// Hands `set` the proxy mode and settings sending a store's connections
 /// through `proxy` (its credentials in the proxy's URI, which libsoup
-/// answers the proxy's `407` with), or the system's way without one. A
-/// proxy of a realm carries every address, one without all but this
-/// machine's own. The settings are freed once set.
+/// answers an HTTP proxy's `407` with and GIO a SOCKS5 proxy's handshake),
+/// or the system's way without one. A proxy of a realm carries every
+/// address, one without all but this machine's own. The settings are freed
+/// once set.
 pub fn with_proxy(
 	api: &ProxyApi,
 	proxy: Option<WebProxy<'_>>,

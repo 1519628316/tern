@@ -76,7 +76,7 @@
 use std::{borrow::Cow, ops::Range, rc::Rc, sync::Arc};
 
 use stencil_math::{Corners, Mat4};
-pub use stencil_platform::WebNeeds;
+pub use stencil_platform::{WebNeeds, WebProxyProtocol};
 use stencil_ui::{
 	Document, Event, ImageKey, NativeHole, NativeLayer, NativeView, NodeId,
 	gfx::{Rect, Size},
@@ -293,16 +293,16 @@ pub enum WebProfile {
 	Private,
 }
 
-/// An HTTP proxy that pages load through: one page's
+/// A proxy that pages load through: one page's
 /// ([`WebDocument::set_web_proxy`]) or the whole document's
 /// ([`WebDocument::set_web_default_proxy`]).
 ///
-/// `CONNECT` tunnels (and absolute-form requests) to `host:port` with Basic
-/// credentials `user` and `password`. Hosts set a proxy on a whole website
-/// data store: with a `realm` (another network the proxy leads into, the
-/// same in every run) the page keeps its data in a store of the realm beside
-/// its profile's; without one the profile's own store loads through it, all
-/// but this machine's own addresses (`localhost`, loopback IPs). Hosts that
+/// Connections go to `host:port` as `protocol` says, with the credentials
+/// `user` and `password`. Hosts set a proxy on a whole website data store:
+/// with a `realm` (another network the proxy leads into, the same in every
+/// run) the page keeps its data in a store of the realm beside its
+/// profile's; without one the profile's own store loads through it, all but
+/// this machine's own addresses (`localhost`, loopback IPs). Hosts that
 /// cannot proxy a page (`stencil_platform::webview_proxies`) load it
 /// directly.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -310,6 +310,8 @@ pub struct WebProxy {
 	/// Where the proxy leads, when not to the network this machine is on:
 	/// names the stores of its pages.
 	pub realm:    Option<String>,
+	/// What it speaks.
+	pub protocol: WebProxyProtocol,
 	/// The host it listens on: a name or an IP address (IPv6 without
 	/// brackets).
 	pub host:     String,
@@ -322,8 +324,8 @@ pub struct WebProxy {
 }
 
 impl WebProxy {
-	/// Its address, `http://user:password@host:port`, the credentials (when
-	/// it asks for any) percent-encoded.
+	/// Its address, `scheme://user:password@host:port`, the credentials
+	/// (when it asks for any) percent-encoded.
 	pub fn url(&self) -> String {
 		crate::convert::host_web_proxy(self).url()
 	}
@@ -333,6 +335,7 @@ impl std::fmt::Debug for WebProxy {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("WebProxy")
 			.field("realm", &self.realm)
+			.field("protocol", &self.protocol)
 			.field("host", &self.host)
 			.field("port", &self.port)
 			.finish_non_exhaustive()
@@ -1299,6 +1302,7 @@ mod tests {
 		});
 		let upstream = WebProxy {
 			realm:    None,
+			protocol: WebProxyProtocol::Http,
 			host:     String::from("proxy.lan"),
 			port:     7890,
 			user:     String::new(),
@@ -1323,6 +1327,7 @@ mod tests {
 	fn a_proxys_address_escapes_its_credentials_and_brackets_ipv6() {
 		let proxy = |host: &str, user: &str, password: &str| WebProxy {
 			realm:    None,
+			protocol: WebProxyProtocol::Http,
 			host:     host.to_owned(),
 			port:     8080,
 			user:     user.to_owned(),
@@ -1334,6 +1339,8 @@ mod tests {
 			proxy("proxy.lan", "a b:c@d/é", "tern-1.x_~").url(),
 			"http://a%20b%3Ac%40d%2F%C3%A9:tern-1.x_~@proxy.lan:8080"
 		);
+		let socks = WebProxy { protocol: WebProxyProtocol::Socks5, ..proxy("::1", "me", "p@ss") };
+		assert_eq!(socks.url(), "socks5://me:p%40ss@[::1]:8080");
 	}
 
 	#[test]

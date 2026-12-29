@@ -161,12 +161,31 @@ impl WebStore<'_> {
 	}
 }
 
-/// An HTTP proxy that a web view's pages load through.
+/// What a [`WebProxy`] speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WebProxyProtocol {
+	/// HTTP: every connection a `CONNECT` tunnel (or, for `http:` on Linux,
+	/// an absolute-form request), with Basic credentials.
+	Http,
+	/// SOCKS5 (RFC 1928), with a user name and password (RFC 1929).
+	Socks5,
+}
+
+impl WebProxyProtocol {
+	/// The scheme of its proxies' addresses ([`WebProxy::url`]).
+	pub const fn scheme(self) -> &'static str {
+		match self {
+			Self::Http => "http",
+			Self::Socks5 => "socks5",
+		}
+	}
+}
+
+/// A proxy that a web view's pages load through.
 ///
 /// See [`Host::create_webview`](crate::Host::create_webview). Every
-/// connection a `CONNECT` tunnel (or, for `http:` on Linux, an
-/// absolute-form request) to `host:port`, with Basic credentials `user` and
-/// `password` unless `user` is empty.
+/// connection goes to `host:port` as `protocol` says, with the credentials
+/// `user` and `password` unless `user` is empty.
 ///
 /// Engines set a proxy on a whole website data store. A proxy leading into
 /// another network names it (`realm`, the same in every run): its views
@@ -184,6 +203,8 @@ pub struct WebProxy<'a> {
 	/// Where the proxy leads, when not to the network this machine is on:
 	/// names the stores of its views.
 	pub realm:    Option<&'a str>,
+	/// What it speaks.
+	pub protocol: WebProxyProtocol,
 	/// The host it listens on: a name or an IP address (IPv6 without
 	/// brackets).
 	pub host:     &'a str,
@@ -196,8 +217,8 @@ pub struct WebProxy<'a> {
 }
 
 impl WebProxy<'_> {
-	/// Its address, `http://user:password@host:port`, the credentials (when
-	/// it asks for any) percent-encoded.
+	/// Its address, `scheme://user:password@host:port`, the credentials
+	/// (when it asks for any) percent-encoded.
 	pub fn url(&self) -> String {
 		use std::fmt::Write as _;
 
@@ -210,7 +231,7 @@ impl WebProxy<'_> {
 				}
 			}
 		}
-		let mut url = String::from("http://");
+		let mut url = format!("{}://", self.protocol.scheme());
 		if !self.user.is_empty() {
 			encode(&mut url, self.user);
 			url.push(':');
@@ -231,6 +252,7 @@ impl std::fmt::Debug for WebProxy<'_> {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("WebProxy")
 			.field("realm", &self.realm)
+			.field("protocol", &self.protocol)
 			.field("host", &self.host)
 			.field("port", &self.port)
 			.finish_non_exhaustive()

@@ -570,10 +570,10 @@ pub struct Settings {
 	/// Whether a browser block's Open in default browser also closes it
 	/// (its shown tab, when it has more), Settings › General › Browser.
 	pub browser_close_on_open:   bool,
-	/// The HTTP proxy this machine's web pages load through
-	/// (`http://user:password@host:port`), Settings › General › Browser;
-	/// `None`: as the system does. A remote host's pages load through the
-	/// host whatever it says.
+	/// The proxy this machine's web pages load through
+	/// (`http://user:password@host:port`, or `socks5://`), Settings ›
+	/// General › Browser; `None`: as the system does. A remote host's pages
+	/// load through the host whatever it says.
 	pub browser_proxy:           Option<BrowserProxy>,
 	/// Which machine browser blocks and inline pages of a remote host's
 	/// panes reach at `localhost` (Settings › Hosts › Browser blocks).

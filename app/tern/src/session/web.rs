@@ -19,9 +19,9 @@ use std::net::Ipv4Addr;
 
 use stencil_kit::browser::{Page, TabEdit, Tabs};
 use stencil_math::Size;
-#[cfg(native)]
-use stencil_webview::WebProxy;
 use stencil_webview::{WebEvent, WebProfile};
+#[cfg(native)]
+use stencil_webview::{WebProxy, WebProxyProtocol};
 
 use super::{
 	Pane, Session,
@@ -294,6 +294,7 @@ impl Session {
 			.page_proxy(self.settings.remote_localhost)?;
 		let proxy = WebProxy {
 			realm:    Some(host.address().to_owned()),
+			protocol: WebProxyProtocol::Http,
 			host:     Ipv4Addr::LOCALHOST.to_string(),
 			port:     proxy.port,
 			user:     proxy.user,

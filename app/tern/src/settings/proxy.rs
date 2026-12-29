@@ -5,23 +5,24 @@ use std::{fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 use stencil_encoding::percent;
-use stencil_webview::WebProxy;
+use stencil_webview::{WebProxy, WebProxyProtocol};
 use url::{Host, Url};
 
-/// An HTTP proxy's address
+/// An HTTP or SOCKS5 proxy's address
 /// ([`Settings::browser_proxy`](super::Settings::browser_proxy)).
 ///
-/// Reads `http://user:password@host:port`; the scheme, the credentials
-/// (percent-encoded where they hold `@`, `:` or `/`) and the port (80) may
-/// be left out. Writes the address it read, scheme and port always there.
+/// Reads `http://user:password@host:port` and the same with `socks5://`; the
+/// scheme (HTTP), the credentials (percent-encoded where they hold `@`, `:`
+/// or `/`) and the port (80, for SOCKS5 1080) may be left out. Writes the
+/// address it read, scheme and port always there.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct BrowserProxy(WebProxy);
 
-/// Why a text is no [`BrowserProxy`]: it is no `http` address, or one with
-/// more than a proxy's (a path, a query, a password without a user).
+/// Why a text is no [`BrowserProxy`]: it is no `http` or `socks5` address, or
+/// one with more than a proxy's (a path, a query, a password without a user).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not an HTTP proxy address (http://user:password@host:port)")]
+#[error("not a proxy address (http://user:password@host:port or socks5://…)")]
 pub struct NotProxy;
 
 impl BrowserProxy {
@@ -42,13 +43,22 @@ impl FromStr for BrowserProxy {
 			Url::parse(&format!("http://{text}"))
 		}
 		.map_err(|_| NotProxy)?;
-		let more = url.path() != "/" || url.query().is_some() || url.fragment().is_some();
+		let (protocol, port) = match url.scheme() {
+			"http" => (WebProxyProtocol::Http, 80),
+			"socks5" => (WebProxyProtocol::Socks5, 1080),
+			_ => return Err(NotProxy),
+		};
+		let more =
+			!matches!(url.path(), "" | "/") || url.query().is_some() || url.fragment().is_some();
 		let nameless = url.username().is_empty() && url.password().is_some();
-		if url.scheme() != "http" || more || nameless {
+		if more || nameless {
 			return Err(NotProxy);
 		}
-		let host = match url.host().ok_or(NotProxy)? {
-			Host::Domain(name) => name.to_owned(),
+		// `Url` reads a host as one only after the web's schemes, `http` but
+		// not `socks5`.
+		let host = url.host_str().ok_or(NotProxy)?;
+		let host = match Host::parse(host).map_err(|_| NotProxy)? {
+			Host::Domain(name) => name,
 			Host::Ipv4(ip) => ip.to_string(),
 			Host::Ipv6(ip) => ip.to_string(),
 		};
@@ -61,8 +71,9 @@ impl FromStr for BrowserProxy {
 		};
 		Ok(Self(WebProxy {
 			realm: None,
+			protocol,
 			host,
-			port: url.port_or_known_default().ok_or(NotProxy)?,
+			port: url.port().unwrap_or(port),
 			user: decode(url.username())?,
 			password: decode(url.password().unwrap_or_default())?,
 		}))
@@ -118,6 +129,10 @@ mod tests {
 			("http://[::1]:8080", "http://[::1]:8080"),
 			("http://me@proxy.lan:3128", "http://me:@proxy.lan:3128"),
 			("http://me:p%40ss@proxy.lan:3128", "http://me:p%40ss@proxy.lan:3128"),
+			("socks5://127.0.0.1:1080", "socks5://127.0.0.1:1080"),
+			("SOCKS5://Proxy.Corp/", "socks5://proxy.corp:1080"),
+			("socks5://proxy.lan:80", "socks5://proxy.lan:80"),
+			("socks5://me:p%40ss@[0:0::1]:1080", "socks5://me:p%40ss@[::1]:1080"),
 		] {
 			assert_eq!(read(typed).as_deref(), Some(address), "{typed}");
 			assert_eq!(read(address).as_deref(), Some(address), "{address} reads back");
@@ -136,7 +151,12 @@ mod tests {
 			"",
 			"http://",
 			"https://proxy.lan:443",
-			"socks5://127.0.0.1:1080",
+			"socks4://127.0.0.1:1080",
+			"socks5://",
+			"socks5://:1080",
+			"socks5://two%20words:1080",
+			"socks5://proxy.lan:1080/proxy.pac",
+			"socks5://:secret@proxy.lan:1080",
 			"http://proxy.lan:99999",
 			"http://proxy.lan/proxy.pac",
 			"http://proxy.lan:80?x",
@@ -158,7 +178,7 @@ mod tests {
 			settings.browser_proxy.map(String::from).as_deref(),
 			Some("http://127.0.0.1:7890")
 		);
-		let settings = load("socks5://127.0.0.1:1080");
+		let settings = load("socks4://127.0.0.1:1080");
 		assert_eq!((settings.browser_proxy, settings.font_size), (None, 15));
 	}
 }

@@ -1717,10 +1717,10 @@ mod tests {
 		});
 		app.drain_deferred();
 		assert_eq!(saved(&app).as_deref(), Some("http://127.0.0.1:7890"));
-		write(&mut app, "socks5://127.0.0.1:1080");
+		write(&mut app, "socks4://127.0.0.1:1080");
 		app.ui.blur();
 		app.drain_deferred();
-		assert_eq!(saved(&app).as_deref(), Some("http://127.0.0.1:7890"), "no HTTP proxy");
+		assert_eq!(saved(&app).as_deref(), Some("http://127.0.0.1:7890"), "no proxy it takes");
 		write(&mut app, "");
 		prefs::close(&mut app);
 		assert_eq!(saved(&app), None, "cleared as the page closed");

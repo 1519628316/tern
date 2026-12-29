@@ -63,6 +63,8 @@ use stencil_ui::{
 	css::{Property as P, Transform},
 	sheet, ui,
 };
+#[cfg(native)]
+use stencil_webview::WebProxyProtocol;
 use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
@@ -825,9 +827,12 @@ pub(super) fn request_proxy(proxy: &WebProxy) -> Option<ureq::Proxy> {
 	} else {
 		proxy.host.clone()
 	};
-	let mut builder = ureq::Proxy::builder(ureq::ProxyProtocol::Http)
-		.host(&host)
-		.port(proxy.port);
+	let protocol = match proxy.protocol {
+		WebProxyProtocol::Http => ureq::ProxyProtocol::Http,
+		// The proxy looks names up, as it does for the pages.
+		WebProxyProtocol::Socks5 => ureq::ProxyProtocol::Socks5h,
+	};
+	let mut builder = ureq::Proxy::builder(protocol).host(&host).port(proxy.port);
 	if !proxy.user.is_empty() {
 		builder = builder.username(&proxy.user).password(&proxy.password);
 	}
@@ -1354,6 +1359,11 @@ impl Script {
 
 #[cfg(test)]
 mod tests {
+	use std::{
+		io::{BufRead as _, BufReader, Read as _, Write as _},
+		net::{Ipv4Addr, TcpListener},
+	};
+
 	use super::*;
 	use crate::{session::Session, settings::Settings};
 
@@ -1386,6 +1396,7 @@ mod tests {
 	fn requests_about_pages_leave_this_machine_s_addresses_out_of_the_proxy() {
 		let local = WebProxy {
 			realm:    None,
+			protocol: WebProxyProtocol::Http,
 			host:     String::from("::1"),
 			port:     7890,
 			user:     String::from("a@b"),
@@ -1404,6 +1415,50 @@ mod tests {
 		let remote = WebProxy { realm: Some(String::from("me@devbox")), ..local };
 		let proxy = request_proxy(&remote).expect("a proxy");
 		assert!(!direct(&proxy, "http://localhost:3000/"), "a host's localhost is the host's");
+	}
+
+	/// The proxy is asked for the name, so it is never looked up here.
+	#[test]
+	fn requests_about_pages_hand_a_socks_proxy_the_login_and_the_name() {
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+		let port = listener.local_addr().expect("its address").port();
+		let served = stencil_thread::Builder::new("test-socks", Qos::User)
+			.spawn(move || {
+				let (mut client, _) = listener.accept().expect("a client");
+				let mut take = |len: usize, answer: &[u8]| {
+					let mut bytes = vec![0; len];
+					client.read_exact(&mut bytes).expect("the client's part");
+					client.write_all(answer).expect("the answer");
+					bytes
+				};
+				let offered = take(4, &[5, 2]);
+				let login = take(b"\x01\x02me\x04p@ss".len(), &[1, 0]);
+				let target = take(b"\x05\x01\x00\x03\x0cpage.invalid\x00\x50".len(), &[
+					5, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+				]);
+				let request = BufReader::new(&client).lines();
+				request
+					.map(|line| line.expect("the request"))
+					.take_while(|line| !line.is_empty())
+					.for_each(drop);
+				client
+					.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+					.expect("the page");
+				(offered, login, target)
+			})
+			.expect("a thread");
+		let proxy = format!("socks5://me:p%40ss@127.0.0.1:{port}")
+			.parse::<crate::settings::BrowserProxy>()
+			.expect("a proxy");
+		let body = predict_agent(Some(proxy.web()))
+			.get("http://page.invalid/")
+			.call()
+			.and_then(|mut answer| answer.body_mut().read_to_string());
+		assert_eq!(body.expect("the page"), "ok");
+		let (offered, login, target) = served.join().expect("the proxy's side");
+		assert_eq!(offered, [5, 2, 2, 0]);
+		assert_eq!(login, b"\x01\x02me\x04p@ss");
+		assert_eq!(target, b"\x05\x01\x00\x03\x0cpage.invalid\x00\x50");
 	}
 
 	#[test]

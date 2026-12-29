@@ -1093,6 +1093,7 @@ mod tests {
 	fn only_a_proxy_into_another_network_moves_a_page_s_data() {
 		let out = WebProxy {
 			realm:    None,
+			protocol: crate::WebProxyProtocol::Http,
 			host:     "127.0.0.1",
 			port:     7890,
 			user:     "",

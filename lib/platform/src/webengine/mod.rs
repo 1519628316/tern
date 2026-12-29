@@ -97,7 +97,9 @@ pub use crate::linux::web::present::Presenter;
 pub use crate::mac::wpe::Presenter;
 #[cfg(windows)]
 pub use crate::win::wpe::Presenter;
-use crate::{ClipboardData, DSize, DVec2, WebProxy, WebViewId, WebViewLook, WebViewSnapshot};
+use crate::{
+	ClipboardData, DSize, DVec2, WebProxy, WebProxyProtocol, WebViewId, WebViewLook, WebViewSnapshot,
+};
 
 /// What erases a store's website data ([`Eraser::running`]): the engine
 /// loaded into this process, or the app's running `ABHost`.
@@ -245,6 +247,8 @@ pub fn origin_host(url: &str) -> Option<String> {
 pub struct KeptProxy {
 	/// [`WebProxy::realm`].
 	realm:    Option<String>,
+	/// [`WebProxy::protocol`].
+	protocol: WebProxyProtocol,
 	/// [`WebProxy::host`].
 	host:     String,
 	/// [`WebProxy::port`].
@@ -260,6 +264,7 @@ impl KeptProxy {
 	pub fn of(proxy: WebProxy<'_>) -> Self {
 		Self {
 			realm:    proxy.realm.map(str::to_owned),
+			protocol: proxy.protocol,
 			host:     proxy.host.to_owned(),
 			port:     proxy.port,
 			user:     proxy.user.to_owned(),
@@ -271,6 +276,7 @@ impl KeptProxy {
 	pub fn get(&self) -> WebProxy<'_> {
 		WebProxy {
 			realm:    self.realm.as_deref(),
+			protocol: self.protocol,
 			host:     &self.host,
 			port:     self.port,
 			user:     &self.user,
@@ -504,13 +510,14 @@ mod tests {
 	use stencil_math::DSize;
 
 	use super::{Routes, origin, origin_host, page_layout};
-	use crate::WebProxy;
+	use crate::{WebProxy, WebProxyProtocol};
 
 	#[test]
 	fn a_store_changes_route_only_when_its_proxy_does() {
 		let routes = Routes::default();
 		let proxy = WebProxy {
 			realm:    None,
+			protocol: WebProxyProtocol::Http,
 			host:     "proxy.lan",
 			port:     7890,
 			user:     "",
@@ -521,6 +528,8 @@ mod tests {
 		assert!(!routes.change("default", Some(proxy)), "another page of the store");
 		assert!(!routes.change("work", None), "stores route apart");
 		assert!(routes.change("default", Some(WebProxy { port: 7891, ..proxy })));
+		let socks = WebProxy { protocol: WebProxyProtocol::Socks5, port: 7891, ..proxy };
+		assert!(routes.change("default", Some(socks)), "the same port speaking another protocol");
 		assert!(routes.change("default", None), "the proxy was taken off");
 		assert!(!routes.change("default", None));
 	}

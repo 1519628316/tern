@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
-- **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
+- **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP or SOCKS5 proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
 
 ### Changed
 

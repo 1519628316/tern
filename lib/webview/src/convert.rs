@@ -74,6 +74,7 @@ pub const fn host_web_nav(nav: WebNav) -> platform::WebNav {
 pub fn host_web_proxy(proxy: &WebProxy) -> platform::WebProxy<'_> {
 	platform::WebProxy {
 		realm:    proxy.realm.as_deref(),
+		protocol: proxy.protocol,
 		host:     &proxy.host,
 		port:     proxy.port,
 		user:     &proxy.user,

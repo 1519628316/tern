@@ -9,11 +9,11 @@
 //!
 //! A page loads through a [`WebProxy`] (macOS 14 and later, [`proxies`]) by
 //! its store's `proxyConfigurations`, which name the proxy: an HTTP
-//! `CONNECT` proxy with its credentials (Network's `nw_proxy_config_t`,
-//! looked up at run time). With a proxy of a realm that is a store of the
-//! realm beside the page's own (the default store's, a profile's; a private
-//! page's is still its own); with one of no realm, its own, until a page of
-//! it is made without a proxy.
+//! `CONNECT` or SOCKS5 proxy with its credentials (Network's
+//! `nw_proxy_config_t`, looked up at run time). With a proxy of a realm that
+//! is a store of the realm beside the page's own (the default store's, a
+//! profile's; a private page's is still its own); with one of no realm, its
+//! own, until a page of it is made without a proxy.
 
 use std::{
 	cell::RefCell,
@@ -44,7 +44,7 @@ use stencil_encoding::hex;
 use super::webview::Target;
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCookie, WebViewEvent};
-use crate::{WebProxy, WebStore};
+use crate::{WebProxy, WebProxyProtocol, WebStore};
 
 thread_local! {
 	/// The stores handed out, by profile name.
@@ -111,6 +111,8 @@ struct Network {
 	endpoint: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
 	/// `nw_proxy_config_create_http_connect`.
 	connect:  unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+	/// `nw_proxy_config_create_socksv5`.
+	socks5:   unsafe extern "C" fn(*mut c_void) -> *mut c_void,
 	/// `nw_proxy_config_set_username_and_password`.
 	login:    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
 	/// `nw_proxy_config_add_excluded_domain`.
@@ -137,9 +139,10 @@ fn network() -> Option<Network> {
 			let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
 			(!found.is_null()).then_some(found)
 		};
-		let (endpoint, connect, login, exclude) = (
+		let (endpoint, connect, socks5, login, exclude) = (
 			symbol(c"nw_endpoint_create_host")?,
 			symbol(c"nw_proxy_config_create_http_connect")?,
+			symbol(c"nw_proxy_config_create_socksv5")?,
 			symbol(c"nw_proxy_config_set_username_and_password")?,
 			symbol(c"nw_proxy_config_add_excluded_domain")?,
 		);
@@ -155,6 +158,10 @@ fn network() -> Option<Network> {
 					*mut c_void,
 					unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
 				>(connect),
+				socks5:   std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+				>(socks5),
 				login:    std::mem::transmute::<
 					*mut c_void,
 					unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
@@ -213,7 +220,10 @@ fn route(data: &WKWebsiteDataStore, network: Network, proxy: WebProxy<'_>) {
 			return;
 		};
 		let at = Retained::as_ptr(&endpoint).cast_mut().cast();
-		let config = (network.connect)(at, std::ptr::null_mut());
+		let config = match proxy.protocol {
+			WebProxyProtocol::Http => (network.connect)(at, std::ptr::null_mut()),
+			WebProxyProtocol::Socks5 => (network.socks5)(at),
+		};
 		let Some(config) = Retained::<AnyObject>::from_raw(config.cast()) else {
 			tracing::warn!("Network made no proxy configuration; the page loads directly");
 			return;

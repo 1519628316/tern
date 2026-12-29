@@ -2874,6 +2874,8 @@ fn remember(doc: &mut Document, root: NodeId, key: u64, node: NodeId, capture: W
 mod tests {
 	use std::{cell::RefCell, rc::Rc};
 
+	use stencil_webview::WebProxyProtocol;
+
 	use super::*;
 
 	/// The policy the tests' host searches and predicts with.
@@ -3363,6 +3365,7 @@ mod tests {
 		assert!(attr(&app, "hidden").is_some(), "hidden while the page loads directly");
 		let proxy = WebProxy {
 			realm:    Some(String::from("me@devbox")),
+			protocol: WebProxyProtocol::Http,
 			host:     String::from("127.0.0.1"),
 			port:     4321,
 			user:     String::from("tern"),
