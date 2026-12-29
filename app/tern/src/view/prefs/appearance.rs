@@ -71,8 +71,8 @@ use crate::{
 		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
 		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP,
 		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings,
-		ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, ThemePref,
-		WEIGHT_RANGE, WelcomeIntro,
+		ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, TabSorting,
+		ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -746,6 +746,20 @@ fn window_tabs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 				.map(|(by, label)| (*by, &**label)),
 			|s| s.tab_grouping,
 			|s, v| s.tab_grouping = v,
+		);
+		segmented(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.appearance.sort_side_tabs"),
+			&stencil_i18n::tr!("prefs.appearance.sort_side_tabs_hint"),
+			&TabSorting::ALL
+				.map(|by| (by, by.localized_label()))
+				.each_ref()
+				.map(|(by, label)| (*by, &**label)),
+			|s| s.tab_sorting,
+			|s, v| s.tab_sorting = v,
 		);
 	}
 	switch(

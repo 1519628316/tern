@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - **Group side tabs** by session, git remote, directory or status, from the button at the filter's end or Settings › Appearance › Group side tabs
+- **Sort side tabs** in each group by status or name (Settings › Appearance › Sort side tabs)
 
 ### Changed
 

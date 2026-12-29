@@ -294,6 +294,9 @@ Every command can be overridden. The override is consulted at the top of the com
 | `group_tabs:remote` | Group side tabs: Git remote | | | |
 | `group_tabs:directory` | Group side tabs: Directory | | | |
 | `group_tabs:status` | Group side tabs: Status | | | |
+| `sort_tabs:manual` | Sort side tabs: Manual | | | |
+| `sort_tabs:status` | Sort side tabs: Status | | | |
+| `sort_tabs:name` | Sort side tabs: Name | | | |
 | `toggle_sidebar` | Show/hide sidebar | ⌘B | Ctrl+Alt+Shift+\ | |
 | `pane_headers:never` | Pane headers: Never | | | |
 | `pane_headers:split` | Pane headers: When split | | | |
