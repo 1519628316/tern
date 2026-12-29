@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Sending large messages from Rust SDK apps or Tern could stall
+
 ## 1.0.8
 
 ### Breaking Changes
