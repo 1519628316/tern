@@ -489,7 +489,20 @@ fn open_attachment(app: &mut Tern, id: u64, name: &str, bytes: Arc<[u8]>) {
 			Ok(copy) => {
 				let path = copy.path().to_path_buf();
 				app.files.attachments.push(copy);
-				open_from(app, Open::new(FileRef::local(path), Where::Tab), plugins::Origin::Link);
+				let from_archive = app
+					.session
+					.pane(id)
+					.and_then(Pane::file)
+					.is_some_and(|file| file.mode == Mode::Archive);
+				let tabs = app.session.tabs.len();
+				let opened =
+					open_from(app, Open::new(FileRef::local(path), Where::Tab), plugins::Origin::Link);
+				if from_archive
+					&& app.session.tabs.len() > tabs
+					&& let Some(at) = opened.block().and_then(|block| app.session.tab_of(block))
+				{
+					app.session.tabs[at].return_focus = Some(id);
+				}
 			},
 			Err(error) => {
 				tracing::warn!(id, name, %error, "cannot write document attachment");
@@ -513,6 +526,49 @@ mod tests {
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		keys::apply(&mut app);
 		app
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn closing_an_archive_entry_returns_to_its_opener_only_when_active() {
+		use crate::view::guard::{Closing, Target, close};
+
+		let dir = tempfile::tempdir().unwrap();
+		let mut app = window(dir.path(), Settings::default());
+		let archive = super::super::open(
+			&mut app,
+			Open::new(FileRef::local(dir.path().join("review.zip")), Where::Tab),
+		)
+		.unwrap();
+		let archive_tab = app.session.tab().unwrap().id;
+		app.session.new_tab();
+		let neighbor = app.session.focus_id().unwrap();
+		app.session.focus(archive);
+		let open_entry = |app: &mut Tern| {
+			open_attachment(app, archive, "entry.txt", Arc::from(&b"entry contents"[..]));
+			let pane = app.session.focus_id().unwrap();
+			let tab = app.session.tab().unwrap().id;
+			assert_ne!(tab, archive_tab);
+			assert_eq!(app.session.pane(pane).unwrap().file().unwrap().file.name(), "entry.txt");
+			tab
+		};
+
+		open_entry(&mut app);
+		let entry = app.session.focus_id().unwrap();
+		assert_eq!(close(&mut app, Target::Pane(entry)), Closing::Closed);
+		assert_eq!(app.session.focus_id(), Some(archive));
+
+		let tab = open_entry(&mut app);
+		app.session.focus(neighbor);
+		assert_eq!(close(&mut app, Target::Tab(tab)), Closing::Closed);
+		assert_eq!(app.session.focus_id(), Some(neighbor));
+
+		app.session.focus(archive);
+		let tab = open_entry(&mut app);
+		assert_eq!(close(&mut app, Target::Tab(archive_tab)), Closing::Closed);
+		assert_eq!(app.session.tab().unwrap().id, tab);
+		assert_eq!(close(&mut app, Target::Tab(tab)), Closing::Closed);
+		assert_eq!(app.session.focus_id(), Some(neighbor));
 	}
 
 	#[test]
