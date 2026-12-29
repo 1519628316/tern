@@ -107,6 +107,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				tier.reason().map(Cow::into_owned)
 			};
 			d.restored = meta.restored;
+			if first {
+				// A hub that does not say: only recovered text is surely nobody
+				// else's.
+				d.theirs = meta.shared.unwrap_or(!meta.restored);
+			}
 			let kind = if crate::files::accepts_text(d.kind) {
 				d.kind
 			} else {
@@ -126,8 +131,21 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				text.meta.read_only.clone_from(&d.read_only);
 				text.meta.size = size;
 			}
-			if !first {
-				let dirty = app.files.client.dirty(doc);
+			let dirty = app.files.client.dirty(doc);
+			if first {
+				let files = &mut app.files;
+				let shown = files.blocks.iter().any(|s| s.doc == doc)
+					|| files.handles.iter().any(|b| b.doc == Some(doc));
+				if let Some(d) = files.doc_mut(doc) {
+					d.kept = if dirty && !shown && !d.theirs {
+						Kept::Unseen
+					} else {
+						Kept::Settled
+					};
+				}
+			}
+			// Another window's unsaved text is not these blocks' work.
+			if !first || app.files.doc(doc).is_some_and(|d| !d.theirs) {
 				mark_dirty(app, doc, dirty);
 			}
 			true
@@ -220,6 +238,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			// one let go while the link was down): the fresh text follows as
 			// chunks over this window's, kept until it has loaded.
 			if let Some(d) = app.files.doc_mut(doc) {
+				if let Some(shared) = meta.shared {
+					// Its own unsaved text stays its own.
+					d.theirs = shared && (d.theirs || !dirty);
+				}
 				let mut kept = None;
 				if d.mine.is_none()
 					&& let Some(text) = &d.text
@@ -351,7 +373,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			crate::view::termlinks::answer(app, ticket, stat.ok().map(|s| s.kind))
 		},
-		FileEvent::Edited { doc, changes, origin, ack } => {
+		FileEvent::Edited { doc, changes, origin, ack, asked } => {
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
@@ -382,6 +404,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if origin == Origin::Disk {
 				d.updated = Some(now);
 				d.disk_seq += 1;
+			}
+			if asked {
+				d.theirs = false;
 			}
 			let dirty = app.files.client.dirty(doc);
 			mark_dirty(app, doc, dirty);
@@ -696,6 +721,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			};
 			let d = &mut app.files.docs[at];
 			d.error = Some(error.clone());
+			d.kept = Kept::Settled;
 			// A binary its blocks show (from disk, read whole, paged) follows
 			// its file there as a text does ([`watched`]).
 			let shown = matches!(error, wire::Error::Binary(_) | wire::Error::TooLarge(_));

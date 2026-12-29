@@ -224,6 +224,9 @@ pub enum FileEvent {
 		origin:  Origin,
 		/// It acknowledges the window's own change.
 		ack:     bool,
+		/// The hub made it for this window: its project replace, or its
+		/// language server's edit.
+		asked:   bool,
 	},
 	/// `doc` was written.
 	Saved {
@@ -483,6 +486,9 @@ enum Ticket {
 	Search(HostId),
 	/// An LSP code-intelligence request on a host ([`Files::lsp_request`]).
 	Lsp(HostId),
+	/// One for the whole host, as a workspace edit
+	/// ([`Files::lsp_host_request`]).
+	LspHost(HostId),
 	LspQuery(HostId),
 	/// A project replace on a host ([`Files::replace`]).
 	Replace(HostId),
@@ -502,6 +508,7 @@ impl Ticket {
 			| Self::Stat(host)
 			| Self::Search(host)
 			| Self::Lsp(host)
+			| Self::LspHost(host)
 			| Self::LspQuery(host)
 			| Self::Replace(host)
 			| Self::Format(host)
@@ -1076,7 +1083,7 @@ impl Files {
 		params_json: impl Into<String>,
 	) -> u64 {
 		let ticket = self.ticket();
-		self.tickets.insert(ticket, Ticket::Lsp(host));
+		self.tickets.insert(ticket, Ticket::LspHost(host));
 		self.ask(host, ticket, Request::LspRequest {
 			id:          ticket,
 			handle:      0,
@@ -1109,7 +1116,8 @@ impl Files {
 
 	/// Cancels an in-flight LSP request `ticket`.
 	pub fn lsp_cancel(&mut self, ticket: u64) {
-		if let Some(Ticket::Lsp(host) | Ticket::LspQuery(host)) = self.tickets.remove(&ticket)
+		if let Some(Ticket::Lsp(host) | Ticket::LspHost(host) | Ticket::LspQuery(host)) =
+			self.tickets.remove(&ticket)
 			&& let Some(link) = self.links.get(&host)
 		{
 			link.send(Request::LspCancel { id: ticket });
@@ -1973,6 +1981,7 @@ impl Files {
 							changes: ChangeSet::default(),
 							origin: Origin::Local,
 							ack: true,
+							asked: false,
 						});
 						self.pump(doc);
 					}
@@ -1989,9 +1998,15 @@ impl Files {
 				} else {
 					Origin::Remote
 				};
+				// The hub edits the open files before it answers the request.
+				let asked = self.tickets.values().any(|t| match t {
+					Ticket::Replace(on) => origin == Origin::Replace && *on == host,
+					Ticket::LspHost(on) => origin == Origin::Disk && *on == host,
+					_ => false,
+				});
 				self
 					.events
-					.push(FileEvent::Edited { doc, changes, origin, ack: false });
+					.push(FileEvent::Edited { doc, changes, origin, ack: false, asked });
 			},
 			Reply::Saved { handle, version, disk } => {
 				let Some(doc) = self.doc_of(host, handle) else {
@@ -2195,7 +2210,7 @@ impl Files {
 						.events
 						.push(FileEvent::LspQueryResponse { ticket: id, ok, payload_json });
 				},
-				Some(Ticket::Lsp(_)) => {
+				Some(Ticket::Lsp(_) | Ticket::LspHost(_)) => {
 					self
 						.events
 						.push(FileEvent::LspResponse { ticket: id, ok, payload_json });
@@ -2321,6 +2336,7 @@ mod tests {
 			clean:     false,
 			restored:  false,
 			disk:      None,
+			shared:    None,
 		};
 		let chunk = |text: &str, last| Reply::Chunk {
 			handle: 7,
@@ -2355,6 +2371,7 @@ mod tests {
 			clean:     true,
 			restored:  false,
 			disk:      None,
+			shared:    None,
 		};
 		let mut files = Files::new();
 		files.connect(LOCAL, &old_hub);
@@ -2481,6 +2498,7 @@ mod tests {
 				clean:     false,
 				restored:  false,
 				disk:      None,
+				shared:    None,
 			};
 			files.reply(LOCAL, Reply::Meta {
 				id: doc,

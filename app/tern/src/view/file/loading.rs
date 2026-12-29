@@ -274,8 +274,10 @@ pub(super) fn settle(app: &mut Tern, doc: u64, now: f64) {
 	}
 }
 
-/// Marks every block showing document `doc` dirty or clean.
+/// Marks every block showing document `doc` dirty or clean. A glimpse of text
+/// that is another window's stays clean: looking at it is no work to keep.
 pub(super) fn mark_dirty(app: &mut Tern, doc: u64, dirty: bool) {
+	let theirs = app.files.doc(doc).is_some_and(|d| d.theirs);
 	let blocks: Vec<u64> = app
 		.files
 		.blocks
@@ -284,6 +286,7 @@ pub(super) fn mark_dirty(app: &mut Tern, doc: u64, dirty: bool) {
 		.map(|s| s.id)
 		.collect();
 	for id in blocks {
+		let dirty = dirty && !(theirs && app.session.is_glimpse(id));
 		app.session.set_file_dirty(id, dirty);
 	}
 }

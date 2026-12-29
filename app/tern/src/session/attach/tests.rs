@@ -303,6 +303,41 @@ fn a_mirrored_browser_block_follows_sends_not_where_the_other_page_went() {
 	assert_eq!(page(&s), followed, "an older send never wins");
 }
 
+/// An HTML file's page and its source take each other's place under one id: the
+/// block comes back as whichever it showed, and another window follows it
+/// there, but not over text typed in this one.
+#[test]
+fn a_block_going_from_page_to_source_restores_and_is_followed() {
+	use crate::session::file::{FileRef, Where};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let file = FileRef::local(dir.path().join("index.html"));
+	let url = stencil_os::path::file_url(&file.path).expect("absolute");
+	let id = s.new_browser(&url, Where::Beside);
+	let shown = |s: &Session| {
+		let pane = s.pane(id).expect("the block");
+		(pane.file().map(|b| b.file.clone()), s.page_file(id))
+	};
+	let page = s.structure(LOCAL);
+	s.show_page_source(id, file.clone());
+	let source = s.structure(LOCAL);
+
+	for (structure, want) in
+		[(&page, (None, Some(file.clone()))), (&source, (Some(file.clone()), None))]
+	{
+		s.adopt(LOCAL, structure.clone(), Adopt::Update);
+		assert_eq!(shown(&s), want, "followed");
+		let mut fresh = attached(dir.path());
+		fresh.adopt(LOCAL, structure.clone(), Adopt::Update);
+		assert_eq!(shown(&fresh), want, "restored");
+	}
+
+	s.set_file_dirty(id, true);
+	s.adopt(LOCAL, page, Adopt::Update);
+	assert_eq!(shown(&s), (Some(file), None), "unsaved text stays");
+}
+
 #[test]
 fn adopting_keeps_session_keys_and_keys_older_sessions() {
 	let dir = tempfile::tempdir().expect("tmp");

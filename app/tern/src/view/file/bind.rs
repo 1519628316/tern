@@ -166,6 +166,7 @@ impl Reaction for FilePane {
 		} else {
 			record::offers_table(doc)
 		};
+		let page = opening::has_page(doc);
 		let trail = if block.is_note() {
 			Vec::new()
 		} else {
@@ -198,6 +199,7 @@ impl Reaction for FilePane {
 				view.set_mode(ui, text_borrow.as_deref(), block.mode);
 			}
 			view.set_table(ui, table);
+			view.set_page(ui, page);
 			view.set_touch(ui, phone_on);
 			view.status(ui, &status, now);
 			view.set_prefs(ui, text_borrow.as_deref(), prefs);
@@ -460,8 +462,18 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 			files.editorconfigs.insert(doc, ec);
 		}
 		files.upsert_block(DocumentBinding { id, epoch, doc });
+		if let Some(d) = files.doc_mut(doc)
+			&& d.kept == Kept::Unseen
+		{
+			d.kept = Kept::Settled;
+		}
 	}
 	files.bind_handles();
+	// The one block left on unsaved text answers for it, whatever it knew of
+	// it as it opened: its close asks.
+	for id in files.holders() {
+		session.set_file_dirty(id, true);
+	}
 	files.close_unused();
 }
 

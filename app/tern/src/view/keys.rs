@@ -923,8 +923,9 @@ fn applies_at(
 			Command::FormatDocument | Command::DocumentSymbols | Command::WorkspaceSymbols,
 		) => file.is_some_and(Mode::is_text),
 		Action::Run(Command::ToggleSource) => {
+			let target = super::file::source_target(app);
 			matches!(
-				file,
+				target.and_then(|id| app.session.pane(id)?.file().map(|b| b.mode)),
 				Some(
 					Mode::Rendered
 						| Mode::Diagram
@@ -934,7 +935,7 @@ fn applies_at(
 						| Mode::Packages
 						| Mode::Rules
 				)
-			)
+			) || (draft.is_none() && target.is_some_and(|id| super::file::toggles_page(app, id)))
 		},
 		// Code views keep ⌃⇧↑↓ for their carets, notebooks for moving cells
 		// (the palette parks them); rendered Markdown has no carets to add,

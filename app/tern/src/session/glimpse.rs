@@ -363,6 +363,38 @@ mod tests {
 		assert_eq!(s.tabs[0].root.leaves(), [a, b]);
 	}
 
+	/// The next look takes the card over from an HTML file's page, as from a
+	/// file; a web page, or a page among other tabs, is no look at a file.
+	#[test]
+	fn the_next_look_takes_the_card_over_from_a_files_page_only() {
+		use stencil_kit::browser::{Page, TabEdit, Tabs};
+
+		let (mut s, ..) = two();
+		let look = |s: &mut Session, url: &str| {
+			let g = glimpse(s, "one.html");
+			s.bind_file_body(g, crate::session::Body::Browser(Tabs::new(Page::new(url.to_owned()))));
+			g
+		};
+		let page = look(&mut s, "file:///tmp/one.html?tab=2#top");
+		assert_eq!(s.page_file(page).map(|f| f.path), Some(PathBuf::from("/tmp/one.html")));
+		assert_eq!(s.pane(page).map(Pane::label).as_deref(), Some("one.html"));
+		assert_eq!(glimpse(&mut s, "two.rs"), page);
+		assert!(
+			s.pane(page)
+				.and_then(Pane::file)
+				.is_some_and(|f| f.file.path.ends_with("two.rs"))
+		);
+
+		for url in ["https://example.com/one.html", "file:///tmp/drawing.svg"] {
+			let web = look(&mut s, url);
+			assert_eq!(s.page_file(web), None, "{url}");
+			assert_ne!(glimpse(&mut s, "two.rs"), web, "{url}");
+		}
+		let tabbed = look(&mut s, "file:///tmp/one.html");
+		s.edit_tabs(tabbed, TabEdit::New);
+		assert_ne!(glimpse(&mut s, "two.rs"), tabbed);
+	}
+
 	#[test]
 	fn a_glimpse_ends_with_its_tab() {
 		let (mut s, ..) = two();

@@ -251,11 +251,11 @@ pub(in crate::view) use lsp::supports as supports_lsp;
 use notes::*;
 pub use notes::{new_note, note_undo_pending, reopen_last_note, seeded_note};
 pub(in crate::view) use opening::open_link;
-pub(super) use opening::open_source;
 use opening::*;
 #[cfg(native)]
 pub use opening::{Held, open_held};
 pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
+pub(super) use opening::{glimpsed, open_source, show_source, source_target, toggles_page};
 use paste::*;
 pub use paste::{paste_markdown_image, pasted_markdown, takes_markdown};
 #[cfg(desktop)]
@@ -900,6 +900,11 @@ struct Doc {
 	bar:         Bar,
 	/// Unsaved text came from a hot-exit journal.
 	restored:    bool,
+	/// Unsaved text its hub held before this window opened it.
+	kept:        Kept,
+	/// Its unsaved text is another live window's: this one changed none of
+	/// it, and closing it here loses nothing.
+	theirs:      bool,
 	/// Reloaded from disk at this time (the quiet chip).
 	updated:     Option<f64>,
 	/// A save started at this time.
@@ -951,6 +956,20 @@ struct Doc {
 	mine:        Option<Mine>,
 }
 
+/// Whether a document's hub held unsaved text of it before this window opened
+/// it that no live window shows (recovered from a journal, left by a window
+/// gone): closing the document drops that text, so one no block showed yet
+/// stays open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+	/// The hub has not answered.
+	Unknown,
+	/// It holds some that no block has shown.
+	Unseen,
+	/// It held none, or a block shows it: its close asks.
+	Settled,
+}
+
 /// A document's text when its hub lost the buffer and reopened the file
 /// ([`FileEvent::Reopened`]), and what this window knew of it then.
 struct Mine {
@@ -992,6 +1011,8 @@ impl Doc {
 			read_only: None,
 			bar: Bar::None,
 			restored: false,
+			kept: Kept::Unknown,
+			theirs: false,
 			updated: None,
 			saving: None,
 			saved: None,
@@ -1263,16 +1284,59 @@ impl Files {
 		}
 	}
 
-	/// Closes the documents no block shows and no handle binds.
+	/// Whether document `d` holds text its file on disk does not.
+	fn unsaved(&self, d: &Doc) -> bool {
+		d.edited || d.restored || (d.kept != Kept::Unknown && self.client.dirty(d.id))
+	}
+
+	/// Whether closing document `d` everywhere in this window loses unsaved
+	/// text.
+	fn loses(&self, d: &Doc) -> bool {
+		d.kept != Kept::Unknown && !d.theirs && self.client.dirty(d.id)
+	}
+
+	/// The blocks each alone in holding a document whose text closing it
+	/// would lose ([`Self::loses`]).
+	fn holders(&self) -> Vec<u64> {
+		self
+			.docs
+			.iter()
+			.filter(|d| self.loses(d) && !self.handles.iter().any(|b| b.doc == Some(d.id)))
+			.filter_map(|d| {
+				let mut blocks = self.blocks.iter().filter(|s| s.doc == d.id);
+				blocks.next().filter(|_| blocks.next().is_none())
+			})
+			.map(|s| s.id)
+			.collect()
+	}
+
+	/// Closes the documents no block shows and no handle binds, but one whose
+	/// hub holds, or may hold, unsaved text no block has shown ([`Kept`]).
 	fn close_unused(&mut self) {
 		let Self {
-			client, lsp, blocks, handles, docs, doc_index, peeked, blame, editorconfigs, ..
+			client,
+			lsp,
+			linked,
+			blocks,
+			handles,
+			docs,
+			doc_index,
+			peeked,
+			blame,
+			editorconfigs,
+			..
 		} = self;
 		let before = docs.len();
 		docs.retain(|d| {
 			let used = blocks.iter().any(|s| s.doc == d.id)
 				|| handles.iter().any(|b| b.doc == Some(d.id))
-				|| *peeked == Some(d.id);
+				|| *peeked == Some(d.id)
+				|| (linked.iter().any(|(h, _)| *h == d.file.host)
+					&& match d.kept {
+						Kept::Unknown => true,
+						Kept::Unseen => client.dirty(d.id),
+						Kept::Settled => false,
+					});
 			if !used {
 				client.close(d.id);
 				lsp.forget_doc(d.id);

@@ -22,6 +22,12 @@ card. Double-click a file, or drag it onto a pane or tab, to keep it open
 as a file block. Settings › General › Files › Open on click turns the
 glimpse off, so a click only selects (double-click or Space opens).
 
+An HTML file on this machine shows as its page when you open it from Files, a
+link or `tern open`. **Source** in the page's toolbar, or ⌘E (Ctrl+E), shows
+its text in the same place, and **Rendered** goes back to the page. The page is
+the file as saved: with unsaved edits, **Rendered** opens it beside the text. A
+link to a line opens the source, and so does a file on a remote host.
+
 Settings › General › Files also sets:
 
 - **Show hidden files**: dotfiles show. `.git` and `.DS_Store` never do.
@@ -78,8 +84,8 @@ A file block is an editor. Open one with:
 | **Send selection to agent** | ⌥⌘L (Ctrl+Alt+Shift+L) |
 
 Markdown files open as formatted text you edit in place; **Toggle Markdown
-source** shows the source. **Revert to saved**, **Reopen with encoding…**
-and **Convert line endings…** are in the palette.
+source** shows the source, for an HTML file's page too. **Revert to saved**,
+**Reopen with encoding…** and **Convert line endings…** are in the palette.
 
 Type `[[` in a Markdown file or note to link another note: Tern lists the
 Markdown files in the file's folder and the rest of its repository (a note's:

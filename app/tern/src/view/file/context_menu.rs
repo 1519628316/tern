@@ -177,7 +177,12 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 				code.push(edit(
 					&stencil_i18n::tr!("files_carly.file_context_menu.use_selection_for_find"),
 					Icon::Search,
-					"cmd+e",
+					// There the chord shows an HTML file's page.
+					if super::opening::toggles_page(app, id) {
+						""
+					} else {
+						"cmd+e"
+					},
 					C::FindSelection,
 				));
 				if send::snippet(app, id).is_some() {

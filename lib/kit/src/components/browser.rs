@@ -297,8 +297,16 @@ impl Page {
 		true
 	}
 
-	/// The page's site: its host without `www.`, or "New page" while blank.
+	/// The page's site: its host without `www.`, the file's name of a page
+	/// from disk, or "New page" while blank.
 	pub fn site(&self) -> String {
+		if let Some(path) = self.url.strip_prefix("file://") {
+			let path = path.split(['?', '#']).next().unwrap_or_default();
+			let name = path.rsplit('/').next().unwrap_or_default();
+			if !name.is_empty() {
+				return stencil_encoding::percent::decode_str_lossy(name).into_owned();
+			}
+		}
 		let rest = self
 			.url
 			.split_once("://")
@@ -621,6 +629,8 @@ pub struct Browser {
 	field:   NodeId,
 	/// `.kit-web-bar`.
 	toolbar: NodeId,
+	/// `.kit-web-view`.
+	view:    NodeId,
 	/// `.kit-web-pages`.
 	area:    NodeId,
 }
@@ -640,6 +650,13 @@ impl Browser {
 	/// The toolbar, where hosts may append controls of their own.
 	pub const fn toolbar(self) -> NodeId {
 		self.toolbar
+	}
+
+	/// `.kit-web-view`, empty: where a host mounts a switch to another view
+	/// of what the page shows (a segmented control), before the button
+	/// opening it in the default browser.
+	pub const fn view_slot(self) -> NodeId {
+		self.view
 	}
 
 	/// `.kit-web-pages`, holding the tabs' page areas: where hosts listen
@@ -959,6 +976,7 @@ impl BrowserView {
 		let mut via_text = NodeId::default();
 		let mut chip = NodeId::default();
 		let mut face = NodeId::default();
+		let mut switch = NodeId::default();
 		let mut outside = NodeId::default();
 		let mut key = NodeId::default();
 		let mut key_ic = NodeId::default();
@@ -991,6 +1009,7 @@ impl BrowserView {
 					<button ref={&mut chip} class="kit-web-chip" aria-haspopup="menu" hidden>
 						<span ref={&mut face} class="kit-web-chip-face" aria-hidden="true"/>
 					</button>
+					<div ref={&mut switch} class="kit-web-view"/>
 					<div ref={&mut outside}/>
 				</div>
 				<div ref={&mut key} class="kit-web-key" role="status" hidden>
@@ -1171,7 +1190,8 @@ impl BrowserView {
 		ui.on_event(root, EventKind::Swipe, move |doc, ev| swipe(doc, root, ev));
 		let tabs = view.tabs.clone();
 		view.render(ui, &tabs);
-		let browser = Browser { root, field: view.field, toolbar: view.bar, area: view.pages };
+		let browser =
+			Browser { root, field: view.field, toolbar: view.bar, view: switch, area: view.pages };
 		ui.set_state(root, Box::new(view));
 		ui.attach_component::<Self>(root, ());
 		browser
@@ -2947,6 +2967,8 @@ mod tests {
 		let mut page = Page::new(String::new());
 		assert!(!page.apply(&WebEvent::Url(String::from("about:blank"))));
 		assert_eq!(page.site(), "New page");
+		page = Page::new(String::from("file:///tmp/a%20b.html?tab=2#top"));
+		assert_eq!(page.site(), "a b.html");
 		page = Page::new(String::from("https://www.example.com/a"));
 		assert_eq!(page.loading, Some(0.0));
 		assert_eq!(page.site(), "example.com");

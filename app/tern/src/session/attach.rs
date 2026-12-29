@@ -4183,7 +4183,12 @@ fn restore_pane(
 	let found = old.iter().position(|p| p.id == id);
 	let mut pane = match found {
 		None => saved.pane(host, id),
-		Some(at) if old[at].file().is_some() && saved.file.is_none() => {
+		// It turned from a file block into the file's viewer or page, or back;
+		// never over text typed here since.
+		Some(at)
+			if old[at].file().is_some() != saved.file.is_some()
+				&& old[at].file().is_none_or(|b| !b.dirty) =>
+		{
 			old.swap_remove(at);
 			saved.pane(host, id)
 		},

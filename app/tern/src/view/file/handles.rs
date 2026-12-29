@@ -205,6 +205,9 @@ pub fn close_document(app: &mut Tern, h: DocHandle) {
 /// the blocks showing it.
 pub(super) fn remote_edit(app: &mut Tern, doc: u64, changes: &ChangeSet) {
 	app.files.client.edit(doc, changes);
+	if let Some(d) = app.files.doc_mut(doc) {
+		d.theirs = false;
+	}
 	let dirty = app.files.client.dirty(doc);
 	mark_dirty(app, doc, dirty);
 }

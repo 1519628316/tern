@@ -3137,7 +3137,10 @@ mod tests {
 				| Command::InlineAiEdit
 				| Command::TriggerEditPrediction,
 			) => &[Place::Code],
-			Action::Markdown(_) | Action::Run(Command::ToggleSource) => &[Place::Markdown],
+			Action::Markdown(_) => &[Place::Markdown],
+			// An HTML file's code too, not code at large: there the chord is
+			// Use Selection for Find's.
+			Action::Run(Command::ToggleSource) => &[Place::Markdown, Place::Browser],
 			Action::Sqlite(_) => &[Place::Sqlite],
 			Action::Notebook(_) => &[Place::Notebook],
 			Action::Board(_) => &[Place::Board],

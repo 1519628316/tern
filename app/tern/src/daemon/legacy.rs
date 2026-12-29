@@ -143,6 +143,7 @@ pub fn journal_meta_v1(header: &[u8]) -> Result<Meta, DecodeError> {
 				hash:  d.u64()?,
 			})
 		})?,
+		shared: None,
 	})
 }
 

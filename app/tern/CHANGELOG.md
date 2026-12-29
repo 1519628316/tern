@@ -15,11 +15,13 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **HTML pages**: a click on an HTML file in Files shows its page, and Source in the toolbar (⌘E, Ctrl+E) switches to its text and back in place
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
 ### Changed
 
+- ⌘E in an HTML file's source shows its page; Use selection for find stays in the context menu
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
@@ -28,6 +30,9 @@ versions (`src/changelog.rs`).
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
 
 ### Fixed
+
+- Double-clicking an HTML file in Files kept its source open instead of the page
+- Unsaved text recovered after a crash could be lost when you glimpsed, hovered or closed its file
 
 #### omp & agent chats
 

@@ -4303,7 +4303,7 @@ fn sync_head(
 	});
 	// The process table and Carly have no directory to name; a file block's
 	// toolbar names its location, a git block's its branch, a SQLite block's
-	// its database.
+	// its database. A file's page without a title goes by the file's name.
 	let site = web.map(|page| page.site());
 	let (cwd, path) = if pane.file().is_some()
 		|| pane.procs().is_some()
@@ -4314,6 +4314,7 @@ fn sync_head(
 		|| pane.notebook().is_some()
 		|| pane.profile().is_some()
 		|| pane.disasm().is_some()
+		|| web.is_some_and(|page| page.title.is_empty() && page.url.starts_with("file:"))
 	{
 		("", "")
 	} else if let Some(site) = site.as_deref() {

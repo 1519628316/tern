@@ -1701,19 +1701,25 @@ impl Command {
 			Self::ToggleVimMode => true,
 			Self::NavigateBack | Self::NavigateForward => file.is_some(),
 			Self::DownloadGrammar => cfg!(desktop) && file.is_some_and(|b| b.mode.is_code()),
-			Self::ToggleSource => file.is_some_and(|b| {
-				matches!(
-					b.kind,
-					stencil_code::Kind::Markdown
-						| stencil_code::Kind::Markup
-						| stencil_code::Kind::Diagram
-						| stencil_code::Kind::Data
-						| stencil_code::Kind::Manifest
-						| stencil_code::Kind::Lockfile
-						| stencil_code::Kind::Tasks
-						| stencil_code::Kind::Rules
-				)
-			}),
+			Self::ToggleSource => {
+				let target = super::file::source_target(app);
+				target.is_some_and(|id| super::file::toggles_page(app, id))
+					|| target
+						.and_then(|id| app.session.pane(id)?.file())
+						.is_some_and(|b| {
+							matches!(
+								b.kind,
+								stencil_code::Kind::Markdown
+									| stencil_code::Kind::Markup
+									| stencil_code::Kind::Diagram
+									| stencil_code::Kind::Data
+									| stencil_code::Kind::Manifest
+									| stencil_code::Kind::Lockfile
+									| stencil_code::Kind::Tasks
+									| stencil_code::Kind::Rules
+							)
+						})
+			},
 			Self::NextChange | Self::PrevChange => {
 				super::file::focused(app).is_some_and(|id| super::file::has_changes(app, id))
 			},

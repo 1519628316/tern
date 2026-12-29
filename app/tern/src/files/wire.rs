@@ -155,6 +155,9 @@ pub struct Meta {
 	pub restored:  bool,
 	/// The file on disk; `None` for a new file not saved yet (or removed).
 	pub disk:      Option<Disk>,
+	/// Another window that may edit shows the buffer, as the hub answers an
+	/// open; `None` in updates and from a hub that does not say.
+	pub shared:    Option<bool>,
 }
 
 /// A file's stored versions in its repository ([`Reply::Git`]), decoded
@@ -1384,6 +1387,7 @@ impl From<&Meta> for pb::Meta {
 			clean:         meta.clean,
 			restored:      meta.restored,
 			disk:          meta.disk.map(pb::Disk::from),
+			shared:        meta.shared,
 		}
 	}
 }
@@ -1409,6 +1413,7 @@ impl TryFrom<pb::Meta> for Meta {
 			clean:     meta.clean,
 			restored:  meta.restored,
 			disk:      meta.disk.map(Disk::from),
+			shared:    meta.shared,
 		})
 	}
 }
@@ -1772,6 +1777,7 @@ mod tests {
 			clean:     true,
 			restored:  true,
 			disk:      Some(Disk { mtime: -5, size: 1 << 40, inode: 99, hash: u64::MAX }),
+			shared:    Some(true),
 		}
 	}
 

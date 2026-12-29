@@ -343,6 +343,7 @@ mod tests {
 			clean:     false,
 			restored:  false,
 			disk:      Some(Disk { mtime: 7, size: 9, inode: 11, hash: 13 }),
+			shared:    None,
 		};
 		write(dir.path(), &meta, &Rope::from(text.as_str())).unwrap();
 		let journals = load(dir.path());
@@ -415,6 +416,7 @@ mod tests {
 			clean:     false,
 			restored:  false,
 			disk:      None,
+			shared:    None,
 		};
 		write(dir.path(), &meta, &Rope::from("text ".repeat(10_000).as_str())).unwrap();
 		let path = file(dir.path(), Path::new("/x"));

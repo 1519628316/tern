@@ -1708,12 +1708,7 @@ pub fn activate(app: &mut Tern, i: usize, how: file::Where, focus_editor: bool) 
 /// Row `i`, a file, shows in the glimpse when one shows a file (the cursor
 /// moving through the tree with a file glimpsed).
 pub fn follow_glimpse(app: &mut Tern, i: usize) {
-	let glimpsing = app
-		.session
-		.glimpse()
-		.and_then(|g| app.session.pane(g.pane))
-		.is_some_and(|p| p.file().is_some());
-	if glimpsing && matches!(row_path(app, i), Some((_, _, false))) {
+	if file::glimpsed(app).is_some() && matches!(row_path(app, i), Some((_, _, false))) {
 		activate(app, i, file::Where::Glimpse, false);
 	}
 }

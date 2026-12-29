@@ -297,6 +297,10 @@ pub(in crate::view) fn mode(app: &mut Tern, id: u64, mode: Mode) {
 		}
 		return;
 	}
+	if mode == Mode::Rendered && opening::toggles_page(app, id) {
+		opening::show_page(app, id);
+		return;
+	}
 	bind::choose_mode(app, id, false);
 	app.session.set_file_mode(id, mode);
 	app.render();

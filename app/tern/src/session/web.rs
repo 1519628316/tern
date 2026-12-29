@@ -14,6 +14,9 @@
 //! another attached window opens and closes the tabs another did, and
 //! loads a tab's address only when it was sent somewhere since.
 
+use std::path::{Path, PathBuf};
+
+use stencil_filetype::FileType;
 use stencil_kit::browser::{Page, TabEdit, Tabs};
 use stencil_math::Size;
 #[cfg(native)]
@@ -22,13 +25,46 @@ use stencil_webview::{WebEvent, WebProfile};
 
 use super::{
 	Pane, Session,
-	file::Where,
-	hosts::{HostId, LOCAL},
+	file::{FileRef, Where},
+	hosts::{HostId, LOCAL, host_of, on_this_machine},
 };
 use crate::{
 	daemon::client::Client,
 	layout::{Corner, Dir},
 };
+
+/// The path of the file on disk address `url` loads (`file:`).
+pub fn page_path(url: &str) -> Option<PathBuf> {
+	// A query is the page's own; a `?` in the name is written `%3F`.
+	let address = url.split_once('?').map_or(url, |(address, _)| address);
+	let (path, ..) = crate::view::file::file_url(address, LOCAL, Path::new(""))?;
+	Some(path)
+}
+
+/// Sends the pages in `tabs` of file `from`, or of files below it, to `to`,
+/// where it was moved; whether any went.
+pub(super) fn move_pages(tabs: &mut Tabs, from: &Path, to: &Path) -> bool {
+	let moved: Vec<(u64, String)> = tabs
+		.iter()
+		.filter_map(|(key, page)| {
+			let path = page_path(&page.url)?;
+			let rest = path.strip_prefix(from).ok()?;
+			let path = if rest.as_os_str().is_empty() {
+				to.to_path_buf()
+			} else {
+				to.join(rest)
+			};
+			let within = page.url.find(['?', '#']).map_or("", |at| &page.url[at..]);
+			Some((key, stencil_os::path::file_url(&path)? + within))
+		})
+		.collect();
+	for (key, url) in &moved {
+		if let Some(page) = tabs.get_mut(*key) {
+			page.navigate(url);
+		}
+	}
+	!moved.is_empty()
+}
 
 /// Whether this build's windows run browser ops.
 ///
@@ -225,6 +261,17 @@ impl Session {
 				.and_then(Pane::page)
 				.is_some_and(|page| page.url == url)
 		})
+	}
+
+	/// The HTML file on this machine browser block `id` shows the page of;
+	/// `None` for a web page, any other file, and a block of another host.
+	pub fn page_file(&self, id: u64) -> Option<FileRef> {
+		if !on_this_machine(host_of(id)) {
+			return None;
+		}
+		let path = page_path(&self.pane(id)?.page()?.url)?;
+		matches!(FileType::from_path(&path), Some(FileType::Html | FileType::Xhtml))
+			.then(|| FileRef::local(path))
 	}
 
 	/// Opens a browser block on `url` (blank while empty) floating over the

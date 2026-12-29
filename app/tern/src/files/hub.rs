@@ -1521,6 +1521,7 @@ impl Entry {
 			clean:     self.is_clean(),
 			restored:  self.restored,
 			disk:      self.disk,
+			shared:    None,
 		}
 	}
 
@@ -3000,7 +3001,16 @@ impl State {
 			return;
 		};
 		entry.attaching += 1;
-		let meta = entry.meta(c.access);
+		let shared = entry.replicas.iter().any(|r| {
+			let other = r.conn.filter(|&other| other != conn);
+			other.is_some_and(|other| {
+				self
+					.conns
+					.get(&other)
+					.is_some_and(|c| c.access == Access::Edit)
+			})
+		});
+		let meta = Meta { shared: Some(shared), ..entry.meta(c.access) };
 		let (rope, version, sink, tx) =
 			(entry.rope.snapshot(), entry.version(), c.sink.clone(), self.tx.clone());
 		// Told before the text: a window that lost its link right after it
@@ -4428,6 +4438,7 @@ fn load(path: &Path, public: &str, handle: u64, opener: &Opener) -> Result<Loade
 		clean: true,
 		restored: false,
 		disk: Some(disk),
+		shared: Some(false),
 	};
 	let mut decoder = Decoder::new();
 	// The buffer is the pieces sent to the opener, appended: an in-process

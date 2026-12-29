@@ -2301,13 +2301,19 @@ impl Script {
 			self.reload()?;
 			let structure = &self.structure;
 			watches.retain_mut(|w| {
-				let file = structure
+				let pane = structure
 					.tab_of(w.block)
-					.and_then(|_| structure.panes.iter().find(|p| p.id == w.block))
+					.and_then(|_| structure.panes.iter().find(|p| p.id == w.block));
+				let file = pane
 					.and_then(|p| p.file.as_ref())
 					.filter(|f| w.shows(Path::new(&f.path)));
+				let page = || crate::session::page_path(pane?.browser.as_deref()?);
 				if let Some(file) = file {
 					w.saw(file.dirty);
+					true
+				} else if page().is_some_and(|path| w.shows(&path)) {
+					// It shows the file's page.
+					w.saw(false);
 					true
 				} else {
 					discarded |= w.discarded();
