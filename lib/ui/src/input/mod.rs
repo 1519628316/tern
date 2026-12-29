@@ -78,7 +78,9 @@
 //! Overlay scrollbars flash when the pointer enters their container, stay
 //! shown while it is over one, and drag by their thumb ([`scrollbar`]); a
 //! text selection dragged past a scroll container's edge scrolls it
-//! ([`autoscroll`]).
+//! ([`autoscroll`]). Where the host has the gesture
+//! ([`crate::HostCaps::middle_scroll`]), a middle press on something that
+//! scrolls makes it follow the pointer ([`Document::start_middle_scroll`]).
 //!
 //! Handlers receive `&mut Document`, so handlers may mutate the tree
 //! freely (removed nodes are skipped). Events raised by default actions and
@@ -103,6 +105,7 @@ mod hold;
 mod host_text;
 mod keys;
 mod kinetic;
+mod middle_scroll;
 mod momentum;
 mod pointer;
 mod region;
@@ -1127,6 +1130,8 @@ pub struct InputState {
 	/// Document time of the last selection drag autoscroll step, while the
 	/// pointer is past a scrollable edge ([`autoscroll`]).
 	autoscroll_at: Option<f64>,
+	/// The middle-button scroll under way ([`middle_scroll`]).
+	middle_scroll: Option<middle_scroll::MiddleScroll>,
 	/// The scroll container and axis (`0` horizontal, `1` vertical) whose
 	/// overlay scrollbar the pointer is over or drags ([`scrollbar`]).
 	bar: Option<(NodeId, usize)>,
@@ -1240,10 +1245,14 @@ impl InputState {
 		self.caret_hidden
 	}
 
-	/// Cursor the host should show: the override
+	/// Cursor the host should show: a middle-button scroll's
+	/// ([`Document::start_middle_scroll`]), else the override
 	/// ([`Document::override_cursor`]), else the one the elements under the
 	/// pointer ask for.
 	pub const fn cursor(&self) -> Cursor {
+		if let Some(scroll) = &self.middle_scroll {
+			return scroll.cursor;
+		}
 		match self.cursor_override {
 			Some(cursor) => cursor,
 			None => self.cursor,
@@ -1748,7 +1757,7 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 		focus::set_focus(doc, None, focus::FocusType::Script);
 	}
 	tooltip::tick(doc);
-	let moving = momentum::tick(doc) || kinetic::running(doc);
+	let moving = momentum::tick(doc) || kinetic::running(doc) || middle_scroll::running(doc);
 	let wheeling = wheel_smooth::tick(doc);
 	let settling = snap::tick(doc);
 	let smoothing = smooth::tick(doc);
@@ -1795,12 +1804,13 @@ fn anchored_ends(doc: &mut Document, node: NodeId, delta: gfx::Vec2, target_delt
 }
 
 /// Runs the document's due input timers — the long press of a held touch —
-/// steps the engine's trackpad momentum ([`kinetic`]) and delivers events
-/// queued outside input handling (Scroll events of momentum, snap and smooth
-/// scrolls; Focus/Blur from document calls). Returns whether a handler ran.
+/// steps the engine's trackpad momentum ([`kinetic`]) and the middle-button
+/// scroll ([`middle_scroll`]) and delivers events queued outside input
+/// handling (Scroll events of momentum, snap and smooth scrolls; Focus/Blur
+/// from document calls). Returns whether a handler ran.
 /// Called by [`Document::run_callbacks`].
 pub(crate) fn run_due(doc: &mut Document) -> bool {
-	let mut ran = kinetic::run(doc, &crate::paint::hits);
+	let mut ran = kinetic::run(doc, &crate::paint::hits) | middle_scroll::run(doc);
 	if doc.input.long_press_due().is_some_and(|due| due <= doc.now) {
 		ran |= touch::arena::fire(doc);
 		hold::sync(doc);
@@ -1812,6 +1822,7 @@ pub(crate) fn run_due(doc: &mut Document) -> bool {
 pub(crate) fn callbacks_pending(doc: &Document) -> bool {
 	!doc.input.pending.is_empty()
 		|| kinetic::running(doc)
+		|| middle_scroll::running(doc)
 		|| doc.input.long_press_due().is_some_and(|at| at <= doc.now)
 }
 
@@ -2014,6 +2025,9 @@ fn handle(doc: &mut Document, event: InputEvent, hit_test: HitTest<'_>) -> bool 
 	// (code run by a wake or an earlier event) would leave them naming
 	// removed nodes.
 	doc.flush_layout();
+	if let Some(ran) = middle_scroll::input(doc, &event) {
+		return finish(doc, ran);
+	}
 	if !doc.host.prefs.smooth_scroll || doc.reduced_motion {
 		// Resolve a preference change before an interaction can cancel the
 		// previously accepted travel.

@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod folds;
+mod middle;
 mod select;
 
 /// A frame at `t` ms, as a window draws it; whether it asks for another.

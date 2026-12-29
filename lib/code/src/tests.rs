@@ -918,6 +918,31 @@ mod pointer {
 		assert!(!requests(&mut app).contains(&HostRequest::PastePrimary), "a drag pastes nothing");
 	}
 
+	#[test]
+	fn a_middle_click_scrolls_where_the_host_has_the_gesture_and_a_drag_still_boxes() {
+		let mut app = mounted(&"abcdef\n".repeat(200));
+		let mut config = *app.ui.host_config();
+		config.caps.middle_scroll = true;
+		app.ui.set_host_config(config);
+		let none = Modifiers::default();
+		down(&mut app, (0, 1), PointerButton::Auxiliary, 1, none);
+		drag(&mut app, (2, 4));
+		up(&mut app, (2, 4), PointerButton::Auxiliary, none);
+		assert!(!app.ui.middle_scrolling());
+		assert_eq!(app.code.view(&app.ui).expect("mounted").sels.iter().count(), 3);
+
+		down(&mut app, (1, 2), PointerButton::Auxiliary, 1, none);
+		up(&mut app, (1, 2), PointerButton::Auxiliary, none);
+		assert!(app.ui.middle_scrolling());
+		assert!(!requests(&mut app).contains(&HostRequest::PastePrimary));
+		drag(&mut app, (7, 2));
+		for i in 1..30 {
+			frame(&mut app, 16.0 + f64::from(i) * 16.0);
+			app.ui.run_callbacks();
+		}
+		assert!(app.code.view(&app.ui).expect("mounted").offset() > 0.0, "toward the pointer");
+	}
+
 	/// Atoms: labels edited and drawn whole.
 	mod atoms {
 		use super::*;

@@ -1,7 +1,7 @@
 //! The wheel and finger pans: scrolling the scrollback, wheel reports to
 //! programs, the rubber band past the ends and a flick's coast.
 
-use stencil_term::{SurfaceMode, SurfaceState};
+use stencil_term::{Screen, SurfaceMode, SurfaceState};
 
 use super::*;
 
@@ -90,17 +90,41 @@ pub fn wheel(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		let Some(term) = term else {
 			return;
 		};
-		// A covering surface (a settings page) and surface overlays (pickers)
-		// scroll their own content, as does a scrollable box in the dock (the
-		// todo popover): leave the wheel to the DOM.
-		if ui.closest(ev.target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, ev.target) {
+		if scrolls_itself(ui, ev.target) {
 			return;
 		}
 		ev.prevent();
 		ev.stop();
+		// The program took the wheel since the middle press: it is not sent
+		// what the user meant for the view.
+		if ui.middle_scrolling() && !scrolls_view(term.screen(), ev.mods.shift) {
+			ui.end_middle_scroll();
+			return;
+		}
 		grid.fingers.coast = None;
 		scroll_by(ui, grid, term, ev, ev.delta[1], ev.precise);
 	});
+}
+
+/// Whether `target`'s own content takes the wheel, left to the DOM: a
+/// covering surface's (a settings page), a surface overlay's (a picker) or
+/// a scrollable box's in the dock (the todo popover).
+pub fn scrolls_itself(ui: &Document, target: NodeId) -> bool {
+	ui.closest(target, ".tv-cover,.tv-layer").is_some() || in_dock_scroller(ui, target)
+}
+
+/// Whether the wheel (with ⇧ held for `shift`) scrolls the view of `screen`:
+/// not while its program takes the wheel itself (mouse tracking, the
+/// alternate screen), unless a live inline surface (omp's transcript) owns
+/// the pane, which a Windows `ConPTY` turns mouse tracking on for as for any
+/// program reading mouse input.
+pub fn scrolls_view(screen: &Screen, shift: bool) -> bool {
+	let owned = screen
+		.surfaces()
+		.live()
+		.is_some_and(|s| s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live);
+	let report = screen.mouse_reporting() && !shift && !owned;
+	screen.local_navigation() || !(report || screen.alt_screen())
 }
 
 /// Whether `target` sits in a vertically scrollable box inside the dock; the
@@ -191,15 +215,7 @@ fn wheel_scrollback(
 	precise: bool,
 ) -> bool {
 	let screen = term.screen();
-	// A live inline surface (omp's transcript) owns the pane: the wheel
-	// scrolls it even while the program tracks the mouse, which a Windows
-	// `ConPTY` turns on for any program reading mouse input.
-	let owned = screen
-		.surfaces()
-		.live()
-		.is_some_and(|s| s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live);
-	let report = screen.mouse_reporting() && !ev.mods.shift && !owned;
-	if !screen.local_navigation() && (report || screen.alt_screen()) {
+	if !scrolls_view(screen, ev.mods.shift) {
 		grid.scrolling.motion.clear();
 		grid.scrolling.glide = None;
 		return false;

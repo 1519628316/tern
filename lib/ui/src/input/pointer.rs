@@ -200,6 +200,16 @@ pub(super) fn down(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput)
 	if primary && !down.is_prevented() && doc.contains(target) {
 		ran |= default_down(doc, &down, &p);
 	}
+	if p.button == PointerButton::Auxiliary {
+		if !down.is_prevented() && doc.contains(target) {
+			doc.start_middle_scroll(target, [false; 2]);
+		}
+		// The scroll keeps the button: the pressed element sees no release.
+		if doc.middle_scrolling() {
+			cancel(doc, p.pointer.id);
+			ran = true;
+		}
+	}
 	if !touch {
 		update_cursor(doc, p.pos);
 	}

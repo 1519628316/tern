@@ -3,7 +3,10 @@
 
 use stencil_ui::PressFocus;
 
-use super::{wheel::scroll_by, *};
+use super::{
+	wheel::{scroll_by, scrolls_itself, scrolls_view},
+	*,
+};
 
 /// A document text drag from a surface block held at the grid's edge.
 struct BlockDrag {
@@ -105,6 +108,14 @@ impl Grid {
 			+ i64::from(self.view.pixels && screen.display_offset() > 0);
 		let visible = u16::try_from(visible.clamp(0, last)).unwrap_or(0);
 		Some(((visible, col), px))
+	}
+
+	/// Starts the host's middle-button scroll for press `ev` where the wheel
+	/// scrolls the view and there is something to scroll; whether it did.
+	fn middle_scroll(&self, ui: &mut Document, term: &Terminal, ev: &Event) -> bool {
+		scrolls_view(term.screen(), false)
+			&& self.tail() > 0.0
+			&& ui.start_middle_scroll(ev.target, [false, true])
 	}
 
 	/// Whether `target` is surface content (a block, the dock, an overlay
@@ -255,7 +266,10 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 /// pastes the primary selection and the Back side button goes back
 /// ([`TermAction::Back`]). On surface content the secondary opens the context
 /// menu, the middle button pastes and Back goes back too (a node with its own
-/// `menu` actions stopped the press before it got here).
+/// `menu` actions stopped the press before it got here). Where the host has
+/// middle-button scrolling ([`stencil_ui::HostCaps::middle_scroll`]), the
+/// middle button starts that instead of pasting, unless the program takes
+/// the press or the wheel.
 pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	// A native field embedded in a surface owns its text and gestures.
 	let focus = doc.input().press_focus();
@@ -288,11 +302,20 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 				grid.focus(ui);
 			}
 			ev.keep_focus();
-			// The middle button pastes into the program (a chat's composer),
-			// the selections staying.
+			// The middle button scrolls where the host has that gesture, else
+			// pastes into the program (a chat's composer), the selections
+			// staying.
 			if ev.button == PointerButton::Auxiliary {
+				if ui.host_config().caps.middle_scroll && scrolls_itself(ui, ev.target) {
+					return;
+				}
 				ev.prevent();
-				ui.paste_primary();
+				if !term
+					.as_deref()
+					.is_some_and(|term| grid.middle_scroll(ui, term, ev))
+				{
+					ui.paste_primary();
+				}
 				return;
 			}
 			if let Some(term) = term.as_deref_mut() {
@@ -465,6 +488,11 @@ fn grid_press(
 		&& let Some(url) = term.screen().url_at_range(at.0, at.1)
 	{
 		return Pressed::Url(url);
+	}
+	// Ahead of mouse reporting: a `ConPTY` turns it on under a chat, whose
+	// view the wheel scrolls all the same ([`scrolls_view`]).
+	if ev.button == PointerButton::Auxiliary && grid.middle_scroll(ui, term, ev) {
+		return Pressed::Done;
 	}
 	let reporting = term.screen().mouse_reporting();
 	// A plain click opens on release: a drag from the URL still selects.
