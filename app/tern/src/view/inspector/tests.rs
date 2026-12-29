@@ -211,8 +211,8 @@ fn files_floating_on_the_right_stands_at_the_windows_edge_over_the_inspector() {
 	let (mut app, _) = chat(dir.path(), true);
 	// Narrow enough for Files to float, wide enough for the inspector.
 	app.ui.set_viewport(800.0, 720.0, 1.0);
-	let files = &mut app.session.settings.file_tree;
-	(files.side, files.width, files.open) = (crate::settings::FilesSide::Right, 350, true);
+	app.session.settings.file_tree.side = crate::settings::FilesSide::Right;
+	app.change_chrome(|c| (c.files.width, c.files.open) = (350, true));
 	let [stage, inspector, over] = boxes(&mut app, 0.0);
 	assert!(app.ui.has_class(app.ui.root(), "ft-over"));
 	assert!(inspector.w > 0.0 && (stage.max().x - inspector.x).abs() < 0.5, "{inspector:?}");
@@ -229,7 +229,7 @@ fn files_on_the_right_stands_beyond_the_inspector_and_stays_put() {
 	let dir = tempfile::tempdir().unwrap();
 	let (mut app, _) = chat(dir.path(), true);
 	app.session.settings.file_tree.side = crate::settings::FilesSide::Right;
-	app.session.settings.file_tree.open = true;
+	app.change_chrome(|c| c.files.open = true);
 	let [stage, inspector, files] = boxes(&mut app, 0.0);
 	assert!((stage.max().x - inspector.x).abs() < 0.5, "{stage:?}, {inspector:?}");
 	assert!((inspector.max().x - files.x).abs() < 0.5, "{inspector:?}, {files:?}");
@@ -251,6 +251,32 @@ fn files_on_the_right_stands_beyond_the_inspector_and_stays_put() {
 	let [_, end, _] = boxes(&mut app, 6000.0);
 	assert!(start.x < mid.x && mid.x < end.x, "{start:?} → {mid:?} → {end:?}");
 	assert!((grip.x - mid.x - seam).abs() < 0.5, "{grip:?} left the seam of {mid:?}");
+}
+
+#[test]
+#[cfg(native)]
+fn inspector_toggle_and_width_are_local_to_each_window() {
+	use crate::{settings, view::inspector_dock};
+
+	let dir = tempfile::tempdir().unwrap();
+	let window = |settings| Tern::new(Session::new(settings, dir.path().to_owned(), true));
+	let (mut a, mut b) = (window(Settings::default()), window(Settings::default()));
+	let inspector = |app: &Tern| {
+		let chrome = app.session.window_chrome();
+		(chrome.agent_inspector, chrome.inspector_width)
+	};
+
+	let initial = inspector(&b);
+	let width = settings::INSPECTOR_WIDTH_RANGE.1;
+	inspector_dock::toggle(&mut a);
+	inspector_dock::set_width(&mut a, width);
+
+	// Headless sessions don't publish their saves.
+	settings::publish(&a.session.settings);
+	assert!(b.session.follow_saved().is_some(), "the other window takes the save on");
+	assert_eq!(inspector(&a), (true, width));
+	assert_eq!(inspector(&b), initial);
+	assert_eq!(inspector(&window(b.session.settings.clone())), (true, width));
 }
 
 #[test]

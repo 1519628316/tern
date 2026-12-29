@@ -703,6 +703,43 @@ fn program_status_refreshes_attention_and_progress_without_repeating_completion(
 	assert_eq!(entry.detail, "Next?", "one output batch keeps the latest question");
 }
 
+/// While tabs show what agents say, a record other than the current one
+/// changing is news too: the tab may have been showing it.
+#[test]
+fn a_record_behind_the_current_one_changing_is_news_while_tabs_show_it() {
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let feed = stencil_term::Inbox::new();
+	s.pane_mut(id).expect("the pane").term =
+		Some(Terminal::remote(stencil_term::Screen::new(80, 24), Played, &feed));
+	let play = |s: &mut Session, output: &[u8]| {
+		feed.push(output);
+		s.poll()
+	};
+	const WORKING: &[u8] =
+		b"\x1b]7501;state=working:msg=TWFpbg==\x07\x1b]7501;state=working:id=job\x07";
+	const DONE: &[u8] = b"\x1b]7501;state=done\x07";
+	play(&mut s, WORKING);
+	assert_ne!(play(&mut s, DONE), Polled::State);
+	s.settings.tab_activity = true;
+	play(&mut s, WORKING);
+	assert_eq!(play(&mut s, DONE), Polled::State);
+	assert_ne!(play(&mut s, b"text"), Polled::State);
+
+	// Jobs behind a blocked agent: only what a line reads is news.
+	play(&mut s, b"\x1b]7501;state=working:id=a\x07\x1b]7501;state=blocked:msg=T2s/\x07");
+	let tokens =
+		b"\x1b]7501;state=working:id=job:tokens=5\x07\x1b]7501;state=working:id=a:progress=9\x07";
+	assert_ne!(play(&mut s, tokens), Polled::State);
+	assert_eq!(play(&mut s, b"\x1b]7501;state=working:id=a:msg=TWFpbg==\x07"), Polled::State);
+
+	// The agent rests while its job works on: its step gives way to the job's
+	// text, though the current record is the job's throughout.
+	play(&mut s, b"\x1b]7501;state=clear\x07\x1b]7501;state=working\x07");
+	play(&mut s, b"\x1b]7501;state=working:id=a:msg=TWFpbg==\x07");
+	assert_eq!(play(&mut s, b"\x1b]7501;state=idle\x07"), Polled::State);
+}
+
 #[test]
 fn plugins_hear_each_agent_exit_once() {
 	struct Exited;
@@ -761,6 +798,28 @@ fn plugins_hear_each_agent_exit_once() {
 		.collect();
 	ends.sort_by_key(|&(pane, _)| pane);
 	assert_eq!(ends, [shell, chat, agent].map(|id| (id, TurnEnd::Exited)));
+}
+
+/// The prompt after a failed agent's command is news while tabs show what
+/// agents say: a failure already seen ends with it, its record staying.
+#[test]
+fn the_prompt_ending_a_seen_failure_is_news_while_tabs_show_it() {
+	let mut s = session();
+	s.settings.tab_activity = true;
+	let id = s.focus_id().expect("a pane");
+	let feed = stencil_term::Inbox::new();
+	s.pane_mut(id).expect("the pane").term =
+		Some(Terminal::remote(stencil_term::Screen::new(80, 24), Played, &feed));
+	let play = |s: &mut Session, output: &[u8]| {
+		feed.push(output);
+		s.poll()
+	};
+	play(&mut s, b"\x1b]133;A\x07$ \x1b]133;C;cmdline=omp\x07");
+	play(&mut s, b"\x1b]7501;state=error:app=omp\x07");
+	assert!(s.inbox.is_empty(), "seen");
+	play(&mut s, b"\x1b]133;D;1\x07");
+	assert_eq!(play(&mut s, b"\x1b]133;A\x07$ "), Polled::State);
+	assert_eq!(s.pane(id).and_then(Pane::state), Some(State::Error), "its record stays");
 }
 
 #[test]
@@ -858,6 +917,45 @@ fn moving_a_tabs_only_pane_into_another_tab_closes_the_empty_tab() {
 	assert_eq!(s.focus_id(), Some(first));
 	assert_eq!(s.panes.len(), 3);
 	assert!(!s.move_pane(first, first, Place::Swap));
+}
+#[test]
+fn a_block_parked_moved_out_or_floated_relayouts_the_blocks_left_as_one_closed() {
+	let rect = |x, y, w, h| layout::Rect { x, y, w, h };
+	// A tab of 1|(2/3): the pane that leaves is the left one, p1.
+	let fresh = || {
+		let mut s = session();
+		s.stage_size = stencil_math::Size::new(2560.0, 1440.0);
+		s.settings.relayout_on_close = 4;
+		let p1 = s.focus_id().expect("a pane");
+		let p2 = s.new_browser("", file::Where::Beside);
+		let p3 = s.new_browser("", file::Where::Beside);
+		(s, [p1, p2, p3])
+	};
+	let side_by_side = |s: &Session, p2: u64, p3: u64| {
+		s.tabs[0].root.layout(layout::FULL).0 == [(p2, rect(0.0, 0.0, 0.5, 1.0)), (p3, rect(0.5, 0.0, 0.5, 1.0))]
+	};
+
+	let (mut s, [p1, p2, p3]) = fresh();
+	assert!(s.park_pane(p1));
+	assert!(side_by_side(&s, p2, p3), "parked");
+
+	let (mut s, [p1, p2, p3]) = fresh();
+	assert!(s.move_pane_to_new_tab(p1));
+	assert_eq!(s.tabs.len(), 2);
+	assert!(side_by_side(&s, p2, p3), "moved to a new tab");
+
+	let (mut s, [p1, p2, p3]) = fresh();
+	assert!(s.float(p1, None, None));
+	assert!(side_by_side(&s, p2, p3), "floated");
+
+	// Off (0): the two left stay stacked.
+	let (mut s, [p1, p2, p3]) = fresh();
+	s.settings.relayout_on_close = 0;
+	assert!(s.park_pane(p1));
+	assert_eq!(
+		s.tabs[0].root.layout(layout::FULL).0,
+		[(p2, rect(0.0, 0.0, 1.0, 0.5)), (p3, rect(0.0, 0.5, 1.0, 0.5))]
+	);
 }
 
 #[test]
@@ -1590,9 +1688,9 @@ fn a_new_step_on_the_working_row_is_state_only_while_tabs_show_it() {
 	s.settings.tab_activity = false;
 	play(&mut s, &frame(6, set("label", "Building")));
 	s.settings.tab_activity = true;
-	assert_eq!(s.pane(id).expect("pane").activity().as_deref(), Some("Building"));
+	assert_eq!(s.pane(id).expect("pane").step().as_deref(), Some("Building"));
 	assert_eq!(play(&mut s, &frame(7, set("label", "Working…"))), Polled::State);
-	assert!(s.pane(id).expect("pane").activity().is_none());
+	assert!(s.pane(id).expect("pane").step().is_none());
 	assert_eq!(play(&mut s, &frame(8, set("main", "c"))), Polled::Screens);
 }
 

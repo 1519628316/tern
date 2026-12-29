@@ -1276,6 +1276,38 @@ fn clicking_inline_code_copies_it_but_a_drag_over_it_only_selects() {
 }
 
 #[test]
+fn clicking_a_url_as_inline_code_opens_it_instead_of_copying() {
+	let click = |code: &str, mods: Modifiers| {
+		let mut pane = Pane::new();
+		pane.plain = true;
+		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "m", "k": "md", "p": {"text": format!("Test `{code}` now.")}},
+		]}]]));
+		pane.sync();
+		pane.view.take();
+		let el = all(&pane, ".md code")[0];
+		pane.click_with(el, mods);
+		pane.sync();
+		pane.view.take()
+	};
+	let plain = Modifiers::default();
+	let alt = Modifiers { alt: true, ..plain };
+	let primary = Modifiers { primary: true, ..plain };
+	let page = "http://localhost:4301/tern#sandbox";
+	for mods in [plain, alt, primary] {
+		assert_eq!(click(page, mods), [Output::Open { target: page.into(), mods }]);
+	}
+	assert_eq!(click("localhost:4301/tern", plain), [Output::Open {
+		target: "http://localhost:4301/tern".into(),
+		mods:   plain,
+	}]);
+	// A command or a pattern around a URL is code to copy.
+	for code in ["curl http://localhost:4301", "http://<host>/tern", "https://"] {
+		assert_eq!(click(code, plain), [Output::Copy { text: code.into(), node: None }]);
+	}
+}
+
+#[test]
 fn a_double_click_runs_the_dblclick_action_without_selecting_a_word() {
 	let mut pane = Pane::new();
 	pane.main(&[json!({"id": "row", "k": "text", "p": {
@@ -2891,13 +2923,14 @@ fn shell_steps_select_execution_nodes_mark_hover_and_focus_without_details() {
 	assert_eq!(attr(&pane, name, "role").as_deref(), Some("button"));
 	assert_eq!(attr(&pane, name, "tabindex").as_deref(), Some("0"));
 	assert_eq!(attr(&pane, flags, "tabindex").as_deref(), Some("-1"), "one tab stop per step");
-	// Every segment of step `exec` has `class` (`Some(true)`), none has it
-	// (`Some(false)`), or some do.
+	// Every segment of step `exec` is in a run with `class` (`Some(true)`),
+	// none is (`Some(false)`), or some are.
 	let marked = |pane: &Pane, exec: &str, class: &str| {
 		let els = step(pane, exec);
 		let on = els
 			.iter()
-			.filter(|el| pane.app.ui.has_class(**el, class))
+			.filter_map(|el| pane.app.ui.parent(*el))
+			.filter(|run| pane.app.ui.has_class(*run, class))
 			.count();
 		(on == els.len() || on == 0).then_some(on > 0)
 	};
@@ -2941,6 +2974,287 @@ fn shell_steps_select_execution_nodes_mark_hover_and_focus_without_details() {
 	pane.sync();
 	assert_eq!(marked(&pane, "0:0:31", "sv-focus"), Some(true));
 	assert_eq!(marked(&pane, "0:0:32", "sv-focus"), Some(false));
+	assert_eq!(attr(&pane, name, "aria-current").as_deref(), Some("true"));
+}
+
+/// The presentation of a script of `lines` lines, each its own command, and
+/// the lines.
+fn long_shell(lines: usize) -> (Value, Vec<String>) {
+	let lines: Vec<String> = (0..lines).map(|i| format!("echo line {i}")).collect();
+	let rows: Vec<(u64, &str)> = lines.iter().map(|l| (0, l.as_str())).collect();
+	let mut presentation = shell_presentation(1);
+	presentation["preferences"]["split"] = json!(false);
+	presentation["original"] = json!([]);
+	presentation["rows"] = shell_rows(&rows);
+	for (i, row) in presentation["rows"]
+		.as_array_mut()
+		.expect("rows")
+		.iter_mut()
+		.enumerate()
+	{
+		row["node"] = json!(format!("n{i}"));
+	}
+	(presentation, lines)
+}
+
+/// A pane 600 px tall whose `main` is a shell command drawing `presentation`
+/// in step mode under a 6-line preview.
+fn long_shell_pane(presentation: &Value) -> Pane {
+	let mut pane = Pane::new();
+	pane.clip(600.0);
+	pane.main(&[json!({"id": "cmd", "k": "shell", "p": {
+		"presentation": presentation, "steps": true, "preview": {"lines": 6},
+	}})]);
+	pane.sync();
+	pane
+}
+
+/// Scrolls `pane`'s host to `y` and draws the frame.
+fn scroll_host(pane: &mut Pane, y: f32) {
+	let host = pane.host;
+	pane.app.ui.scroll_to(host, 0.0, y, ScrollBehavior::Instant);
+	pane.sync();
+}
+
+#[test]
+fn a_long_shell_command_expands_and_scrolls_at_the_cost_of_a_screen() {
+	// The boxes laid out by expanding, a small scroll and a jump to the end.
+	let costs = |lines: usize| {
+		let mut pane = long_shell_pane(&long_shell(lines).0);
+		let mut laid = Vec::new();
+		let _ = pane.app.ui.take_flush_times();
+		pane.click(with_class(&pane, "sf-shell-more")[0]);
+		pane.sync();
+		laid.push(pane.app.ui.take_flush_times().laid_out);
+		let root = pane.el("cmd").expect("shell");
+		assert!(!pane.app.ui.has_class(root, "clamped"), "expanded");
+		let line = pane
+			.app
+			.ui
+			.rect(with_class(&pane, "sf-shell-row")[0])
+			.raw()
+			.h;
+		let height = pane.app.ui.rect(root).raw().h;
+		#[expect(clippy::cast_precision_loss, reason = "a small line count")]
+		let whole = lines as f32 * line;
+		assert!(height >= whole, "the lines not laid out keep their place: {height} < {whole}");
+		for y in [40.0, pane.app.ui.max_scroll(pane.host)[1]] {
+			scroll_host(&mut pane, y);
+			laid.push(pane.app.ui.take_flush_times().laid_out);
+		}
+		laid
+	};
+	let (short, long) = (costs(400), costs(4000));
+	for (short, long) in short.iter().zip(&long) {
+		// A long list of groups costs a little; their lines nothing.
+		assert!(*long < short + 400, "grew with the script: {short} to {long}");
+	}
+}
+
+#[test]
+fn a_long_shell_command_copies_and_presses_lines_never_seen() {
+	let (presentation, lines) = long_shell(600);
+	let mut pane = long_shell_pane(&presentation);
+	pane.click(with_class(&pane, "sf-shell-more")[0]);
+	pane.sync();
+	let rows = with_class(&pane, "sf-shell-row");
+	let end = pane.app.ui.max_scroll(pane.host)[1];
+
+	// From the end of the last line up to the first.
+	scroll_host(&mut pane, end);
+	let rect = pane.app.ui.rect(rows[599]).raw();
+	pane.press(Vec2::new(rect.max().x - 1.0, rect.center().y), 1);
+	scroll_host(&mut pane, 0.0);
+	let first = pane.app.ui.rect(rows[0]).raw();
+	let start = Vec2::new(first.x, first.center().y);
+	pane.move_to(start);
+	pane.release(start);
+	let copied = stencil_ui::input::selection_text(&pane.app.ui);
+	assert_eq!(copied.trim_end(), lines.join("\n"));
+	pane.press(start, 1);
+	pane.release(start);
+
+	scroll_host(&mut pane, end);
+	pane.events();
+	pane.click(all(&pane, "[data-row='visual/r599'] .sv-step")[0]);
+	let events = pane.events();
+	assert!(
+		events
+			.iter()
+			.any(|e| e["act"] == "shell-viz" && e["value"] == "select:n599"),
+		"{events:?}"
+	);
+}
+
+/// What `el` looks like.
+fn pixels(pane: &mut Pane, el: NodeId) -> Vec<stencil_ui::color::Rgba8> {
+	let gpu = gfx::Gpu::new().expect("GPU");
+	let mut renderer = gfx::Renderer::new(&gpu);
+	let rect = pane.app.ui.rect(el).raw();
+	let size = pane.app.ui.viewport;
+	let (scene, fonts) = pane.app.ui.frame(&gpu, &mut renderer);
+	let (w, h) = (size.w as u32, size.h as u32);
+	let white = stencil_ui::color::Rgba::WHITE;
+	let image = renderer.render_to_image(&gpu, scene, fonts, w, h, 1.0, white);
+	let (left, right) = (rect.x.round() as u32, rect.max().x.round() as u32);
+	(rect.y.round() as u32..rect.max().y.round() as u32)
+		.flat_map(|y| (left..right).map(move |x| (x, y)))
+		.map(|(x, y)| image.pixel(x, y))
+		.collect()
+}
+
+/// A line in a long command, one text a step, reads and presses like the same
+/// line in a short one, whose tokens are elements.
+#[test]
+fn a_long_shell_commands_lines_look_and_press_as_a_short_ones() {
+	let pipe = json!([
+		{"text": "cat", "style": "cmd", "node": "c", "executionNode": "a"},
+		{"text": " ", "node": "a"},
+		{"text": "x.txt", "style": "path", "node": "p", "executionNode": "a"},
+		{"text": " "},
+		{"text": "|", "style": "op"},
+		{"text": " "},
+		{"text": "jq", "style": "cmd", "node": "j", "executionNode": "b"},
+		{"text": " ", "node": "b"},
+		{"text": "-r", "style": "flag", "node": "r", "executionNode": "b"},
+	]);
+	// The line's color runs and the steps pressing each of its words emits.
+	let line = |lines: usize| {
+		let (mut presentation, _) = long_shell(lines);
+		presentation["rows"][3]["segments"] = pipe.clone();
+		let mut pane = long_shell_pane(&presentation);
+		let row = all(&pane, "[data-row='visual/r3']")[0];
+		let elements = all(&pane, "[data-row='visual/r3'] *").len();
+		let shot = pixels(&mut pane, row);
+		pane.events();
+		let presses: Vec<_> = ["cat", "|", "jq"]
+			.map(|word| {
+				let at = pane
+					.app
+					.ui
+					.text_content(row)
+					.find(word)
+					.expect("a word of it");
+				let rect = pane.app.ui.rect(row).raw();
+				let cell = pane.cell.w;
+				#[expect(clippy::cast_precision_loss, reason = "a column")]
+				let x = rect.x + (at as f32 + 0.5) * cell;
+				pane.press(Vec2::new(x, rect.center().y), 1);
+				pane.release(Vec2::new(x, rect.center().y));
+				let event = pane.events().into_iter().find(|e| e["act"] == "shell-viz");
+				event.map(|e| e["value"].clone())
+			})
+			.to_vec();
+		(elements, shot, presses)
+	};
+	let (short, long) = (line(20), line(200));
+	assert!(long.0 < short.0, "{} elements in place of {}", long.0, short.0);
+	assert_eq!(long.2, short.2, "the same steps");
+	assert!(long.1 == short.1, "the same pixels");
+}
+
+#[test]
+fn a_long_shell_command_draws_a_lines_controls_when_it_comes_near() {
+	let (mut presentation, _) = long_shell(600);
+	presentation["rows"][500]["segments"] = json!([
+		{"text": "curl ", "style": "cmd", "node": "n500"},
+		{"text": "https://a.test", "style": "chip str", "node": "n500", "expanded": "https://a.test/x"},
+	]);
+	let mut pane = long_shell_pane(&presentation);
+	pane.click(with_class(&pane, "sf-shell-more")[0]);
+	pane.sync();
+	assert!(with_class(&pane, "sv-chip").is_empty(), "far from the view");
+	let row = all(&pane, "[data-row='visual/r500']")[0];
+	assert_eq!(pane.app.ui.text_content(row), "curl https://a.test");
+	let line = pane
+		.app
+		.ui
+		.rect(all(&pane, "[data-row='visual/r1']")[0])
+		.raw()
+		.h;
+	scroll_host(&mut pane, 500.0 * line - 200.0);
+	let chip = with_class(&pane, "sv-chip")[0];
+	pane.events();
+	pane.click(chip);
+	let events = pane.events();
+	assert!(events.iter().any(|e| e["value"] == "expand:n500"), "{events:?}");
+}
+
+#[test]
+fn a_long_running_shell_command_shows_its_playhead_among_drawn_rows() {
+	let (mut presentation, _) = long_shell(600);
+	presentation["running"] = json!(true);
+	// A script runs as one command: every line of it executes.
+	for row in &mut presentation["rows"].as_array_mut().expect("rows")[400..] {
+		row["active"] = json!(true);
+		row["state"] = json!("running");
+	}
+	let mut pane = long_shell_pane(&presentation);
+	let head = with_class(&pane, "sf-shell-playhead");
+	assert_eq!(head.len(), 1, "one playhead, on the first executing line");
+	let row = all(&pane, "[data-row='visual/r400']")[0];
+	assert!(pane.app.ui.inclusive_ancestors(head[0]).any(|el| el == row));
+	let clip = pane
+		.app
+		.ui
+		.rect(with_class(&pane, "sf-shell-panes")[0])
+		.raw();
+	let mut shown = Vec::new();
+	for row in with_class(&pane, "sf-shell-row") {
+		if clip.contains(pane.app.ui.rect(row).raw().center()) {
+			shown.push(pane.app.ui.text_content(row));
+		}
+	}
+	assert_eq!(shown.len(), 6, "the preview is full of lines: {shown:?}");
+	assert!(shown.iter().any(|l| l.contains("echo line 400")), "{shown:?}");
+}
+
+/// A script is one step of thousands of segments: crossing its tokens must
+/// not restyle them all.
+#[test]
+fn hovering_a_shell_step_restyles_lines_not_segments() {
+	// The elements restyled as the pointer goes onto a token, to the next one,
+	// to the next line, and off the code beside it.
+	let hover = |lines: usize, tokens: usize, focus: &[&str]| {
+		let mut presentation = shell_presentation(1);
+		presentation["original"] = json!([]);
+		presentation["rows"] = (0..lines)
+			.map(|line| {
+				let segments = vec![json!({"text": "ab ", "style": "arg", "node": "s"}); tokens];
+				json!({"id": format!("r{line}"), "depth": 0, "node": "s", "segments": segments})
+			})
+			.collect();
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id": "cmd", "k": "shell", "p": {
+			"presentation": presentation, "steps": true, "focus": focus,
+		}})]);
+		pane.sync();
+		let rects: Vec<_> = with_class(&pane, "sf-shell-segment")
+			.into_iter()
+			.map(|el| pane.app.ui.rect(el).raw())
+			.collect();
+		assert_eq!(rects.len(), lines * tokens);
+		let end = rects[2 * tokens - 1];
+		let spots = [
+			(rects[0].center(), lines),
+			(rects[1].center(), lines),
+			(rects[tokens + 1].center(), lines),
+			(Vec2::new(end.max().x + 20.0, end.center().y), 0),
+		];
+		spots.map(|(at, washed)| {
+			let _ = pane.app.ui.take_flush_times();
+			pane.move_to(at);
+			pane.app.ui.update(pane.now);
+			assert_eq!(with_class(&pane, "sv-step-hover").len(), washed, "lines washed at {at:?}");
+			pane.app.ui.take_flush_times().restyled
+		})
+	};
+	for focus in [&[][..], &["s"]] {
+		let few = hover(3, 4, focus);
+		assert_eq!(few, hover(3, 20, focus), "grew with the tokens of a line, focus {focus:?}");
+		let [_, token, line, _] = hover(30, 4, focus);
+		assert_eq!((few[1], few[2]), (token, line), "a move inside the step grew with its lines");
+	}
 }
 
 #[test]
@@ -3652,10 +3966,9 @@ fn annotate_hands_the_host_the_picture_or_the_program_the_act() {
 
 #[test]
 fn raster_errors_become_truthful_placeholders_without_uploads() {
-	for (blob, wire) in [
-		image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG", "image/png"),
-		image_png(tern_surface::kinds::media::MAX_SIDE + 1, 1),
-	] {
+	for (blob, wire) in
+		[image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG", "image/png"), image_png(16_385, 1)]
+	{
 		let mut pane = Pane::new();
 		pane.screen.feed(&wire);
 		pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
@@ -4204,6 +4517,59 @@ fn a_paced_fill_ends_while_the_timeline_stands_still() {
 		}
 	}
 	panic!("the fill never ends while `now` stands at {}", pane.now);
+}
+
+#[test]
+fn replacing_user_cards_with_folded_calls_does_not_show_the_old_messages() {
+	for (ids, separate) in [(["u1", "u2"], false), (["t1", "t2"], false), (["u1", "u2"], true)] {
+		let mut pane = Pane::new();
+		pane.work = true;
+		pane.app.ui.set_reduced_motion(true);
+		pane.main(&[
+			json!({"id": "u1", "k": "card", "p": {"role": "omp.user"}, "c": [
+				{"id": "u1.body", "k": "md", "p": {"text": "Earlier message one"}}
+			]}),
+			json!({"id": "u2", "k": "card", "p": {"role": "omp.user"}, "c": [
+				{"id": "u2.body", "k": "md", "p": {"text": "Earlier message two"}}
+			]}),
+			answer("answer"),
+		]);
+		pane.pass(500.0);
+		let old = [pane.el("u1").unwrap(), pane.el("u2").unwrap()];
+		assert!(old.iter().all(|&el| pane.app.ui.node(el).layout().has_box));
+
+		let mut ops = vec![json!(["del", "u1"]), json!(["del", "u2"])];
+		if separate {
+			pane.frame(json!(std::mem::take(&mut ops)));
+			pane.sync();
+		}
+		ops.extend([
+			json!(["add", ids[0], "main", "answer", ran(ids[0], "First step", "done")]),
+			json!(["add", ids[1], "main", "answer", ran(ids[1], "Second step", "done")]),
+		]);
+		pane.frame(json!(ops));
+		pane.sync();
+
+		let ui = &pane.app.ui;
+		assert!(
+			!old
+				.iter()
+				.any(|&el| ui.contains(el) && ui.node(el).layout().has_box),
+			"deleted user cards must not be visible (ids: {ids:?}, separate frame: {separate})"
+		);
+		assert_eq!(work_lines(&pane), ["First step", "Second step"]);
+		for (id, step) in ids.into_iter().zip(["First step", "Second step"]) {
+			let output = format!("{id}.output");
+			assert!(
+				pane
+					.el(&output)
+					.is_none_or(|el| !pane.app.ui.node(el).layout().has_box)
+			);
+			pane.click(work_line(&pane, step));
+			pane.sync();
+			assert!(pane.app.ui.node(pane.el(&output).unwrap()).layout().has_box);
+		}
+	}
 }
 
 #[test]
@@ -8433,6 +8799,25 @@ fn the_composer_bar_shows_only_the_host_chips_it_takes() {
 	pane.frame(json!([["set", "bar", {"hostChips": null}]]));
 	pane.sync();
 	assert_eq!(shown(&pane), [true, true, true], "a bar naming none takes them all");
+}
+
+#[test]
+fn a_hibernated_composer_shows_its_last_generation_rate_on_first_paint() {
+	let mut pane = Pane::new();
+	pane.frame(json!([["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+		{"id": "n", "k": "col", "p": {"role": "omp.editor"}, "c": [
+			{"id": "bar", "k": "row", "p": {"role": "omp.composer.bar"}, "c": [
+				{"id": "rate", "k": "rate", "p": {"role": "omp.composer.rate", "value": 29.4, "unit": "tok/s"}},
+			]},
+		]},
+	]}]]));
+	assert!(pane.screen.hibernate_live_surfaces());
+	pane.sync();
+
+	let ui = &pane.app.ui;
+	let rate = pane.el("rate").expect("the last generation rate");
+	assert!(pane.shown(rate));
+	assert_eq!(ui.node(rate).style().computed.number(Property::Opacity), Some(1.0));
 }
 
 #[test]
@@ -16390,6 +16775,51 @@ fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
 	);
 }
 
+#[test]
+fn a_file_hover_highlights_from_the_shebang_even_outside_the_excerpt() {
+	for (path, shebang, body, keyword) in [
+		("deploy", "#!/usr/bin/env bash", "if true; then echo ready; fi", Some("if")),
+		("task.rs", "#!/usr/bin/env bash", "fn main() {}", Some("fn")),
+		("instructions", "#!/bin/unknown", "if true; then echo ready; fi", None),
+	] {
+		let mut pane = Pane::new();
+		pane.main(&[json!({"id": "a", "k": "text", "p": {"spans": [
+			{"t": path, "s": "path", "href": format!("file:///work/{path}#L8")},
+		]}})]);
+		for (id, _) in stats(&mut pane) {
+			pane.view.file_stat(id, tern_surface::FileKind::File);
+		}
+		pane.sync();
+		let link = link_text(&pane, path);
+		point_at_el(&mut pane, link);
+		wait(&mut pane, 400.0);
+		let id = pane
+			.view
+			.take()
+			.into_iter()
+			.find_map(|out| match out {
+				Output::ReadFile { id, .. } => Some(id),
+				_ => None,
+			})
+			.expect("hover reads the file");
+
+		pane
+			.view
+			.file_read(id, Ok(format!("{shebang}\n\n\n\n\n\n\n{body}\n")));
+		pane.sync();
+		stencil_highlight::settle();
+		pane.app.ui.update(pane.now);
+		pane.app.ui.run_callbacks();
+
+		let ui = &pane.app.ui;
+		let linked = all(&pane, ".sf-peek-ln.on .tx");
+		assert_eq!(ui.text_content(linked[0]), body);
+		let tokens = all(&pane, ".sf-peek-ln.on .tk-keyword");
+		let first = tokens.first().map(|&el| ui.text_content(el));
+		assert_eq!(first.as_deref(), keyword, "{path}");
+	}
+}
+
 /// The commit lookups the view asked of the host: each request and hash.
 fn commit_reads(pane: &mut Pane) -> Vec<(tern_surface::ReadId, String)> {
 	pane
@@ -16536,10 +16966,11 @@ fn an_svg_read_fills_its_tile_and_appears_in_folded_work_when_its_blob_arrives()
 	folded.work = true;
 	folded.main(&[bash("t", "Inspect icons", "done"), reads, answer("a")]);
 	let shot = with_class(&folded, "sf-work-shot")[0];
-	assert!(folded.app.ui.children(shot).is_empty());
+	assert!(!folded.app.ui.has_class(shot, "sf-thumb-ready"));
 	folded.screen.feed(&wire);
 	folded.sync();
-	let frame = folded.app.ui.children(shot)[0];
+	assert!(folded.app.ui.has_class(shot, "sf-thumb-ready"));
+	let frame = *folded.app.ui.children(shot).last().expect("its picture");
 	assert_eq!(folded.app.ui.box_size(frame), folded.app.ui.box_size(shot));
 	folded.click(shot);
 	folded.sync();
@@ -18356,9 +18787,68 @@ fn what_the_reads_showed_rides_with_the_run_over_its_head_in_a_mosaic() {
 	assert_eq!(cells(&pane), loading, "the cells stay put as the pictures land");
 	for &b in &boxes {
 		let ui = &pane.app.ui;
-		let thumb = ui.children(b)[0];
+		let thumb = *ui.children(b).last().expect("its picture");
 		assert_eq!(ui.box_size(thumb), ui.box_size(b), "each covers its cell");
 	}
+}
+
+#[test]
+fn a_runs_page_long_screenshots_fill_their_tiles_and_a_broken_one_reads_its_name() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let blobs = [
+		image_png(1200, 5440),
+		image_png(5440, 300),
+		image_blob(b"\x89PNG\r\n\x1a\nnot a valid PNG", "image/png"),
+	];
+	for (_, wire) in &blobs {
+		pane.screen.feed(wire);
+	}
+	let image = |i: usize, name: &str| json!({"id": format!("i{i}"), "k": "image", "p": {"role": "omp.reads.image", "blob": blobs[i].0, "alt": name}});
+	pane.main(&[
+		json!({"id": "q", "k": "md", "p": {"text": "Why?"}}),
+		bash("t0", "Shoot it", "done"),
+		json!({"id": "g", "k": "col", "p": {"role": "omp.assistant"}, "c": [
+			{"id": "g.r", "k": "col", "p": {"role": "omp.reads"}, "c": [
+				{"id": "g.r.i", "k": "row", "p": {"role": "omp.reads.images"}, "c": [
+					image(0, "page.png"),
+					image(1, "strip.png"),
+					image(2, "broken.png"),
+				]},
+			]},
+		]}),
+		bash("t1", "Shoot again", "done"),
+		answer("a"),
+	]);
+	let tiles = with_class(&pane, "sf-work-shot");
+	assert_eq!(tiles.len(), 3);
+	let names = with_class(&pane, "sf-work-shot-ph");
+	pane.app.ui.update(pane.now);
+	let named = |pane: &Pane| -> Vec<bool> {
+		names
+			.iter()
+			.map(|&n| pane.app.ui.box_size(n).h > 0.0)
+			.collect()
+	};
+	assert_eq!(named(&pane), [false; 3], "quiet while they load");
+	image_callbacks_until(&mut pane, |pane| {
+		let has = |tile: NodeId, class: &str| pane.app.ui.has_class(tile, class);
+		has(tiles[0], "sf-thumb-ready")
+			&& has(tiles[1], "sf-thumb-ready")
+			&& has(tiles[2], "sf-thumb-failed")
+	});
+	pane.app.ui.update(pane.now);
+	assert_eq!(named(&pane), [false, false, true], "only what can't be drawn is named");
+	// The folded gallery's own `image` nodes hold no full-size copies.
+	let mut held: Vec<[u32; 2]> = pane
+		.app
+		.ui
+		.images
+		.values()
+		.map(|image| image.size)
+		.collect();
+	held.sort_unstable();
+	assert_eq!(held, [[768, 1536], [1200, 300]]);
 }
 
 /// The lightbox steps through tool results and read galleries in transcript

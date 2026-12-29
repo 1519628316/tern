@@ -2196,7 +2196,8 @@
 		> .sf-col:is(
 			[data-role='omp.overlay.permission'],
 			[data-role='omp.overlay.ask'],
-			[data-role='omp.overlay.login']
+			[data-role='omp.overlay.login'],
+			[data-role='omp.ask.card']
 		) {
 		--aq-x: 20px;
 		.sf-list[data-role='omp.ask.options'] {
@@ -2622,7 +2623,7 @@
 	:scope.sf-main .sf-work-line:not(.inert):hover {
 		color: var(--t1);
 	}
-	:scope.sf-main > .sf-work {
+	:scope.sf-main > .sf-work:not(.sf-closing) {
 		animation: sf-work-arrive 0.22s var(--out) backwards;
 	}
 }

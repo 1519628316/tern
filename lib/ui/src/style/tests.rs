@@ -294,7 +294,7 @@ fn text_fields_get_spelling_error_and_custom_highlight_styles() {
 	assert!(chip_style.is(Property::Color, Keyword::CurrentColor), "unset: the text's own color");
 	assert_eq!(rgba(chip_style.color(Property::BackgroundColor))[1], 5);
 	assert!(doc.node(plain).style.pseudo.highlights.is_empty());
-	assert!(doc.node(div).style.pseudo.highlights.is_empty(), "only text fields paint highlights");
+	assert_eq!(doc.node(div).style.pseudo.highlights.len(), 1, "for the text within it");
 
 	doc.add_class(plain, "red");
 	restyle(&mut doc);
@@ -2369,7 +2369,7 @@ fn has_leaf_invalidation_keeps_unkeyed_alternatives_and_stateful_descendants() {
 
 #[test]
 fn has_anchors_in_tern_sheets_are_keyed() {
-	let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+	let root = stencil_checkout::crate_dir!().join("../..");
 	let mut doc = doc_with("");
 	for package in ["app/tern", "app/tern-surface", "lib/kit", "lib/theme-geist"] {
 		let mut dirs = vec![root.join(package).join("styles")];

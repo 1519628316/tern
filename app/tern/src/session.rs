@@ -40,6 +40,7 @@
 #[cfg(native)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
+	borrow::Cow,
 	cell::RefCell,
 	collections::{HashMap, VecDeque},
 	num::NonZeroU32,
@@ -75,7 +76,7 @@ use crate::{
 	profile, program,
 	settings::{
 		AgentPlacement, BlockKind, CrossSessionClick, DEFAULT_FONT, Headings, Layout, MarkdownColors,
-		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref,
+		PaneHeaders, Permission, Settings, SplitDir, TabDir, TabOrientation, ThemePref, WindowChrome,
 	},
 	view::services::{Capability, CapabilityBus},
 };
@@ -159,6 +160,11 @@ pub struct Session {
 	/// Last measured tab area in logical pixels, for automatic placement;
 	/// square until the view first lays out.
 	pub(crate) stage_size: stencil_math::Size,
+	/// Chrome kept by this window, independently of new-window defaults.
+	window_chrome:         WindowChrome,
+	/// The restored Files layout should appear without a slide
+	/// ([`Self::take_files_landing`]).
+	files_landing:         bool,
 	/// Preferences.
 	pub settings:          Settings,
 	/// omp's themes and its choice among them ([`Self::theme`]).
@@ -586,6 +592,9 @@ pub struct PluginState {
 	/// here).
 	#[cfg(desktop)]
 	local:               Option<plugin::Local>,
+	/// The plugin lens routes shared by panes running in this process.
+	#[cfg(desktop)]
+	lenses:              tern_plugins::lens::HostLenses,
 	/// What the timers of those host halves read: real time, or in an
 	/// ephemeral (headless) session its virtual time, which its frames move
 	/// ([`Self::tick_plugin_clock`]).
@@ -707,6 +716,8 @@ impl Session {
 			},
 			panes: Vec::new(),
 			stage_size: stencil_math::Size::new(1.0, 1.0),
+			window_chrome: settings.window_chrome(),
+			files_landing: false,
 			settings,
 			themes,
 			out: Outbox {
@@ -827,21 +838,23 @@ impl Session {
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			plugin: PluginState {
-				ui_models:             Default::default(),
-				cap_answers:           Vec::new(),
-				message_answers:       Vec::new(),
-				events:                Vec::new(),
-				focus:                 None,
-				zoomed:                Vec::new(),
-				version:               0,
-				icons:                 Vec::new(),
-				pending_views:         Vec::new(),
-				pending_canvas:        Vec::new(),
-				locale:                stencil_i18n::active_locale(),
+				ui_models:              Default::default(),
+				cap_answers:            Vec::new(),
+				message_answers:        Vec::new(),
+				events:                 Vec::new(),
+				focus:                  None,
+				zoomed:                 Vec::new(),
+				version:                0,
+				icons:                  Vec::new(),
+				pending_views:          Vec::new(),
+				pending_canvas:         Vec::new(),
+				locale:                 stencil_i18n::active_locale(),
 				#[cfg(desktop)]
-				local:                 None,
+				local:                  None,
 				#[cfg(desktop)]
-				clock:                 if ephemeral {
+				lenses:                 Default::default(),
+				#[cfg(desktop)]
+				clock:                  if ephemeral {
 					Clock::manual()
 				} else {
 					Clock::default()
@@ -1282,6 +1295,31 @@ impl Session {
 			.is_some_and(|p| p.shows_omp() && Self::reads_here(p))
 	}
 
+	/// Whether the current session runs on the demo computer, which the web
+	/// client doesn't offer.
+	pub fn on_demo(&self) -> bool {
+		cfg_select! {
+			native => self
+				.host_spec(self.current_host())
+				.is_some_and(|spec| spec.is_demo()),
+			_ => false,
+		}
+	}
+
+	/// The home directory directories on `host` are named from: the user's
+	/// own, on the demo computer its user's.
+	fn home_on(&self, host: hosts::HostId) -> Cow<'_, Path> {
+		#[cfg(unix)]
+		if self.host_spec(host).is_some_and(|spec| spec.is_demo())
+			&& let Some(home) = crate::daemon::demo::home()
+		{
+			return Cow::Owned(home);
+		}
+		#[cfg(not(unix))]
+		let _ = host;
+		Cow::Borrowed(&self.user_home)
+	}
+
 	/// How the window names pane `pane`'s directory ([`place::Place`]): by
 	/// its linked worktree's project once its checkout is read. A Carly
 	/// block is nowhere: she works across the window.
@@ -1292,7 +1330,7 @@ impl Session {
 		place::Cached::get(
 			&mut pane.place.borrow_mut(),
 			&pane.dir.path,
-			&self.user_home,
+			&self.home_on(hosts::host_of(pane.id)),
 			self.checkout(pane),
 		)
 	}
@@ -2327,18 +2365,10 @@ impl Session {
 			return;
 		}
 		self.hand_over_pips(at, id, pip::OVER_CLOSED);
-		let limit = usize::from(self.settings.relayout_on_close);
-		let stage = self.stage_size;
-		let min = self.room();
+		let previous = self.tabs[at].root.cycle(id, -1);
+		self.tabs[at].root.remove(id);
+		self.relayout_left(at);
 		let tab = &mut self.tabs[at];
-		let previous = tab.root.cycle(id, -1);
-		tab.root.remove(id);
-		if limit > 0 && stage.w > 1.0 {
-			let left = tab.root.count();
-			if left > 1 && left < limit {
-				tab.root.relayout(stage, min);
-			}
-		}
 		if tab.focus == id {
 			tab.focus = previous.unwrap_or(id);
 			tab.zoomed = false;
@@ -2562,6 +2592,20 @@ impl Session {
 	fn room(&self) -> stencil_math::Size {
 		let zoom = f32::from(self.settings.ui_size()) / f32::from(DEFAULT_FONT);
 		ROOM * zoom
+	}
+
+	/// Evens out tab `at`'s blocks ([`Node::relayout`]) once one left its
+	/// split tree while others remain, as [`Settings::relayout_on_close`]
+	/// says: a block parked, moved out or floated goes as one closed does.
+	fn relayout_left(&mut self, at: usize) {
+		let limit = usize::from(self.settings.relayout_on_close);
+		let stage = self.stage_size;
+		let min = self.room();
+		let tab = &mut self.tabs[at];
+		let left = tab.root.count();
+		if limit > 0 && stage.w > 1.0 && left > 1 && left < limit {
+			tab.root.relayout(stage, min);
+		}
 	}
 
 	/// Where automatic placement puts a new pane in leaf `focus`'s tab,
@@ -3869,6 +3913,7 @@ impl Session {
 		if focus_leaves {
 			tab.focus = previous.unwrap_or(pane);
 		}
+		self.relayout_left(at);
 		carried
 	}
 
@@ -4394,10 +4439,51 @@ impl Session {
 		self.save_settings();
 	}
 
-	/// Puts the widget bar away, or shows it again, and saves it.
-	pub fn set_widgets_hidden(&mut self, hidden: bool) {
-		self.settings.widgets_hidden = hidden;
-		self.save_settings();
+	/// Returns this window's chrome, which its saved structure keeps.
+	pub const fn window_chrome(&self) -> &WindowChrome {
+		&self.window_chrome
+	}
+
+	/// Changes this window's chrome, leaving the other windows' alone.
+	pub fn set_window_chrome(&mut self, mut chrome: WindowChrome) {
+		chrome.clamp();
+		if self.window_chrome != chrome {
+			self.window_chrome = chrome;
+			self.files_landing = false;
+			self.touch();
+		}
+	}
+
+	/// Restores this window's chrome without sliding the Files pane.
+	pub fn land_window_chrome(&mut self, mut chrome: WindowChrome) {
+		chrome.clamp();
+		if self.window_chrome != chrome {
+			if self.window_chrome.files != chrome.files {
+				self.files_landing = true;
+			}
+			if let Some(tab) = chrome.files_tab {
+				self.files.tab = tab;
+			}
+			self.window_chrome = chrome;
+			self.touch();
+		}
+	}
+
+	/// Whether [`Self::land_window_chrome`] changed the Files layout since the
+	/// view last asked.
+	pub const fn take_files_landing(&mut self) -> bool {
+		std::mem::replace(&mut self.files_landing, false)
+	}
+
+	/// Applies only explicitly changed chrome preferences to this window.
+	pub fn apply_settings_chrome(&mut self, old: &WindowChrome, new: &WindowChrome) {
+		if old == new {
+			return;
+		}
+		let mut chrome = self.window_chrome.clone();
+		if chrome.apply_diff(old, new) {
+			self.set_window_chrome(chrome);
+		}
 	}
 
 	/// Puts `widgets` in the widget bar, in order, and saves it.
@@ -4455,12 +4541,16 @@ impl Session {
 	}
 
 	/// Lets the background profiler follow
-	/// [`crate::settings::Settings::background_profiling`] (a headless
+	/// [`crate::settings::Settings::background_profiling`] and
+	/// [`crate::settings::Settings::profile_digest_url`] (a headless
 	/// session's settings never reach it).
 	fn apply_background_profiling(&self) {
 		#[cfg(desktop)]
 		if !self.ephemeral {
-			crate::background_profile::apply(self.settings.background_profiling);
+			crate::background_profile::apply(
+				self.settings.background_profiling,
+				&self.settings.profile_digest_url,
+			);
 		}
 	}
 
@@ -4486,7 +4576,10 @@ impl Session {
 	/// pipeline.
 	pub fn apply_settings(&mut self, mut settings: Settings) {
 		settings.clamp();
+		let old_chrome = self.settings.window_chrome();
+		let new_chrome = settings.window_chrome();
 		self.settings = settings;
+		self.apply_settings_chrome(&old_chrome, &new_chrome);
 		self.save_settings();
 		let stencil_term::SurfaceEnv { dark, reduce_motion, .. } = self.looks.surfaces;
 		self.set_surface_view(dark, reduce_motion);
@@ -4870,6 +4963,12 @@ impl Session {
 
 /// `path` with the home directory abbreviated to `~`.
 pub fn display_path(path: &Path) -> String {
+	#[cfg(unix)]
+	if let Some(home) = crate::daemon::demo::home()
+		&& path.starts_with(&home)
+	{
+		return tilde(path, &home);
+	}
 	tilde(path, &home_dir())
 }
 

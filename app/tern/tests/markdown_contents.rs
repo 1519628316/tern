@@ -44,7 +44,15 @@ fn toggle_shown(session: &mut Session<Tern>) -> bool {
 /// Moves focus to the Contents toggle as the keyboard reaches it from rendered
 /// text, where Tab indents: through the location field, then along the toolbar.
 fn tab_to_toggle(session: &mut Session<Tern>) {
-	run(session, "key Meta+l");
+	// ⌘L, and Ctrl+Shift+L on PCs.
+	run(
+		session,
+		if cfg!(target_os = "macos") {
+			"key Meta+l"
+		} else {
+			"key Meta+Shift+l"
+		},
+	);
 	for _ in 0..24 {
 		run(session, "key Tab");
 		let on = session
