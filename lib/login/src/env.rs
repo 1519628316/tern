@@ -1140,6 +1140,29 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn closing_the_last_document_cancels_a_pending_path_wait() {
+		let (capture, ready) = flume::bounded(0);
+		let previous = RETRY.lock().replace(ready);
+		let (alive, stop) = flume::bounded(0);
+		let (done, result) = flume::bounded(1);
+		let waiter = Builder::new("wait-for-login", Qos::Utility)
+			.spawn(move || done.send(wait_for_path("".as_ref(), &stop)).unwrap())
+			.unwrap();
+		// Cancel only once the production wait has subscribed to the capture.
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while capture.receiver_count() == 1 {
+			assert!(Instant::now() < deadline, "login wait never started");
+			std::thread::yield_now();
+		}
+		drop(alive);
+		let canceled = result.recv_deadline(deadline);
+		*RETRY.lock() = previous;
+		drop(capture);
+		waiter.join().unwrap();
+		assert_eq!(canceled, Ok(false));
+	}
+
+	#[test]
 	fn a_bundled_helpers_programs_run_the_apps_command_line() {
 		let root = std::env::temp_dir().join(format!("stencil-login-bin-{}", std::process::id()));
 		let app = root.join("App.app/Contents/MacOS");

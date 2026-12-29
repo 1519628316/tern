@@ -774,6 +774,8 @@ impl LspManager {
 		lang: &'static str,
 		restarts: Vec<Instant>,
 	) {
+		use crate::registry::ResolveError;
+
 		let instance = inner.next_instance;
 		inner.next_instance += 1;
 		let (alive, stop) = flume::bounded(0);
@@ -817,23 +819,20 @@ impl LspManager {
 								.map_err(|err| (FailureScope::Server(worker_key.clone()), err));
 							(spec.name, result)
 						},
-						Err(cause) => {
+						Err(ResolveError::PathMiss(_))
+							if !retried
+								&& let HostEnvironment::LoginPath(_, wait) = env
+								&& wait(env.path(), &stop) =>
+						{
+							retried = true;
+							continue;
+						},
+						Err(ResolveError::PathMiss(cause) | ResolveError::Other(cause)) => {
 							let scope = FailureScope::Group(worker_key.group.clone());
 							let err = StartupError { cause, stderr: String::new() };
 							(worker_key.group.clone(), Err((scope, err)))
 						},
 					};
-				// Only discovery can benefit from a late login PATH. Never
-				// repeat a spawn or initialize failure.
-				if !retried
-					&& matches!(launch.1, Err((FailureScope::Group(_), _)))
-					&& let HostEnvironment::LoginPath(_, wait) = env
-					&& crate::registry::uses_path(&config, &worker_key.group)
-					&& wait(env.path(), &stop)
-				{
-					retried = true;
-					continue;
-				}
 				return Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
 			},
 		);

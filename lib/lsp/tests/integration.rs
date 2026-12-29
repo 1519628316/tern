@@ -891,6 +891,23 @@ fn repeated_start_failures(dir: &Path, exe: &Path) {
 		)
 		.unwrap(),
 	);
+	// The preferred vtsls is absent. The next candidate's explicit
+	// command cannot be repaired by a later login PATH.
+	let mut explicit = cfg.clone();
+	let mut server = explicit.servers.remove("vtsls").unwrap();
+	let missing = dir.join("missing-lsp");
+	server.command = Some(missing.to_string_lossy().into_owned());
+	explicit
+		.servers
+		.insert("typescript-language-server".into(), server);
+	let invalid = LspManager::with_host_env(explicit, |_| {
+		HostEnvironment::LoginPath(Cow::Borrowed(&[]), |_, _| panic!("waited for an absolute path"))
+	});
+	invalid.did_open(file.clone(), 1, Rope::from(""));
+	let failed = await_status(&invalid, &file, |s| !matches!(s, ServerStatus::Starting));
+	assert!(matches!(failed.status, ServerStatus::Error(msg) if msg.contains("missing-lsp")));
+	invalid.shutdown_all();
+
 	// A second document joins while the host is still capturing PATH.
 	// Both should reach the same server without a manual restart.
 	let (entered, waiting) = flume::bounded(1);
@@ -909,12 +926,24 @@ fn repeated_start_failures(dir: &Path, exe: &Path) {
 		}
 	});
 	let second = workspace.join("second.ts");
-	late.did_open(file.clone(), 1, Rope::from("const a = 1"));
+	late.did_open(file.clone(), 1, Rope::from("// ERR"));
 	waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-	late.did_open(second.clone(), 1, Rope::from("const b = 2"));
+	late.did_open(second.clone(), 1, Rope::from("// LIVE"));
 	*SEARCH_PATH.lock() = installed();
 	release.send(()).unwrap();
-	await_status(&late, &file, |s| matches!(s, ServerStatus::Ready));
+	let deadline = Instant::now() + Duration::from_secs(5);
+	let mut pending = vec![(&file, "found ERR marker"), (&second, "edited during startup")];
+	while !pending.is_empty() {
+		if let ManagerEvent::Diagnostics { path, diagnostics } = late
+			.events()
+			.recv_deadline(deadline)
+			.expect("diagnostics for both opens")
+		{
+			pending.retain(|&(file, message)| {
+				file != &path || !diagnostics.iter().any(|d| d.message == message)
+			});
+		}
+	}
 	assert!(Arc::ptr_eq(&late.client_for(&file).unwrap(), &late.client_for(&second).unwrap()));
 	late.shutdown_all();
 	SEARCH_PATH.lock().clear();
