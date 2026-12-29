@@ -266,7 +266,7 @@ use web_time::Instant;
 
 use crate::{
 	session::{Clip, Session},
-	settings::{LinkClick, LinkTarget, ThemePref},
+	settings::{LinkClick, ThemePref},
 };
 
 /// The blocks the SQLite and notebook blocks' editor ids name, by their
@@ -1978,7 +1978,7 @@ pub(crate) fn follow_link(
 	if !mods.alt && github::route(app, id, url) {
 		return;
 	}
-	let in_tern = app.session.settings.link_target == LinkTarget::Tern;
+	let in_tern = app.session.settings.link_target.in_tern(url);
 	if browser::is_web(url) && in_tern != (mods.alt && !github_page) {
 		app.session.focus(id);
 		browser::open(app, url);

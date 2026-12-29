@@ -48,6 +48,8 @@ pub use theme::{
 	DiffLayout, Headings, MarkdownColors, Material, ReduceMotion, Ripples, ThemePref,
 };
 
+use crate::loopback;
+
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
 
@@ -345,8 +347,23 @@ pub enum LinkTarget {
 	/// A browser block beside the pane.
 	#[default]
 	Tern,
+	/// A browser block for this machine's `localhost` (or the pane's host's:
+	/// [`loopback::is_url`]), the default browser for any other site.
+	Localhost,
 	/// The default browser.
 	Browser,
+}
+
+impl LinkTarget {
+	/// Whether web link `url` opens in a browser block rather than the
+	/// default browser.
+	pub fn in_tern(self, url: &str) -> bool {
+		match self {
+			Self::Tern => true,
+			Self::Localhost => loopback::is_url(url),
+			Self::Browser => false,
+		}
+	}
 }
 
 /// Which website data store (cookies, storage, caches) a new browser block

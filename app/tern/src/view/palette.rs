@@ -95,10 +95,7 @@ use super::{
 	search::{Landed, Light},
 	services::Capability,
 };
-use crate::{
-	session::display_path,
-	settings::{LinkTarget, ThemePref},
-};
+use crate::{session::display_path, settings::ThemePref};
 
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
@@ -1689,7 +1686,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			(UrlIn::Split, Icon::Globe, stencil_i18n::tr!("core.palette.in_a_split")),
 			(UrlIn::Browser, Icon::Open, stencil_i18n::tr!("core.palette.in_the_default_browser")),
 		];
-		if app.session.settings.link_target == LinkTarget::Browser {
+		if !app.session.settings.link_target.in_tern(&url) {
 			rows.rotate_right(1);
 		}
 		for (place, glyph, label) in rows {

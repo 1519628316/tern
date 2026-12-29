@@ -1177,11 +1177,11 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 
 /// The pane menu's items for `url`, the link under the press in pane `id`,
 /// then a separator: a web link opens in a Tern browser block or the
-/// default browser (`target` first), a `file://` link in a file block (as
-/// a click does; so is a link that is a path), anything else in its default
-/// app; the link (a file's path) copies. A file on this machine also opens
-/// in its default app and shows in Finder / Explorer. A `hyperlink` (OSC 8)
-/// opens through [`ask::hyperlink`].
+/// default browser (where `target` sends it first), a `file://` link in a
+/// file block (as a click does; so is a link that is a path), anything else
+/// in its default app; the link (a file's path) copies. A file on this
+/// machine also opens in its default app and shows in Finder / Explorer. A
+/// `hyperlink` (OSC 8) opens through [`ask::hyperlink`].
 pub(super) fn link_items(
 	app: &Tern,
 	id: u64,
@@ -1250,10 +1250,11 @@ pub(super) fn link_items(
 				browser::open(app, &url);
 			},
 		);
-		match target {
-			LinkTarget::Tern => items.extend([inside, outside]),
-			LinkTarget::Browser => items.extend([outside, inside]),
-		}
+		items.extend(if target.in_tern(&url) {
+			[inside, outside]
+		} else {
+			[outside, inside]
+		});
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
 	} else {
 		items.push(open_item(

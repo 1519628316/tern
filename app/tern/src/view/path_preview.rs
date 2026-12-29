@@ -45,7 +45,7 @@ use super::{
 	termlinks::{self, Link},
 	touch::{self, Haptic},
 };
-use crate::{pathlink::Kind, session::hosts, settings::LinkTarget};
+use crate::{pathlink::Kind, session::hosts};
 
 const PATH_PREVIEW: Sheet = sheet!("../../styles/path-preview.css");
 
@@ -531,19 +531,20 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 				Act::Open,
 			));
 			if browser::is_web(url) {
-				rows.push(match app.session.settings.link_target {
-					LinkTarget::Tern => (
+				rows.push(if app.session.settings.link_target.in_tern(url) {
+					(
 						tr!("phone.path_preview.open_in_browser").into_owned(),
 						Icon::Open,
 						false,
 						Act::OpenBrowser,
-					),
-					LinkTarget::Browser => (
+					)
+				} else {
+					(
 						tr!("phone.path_preview.open_in_tern").into_owned(),
 						Icon::Globe,
 						false,
 						Act::OpenTern,
-					),
+					)
 				});
 			}
 			rows.push((

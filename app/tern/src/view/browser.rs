@@ -76,10 +76,7 @@ use super::{
 	phone_sheet::{self, Detent, Dismiss, Row, Spec},
 	touch::{self, Haptic},
 };
-use crate::{
-	session::{Pane, file::Where},
-	settings::LinkTarget,
-};
+use crate::session::{Pane, file::Where};
 
 const PHONE: Sheet = sheet!("../../styles/browser-phone.css");
 
@@ -780,7 +777,7 @@ pub fn open_link(app: &mut Tern, url: &str) {
 	if super::github::route(app, focus, url) {
 		return;
 	}
-	if app.session.settings.link_target == LinkTarget::Tern {
+	if app.session.settings.link_target.in_tern(url) {
 		open(app, url);
 	} else {
 		app.system.open_url(url);
@@ -790,14 +787,14 @@ pub fn open_link(app: &mut Tern, url: &str) {
 /// The pointer rests on link `url` in pane `id`: readies its server, so a
 /// click loads its page without the lookup and handshakes.
 ///
-/// Only when a click would open it in a browser block (a web address, links
-/// opening in Tern: Settings › General › Links), in the store that block
+/// Only when a click would open it in a browser block (a web address whose
+/// links open in Tern: Settings › General › Links), in the store that block
 /// would start in ([`Session::new_page_profile`]); not for a pane of
 /// another host, whose pages load through it ([`route`]).
 ///
 /// [`Session::new_page_profile`]: crate::session::Session::new_page_profile
 pub fn warm_link(app: &mut Tern, id: u64, url: &str) {
-	if !is_web(url) || app.session.settings.link_target != LinkTarget::Tern {
+	if !is_web(url) || !app.session.settings.link_target.in_tern(url) {
 		return;
 	}
 	let host = crate::session::hosts::host_of(id);

@@ -375,6 +375,7 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		),
 		&[
 			(LinkTarget::Tern, &stencil_i18n::tr!("prefs.pages.tern")),
+			(LinkTarget::Localhost, &stencil_i18n::tr!("prefs.pages.tern_for_localhost")),
 			(LinkTarget::Browser, &stencil_i18n::tr!("prefs.pages.default_browser")),
 		],
 		|s| s.link_target,
