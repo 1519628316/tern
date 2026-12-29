@@ -3191,7 +3191,7 @@ impl Session {
 						if !survived {
 							p.term = None;
 							p.ended = None;
-							p.error = Some(error.clone());
+							p.fail_start(error.clone());
 						}
 						if p.plugin.is_some() {
 							what = "block";
@@ -3641,7 +3641,7 @@ impl Session {
 				pane.cold_search = None;
 				pane.pending_chunks.clear();
 				if pane.term.is_none() {
-					pane.error = Some(error.to_owned());
+					pane.lose_program(error.to_owned());
 				}
 			}
 			if pane
@@ -3656,7 +3656,7 @@ impl Session {
 				}
 				pane.commands.running = None;
 				pane.signals.progress = None;
-				pane.error = Some(error.to_owned());
+				pane.lose_program(error.to_owned());
 			}
 			if let Some(draft) = draft {
 				pane.keep_lost_draft(draft);

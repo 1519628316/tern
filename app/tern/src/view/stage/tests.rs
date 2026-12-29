@@ -1965,17 +1965,22 @@ fn captured_events(bytes: &[u8]) -> Vec<serde_json::Value> {
 		.collect()
 }
 
-#[test]
-fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
-	let Asleep { mut app, other, client, .. } = asleep();
-	let block = app.session.pane_mut(other).unwrap();
-	block.plugin = Some(crate::session::PluginPane {
+/// A plugin's block.
+fn counter_block() -> crate::session::PluginPane {
+	crate::session::PluginPane {
 		kind:       String::from("hello.counter"),
 		args:       Vec::new(),
 		title:      String::from("Counter"),
 		icon:       String::from("puzzle"),
 		fullscreen: false,
-	});
+	}
+}
+
+#[test]
+fn a_failed_plugin_restart_does_not_leave_an_interactive_looking_mirror() {
+	let Asleep { mut app, other, client, .. } = asleep();
+	let block = app.session.pane_mut(other).unwrap();
+	block.plugin = Some(counter_block());
 	let (term, _rx) = capture_terminal(stencil_term::Screen::new(80, 24));
 	block.term = Some(term);
 	app.session.restart(other);
@@ -4086,7 +4091,7 @@ fn a_sleeping_chats_draft_waits_in_the_text_of_its_lost_host() {
 		assert_eq!(editor::state(&mut app)["text"], left, "{case}");
 		let hint = app.ui.query_all(".tn-draft-hint").unwrap()[0];
 		let hint = app.ui.text_content(hint);
-		assert!(hint.contains("host was lost") && !hint.contains("reopen"), "{hint:?}, {case}");
+		assert_eq!(hint, tr!("stage.draft.unsent_lost_hint"), "{case}");
 	}
 }
 
@@ -4781,8 +4786,69 @@ fn a_lost_hosts_card_is_titled_with_the_loss() {
 	client.lose();
 	app.session.poll();
 	let why = app.session.pane(pane).unwrap().error.clone().unwrap();
-	assert_eq!(why, "Lost the connection to desk");
 	assert_card_says(&mut app, pane, &why);
+}
+
+/// What the card over pane `id` says: its title, and its detail if it has one.
+#[cfg(desktop)]
+fn card_texts(app: &mut Tern, id: u64) -> (String, Option<String>) {
+	app.render();
+	frame_at(app, 1000.0);
+	let root = app.stage.pane_root(id).expect("its view");
+	let text = |sel: &str| {
+		let node = app.ui.query_all_in(root, sel).unwrap().first().copied()?;
+		Some(app.ui.text_content(node))
+	};
+	(text(".tn-card-t").expect("its card"), text(".tn-card-s"))
+}
+
+/// Nor in one that has no text to keep: a plugin's block, or a chat that slept
+/// without a terminal here.
+#[cfg(desktop)]
+#[test]
+fn a_lost_hosts_card_names_the_loss_without_text_too() {
+	for block in [true, false] {
+		let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+		let p = app.session.pane_mut(pane).unwrap();
+		if block {
+			p.plugin = Some(counter_block());
+		} else {
+			p.term = None;
+			p.hibernated = true;
+		}
+		client.lose();
+		app.session.poll();
+		let p = app.session.pane(pane).unwrap();
+		assert!(!p.keeps_text());
+		let why = p.error.clone().expect("it was lost");
+		assert_eq!(card_texts(&mut app, pane), (why, None), "block: {block}");
+	}
+}
+
+/// A program that could not start says so, and why.
+#[cfg(desktop)]
+#[test]
+fn a_failed_starts_card_says_that_it_could_not_start() {
+	for block in [true, false] {
+		let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+		if block {
+			app.session.pane_mut(pane).unwrap().plugin = Some(counter_block());
+		}
+		client.hear(wire::Reply::Failed {
+			pane:       crate::session::hosts::native(pane),
+			error:      String::from("no such program"),
+			terminal:   true,
+			restart_id: 0,
+		});
+		app.session.poll();
+		let title = if block {
+			tr!("stage.stage.could_not_start_block")
+		} else {
+			tr!("stage.stage.could_not_start_shell")
+		};
+		let why = Some(String::from("no such program"));
+		assert_eq!(card_texts(&mut app, pane), (title.into_owned(), why));
+	}
 }
 
 /// However short its pane, a lost host's text shows a whole row clear of the

@@ -4551,9 +4551,9 @@ fn card_host(doc: &mut Document, inner: NodeId) -> NodeId {
 }
 
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
-/// names it). A pane that keeps its text did not fail to start: the reason is
-/// its card's title. On the phone shell (`phone`) the scrollback stays at full
-/// contrast and the card is the exit line and recover bar instead
+/// names it). A lost program did not fail to start: the reason is its card's
+/// title. On the phone shell (`phone`) the scrollback stays at full contrast
+/// and the card is the exit line and recover bar instead
 /// ([`super::term_run::exit_card`]).
 fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: bool) {
 	let ended = pane.error.is_some() || pane.exited.is_some();
@@ -4565,7 +4565,7 @@ fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, pho
 	let desktop = if phone {
 		None
 	} else if let Some(error) = &pane.error {
-		let (title, detail) = if pane.keeps_text() {
+		let (title, detail) = if pane.program_lost {
 			(std::borrow::Cow::Borrowed(error.as_str()), None)
 		} else if pane.plugin.is_some() {
 			(tr!("stage.stage.could_not_start_block"), Some(error.as_str()))

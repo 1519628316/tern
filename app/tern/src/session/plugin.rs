@@ -932,7 +932,7 @@ impl Session {
 			},
 			Err(error) => {
 				tracing::warn!(id, kind = plugin.kind, error, "cannot start plugin block");
-				pane.error = Some(error.clone());
+				pane.fail_start(error.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  stencil_i18n::tr!("cli.session_plugin.could_not_start_the_block")
