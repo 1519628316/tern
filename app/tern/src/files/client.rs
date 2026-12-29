@@ -467,6 +467,9 @@ enum Ticket {
 	Open,
 	/// Resuming document `doc`.
 	Resume(u64),
+	/// Resuming a document closed, or read again, since: its text was shown
+	/// before, so the copy that comes closes as one seen.
+	Closed(HostId),
 	/// Giving note `doc` back the text it had of the lost buffer `handle`, as
 	/// this replica of it ([`Lost`]).
 	Recover(u64, u64, u64),
@@ -506,7 +509,9 @@ impl Ticket {
 			| Self::Replace(host)
 			| Self::Format(host)
 			| Self::WorkspaceSymbols(host) => Some(*host),
-			Self::Open | Self::Resume(_) | Self::Recover(..) | Self::Watch(..) => None,
+			Self::Open | Self::Resume(_) | Self::Closed(_) | Self::Recover(..) | Self::Watch(..) => {
+				None
+			},
 		}
 	}
 }
@@ -1275,7 +1280,7 @@ impl Files {
 		if let Some(d) = self.docs.get(&doc)
 			&& let (Some(handle), Some(link)) = (old, self.links.get(&d.host))
 		{
-			link.send(Request::Close { handle, replica: d.replica });
+			link.send(Request::Close { handle, replica: d.replica, unseen: !d.loaded });
 		}
 	}
 
@@ -1284,8 +1289,11 @@ impl Files {
 	fn part(&mut self, doc: u64) -> Option<u64> {
 		let ticket = self.ticket();
 		let d = self.docs.get_mut(&doc)?;
-		if let Some(before) = d.resuming.replace(ticket) {
-			self.tickets.remove(&before);
+		if let Some(before) = d.resuming.replace(ticket)
+			&& self.tickets.remove(&before).is_some()
+			&& !matches!(self.tickets.get(&doc), Some(Ticket::Open))
+		{
+			self.tickets.insert(before, Ticket::Closed(d.host));
 		}
 		self.tickets.insert(ticket, Ticket::Resume(doc));
 		let old = d.handle.take();
@@ -1539,15 +1547,26 @@ impl Files {
 			return;
 		}
 		if let (Some(handle), Some(link)) = (d.handle, self.links.get(&d.host)) {
-			link.send(Request::Close { handle, replica: d.replica });
+			// One read again was shown before, and asked about.
+			let unseen = matches!(self.tickets.get(&doc), Some(Ticket::Open));
+			link.send(Request::Close { handle, replica: d.replica, unseen });
 		}
 		self.let_go(doc);
 	}
 
 	/// Drops closed document `doc` and the requests it has in flight.
 	fn let_go(&mut self, doc: u64) {
-		self.tickets.retain(|&t, ticket| {
-			t != doc && !matches!(ticket, Ticket::Resume(d) | Ticket::Recover(d, ..) if *d == doc)
+		let Some(host) = self.docs.get(&doc).map(|d| d.host) else {
+			return;
+		};
+		let seen = !matches!(self.tickets.remove(&doc), Some(Ticket::Open));
+		self.tickets.retain(|_, ticket| match ticket {
+			Ticket::Resume(d) if *d == doc => {
+				*ticket = Ticket::Closed(host);
+				seen
+			},
+			Ticket::Recover(d, ..) => *d != doc,
+			_ => true,
 		});
 		self.forget(doc);
 	}
@@ -1624,6 +1643,7 @@ impl Files {
 		if !d.sync.is_synced() || d.keeps() && link.recovers() || d.settling {
 			return;
 		}
+		let unseen = matches!(self.tickets.get(&doc), Some(Ticket::Open));
 		let mut closed = false;
 		for held in std::mem::take(&mut d.held) {
 			closed |= matches!(held, Held::Close);
@@ -1633,7 +1653,7 @@ impl Files {
 				},
 				Held::Revert => Request::Revert { handle },
 				Held::Reopen(encoding) => Request::Reopen { handle, encoding },
-				Held::Close => Request::Close { handle, replica: d.replica },
+				Held::Close => Request::Close { handle, replica: d.replica, unseen },
 			});
 		}
 		if closed {
@@ -1668,8 +1688,10 @@ impl Files {
 		}
 		// What the link before was given and did not answer goes again.
 		let docs = &mut self.docs;
-		self.tickets.retain(|_, ticket| {
-			!matches!(ticket, Ticket::Recover(d, ..) if docs.get(d).is_none_or(|d| d.host == host))
+		self.tickets.retain(|_, ticket| match ticket {
+			Ticket::Recover(d, ..) => docs.get(d).is_some_and(|d| d.host != host),
+			Ticket::Closed(h) => *h != host,
+			_ => true,
 		});
 		for d in docs.values_mut().filter(|d| d.host == host) {
 			for lost in &mut d.lost {
@@ -1808,8 +1830,9 @@ impl Files {
 					Some(Ticket::Resume(doc)) => Some(*doc),
 					_ => {
 						// Closed before the hub answered: let go of the replica.
+						let unseen = self.tickets.remove(&id).is_none();
 						if let Some(link) = self.links.get(&host) {
-							link.send(Request::Close { handle, replica });
+							link.send(Request::Close { handle, replica, unseen });
 						}
 						return;
 					},
@@ -2073,6 +2096,10 @@ impl Files {
 				}
 				let doc = match self.tickets.get(&id) {
 					Some(Ticket::Resume(doc)) => Some(*doc),
+					Some(Ticket::Closed(_)) => {
+						self.tickets.remove(&id);
+						return;
+					},
 					Some(_) => None,
 					None => return,
 				};

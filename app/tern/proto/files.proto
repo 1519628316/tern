@@ -283,6 +283,9 @@ message Request {
     // The window's replica (`Reply.Meta.replica`): that copy alone closes.
     // 0 (an older window): not named, every copy it shows closes.
     uint64 replica = 2;
+    // The copy's text had not all come: its user was not asked about unsaved
+    // changes, so they stay.
+    bool unseen = 3;
   }
   // What a path is: `Reply.Stat`.
   message Stat {

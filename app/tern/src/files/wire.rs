@@ -433,13 +433,16 @@ pub enum Request {
 	},
 	/// The window no longer shows its copy `replica` of `handle`; the last
 	/// window closing it drops the buffer, saved or not (a dirty block asks
-	/// before it closes).
+	/// before it closes), unless its text was `unseen`.
 	Close {
 		/// The file.
 		handle:  u64,
 		/// The replica id [`Reply::Meta`] gave it (0: an older window names
 		/// none).
 		replica: u64,
+		/// The copy's text had not all come: nobody was asked about unsaved
+		/// changes, so they stay.
+		unseen:  bool,
 	},
 	/// What `path` is: [`Reply::Stat`].
 	Stat {
@@ -868,8 +871,8 @@ impl From<&Request> for pb::Request {
 			Request::Reopen { handle, encoding } => {
 				Kind::Reopen(w::Reopen { handle: *handle, encoding: encoding.clone() })
 			},
-			Request::Close { handle, replica } => {
-				Kind::Close(w::Close { handle: *handle, replica: *replica })
+			Request::Close { handle, replica, unseen } => {
+				Kind::Close(w::Close { handle: *handle, replica: *replica, unseen: *unseen })
 			},
 			Request::Stat { id, path } => Kind::Stat(w::Stat { id: *id, path: path.clone() }),
 			Request::DeleteNote { path } => Kind::DeleteNote(w::DeleteNote { path: path.clone() }),
@@ -983,7 +986,7 @@ impl TryFrom<pb::Request> for Request {
 			},
 			Kind::Revert(m) => Self::Revert { handle: m.handle },
 			Kind::Reopen(m) => Self::Reopen { handle: m.handle, encoding: m.encoding },
-			Kind::Close(m) => Self::Close { handle: m.handle, replica: m.replica },
+			Kind::Close(m) => Self::Close { handle: m.handle, replica: m.replica, unseen: m.unseen },
 			Kind::Stat(m) => Self::Stat { id: m.id, path: m.path },
 			Kind::DeleteNote(m) => Self::DeleteNote { path: m.path },
 			Kind::Moved(m) => {
@@ -1833,7 +1836,7 @@ mod tests {
 			},
 			Request::Revert { handle: 15 },
 			Request::Reopen { handle: 16, encoding: String::from("windows-1252") },
-			Request::Close { handle: 17, replica: 35 },
+			Request::Close { handle: 17, replica: 35, unseen: true },
 			Request::Stat { id: 18, path: String::from("/d") },
 			Request::DeleteNote { path: String::from("note:0123abcd") },
 			Request::Moved {
