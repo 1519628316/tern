@@ -388,7 +388,6 @@ pub(super) struct HostSnapshot {
 	pub(super) can_move_up:    bool,
 	pub(super) can_move_down:  bool,
 	pub(super) attached_here:  Vec<(String, String, String)>,
-	#[cfg(desktop)]
 	pub(super) service:        Option<crate::daemon::remote::Service>,
 	#[cfg(desktop)]
 	pub(super) update_status:  Option<crate::view::hosts::update::Status>,
@@ -926,7 +925,10 @@ impl PrefsModel for TernPrefsModel {
 				|| old.files.math_input != next.files.math_input
 				|| old.hibernate.enabled != next.hibernate.enabled
 				|| old.renderer != next.renderer;
+			let old_chrome = old.window_chrome();
+			let new_chrome = next.window_chrome();
 			app.session.settings = next;
+			app.session.apply_settings_chrome(&old_chrome, &new_chrome);
 			app.session.save_settings();
 			if keys {
 				super::keys::apply(app);
@@ -1108,7 +1110,6 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 			can_move_up: app.session.can_move_host(h.id, true),
 			can_move_down: app.session.can_move_host(h.id, false),
 			attached_here: crate::view::hosts::attached_here(app, h.id),
-			#[cfg(desktop)]
 			service: h.service(),
 			#[cfg(desktop)]
 			update_status: super::hosts::update::status(app, h.id),

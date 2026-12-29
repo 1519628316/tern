@@ -79,8 +79,8 @@ replies, or type `/agents` to pick from the list. The transcript is
 read-only. Click **Task** to find the launch in the main chat, or **Back**
 or Esc to return to your draft without stopping the parent. Finished cards
 fold into dots. Claude Code and Codex stream the work over ACP; for
-Antigravity, Tern reads the child transcripts saved on the machine running
-the chat.
+Antigravity, Tern reads the child transcripts, and the pictures the children
+looked at, saved on the machine running the chat.
 
 ### Usage widgets
 
@@ -132,6 +132,14 @@ While Tern is in the background, an agent waiting for you, or finishing its
 turn, can post a system notification: Settings › Agents › Notifications ›
 Needs attention and Turn finished. On a paired phone they arrive as
 notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
+**Sound while Tern is in front** there (off by default) plays a sound
+instead while you are in Tern, for the same agents, unless you are already
+in their pane.
+
+On macOS, turn on Settings › Agents › Notifications › Dock badge to count
+panes with unread requests for input, finished turns or failed turns across
+Tern's windows. Each pane counts once. The badge follows the Notification
+Center and works even when system notifications are off.
 
 An agent in another tab or session that starts waiting for you comes to the
 middle of the window over the tab you are in, with the keys, so you can
@@ -259,3 +267,7 @@ the start of every conversation and writes as she learns), her voice and
 how often she goes through her heartbeat checklist.
 Leave the model blank on a phone or in the browser to use the host’s Carly
 model. If the host has no model selected, Carly uses `@smol`.
+
+Her voice also follows your preferences in `USER.md`, in her memory folder: how
+to address you, which language to speak, how much detail to give. It reads the
+first 4,000 characters each time you turn it on.

@@ -438,7 +438,7 @@ pub(super) fn set_title(app: &mut Tern, node: NodeId, i: usize) {
 /// ignored ones, at most [`DEEP_LIMIT`] new rows).
 pub fn toggle_row(app: &mut Tern, i: usize, deep: bool) {
 	let now = app.ui.now;
-	let view = filetree::view_of(&app.session.settings.file_tree);
+	let view = filetree::view_of(&app.session);
 	let files = &mut app.session.files;
 	let Some(root) = files.root_mut() else { return };
 	let filtering = root.filtering();
@@ -623,7 +623,10 @@ fn will_handle_key(key: Key, m: Modifiers, ta_empty: bool) -> bool {
 		Key::Char(c) if cmd => {
 			!ctrl
 				&& match c.to_ascii_lowercase() {
-					'a' | 'f' | 'c' | 'x' | 'v' | 'z' | 'n' => true,
+					'a' | 'f' | 'c' | 'x' | 'v' | 'z' => true,
+					// Only New File and New Folder belong to the tree. Leave
+					// Alt-modified N to the window's configured bindings.
+					'n' => !alt,
 					'w' => !shift && !alt,
 					't' => !shift,
 					'r' => alt,
@@ -871,7 +874,7 @@ fn cmd_char(app: &mut Tern, c: char, shift: bool, alt: bool, ctrl: bool) -> bool
 			super::ops::undo(app, shift);
 			true
 		},
-		'n' => {
+		'n' if !alt => {
 			super::ops::new_entry(app, shift);
 			true
 		},
@@ -1051,7 +1054,7 @@ fn sibling(app: &Tern, i: usize, down: bool) -> Option<usize> {
 
 /// ⌘→: opens every listed folder.
 fn expand_all(app: &mut Tern) {
-	let view = filetree::view_of(&app.session.settings.file_tree);
+	let view = filetree::view_of(&app.session);
 	if let Some(root) = app.session.files.root_mut() {
 		let mut stack = vec![root.tree.root()];
 		while let Some(at) = stack.pop() {

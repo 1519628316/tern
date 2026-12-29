@@ -221,12 +221,12 @@ impl Screen {
 
 /// The payload of an OSC sequence, after the first `;` (the code separator);
 /// lossily decoded, as the color protocols echo it back.
-fn osc_payload(osc: &Osc<'_>) -> String {
+fn osc_payload<'a>(osc: &Osc<'a>) -> std::borrow::Cow<'a, str> {
 	let payload = match osc.data.iter().position(|&byte| byte == b';') {
 		Some(index) => &osc.data[index + 1..],
 		None => &[][..],
 	};
-	String::from_utf8_lossy(payload).into_owned()
+	String::from_utf8_lossy(payload)
 }
 
 #[cfg(test)]
@@ -314,6 +314,20 @@ mod tests {
 		assert!(screen.palette().selection_background().is_none());
 		feed(&mut screen, "\x1b]21;selection_background\x07");
 		assert_eq!(screen.palette().selection_background(), Some(Rgb8::new(0xff, 0xfa, 0xcd)));
+	}
+
+	#[test]
+	fn osc21_ignores_unknown_keys_without_dropping_known_queries() {
+		let mut screen = Screen::new(4, 2);
+		let unknown = "\x1b]21;nonsense=#000000;256=?;transparent_background_color0=?;\
+		               transparent_background_color9=?\x07";
+		assert!(feed(&mut screen, unknown).is_empty());
+		assert!(screen.take_events().is_empty());
+
+		assert_eq!(
+			feed(&mut screen, "\x1b]21;255=?;unknown=?;transparent_background_color8=?\x1b\\"),
+			b"\x1b]21;255=rgb:ee/ee/ee;transparent_background_color8=\x1b\\"
+		);
 	}
 
 	#[test]
