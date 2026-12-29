@@ -227,7 +227,9 @@ use super::*;
 /// (`crate::files::wire::Request::Moved`, [`MOVED_LEVEL`]).
 /// 103: a live screen carries the chunked message its program is in the
 /// middle of ([`SURFACE_CHUNKS_LEVEL`]).
-/// 104: a window closing a file names its copy
+/// 104: git sessions name the github.com repository of a directory's
+/// checkout (`daemon::git::GitRequest::GitHub`, [`GITHUB_REPO_LEVEL`]).
+/// 105: a window closing a file names its copy
 /// (`crate::files::wire::Request::Close`).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
@@ -235,7 +237,13 @@ use super::*;
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 104;
+pub const VERSION: u32 = 105;
+
+/// The first level whose daemons name the github.com repository of a
+/// directory's checkout (`daemon::git::GitRequest::GitHub`).
+///
+/// An older one drops the ask unanswered, so windows send it none.
+pub const GITHUB_REPO_LEVEL: u32 = 104;
 
 /// The first level whose daemons send a live screen with the chunked surface
 /// message it half received.
