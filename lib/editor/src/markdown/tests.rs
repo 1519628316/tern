@@ -418,8 +418,8 @@ fn a_jump_ends_where_its_line_centers_between_two_pixels() {
 	let at = text.find("Paragraph 46 ").expect("a paragraph");
 	let mut app = app(&text);
 	let root = app.md().root();
-	let host = app.ui.children(app.ui.body())[0];
-	app.ui.set_viewport(1280.0, 801.0, 1.0);
+	app.ui
+		.set_style(app.host, "position:absolute;inset:0;display:flex;flex-direction:column");
 	let mut now = 16.0;
 	let mut caret = |app: &mut App| {
 		frame(app, now);
@@ -428,13 +428,12 @@ fn a_jump_ends_where_its_line_centers_between_two_pixels() {
 	};
 	// A pixel of height moves the center by half of one: at one of these two,
 	// the line centers over a quarter pixel away from any whole one.
-	for h in [800, 801] {
-		let style = format!("position:absolute;left:0;top:0;width:1280px;height:{h}px;display:flex");
-		app.ui.set_style(host, &style);
+	for h in [800.0, 801.0] {
+		app.ui.set_viewport(1280.0, h, 1.0);
 		goto(&mut app, at);
 		caret(&mut app);
 		let line = caret(&mut app);
-		let off = line.y + line.h / 2.0 - h as f32 / 2.0;
+		let off = line.y + line.h / 2.0 - h / 2.0;
 		assert!(off.abs() <= 0.5, "{h} px tall: {off} px off the center");
 		// A scroll after the jump is the user's.
 		let top = app.ui.node(root).scroll.y;
