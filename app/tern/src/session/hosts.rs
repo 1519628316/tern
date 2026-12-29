@@ -2031,14 +2031,14 @@ impl Session {
 		}
 	}
 
-	/// Opens a tab on this machine running shell command line `command`
-	/// in the start folder (home unless set), switching to this machine's
-	/// sessions first when another host's show.
-	#[cfg(hosts)]
-	pub fn open_here(&mut self, command: String) {
+	/// Opens a tab in this machine's start folder, quoting launch `words`
+	/// for the local pane's configured shell even if a remote host is showing.
+	#[cfg(desktop)]
+	pub(crate) fn open_here(&mut self, words: &[String]) {
 		self.switch_host(LOCAL);
 		let home = self.local_home();
-		self.open_tab_running(self.space, home, Some(command));
+		let command = crate::daemon::shell_command_line(&self.settings.shell_program(), words);
+		self.open_tab_running(self.space, home, command);
 	}
 
 	/// How to reach remote host `id`.

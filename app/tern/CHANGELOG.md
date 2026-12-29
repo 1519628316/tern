@@ -52,6 +52,7 @@ versions (`src/changelog.rs`).
 
 #### Windows
 
+- Open in terminal during SSH setup could fail to start in PowerShell
 - Windows could reopen across two displays with different scaling after a restart or update
 
 #### iOS & Android

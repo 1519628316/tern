@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+#[cfg(desktop)]
+fn ssh_setup_terminal_quotes_for_the_local_shell() {
+	for (shell, exe, destination, expected) in [
+		(
+			r"C:\Tools\PowerShell\pwsh.exe",
+			r"C:\Program Files\O’Brien's Tern\tern.com",
+			"me@node.tailnet.ts.net",
+			r"& 'C:\Program Files\O’’Brien''s Tern\tern.com' remote setup 'me@node.tailnet.ts.net'",
+		),
+		(
+			r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+			r"C:\Program Files\Tern\tern.com",
+			"node.tailnet.ts.net",
+			r"& 'C:\Program Files\Tern\tern.com' remote setup node.tailnet.ts.net",
+		),
+		(
+			"/bin/bash",
+			"/opt/Tern's Tools/tern",
+			"me@node.tailnet.ts.net",
+			r"'/opt/Tern'\''s Tools/tern' remote setup me@node.tailnet.ts.net",
+		),
+	] {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		session.settings.shell = shell.to_owned();
+		let remote = session.stage_host("remote.example").expect("remote host");
+		session.switch_host(remote);
+		session.open_here(&[exe, "remote", "setup", destination].map(str::to_owned));
+		let pane = session.focused().expect("the setup tab");
+		assert_eq!(host_of(pane.id), LOCAL);
+		let args = pane.args(shell);
+		assert_eq!(&args[args.len() - 2..], ["-c", expected]);
+	}
+}
+
+#[test]
 #[cfg(native)]
 fn restoring_a_host_is_silent_but_an_explicit_connection_always_reports_failure() {
 	let mut s =
