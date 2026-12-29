@@ -2409,6 +2409,8 @@ pub mod lsp;
 pub mod notebook;
 pub mod prompt;
 pub(crate) mod schema;
+#[cfg(desktop)]
+pub mod secret;
 mod shell;
 pub mod side;
 pub mod sqlite;
