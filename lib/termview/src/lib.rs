@@ -1888,7 +1888,7 @@ impl Grid {
 			flash: Flash { flashes, chip, pulse, ..Flash::default() },
 		};
 		grid.set_options(doc, Options::default());
-		grid.spellcheck(doc);
+		grid.sync_text_traits(doc);
 		grid
 	}
 
@@ -1936,7 +1936,7 @@ impl Grid {
 		let respell = options.autocorrect != self.options.autocorrect;
 		self.options = options;
 		if respell {
-			self.spellcheck(ui);
+			self.sync_text_traits(ui);
 		}
 		self.style_composer(ui);
 		self.font_style(ui);

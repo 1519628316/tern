@@ -834,14 +834,18 @@ define_class!(
 				return;
 			}
 			// A held key types again. The input system would read the repeats as
-			// press-and-hold; a composition still gets them.
+			// press-and-hold; a composition still gets them, and so does a key
+			// the input method typed as other text (full-width `，` for `,`).
 			if event.isARepeat()
 				&& self.ivars().key_repeat.get()
 				&& self.ivars().marked.borrow().is_empty()
 				&& self.is_first_responder()
-				&& let Some(text) = input::repeated_text(event)
+				&& let Some(text) = input::repeated_text(
+					event.modifierFlags(),
+					event.characters().map_or_default(|chars| chars.to_string()),
+				)
+				&& *self.ivars().typed.borrow() == text
 			{
-				self.ivars().typed.borrow_mut().clear();
 				self.dispatch_ns(event, Event::Text(text));
 				return;
 			}
