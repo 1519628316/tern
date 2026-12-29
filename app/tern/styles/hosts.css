@@ -956,13 +956,19 @@
 			margin-top: 0;
 		}
 	}
-	/* Keep the name on the first line. If the local label doesn't fit in
-	   full, let it wrap below the visible row, in any language. */
-	:scope.local {
+	/* Only the label clips, never the host button's keyboard focus ring.
+	   A zero-width first item keeps the first line open when the whole
+	   label has to wrap onto the second. */
+	.tn-vt-local {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		display: flex;
 		flex-wrap: wrap;
-		align-content: flex-start;
+		align-items: center;
 		overflow: clip;
-		.tn-vt-host-name {
+		&::before {
+			content: '';
 			height: 100%;
 		}
 		.tn-vt-host-st {
