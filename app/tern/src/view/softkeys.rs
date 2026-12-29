@@ -21,9 +21,8 @@
 //! the window's foot on the iOS app and Android alike, whose windows shrink
 //! above the keyboard, phone shell or not ([`super::extrakeys`]); the web
 //! client, whose browser lays the keyboard over the page, has none. Where it
-//! shows is Settings › Keyboard › Show key row: by default wherever a chat's
-//! composer with a + doesn't have the keys. While the
-//! focused pane is a chat, `#panel`
+//! shows is Settings › Keyboard › Show key row: by default everywhere. While
+//! the focused pane is a chat, `#panel`
 //! carries `.ph-chat`, and while the user types into a pane `.ph-typing`
 //! ([`sync`]): the phone shell floats a chat's folded composer as a pill over
 //! the home indicator and spreads it to the window's edges over the keyboard

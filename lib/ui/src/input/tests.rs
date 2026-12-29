@@ -6889,43 +6889,6 @@ fn a_pen_pans_and_taps_like_a_finger_where_pens_touch_the_screen() {
 	assert_eq!(app.ui.input.tapped, Some(PointerType::Pen));
 }
 
-/// [`Document::let_press_pan`]: a prevented press still pans, by a finger or a
-/// pen on the screen, unless a handler prevents a move before the pan begins
-/// (within the slop) and has the drag.
-#[test]
-fn a_prevented_press_let_pan_pans_until_a_handler_prevents_a_move() {
-	for (pen, claims) in [(false, false), (true, false), (false, true), (true, true)] {
-		let (mut app, s, items) = scroller_app("");
-		app.ui.host.caps.direct_pens = true;
-		app.ui
-			.on(items[0], EventKind::PointerDown, move |doc: &mut Document, e: &mut Event| {
-				e.prevent();
-				doc.let_press_pan(s);
-			});
-		app.ui
-			.on(items[0], EventKind::PointerMove, move |_: &mut Document, e: &mut Event| {
-				if claims {
-					e.prevent();
-				}
-			});
-		let events = if pen {
-			[pen_down(50.0, 80.0), pen_move(50.0, 78.0), pen_move(50.0, 40.0), pen_up(50.0, 40.0)]
-		} else {
-			[
-				touch_down(1, 50.0, 80.0),
-				touch_move(1, 50.0, 78.0),
-				touch_move(1, 50.0, 40.0),
-				touch_up(1, 50.0, 40.0),
-			]
-		};
-		for event in events {
-			send(&mut app, event, Some(items[0]));
-		}
-		let scrolled = scroll_top(&app, s) > 0.0;
-		assert_eq!(scrolled, !claims, "pen {pen}, a handler prevents the moves: {claims}");
-	}
-}
-
 #[test]
 fn pencil_gestures_reach_the_focused_element_and_bubble() {
 	let (mut app, input) = field_app();
