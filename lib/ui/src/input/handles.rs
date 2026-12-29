@@ -226,7 +226,8 @@ pub(super) fn ends_shown(doc: &Document) -> [bool; 2] {
 /// it paints in clips it to (a scroll container it scrolled out of; a top
 /// layer leaves the boxes it was opened from), and not under chrome
 /// over the nearest one it stands in (a bar, a docked composer). An accessory
-/// of the selection (`data-preserve-focus`) hides nothing.
+/// of the selection (`data-preserve-focus`) hides nothing, nor does chrome at
+/// opacity 0 (a toolbar only hover shows).
 fn in_sight(doc: &Document, node: NodeId, aim: gfx::Vec2) -> bool {
 	let mut nearest = None;
 	let mut inner = node;
@@ -251,7 +252,7 @@ fn in_sight(doc: &Document, node: NodeId, aim: gfx::Vec2) -> bool {
 	// A caret on the box's own edge is over what is beside it.
 	let x = aim.x.min(r.right() - 1.0).max(r.x);
 	let y = aim.y.min(r.bottom() - 1.0).max(r.y);
-	paint::hit_test(doc, x, y).is_none_or(|hit| {
+	paint::hit_painted(doc, x, y).is_none_or(|hit| {
 		doc.inclusive_ancestors(hit)
 			.any(|n| n == clip || doc.attr(n, "data-preserve-focus").is_some())
 	})

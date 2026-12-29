@@ -74,11 +74,16 @@ impl Chat {
 
 	/// A chat of role `role` showing `main`.
 	fn of(role: &str, main: &Value) -> Self {
+		Self::opened(role, true, main)
+	}
+
+	/// A surface of role `role` showing `main`, opened with `chat` as `styled`.
+	fn opened(role: &str, styled: bool, main: &Value) -> Self {
 		let mut chat = Self::new();
 		let path = chat.dir.path().join("chat.jsonl");
 		let line =
 			|verb: &str, body: Value| json!({"t": 0, "dir": "out", "verb": verb, "body": body});
-		let open = json!({"id": "s:1", "mode": "inline", "role": role, "chat": true});
+		let open = json!({"id": "s:1", "mode": "inline", "role": role, "chat": styled});
 		let frame = json!({"sf": "s:1", "s": 1, "ops": [
 			["add", "main", "s:1", null, {"id": "main", "k": "col", "c": main}],
 		]});
@@ -1888,6 +1893,32 @@ fn copying_across_a_tool_leaves_its_output_out() {
 	assert_eq!(chat.selected(), "Before it\n\nAfter it");
 	chat.tap(".ts-copy");
 	assert_eq!(chat.copied().as_deref(), Some("Before it\n\nAfter it"));
+}
+
+/// Chat parts in a surface not opened as a chat select as any program's text
+/// does: nothing there keeps a selection in its message or tool output out of
+/// it, so the chat's menu stays away.
+#[test]
+fn only_a_chat_surface_has_the_menu() {
+	let main = json!([
+		{"id": "r", "k": "col", "p": {"chatPart": "reply"}, "c": [
+			{"id": "r.a", "k": "md", "p": {"text": "Before it"}},
+			{"id": "r.t", "k": "tool", "p": {"name": "bash", "title": "Bash", "status": "done"}, "c": [
+				{"id": "r.c", "k": "code", "p": {"text": "output 1"}},
+			]},
+			{"id": "r.b", "k": "md", "p": {"text": "After it"}},
+		]},
+		{"id": "s", "k": "col", "p": {"chatPart": "reply"}, "c": [
+			{"id": "s.a", "k": "md", "p": {"text": "Second answer"}},
+		]},
+	]);
+	for styled in [true, false] {
+		let mut chat = Chat::opened("agent.session", styled, &main);
+		let at = chat.word("r.b", "After");
+		chat.hold(at);
+		assert_eq!(chat.selected(), "After", "{styled}");
+		assert_eq!(chat.count(".ts-menu"), usize::from(styled), "{styled}");
+	}
 }
 
 /// Turned into the phone shell, a selection inside one message stays and one

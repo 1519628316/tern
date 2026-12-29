@@ -50,6 +50,11 @@ use super::{
 /// gap and the handle's dot.
 const ROOM: f32 = 80.0;
 
+/// A chat-styled transcript, the only kind whose sheet (`omp-chat-touch.css`)
+/// keeps a selection inside one message and tool output out of it. A surface
+/// not opened as a chat has none of that, whatever its nodes' `chatPart`.
+const CHAT: &str = ".sf-main:is(.sf-chat-reader,.sf-chat-spine,.sf-chat-console)";
+
 /// The message text a menu is over.
 #[derive(Clone, Debug)]
 pub struct Over {
@@ -282,8 +287,8 @@ fn elsewhere(doc: &mut Document, what: TouchText) -> bool {
 }
 
 /// A finger did `what` to the text selection starting in pane grid `root`.
-/// Taken when that is a chat message's in the phone shell; the document's own
-/// menus answer the rest.
+/// Taken when that is a message's of a [`CHAT`] in the phone shell; the
+/// document's own menus answer the rest.
 fn touched(doc: &mut Document, root: NodeId, what: TouchText) -> bool {
 	let Some(&Source(id)) = doc.state::<Source>(root) else {
 		return false;
@@ -294,7 +299,7 @@ fn touched(doc: &mut Document, root: NodeId, what: TouchText) -> bool {
 			.selection()
 			.and_then(|s| select::message(doc, s.anchor.node))
 			// One in a program's overlay is none of the transcript's.
-			.is_some_and(|message| doc.closest(message, ".sf-main").is_some());
+			.is_some_and(|message| doc.closest(message, CHAT).is_some());
 	if !ours {
 		return false;
 	}
@@ -407,7 +412,6 @@ pub(in crate::view) fn left(app: &mut Tern, id: u64) {
 /// The window took the phone shell, where a selection stays inside one chat
 /// message: one made across several in the wider layout ends.
 pub(in crate::view) fn entered(ui: &mut Document) {
-	const CHAT: &str = ".sf-main:is(.sf-chat-reader,.sf-chat-spine,.sf-chat-console)";
 	let across = ui.input().selection().is_some_and(|s| {
 		let [from, to] = [s.anchor.node, s.focus.node];
 		let message = select::message(ui, from);

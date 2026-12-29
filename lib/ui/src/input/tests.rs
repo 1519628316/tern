@@ -6255,6 +6255,53 @@ fn a_handle_scrolled_out_of_its_container_is_gone() {
 	assert_eq!(shown(&app), [false, false]);
 }
 
+/// Chrome at opacity 0 over a scroll container (a toolbar only hover shows)
+/// covers no text: a selection's end under it keeps its handle, until the
+/// chrome shows or something painted lies under it.
+#[test]
+fn a_handle_shows_under_transparent_chrome() {
+	for buttons in [true, false] {
+		let mut app = app();
+		let errors = app.ui.add_sheet(
+			"select.css",
+			"html,body,p{ margin:0 } .list{ height:100px; overflow:auto } .over{ position:absolute; \
+			 left:0; top:0; width:300px; height:50px; background:#fff } .head{ z-index:1; opacity:0 \
+			 } .head.shown{ opacity:1 } .button{ height:50px }",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = app.ui.body();
+		let list = el(&mut app, body, Tag::Div);
+		app.ui.add_class(list, "list");
+		let p = el(&mut app, list, Tag::P);
+		let text = app.ui.append_text(p, "hello brave new world");
+		let head = el(&mut app, body, Tag::Div);
+		app.ui.add_class(head, "over");
+		app.ui.add_class(head, "head");
+		if buttons {
+			let button = el(&mut app, head, Tag::Div);
+			app.ui.add_class(button, "button");
+		}
+		app.ui.host.caps.selection_handles = crate::SelectionHandles::Lollipop;
+		app.ui.update(0.0);
+		let [from, to] = [0, 5].map(|at| super::TextPos::new(&app.ui, text, at));
+		app.ui.select_text(from, to);
+		super::handles::pressed(&mut app.ui, true);
+		let at = app.ui.text_rects(from, to)[0].center();
+		let hit = app.ui.hit_test(at.x, at.y).expect("a hit");
+		assert!(app.ui.inclusive_ancestors(hit).any(|n| n == head), "the chrome is on top");
+		let shown = |app: &App| super::handles::ends_shown(&app.ui);
+		assert_eq!(shown(&app), [true, true], "buttons {buttons}: transparent");
+		app.ui.add_class(head, "shown");
+		app.ui.update(16.0);
+		assert_eq!(shown(&app), [false, false], "buttons {buttons}: shown");
+		app.ui.remove_class(head, "shown");
+		let bar = el(&mut app, body, Tag::Div);
+		app.ui.add_class(bar, "over");
+		app.ui.update(32.0);
+		assert_eq!(shown(&app), [false, false], "buttons {buttons}: over a bar");
+	}
+}
+
 /// Text overflowing a box that clips only the other axis is painted, and
 /// keeps its handles; an end past the clipped edge has none.
 #[test]
