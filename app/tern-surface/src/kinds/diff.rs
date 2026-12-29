@@ -179,7 +179,18 @@ pub fn parse(text: &str) -> Patch {
 	let mut hunks: Vec<Hunk> = files
 		.iter()
 		.flat_map(|file| &file.hunks)
-		.map(recorded_hunk)
+		.map(|parsed| {
+			// A zero-length unified range names the line *before* the gap.
+			// Direct hunks already use the first line on both sides.
+			let mut h = recorded_hunk(parsed);
+			if parsed.old_lines == 0 {
+				h.old_start = h.old_start.saturating_add(1);
+			}
+			if parsed.new_lines == 0 {
+				h.new_start = h.new_start.saturating_add(1);
+			}
+			h
+		})
 		.collect();
 	if hunks.is_empty() {
 		let lines: Vec<_> = text
@@ -342,7 +353,8 @@ impl Model {
 			let starts = [m.sides[0].len(), m.sides[1].len()];
 			// Line numbers carry the position: between hunks a quiet fold
 			// marker counts the unchanged lines skipped.
-			let mut num = [h.old_start, h.new_start];
+			let first = [h.old_start, h.new_start];
+			let mut num = first;
 			let header_at = m.rows.len();
 			m.heads.push(h.head.clone());
 			if !recorded && k > 0 {
@@ -420,7 +432,7 @@ impl Model {
 				m.gaps.push(if k == 0 {
 					0
 				} else {
-					h.old_start.saturating_sub(end[0])
+					first[0].saturating_sub(end[0])
 				});
 				end = num;
 			}
@@ -1831,6 +1843,16 @@ mod tests {
 
 	#[test]
 	fn hunks_prop_reads_marked_lines() {
+		let direct = from_hunks(
+			json!([
+			{"oldStart":1,"newStart":1,"lines":["-old"]},
+			{"oldStart":5,"newStart":4,"lines":["+insert"]}
+			])
+			.as_array()
+			.unwrap(),
+		);
+		assert_eq!((direct[0].new_start, direct[1].old_start), (1, 5));
+		assert_eq!(Model::of(&direct).gaps, [0, 3]);
 		let hunks = from_hunks(
 			json!([{"oldStart": 4, "newStart": 5, "lines": [" a", "-b", "+c"]}])
 				.as_array()
@@ -1909,6 +1931,9 @@ mod tests {
 		assert_eq!(m.rows.iter().filter(|r| matches!(r, Row::Sep(_))).count(), 1);
 		assert!(matches!(m.rows[2], Row::Sep(1)));
 		assert_eq!(m.gaps[1], 5);
+
+		let patch = parse("@@ -1 +0,0 @@\n-old\n@@ -4,0 +4 @@\n+insert\n@@ -7 +7 @@\n-a\n+b\n");
+		assert_eq!(Model::of(&patch.hunks).gaps, [0, 3, 2]);
 	}
 
 	#[test]
