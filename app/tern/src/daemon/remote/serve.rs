@@ -969,6 +969,7 @@ async fn watch_relay(link: RelayLink, url: url::Url) {
 				continue;
 			},
 		};
+		tracing::info!(relay = %url, "relay link up");
 		errln!(
 			"{}",
 			stencil_i18n::tr!(

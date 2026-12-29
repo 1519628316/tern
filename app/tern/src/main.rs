@@ -432,7 +432,9 @@ fn trace(command: Option<&str>) {
 /// Whether `tern remote <subcommand> <args…>` uses the macOS system log
 /// directory ([`tern::daemon::remote::MACOS_SYSTEM_LOG_DIR`]) instead of
 /// `$HOME/Library/Logs/Tern`: launchd starts system daemons as root without
-/// `HOME`, and `sudo` may keep the invoking user's `HOME`.
+/// `HOME`, and `sudo` may keep the invoking user's `HOME`. Crash reports from
+/// the root service stay local under `/Library/Logs/Tern/crashes` (capped at
+/// 10), since `tern crash-report send` does not use this directory.
 #[cfg(target_os = "macos")]
 fn uses_system_remote_log(subcommand: &str, args: &[String], root: bool) -> bool {
 	root

@@ -52,7 +52,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
-- Remote service logs no longer grow indefinitely in a duplicate unrotated file (run `tern remote install` again to update an older service)
+- Remote service logs no longer grow without limit in a second file (for an older service, run `tern remote install --user`, or `sudo tern remote install` for the system one, then the restart command it prints)
 
 #### Windows
 

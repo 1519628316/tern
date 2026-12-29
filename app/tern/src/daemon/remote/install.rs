@@ -1572,10 +1572,6 @@ fn start_user(account: &Account) -> Result<(), String> {
 		}
 	};
 	if cfg!(target_os = "macos") {
-		// A home that has never had a desktop login may have no log directory
-		// yet.
-		let logs = account.home.join("Library/Logs");
-		fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
 		let domain = format!("user/{}", account.uid);
 		let old = format!("gui/{}/{LAUNCHD_LABEL}", account.uid);
 		if succeeds("/bin/launchctl", &["print", &old]) {

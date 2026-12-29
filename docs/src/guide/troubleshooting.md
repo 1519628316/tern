@@ -57,7 +57,7 @@ keeps a log, with crashes and their backtraces:
 
 | System | Folder |
 | --- | --- |
-| macOS | `~/Library/Logs/Tern` |
+| macOS | `~/Library/Logs/Tern` (`/Library/Logs/Tern` for the system remote service: `tern-remote.log`, `tern-login.log`) |
 | Windows | `%LOCALAPPDATA%\Tern\Logs` |
 | Linux | `~/.local/state/tern/logs` |
 
