@@ -616,13 +616,13 @@ pub fn push_line(app: &crate::view::Tern) -> Option<String> {
 #[cfg(desktop)]
 fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	// A pane may have answered the first-run question when an agent CLI was
-	// typed; show what it saved (the answer is the host's) while this window
-	// has not answered itself.
-	if model.remote_host.is_none()
-		&& host_agents(model).auto_acp.is_none()
-		&& let Some(saved) = crate::settings::Settings::load().agents.auto_acp
-	{
-		host_agents(model).auto_acp = Some(saved);
+	// typed, and what it offers along with it; show what it saved (the
+	// answers are the host's) while this window has not answered itself.
+	if model.remote_host.is_none() && host_agents(model).auto_acp.is_none() {
+		let saved = crate::settings::Settings::load().agents;
+		let agents = host_agents(model);
+		agents.auto_acp = saved.auto_acp;
+		agents.feedback_mcp = agents.feedback_mcp.or(saved.feedback_mcp);
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.acp_chats"));
 	switch(
@@ -985,11 +985,22 @@ fn custom_list(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 	}
 }
 
-/// MCP servers: what agents' sessions get, each with its transport, the
-/// agents it goes to and a switch (desktop).
+/// MCP servers: what agents' sessions get: Tern's own feedback tool, by a
+/// switch, then the user's servers, each with its transport, the agents it
+/// goes to and a switch (desktop).
 #[cfg(desktop)]
 fn mcp_list(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.mcp_servers"));
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.draft_feedback"),
+		&stencil_i18n::tr!("prefs.agents.draft_feedback_hint"),
+		|s| s.agents.drafts_feedback(),
+		|s, v| s.agents.feedback_mcp = Some(v),
+	);
 	let ctl = actions(
 		doc,
 		prefs,
