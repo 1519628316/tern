@@ -12,10 +12,10 @@
 //!   left out: they are its own user's). This machine's popover leaves out its
 //!   name, who acts there and New session while every session runs here
 //!   ([`Session::named`](crate::session::Session::named)).
-//! - **The peer stack** beside the host button: the signed-in Stencil account's
-//!   picture or initial first ([`account::signed_in_as`], [`super::picture`]),
-//!   then the initials of the clients attached to the current session's host
-//!   from other machines; shown while either is there. Rail's column gives it a
+//! - **The peer stack** at the end of the tab bar: the initials of clients
+//!   attached to the current session's host from other machines, then the
+//!   signed-in Stencil account's picture or initial ([`account::signed_in_as`],
+//!   [`super::picture`]); shown while either is there. Rail's column gives it a
 //!   row of its own, where the account's name follows its picture. A press
 //!   opens the host popover, which leads with the account (Go to Stencil,
 //!   Settings…, Sign out) while signed in.
@@ -265,17 +265,17 @@ fn user_input(ui: &Document, card: NodeId) -> Option<NodeId> {
 		.and_then(|nodes| nodes.into_iter().next())
 }
 
-/// The remote button and peer stack sit immediately before the session
-/// button. Both keep their own identity as the active session changes.
+/// The remote button leads the bar; the account and peers follow the bell.
+/// Both keep their own identity as the active session changes.
 pub fn mount(app: &mut Tern) {
 	let lead = tabbar::lead(app);
 	let before = sessions::bar(app);
 	let bar = ui!(retain &mut app.ui, lead =>
 		<button id="tn-host-tab" class="tn-host-tab" aria-haspopup="dialog" aria-expanded="false" on:click={ToggleHost}/>
 	);
+	app.ui.insert_before(lead, bar, Some(before));
 	let peers = render_stack(app);
 	for button in [bar, peers] {
-		app.ui.insert_before(lead, button, Some(before));
 		app.ui.on_action::<ToggleHost>(button, move |doc, _| {
 			super::defer(doc, move |app| toggle_popover(app, button));
 			true
@@ -453,11 +453,9 @@ pub(super) fn initial(name: &str) -> String {
 /// Most initials a peer stack shows before `+N`.
 const STACK: usize = 3;
 
-/// Shows the signed-in account, then the others attached to the current
-/// session's host ([`others`]), as the peer stack (hidden when there is
-/// neither).
+/// Keeps the account at the end of the strip as other clients come and go.
 fn render_stack(app: &mut Tern) -> NodeId {
-	let lead = tabbar::lead(app);
+	let strip = tabbar::strip(app);
 	let me = account::signed_in_as(app).map(str::to_owned);
 	let next = others(app, app.session.current_host());
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
@@ -478,18 +476,18 @@ fn render_stack(app: &mut Tern) -> NodeId {
 		),
 	};
 	let mut avatar = None;
-	let stack = ui!(retain &mut app.ui, lead =>
-		<button class="tn-peers" hidden={me.is_none() && next.is_empty()} title={&title}
+	let stack = ui!(retain &mut app.ui, strip =>
+		<button id="tn-peers" class="tn-peers" hidden={me.is_none() && next.is_empty()} title={&title}
 			aria-label={&title} aria-haspopup="dialog" aria-expanded="false" on:click={ToggleHost}>
-			if let Some(name) = &me {
-				<span ref={&mut avatar} class="tn-peer-av tn-me" aria-hidden="true">{initial(name)}</span>
-				<span class="tn-peers-nm" aria-hidden="true">{name}</span>
-			}
 			for other in next.iter().take(STACK), key = other.chain.clone() {
 				<span class={tint(other.conn)} aria-hidden="true">{initial(&other.name)}</span>
 			}
 			if next.len() > STACK {
 				<span class="tn-peer-more" aria-hidden="true">{format!("+{}", next.len() - STACK)}</span>
+			}
+			if let Some(name) = &me {
+				<span ref={&mut avatar} class="tn-peer-av tn-me" aria-hidden="true">{initial(name)}</span>
+				<span class="tn-peers-nm" aria-hidden="true">{name}</span>
 			}
 		</button>
 	);
@@ -525,23 +523,12 @@ fn tint(conn: u64) -> &'static str {
 // ---------------------------------------------------------------- popover
 
 /// Opens the current host's popover, or closes it.
-fn toggle_popover(app: &mut Tern, current: NodeId) {
+fn toggle_popover(app: &mut Tern, button: NodeId) {
 	if app.hosts.popover.is_some() {
 		close_popover(app);
 		return;
 	}
 	let host = app.session.current_host();
-	// A strip names a remote here. Vertical tabs use their own host
-	// headings instead, and the dock seats a popover on its actual invoker.
-	let bar = bar_button(&app.ui);
-	let button = if super::shell::layout(app) != Some(crate::settings::Layout::Dock)
-		&& app.session.host(host).is_some_and(|h| !h.is_local())
-		&& app.ui.rect(bar).raw().w > 0.0
-	{
-		bar
-	} else {
-		current
-	};
 	let at = app.ui.rect(button).raw();
 	open_popover_from(app, host, Some(button), at.x, at.y + at.h + 6.0);
 	// The button keeps its open look while its popover shows.
@@ -553,8 +540,7 @@ pub fn open_popover(app: &mut Tern, host: HostId, x: f32, y: f32) {
 	open_popover_from(app, host, None, x, y);
 }
 
-/// Opens host `host`'s popover, seating it on the dock when `invoker` sits
-/// in `#tabbar`, otherwise clamping its top-left to viewport (`x`, `y`).
+/// Opens host `host`'s popover from its control or a viewport point.
 fn open_popover_from(app: &mut Tern, host: HostId, invoker: Option<NodeId>, x: f32, y: f32) {
 	let prev = app
 		.hosts
@@ -596,8 +582,8 @@ fn open_popover_from(app: &mut Tern, host: HostId, invoker: Option<NodeId>, x: f
 	}
 }
 
-/// Positions the open host popover: seated on the dock when a dock control
-/// opened it, else clamped inside the viewport from its anchor point.
+/// Follows the control that opened the popover as the window resizes.
+/// Host headings without a control supply a viewport point instead.
 fn place_popover(app: &mut Tern) {
 	let Some(pop) = app.hosts.popover else {
 		return;
@@ -620,13 +606,24 @@ fn place_popover(app: &mut Tern) {
 		return;
 	}
 	app.ui.remove_class(card, "docked");
-	use stencil_ui::top_layer::{Anchor, AnchorPlacement, AnchorSizing};
+	use stencil_ui::top_layer::{Anchor, AnchorGeometry, AnchorPlacement, AnchorSizing};
+	let (anchor, gap) = match pop.invoker {
+		Some(button) => (Anchor::Node(button), 6.0),
+		None => (Anchor::Point([pop.at.0, pop.at.1].into()), 0.0),
+	};
+	app.ui
+		.observe_layer_anchor(card, |doc, node, p: AnchorGeometry| {
+			doc.style(node).var(
+				"--hp-origin",
+				super::dock::anchor(p.reference.center().x, p.bounds.x, p.bounds.w),
+			);
+		});
 	app.ui.set_layer_anchor_sizing(
 		card,
 		Some(AnchorPlacement {
-			anchor: Anchor::Point([pop.at.0, pop.at.1].into()),
+			anchor,
 			prefer: stencil_ui::placement::Side::Below,
-			gap:    0.0,
+			gap,
 			margin: EDGE,
 		}),
 		AnchorSizing::Fixed(stencil_ui::placement::Overflow::Prefer),
@@ -2664,6 +2661,37 @@ mod tests {
 				.any(|h| h.address().contains("10.0.0.4")),
 			"nothing was added"
 		);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_remote_sessions_account_menu_follows_the_avatar_not_the_host() {
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let host = app.session.stage_host("me@devbox").expect("a host");
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.new_space_on(host, None);
+		account::Script::SignedIn { name: None, picture: None }
+			.run(&mut app)
+			.expect("sign in");
+		app.ui.set_viewport(1120.0, 780.0, 1.0);
+		app.render();
+		stencil_window::update(&mut app, 1000.0);
+		let avatar = app.ui.get_element_by_id("tn-peers").unwrap();
+		let bell = super::super::inbox::badge_button(&app).unwrap();
+		assert!(app.ui.rendered(bar_button(&app.ui)));
+		toggle_popover(&mut app, avatar);
+		let menu = app.ui.query_all(".tn-hp").unwrap()[0];
+		for (time, width) in [(1500.0, 1120.0), (2000.0, 1440.0)] {
+			app.ui.set_viewport(width, 780.0, 1.0);
+			stencil_window::update(&mut app, time);
+			let button = app.ui.rect(avatar).raw();
+			let card = app.ui.rect(menu).raw();
+			assert!(button.x >= app.ui.rect(bell).raw().right());
+			assert!(card.x <= button.center().x && card.right() >= button.center().x);
+			assert!(card.right() <= width && card.y >= button.bottom());
+		}
 	}
 
 	#[cfg(native)]

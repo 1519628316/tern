@@ -936,7 +936,8 @@ pub fn apply(app: &mut Tern) {
 			app.ui.insert_before(tools, bell, Some(more));
 		} else {
 			let strip = tabbar::strip(app);
-			app.ui.append(strip, bell);
+			let peers = slot(&app.ui, "tn-peers");
+			app.ui.insert_before(strip, bell, Some(peers));
 		}
 	}
 	#[cfg(native)]

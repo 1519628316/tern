@@ -21,6 +21,10 @@ versions (`src/changelog.rs`).
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
 
+#### Tabs
+
+- Your account picture now sits at the far right of the tab bar, after Inbox
+
 ### Fixed
 
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
