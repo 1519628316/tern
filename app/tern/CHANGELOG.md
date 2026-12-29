@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### macOS
+
+- Option+Arrow word navigation, word deletion, and double-click selection now segment CJK text by words instead of jumping across whole CJK runs
+
 ## 1.0.7
 
 ### Changed
