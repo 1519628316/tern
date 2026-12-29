@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### iOS & Android
+
+- Going back from Hosts on Android left an accent-colored line down the drawer's edge
+
 ## 1.0.7
 
 ### Changed

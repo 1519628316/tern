@@ -389,7 +389,10 @@
 			transform: translateX(calc(var(--ph-dw) * -0.3));
 			padding-top: var(--tn-top, 0px);
 			touch-action: pan-y;
+			/* it holds the keyboard for its rows, and rings none of its own: Android's Back
+		   reaches Hosts as Escape, a key, so the drawer it opens is `:focus-visible` */
 			outline: none;
+			box-shadow: none;
 			will-change: transform;
 			transition: transform 0.42s var(--out);
 			/* out of sight and out of reach once the window covered it again
