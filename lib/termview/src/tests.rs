@@ -1224,6 +1224,24 @@ fn windows_right_click_copy_or_paste_mode_copies_and_clears_a_selection() {
 	right_click(&mut doc, blank, false);
 	assert_eq!(&*actions.borrow(), &[TermAction::RequestPaste]);
 
+	// So does text selected outside the cells, as in a surface block: the
+	// document's selection, which a press on the cells drops.
+	actions.borrow_mut().clear();
+	let note = doc.create(Tag::P);
+	doc.append(body, note);
+	doc.append_text(note, "surface");
+	doc.update(0.0);
+	let r = doc.rect(note).raw();
+	let (x, y, button) = (r.x + 4.0, r.y + r.h / 2.0, PointerButton::Primary);
+	let (pointer, mods) = (stencil_ui::Pointer::MOUSE, Modifiers::default());
+	doc.handle_input(stencil_ui::InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
+	doc.handle_input(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+	assert_eq!(stencil_ui::input::selection_text(&doc), "surface");
+	right_click(&mut doc, blank, false);
+	assert_eq!(doc.copied(), Some("surface"));
+	assert_eq!(stencil_ui::input::selection_text(&doc), "");
+	assert!(actions.borrow().is_empty(), "nor may this copying click paste");
+
 	// A link without a selection still opens the menu.
 	actions.borrow_mut().clear();
 	right_click(&mut doc, link, false);

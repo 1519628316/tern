@@ -246,12 +246,22 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 	}
 }
 
+/// Whether `ev` is a plain right-click that copies a selection or pastes
+/// ([`RightClick::CopyOrPaste`]).
+fn copies_or_pastes(grid: &Grid, ev: &Event) -> bool {
+	grid.options.keyboard == Keyboard::Windows
+		&& grid.options.right_click == RightClick::CopyOrPaste
+		&& ev.button == PointerButton::Secondary
+		&& ev.mods == Modifiers::default()
+}
+
 /// Press on the grid: focuses it; reports the press to a program tracking
 /// the mouse (unless shift is held), opens a URL on ⌘-click, else the
 /// primary button selects (double-click: word, triple: line, shift:
 /// extend), the secondary opens the context menu (on Windows, pastes when
-/// there is no selection or link or opens the context menu per
-/// [`Options::right_click`]; Shift always opens the menu), the middle button
+/// there is no selection or link, copies a selection or else pastes, or opens
+/// the context menu per [`Options::right_click`]; Shift always opens the
+/// menu), the middle button
 /// pastes the primary selection and the Back side button goes back
 /// ([`TermAction::Back`]). On surface content the secondary opens the context
 /// menu, the middle button pastes and Back goes back too (a node with its own
@@ -372,11 +382,24 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			pressed = Pressed::Done;
 		} else {
 			ev.prevent();
-			ui.clear_selection();
-			grid.focus(ui);
-			if let Some(term) = term {
-				pressed = grid_press(ui, grid, term, ev, plain);
+			// Text selected inside a surface block is the document's selection,
+			// which this press would drop: a copying click takes it first. One
+			// whose copy waits for unloaded text stays until that finishes.
+			let copied = if copies_or_pastes(grid, ev)
+				&& !term.as_deref().is_some_and(|t| t.screen().has_selection())
+			{
+				grid.copy_outcome(ui, None, true)
+			} else {
+				CopyOutcome::None
+			};
+			if copied != CopyOutcome::Deferred {
+				ui.clear_selection();
 			}
+			grid.focus(ui);
+			pressed = match (copied, term) {
+				(CopyOutcome::None, Some(term)) => grid_press(ui, grid, term, ev, plain),
+				_ => Pressed::Done,
+			};
 		}
 	});
 	if !ran {
