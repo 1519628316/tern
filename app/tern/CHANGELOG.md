@@ -28,6 +28,10 @@ versions (`src/changelog.rs`).
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
+#### Remote
+
+- Remote panes reconnect and resync if their output stream fails instead of staying frozen while input still works
+
 ## 1.0.7
 
 ### Changed
