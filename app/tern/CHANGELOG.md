@@ -16,13 +16,13 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Each tab remembers its own Files pane width
+- Newly opened windows use less video memory at many sizes, until they are enlarged
 
 ## 1.0.7
 
 ### Changed
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
-- Newly opened windows use less video memory at many sizes, until they are enlarged
 
 ### Fixed
 
