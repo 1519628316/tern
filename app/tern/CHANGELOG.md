@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Settings › Appearance › Background shows thumbnails beside filenames and a larger preview before you apply an image.
 
+### Changed
+
+- Each tab remembers its own Files pane width
+
 ## 1.0.7
 
 ### Changed
@@ -55,6 +59,10 @@ versions (`src/changelog.rs`).
 #### Remote
 
 - **Hibernate idle panes** could show the host's old setting after reconnecting
+
+#### macOS
+
+- Icons, SVGs and Mermaid diagrams were blank on Macs with Intel HD Graphics 530
 
 #### Windows
 
