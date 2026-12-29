@@ -486,6 +486,23 @@ impl WebView {
 		}
 	}
 
+	/// Zooms the page by `zoom` (positive; 1: none): its viewport is the
+	/// view's size over it, drawn `zoom` times as large.
+	///
+	/// iOS lays a page out at the viewport its `<meta name="viewport">` asks
+	/// for. `pageZoom` scales the content but not that viewport, so a
+	/// `width=device-width` page ends short of the view's edge below 1 and
+	/// past it above. The view scale divides the viewport too. A `WebKit`
+	/// without that private property shows the page unzoomed.
+	fn zoom_page(&self, zoom: f64) {
+		if self.class().responds_to(sel!(_setViewScale:)) {
+			// SAFETY: selector presence checked on the line above; it takes a
+			// positive CGFloat (does nothing when unchanged), on the main
+			// thread.
+			let _: () = unsafe { msg_send![self, _setViewScale: zoom] };
+		}
+	}
+
 	/// Gives it keyboard focus, or hands focus back to the app's view while
 	/// the page holds it (its content view, a subview, is first responder:
 	/// the web view itself never is).
@@ -642,14 +659,7 @@ impl Entry {
 			self.bars.set(look.scrollbars);
 			self.web.show_scrollbars(look.scrollbars);
 		}
-		// SAFETY: `pageZoom` is a CGFloat property (iOS 14+), accessed on the
-		// main thread.
-		unsafe {
-			let current: f64 = msg_send![&*self.web, pageZoom];
-			if (current - look.page_zoom).abs() > 1e-6 {
-				let _: () = msg_send![&*self.web, setPageZoom: look.page_zoom];
-			}
-		}
+		self.web.zoom_page(look.page_zoom);
 		let uneven = even.is_none().then_some(radius);
 		drop(look);
 		let tilt = layer_of(&self.tilt);
