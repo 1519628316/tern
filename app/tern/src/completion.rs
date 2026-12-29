@@ -228,7 +228,14 @@ const COMMANDS: &[Cmd] = &[
 				..cmd("session", "a session with one tab")
 			},
 			Cmd {
-				flags: LAUNCH,
+				flags: &[
+					JSON,
+					WINDOW,
+					flag("--create", "make the session when it is missing"),
+					CWD,
+					KEEP_OPEN,
+					END_ON_SUCCESS,
+				],
 				args: &[Arg::Session],
 				dashes: Some(Arg::Line),
 				..cmd("tab", "a tab, in the session shown unless named")

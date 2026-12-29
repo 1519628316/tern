@@ -2545,13 +2545,13 @@ return page.ok
 
 ```lua
 declare extern type LayoutCx with
-	function new_tab(self, launch: Launch?, reveal: Reveal?): number?
+	function new_tab(self, launch: Launch?, opts: TabOpts?): number?
 	function split(self, target: number, dir: Dir, launch: Launch?, reveal: Reveal?): number?
 	function focus(self, pane: number): ()
 	function close(self, pane: number): ()
 	function move(self, pane: number, target: number, dir: Dir | "swap", reveal: Reveal?): boolean
 	function resize(self, pane: number, dir: Dir, cells: number): boolean
-	function tab(self, spec: TabSpec, reveal: Reveal?): (number?, string?)
+	function tab(self, spec: TabSpec, opts: TabOpts?): (number?, string?)
 	function move_to_tab(self, pane: number, tab: number, reveal: Reveal?): (boolean, string?)
 	function move_to_new_tab(self, pane: number, session: number?, reveal: Reveal?): (number?, string?)
 	function float(self, pane: number, over: number?, corner: Corner?, opts: FloatOpts?): (boolean, string?)
@@ -2573,18 +2573,19 @@ type Dir = "right" | "down" | "left" | "up"
 type Corner = "tl" | "tr" | "bl" | "br"
 type TabColor = "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"
 type Reveal = { focus: boolean? }
+type TabOpts = { focus: boolean?, session: string? }
 type FloatOpts = { focus: boolean?, size: { number }? }
 ```
 
 | Method | Behavior | Returns |
 | --- | --- | --- |
-| `new_tab(launch?)` | Opens a tab in the current session running `launch`, makes it active | The new pane, or `nil` when `launch.block` names a type the host lacks |
+| `new_tab(launch?, opts?)` | Opens a tab running `launch` in the current session or `opts.session`, makes it active | The new pane, or `nil` when `launch.block` names a type the host lacks |
 | `split(target, dir, launch?)` | Splits pane `target` with a new pane on its `dir` side, on `target`'s host, in `target`'s directory unless `launch.cwd` is set; the new pane takes its tab's focus | The new pane, or `nil` when `target` is in no tab or the block type is missing |
 | `focus(pane)` | Focuses the pane (in this window) and clears its alert at once, as the user seeing it does; focusing back in the same callback leaves it cleared | nothing |
 | `close(pane)` | Raw session close for plugins and Carly | nothing |
 | `move(pane, target, dir, reveal?)` | Moves pane to target's edge, or swaps for `"swap"`; reveals by default for plugins and Carly | `true` when it moved, `false` when it was refused |
 | `resize(pane, dir, cells)` | Moves the pane's nearest divider toward dir by about cells; negative moves it the other way | `true` when a divider moved, `false` when none did |
-| `tab(spec)` | Builds a workspace tab and names it | The tab id (`nil` when its first pane can't start), then an error string when any pane couldn't start ([Workspaces](#workspaces)) |
+| `tab(spec, opts?)` | Builds a workspace tab in the current session or `opts.session` and names it | The tab id (`nil` when its first pane can't start), then an error string when any pane couldn't start ([Workspaces](#workspaces)) |
 
 `split`, `move` and `resize` raise ``unknown direction `<dir>` (right, down,
 left or up)``. `move` refuses (returns `false`) to move a pane to another
@@ -2594,6 +2595,18 @@ host.
 creation reveals as before, `move` focuses the moved block, and a default
 `split` hands its target tab's focus to the new block without switching tabs.
 Explicit true reveals the result; false preserves shown focus.
+
+`TabOpts` is `Reveal` plus `session`, the name of the session the tab opens in
+(exact, else in any case). It is looked up on the host the tab opens on: the
+current one for plugins. When that host has none, Tern creates it with the
+tab as its first, so no extra shell starts; when the tab can't open, no
+session is left behind. A session made this way keeps its name when its only
+tab is renamed. A blank name, or a value that isn't a string (a session id),
+raises.
+
+```lua
+cx.layout:new_tab({ cwd = "/src/api", command = "omp" }, { session = "Profiles" })
+```
 
 `move_to_tab` puts a block beside the destination tab's focused leaf;
 `move_to_new_tab` makes a final tab in the block's own or specified session.

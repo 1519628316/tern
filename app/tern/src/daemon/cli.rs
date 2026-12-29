@@ -76,8 +76,8 @@ pub(crate) const COMMANDS: [&str; 35] = [
 pub(crate) const SYNTAX: [(&str, &str); 53] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
-	("new", "tern new session NAME [LAUNCH]            "),
-	("new", "tern new tab [SESSION] [LAUNCH]           "),
+	("new", "tern new session NAME [LAUNCH]             "),
+	("new", "tern new tab [SESSION [--create]] [LAUNCH] "),
 	("split", "tern split BLOCK right|down [LAUNCH]      "),
 	("run", "tern run BLOCK COMMAND...                 "),
 	("move", "tern move BLOCK below|above|left-of|right-of BLOCK"),
@@ -304,6 +304,9 @@ const VALUED: [&str; 16] = [
 ];
 /// The flags of a block's launch.
 const LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
+/// The flags of `tern new tab SESSION`: [`LAUNCH`]'s, and making SESSION
+/// when it is missing.
+const NEW_TAB: [&str; 4] = ["--create", "--cwd", "--keep-open", "--end-on-success"];
 
 /// Whether `tern <name>` is one of these commands.
 pub fn handles(name: &str) -> bool {
@@ -572,6 +575,15 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				args
 					.script()?
 					.new_session_with_args(session, &args.launch(true), &args.command)?;
+			print_created(created, json)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("new", ["tab", session]) if args.has("--create") => {
+			args.allow(&NEW_TAB)?;
+			let created =
+				args
+					.script()?
+					.new_tab_in_named(session, &args.launch(true), &args.command)?;
 			print_created(created, json)?;
 			Ok(ExitCode::SUCCESS)
 		},

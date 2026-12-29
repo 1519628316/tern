@@ -105,14 +105,14 @@ scripts: a remote pane's id is spelled differently there.
 
 | Method | Effect |
 | --- | --- |
-| `cx.layout:new_tab(launch?)` | Opens a tab in the current session running `launch`, makes it active, returns its pane. |
+| `cx.layout:new_tab(launch?, opts?)` | Opens a tab running `launch`, makes it active, returns its pane. It opens in the current session, or in the one `opts.session` names, created with this tab as its first when missing. |
 | `cx.layout:split(target, dir, launch?)` | Splits pane `target` with a new pane on its `dir` side running `launch`; the new pane takes its tab's focus. Returns the new pane. |
 | `cx.layout:focus(pane)` | Focuses a pane in this window. |
 | `cx.layout:close(pane)` | Closes a pane. |
 | `cx.layout:move(pane, target, dir)` | Moves `pane` to the `dir` side of `target`. Returns `false` when either pane is missing or they are on different hosts. |
 | `cx.layout:resize(pane, dir, cells)` | Moves the pane's nearest divider toward `dir` by about `cells` of the pane's cells; a negative count moves it the other way. Returns `false` when no split runs that way. |
 | `cx.layout:set_ratio(tab, split, ratio)` | Sets split `split`'s `ratio` (its first side's share, between 0 and 1 exclusive) in tab `tab`, as dragging its divider would: every pane keeps its minimum size. Split ids come from `cx.session:layout(tab)`. Returns `false` when the tab has no such split. |
-| `cx.layout:tab(spec)` | Builds a workspace tab (below); returns its tab id. |
+| `cx.layout:tab(spec, opts?)` | Builds a workspace tab (below); returns its tab id. Takes `new_tab`'s `opts`. |
 
 `dir` is `"right"`, `"down"`, `"left"` or `"up"`; anything else raises
 `unknown direction`.

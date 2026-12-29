@@ -1711,6 +1711,9 @@ export type Corner = "tl" | "tr" | "bl" | "br"
 export type TabColor = "red" | "orange" | "yellow" | "green" | "teal" | "blue" | "purple" | "pink"
 --- Reveal a result (default true); plugins and Carly share the same defaults.
 export type Reveal = { focus: boolean? }
+--- Window only: where `cx.layout:new_tab` and `:tab` open their tab. `session` names the session (any case) on the
+--- host the tab opens on; a missing one is created with the tab as its first. Default: the current session.
+export type TabOpts = { focus: boolean?, session: string? }
 --- Window only: `cx.layout:float` options. `size = {w, h}` sets its glance size (focusing still grows it): each
 --- value up to 1 is that share of the frame it floats over, above 1 about that many terminal cells (columns wide,
 --- rows tall); the layout clamps it to the frame.
@@ -2736,8 +2739,8 @@ end
 
 --- Window only: `cx.layout`, pane and tab arrangement.
 declare extern type LayoutCx with
-	--- Opens a tab running launch and reveals it by default.
-	function new_tab(self, launch: Launch?, reveal: Reveal?): number?
+	--- Opens a tab running launch and reveals it by default; `session` names its session, created when missing.
+	function new_tab(self, launch: Launch?, opts: TabOpts?): number?
 	--- Splits target; the default gives its tab's focus to the new pane without switching tabs.
 	function split(self, target: number, dir: Dir, launch: Launch?, reveal: Reveal?): number?
 	--- Focuses a pane in this window and clears its alert (inbox entry and tab mark).
@@ -2748,8 +2751,8 @@ declare extern type LayoutCx with
 	function move(self, pane: number, target: number, dir: Dir | "swap", reveal: Reveal?): boolean
 	--- Grows (or, negative, shrinks) pane toward dir by cells; false when no divider moved.
 	function resize(self, pane: number, dir: Dir, cells: number): boolean
-	--- Builds and names a workspace tree; returns tab and any launch failure.
-	function tab(self, spec: TabSpec, reveal: Reveal?): (number?, string?)
+	--- Builds and names a workspace tree; returns tab and any launch failure. Takes `new_tab`'s options.
+	function tab(self, spec: TabSpec, opts: TabOpts?): (number?, string?)
 	--- Moves pane beside the destination tab's focused leaf.
 	function move_to_tab(self, pane: number, tab: number, reveal: Reveal?): (boolean, string?)
 	--- Moves pane to a new last tab (default its own session), returning the tab.
