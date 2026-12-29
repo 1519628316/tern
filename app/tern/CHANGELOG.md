@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Each tab remembers its own Files pane width
+- Terminal notifications sent in many pieces use less memory, especially when they include a large icon
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
 #### Carly
