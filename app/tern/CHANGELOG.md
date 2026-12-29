@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- SQLite plots could freeze or crash Tern with extreme dates or a wide range of values on a logarithmic axis
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
