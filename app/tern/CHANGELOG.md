@@ -24,6 +24,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A PDF could freeze while drawing a character from an embedded Type 1 font
+
 #### omp & agent chats
 
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
