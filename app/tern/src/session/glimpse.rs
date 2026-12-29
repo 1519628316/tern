@@ -443,14 +443,14 @@ mod tests {
 		s.settings.browser_data = crate::settings::BrowserData::Profile(String::from("Work"));
 		let work = s.new_page_profile(std::path::Path::new("/tmp"), hosts::LOCAL);
 		assert_ne!(work, WebProfile::Default);
-		let keep: [&dyn Fn(&mut Session, u64); 4] = [
-			&|s, _| assert!(s.keep_glimpse(Where::Tab).is_some()),
-			&|s, g| assert!(s.move_pane(g, a, Place::Edge(Dir::Left))),
-			&|s, g| assert!(s.move_pane(g, b, Place::Float(Corner::TopLeft))),
-			&|s, g| assert!(s.move_pane(g, b, Place::Swap)),
+		let drops = [
+			None,
+			Some((a, Place::Edge(Dir::Left))),
+			Some((b, Place::Float(Corner::TopLeft))),
+			Some((b, Place::Swap)),
 		];
 		let first = s.nav.active;
-		for keep in keep {
+		for drop in drops {
 			s.select_tab(first);
 			let g = glimpse(&mut s, "one.html");
 			let page =
@@ -466,7 +466,11 @@ mod tests {
 				.move_to(named("mine"));
 			let saved = s.structure(hosts::LOCAL);
 			assert!(saved.panes.iter().all(|p| p.id != g), "a restart forgets it");
-			keep(&mut s, g);
+			let kept = match drop {
+				Some((target, place)) => s.move_pane(g, target, place),
+				None => s.keep_glimpse(Where::Tab).is_some(),
+			};
+			assert!(kept, "{drop:?}");
 			let tabs = s.pane(g).and_then(Pane::tabs).expect("a page");
 			let stores: Vec<_> = tabs.iter().map(|(_, page)| page.profile.clone()).collect();
 			assert_eq!(stores.iter().filter(|p| **p == work).count(), 2, "{stores:?}");
