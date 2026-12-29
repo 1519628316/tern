@@ -183,7 +183,7 @@ pub(crate) fn interpret_content_with_text(
 	shared_images: Option<&SharedImageCache>,
 ) -> (OperatorList, RawText) {
 	let mut font_cache = FontCache { shared: shared_fonts, by_key: HashMap::default() };
-	let mut type3_cache = Type3Cache::default();
+	let mut work = PageWork::default();
 	let mut ops = OperatorList::new();
 	let mut text_runs = RawText::default();
 	interpret_inner(
@@ -196,7 +196,7 @@ pub(crate) fn interpret_content_with_text(
 		collect_text,
 		&mut font_cache,
 		shared_images,
-		&mut type3_cache,
+		&mut work,
 		&mut ops,
 		&mut text_runs,
 	);
@@ -214,9 +214,27 @@ struct FontCache<'a> {
 	by_key: HashMap<FontCacheKey, Arc<PdfFont>>,
 }
 
+/// Shared by all nested interpreters for one page, not by the document.
 #[derive(Default)]
-struct Type3Cache {
-	by_glyph: HashMap<(usize, u32), Arc<OperatorList>>,
+struct PageWork {
+	by_glyph:     HashMap<(usize, u32), Arc<OperatorList>>,
+	active_forms: Vec<Option<ObjRef>>,
+	form_tokens:  usize,
+	form_calls:   usize,
+	form_bytes:   usize,
+}
+
+impl PageWork {
+	const MAX_FORM_BYTES: usize = 64 << 20;
+	const MAX_FORM_CALLS: usize = 16_384;
+	const MAX_FORM_TOKENS: usize = 1_000_000;
+
+	fn can_enter_form(&self, reference: Option<ObjRef>) -> bool {
+		self.form_calls < Self::MAX_FORM_CALLS
+			&& self.form_bytes < Self::MAX_FORM_BYTES
+			&& self.form_tokens < Self::MAX_FORM_TOKENS
+			&& (reference.is_none() || !self.active_forms.contains(&reference))
+	}
 }
 
 struct DefaultDeviceCs {
@@ -322,7 +340,7 @@ fn interpret_inner(
 	collect_text: bool,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 	ops: &mut OperatorList,
 	text_runs: &mut RawText,
 ) {
@@ -332,6 +350,12 @@ fn interpret_inner(
 
 	let text_only = mode == InterpretMode::TextOnly;
 	let tokens = parse_content_tokens(content);
+	if !work.active_forms.is_empty() {
+		work.form_tokens = work.form_tokens.saturating_add(tokens.len());
+		if work.form_tokens > PageWork::MAX_FORM_TOKENS {
+			return;
+		}
+	}
 	let mut operands: Vec<Object> = Vec::with_capacity(16);
 	let mut state = GraphicsState::initial(initial_ctm);
 	let mut stack: Vec<GraphicsState> = Vec::new();
@@ -463,7 +487,7 @@ fn interpret_inner(
 								&mut state,
 								font_cache,
 								shared_images,
-								type3_cache,
+								work,
 								ops,
 							);
 						}
@@ -749,7 +773,7 @@ fn interpret_inner(
 							depth,
 							font_cache,
 							shared_images,
-							type3_cache,
+							work,
 						) {
 							state.stroke_paint = paint.clone();
 							ops.push(Op::SetStrokePaint(paint));
@@ -764,7 +788,7 @@ fn interpret_inner(
 							depth,
 							font_cache,
 							shared_images,
-							type3_cache,
+							work,
 						) {
 							state.fill_paint = paint.clone();
 							ops.push(Op::SetFillPaint(paint));
@@ -794,7 +818,7 @@ fn interpret_inner(
 								collect_text,
 								font_cache,
 								shared_images,
-								type3_cache,
+								work,
 								ops,
 								text_runs,
 							);
@@ -894,7 +918,7 @@ fn interpret_inner(
 								collect_text,
 								font_cache,
 								shared_images,
-								type3_cache,
+								work,
 								&mut glyphs,
 								text_runs,
 							);
@@ -922,7 +946,7 @@ fn interpret_inner(
 								collect_text,
 								font_cache,
 								shared_images,
-								type3_cache,
+								work,
 								&mut glyphs,
 								text_runs,
 							);
@@ -956,7 +980,7 @@ fn interpret_inner(
 								collect_text,
 								font_cache,
 								shared_images,
-								type3_cache,
+								work,
 								&mut glyphs,
 								text_runs,
 							);
@@ -986,7 +1010,7 @@ fn interpret_inner(
 											collect_text,
 											font_cache,
 											shared_images,
-											type3_cache,
+											work,
 											&mut glyphs,
 											text_runs,
 										);
@@ -1114,7 +1138,7 @@ fn resolve_scn_paint(
 	depth: usize,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 ) -> Option<PdfPaint> {
 	if cs.is_pattern() {
 		let pat_name = operands.last()?.as_name()?;
@@ -1178,7 +1202,7 @@ fn resolve_scn_paint(
 			false,
 			font_cache,
 			shared_images,
-			type3_cache,
+			work,
 			&mut pat_ops,
 			&mut ignored_text,
 		);
@@ -1211,7 +1235,7 @@ fn apply_ext_gstate(
 	state: &mut GraphicsState,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 	ops: &mut OperatorList,
 ) {
 	let Some(gs_obj) = lookup_resource(resources, "ExtGState", name, xref) else {
@@ -1328,15 +1352,9 @@ fn apply_ext_gstate(
 				ops.push(Op::SetSoftMask(None));
 			},
 			Object::Dict(sm_dict) => {
-				if let Some(sm) = compile_soft_mask(
-					sm_dict,
-					resources,
-					xref,
-					depth,
-					font_cache,
-					shared_images,
-					type3_cache,
-				) {
+				if let Some(sm) =
+					compile_soft_mask(sm_dict, resources, xref, depth, font_cache, shared_images, work)
+				{
 					ops.push(Op::SetSoftMask(Some(Arc::new(sm))));
 				}
 			},
@@ -1352,7 +1370,7 @@ fn compile_soft_mask(
 	depth: usize,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 ) -> Option<SoftMask> {
 	let luminosity = sm_dict.get_name("S") == Some("Luminosity");
 	let g_obj = sm_dict.get("G")?;
@@ -1400,7 +1418,7 @@ fn compile_soft_mask(
 		false,
 		font_cache,
 		shared_images,
-		type3_cache,
+		work,
 		&mut mask_ops,
 		&mut ignored_text,
 	);
@@ -1430,7 +1448,7 @@ fn execute_xobject(
 	collect_text: bool,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 	ops: &mut OperatorList,
 	text_runs: &mut RawText,
 ) {
@@ -1468,12 +1486,19 @@ fn execute_xobject(
 			}
 		},
 		Some("Form") => {
-			if depth >= MAX_RECURSION_DEPTH {
+			if depth >= MAX_RECURSION_DEPTH || !work.can_enter_form(obj_ref) {
 				return;
 			}
+			work.form_calls += 1;
 			let Ok(bytes) = xref.resolve_stream_bytes(stream, obj_ref) else {
 				return;
 			};
+			// Even cached streams have to be tokenized again for each call.
+			work.form_bytes = work.form_bytes.saturating_add(bytes.len());
+			if work.form_bytes > PageWork::MAX_FORM_BYTES {
+				return;
+			}
+			work.active_forms.push(obj_ref);
 			let matrix = stream
 				.dict
 				.get("Matrix")
@@ -1512,13 +1537,14 @@ fn execute_xobject(
 				collect_text,
 				font_cache,
 				shared_images,
-				type3_cache,
+				work,
 				ops,
 				text_runs,
 			);
 			if mode == InterpretMode::Full {
 				ops.push(Op::EndGroup);
 			}
+			work.active_forms.pop();
 		},
 		_ => {},
 	}
@@ -1608,7 +1634,7 @@ fn show_text_bytes(
 	collect_text: bool,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 	glyphs_out: &mut Vec<PositionedGlyph>,
 	text_runs: &mut RawText,
 ) {
@@ -1675,7 +1701,7 @@ fn show_text_bytes(
 					depth,
 					font_cache,
 					shared_images,
-					type3_cache,
+					work,
 				);
 				(trm * font.font_matrix(), None, proc_ops)
 			} else {
@@ -1759,13 +1785,13 @@ fn compile_type3_glyph(
 	depth: usize,
 	font_cache: &mut FontCache<'_>,
 	shared_images: Option<&SharedImageCache>,
-	type3_cache: &mut Type3Cache,
+	work: &mut PageWork,
 ) -> Option<Arc<OperatorList>> {
 	if depth >= MAX_RECURSION_DEPTH {
 		return None;
 	}
 	let key = (Arc::as_ptr(font) as usize, code);
-	if let Some(cached) = type3_cache.by_glyph.get(&key) {
+	if let Some(cached) = work.by_glyph.get(&key) {
 		return Some(Arc::clone(cached));
 	}
 	let bytes = font.type3_char_proc(code)?;
@@ -1781,12 +1807,12 @@ fn compile_type3_glyph(
 		false,
 		font_cache,
 		shared_images,
-		type3_cache,
+		work,
 		&mut ops,
 		&mut ignored_text,
 	);
 	let arc = Arc::new(ops);
-	type3_cache.by_glyph.insert(key, Arc::clone(&arc));
+	work.by_glyph.insert(key, Arc::clone(&arc));
 	Some(arc)
 }
 
