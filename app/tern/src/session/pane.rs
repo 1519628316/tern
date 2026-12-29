@@ -2096,3 +2096,6 @@ impl Pane {
 		})
 	}
 }
+
+#[cfg(all(test, desktop))]
+mod tests;

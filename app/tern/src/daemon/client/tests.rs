@@ -13,6 +13,13 @@ use super::{
 	*,
 };
 
+impl Client {
+	/// The daemon is gone for good (window tests).
+	pub(crate) fn lose(&self) {
+		self.shared.push(Update::Lost);
+	}
+}
+
 /// Requests within the byte budget arrive in the order sent, and `close`
 /// finishes the connection cleanly after them.
 #[cfg(unix)]
