@@ -813,7 +813,7 @@ fn actions(app: &Tern, pane: u64, from: NodeId, to: NodeId) -> Vec<Action> {
 		}));
 	}
 	let text = super::read::selection(app, pane).unwrap_or_default();
-	if takes_aside(app, pane) {
+	if aside_draft(app, pane).is_some() {
 		let text = text.clone();
 		out.push(action(Icon::Message, tr!("phone.chat_select.ask_aside"), move |app| {
 			bring_out(app, pane);
@@ -863,20 +863,25 @@ fn find_query(app: &Tern, pane: u64) -> Option<String> {
 		.map(str::to_owned)
 }
 
-/// Whether pane `pane`'s program answers `/btw` (omp's) and its composer takes
-/// a draft from here.
-fn takes_aside(app: &Tern, pane: u64) -> bool {
-	app.session
-		.term_or_mirror(pane)
-		.and_then(|term| term.screen().surfaces().active_inline())
-		.is_some_and(stencil_term::Surface::speaks_omp)
-		&& super::draft::draft(app, pane).is_some()
+/// The draft Ask Aside adds to: that of the surface pane `pane`'s keys edit,
+/// which [`super::surface::Views::redraft`] writes to (a subagent's chat, not
+/// the session it stands in for). `None` when that surface does not answer
+/// `/btw` (omp's do) or has no composer that takes a draft from here.
+fn aside_draft(app: &Tern, pane: u64) -> Option<tern_surface::Draft> {
+	let term = app.session.term_or_mirror(pane)?;
+	let key = term.with_screen_summary(|s| s.editing_id)?;
+	let surface = term
+		.screen()
+		.surfaces()
+		.get(key)
+		.filter(|s| s.speaks_omp())?;
+	app.stage.surfaces(pane)?.view(key)?.draft(&app.ui, surface)
 }
 
 /// Turns pane `pane`'s draft into a `/btw` question about `text`, unsent: the
 /// quote goes ahead of what was typed, which stays, caret included.
 fn ask_aside(app: &mut Tern, pane: u64, text: &str) {
-	let Some(draft) = super::draft::draft(app, pane) else {
+	let Some(draft) = aside_draft(app, pane) else {
 		return;
 	};
 	let (text, kept, cursor) = aside(&draft.text, draft.cursor, &super::composer::quote(text));

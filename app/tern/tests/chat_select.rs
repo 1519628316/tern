@@ -1338,6 +1338,60 @@ fn ask_aside_leaves_what_was_pasted_in_the_draft() {
 	}
 }
 
+/// In a subagent's chat standing in for the session, Ask Aside edits the
+/// draft typed there, not the session's hidden one, and is not offered when
+/// that chat has no composer.
+#[test]
+fn ask_aside_in_a_stand_in_chat_edits_its_own_draft() {
+	let draft = |text: &str| json!(["set", "k.line/input", {"text": text, "cursor": text.len()}]);
+	for composer in [true, false] {
+		let mut chat = Chat::at(2);
+		chat.frame(&json!([draft("main draft")]), 3);
+		// The recorded chat again as the subagent's, its composer under the same
+		// node id as the session's.
+		let last = if composer {
+			draft("sub draft")
+		} else {
+			json!(["del", "e"])
+		};
+		let open = json!({"id": "s:2", "mode": "screen", "inline": true, "role": "omp.session"});
+		let recording = include_str!("../goldens/fixtures/phone-chat-select.jsonl");
+		let mut lines = vec![json!({"t": 0, "dir": "out", "verb": "o", "body": open}).to_string()];
+		lines.extend(
+			recording
+				.lines()
+				.skip(2)
+				.take(3)
+				.map(|line| line.replace("s:1", "s:2").replace("\"r2", "\"sub-r2")),
+		);
+		let last = json!({"sf": "s:2", "s": 3, "ops": [last]});
+		lines.push(json!({"t": 500, "dir": "out", "verb": "f", "body": last}).to_string());
+		let path = chat.dir.path().join("sub.jsonl");
+		std::fs::write(&path, lines.join("\n") + "\n").expect("write the subagent's chat");
+		chat.run(&format!("surface-play \"{}\"", path.display()));
+		chat.run("wait 700");
+
+		let at = chat.word("sub-r2", "merge");
+		chat.hold(at);
+		assert_eq!((chat.selected().as_str(), chat.count(".ts-menu")), ("merge", 1));
+		if !composer {
+			chat.tap(".ts-more");
+			let rows = chat.rows();
+			assert!(rows.iter().any(|r| r == "Copy reply"), "{rows:?}");
+			assert!(!rows.iter().any(|r| r == "Ask Aside"), "no composer to ask in: {rows:?}");
+			continue;
+		}
+		chat.choose("Ask Aside");
+		let edits: Vec<_> = chat
+			.events()
+			.iter()
+			.filter(|e| e["ev"] == "edit")
+			.map(|e| (e["sf"].clone(), e["from"].clone(), e["to"].clone(), e["text"].clone()))
+			.collect();
+		assert_eq!(edits, [(json!("s:2"), json!(0), json!(0), json!("/btw > merge\n\n"))]);
+	}
+}
+
 /// Agent chats and an omp from before the long-press list copy through their
 /// toolbars, a reply without one by its text, and only omp is asked aside.
 #[test]
