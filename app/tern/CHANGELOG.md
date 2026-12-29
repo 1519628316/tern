@@ -29,8 +29,11 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- A new tab from a pane in a folder you may not enter, such as `/root`, starts at home instead of failing with "Could not start the shell"
+
 #### omp & agent chats
 
+- Picking a folder you may not enter for an agent chat shows a warning instead of moving the chat there
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 

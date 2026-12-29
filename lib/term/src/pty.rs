@@ -2250,7 +2250,7 @@ fn child_env(
 		env.set("TERM_PROGRAM", &program.name);
 		env.set("TERM_PROGRAM_VERSION", &program.version);
 	}
-	if cwd.is_dir() {
+	if stencil_os::path::enterable_dir(cwd) {
 		env.set("PWD", cwd);
 	}
 	#[cfg(unix)]

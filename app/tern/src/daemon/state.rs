@@ -79,7 +79,7 @@ use std::{
 use bytes::Bytes;
 use flume::{Receiver, Sender};
 use stencil_hash::{HashMap, HashSet};
-use stencil_os::user::Env;
+use stencil_os::{path::enterable_dir, user::Env};
 use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
 
 use self::file::Log;
@@ -948,12 +948,12 @@ pub(super) fn plan_resume(
 		return None;
 	}
 	let argv = console_argv(&record.argv);
-	// Working directory priority: explicit `cwd` key (must exist or do not
-	// resume!), else OS process cwd at acceptance (if it still exists), else
+	// Working directory priority: explicit `cwd` key (must be enterable or do
+	// not resume!), else OS process cwd at acceptance (if it still is), else
 	// the pane's start directory (never untrusted OSC 7).
 	let cwd = if let Some(explicit) = &record.cwd {
 		let dir = Path::new(explicit);
-		if !dir.is_dir() {
+		if !enterable_dir(dir) {
 			tracing::info!(
 				pane = pane.pane,
 				cwd = %explicit,
@@ -965,7 +965,7 @@ pub(super) fn plan_resume(
 	} else if let Some(pcwd) = record
 		.process_cwd
 		.as_deref()
-		.filter(|d| Path::new(d).is_dir())
+		.filter(|d| enterable_dir(Path::new(d)))
 	{
 		pcwd.to_owned()
 	} else {

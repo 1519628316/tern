@@ -38,9 +38,9 @@ impl Restart {
 	}
 }
 
-/// A restored pane whose program's folder was not there
-/// ([`Daemon::restore_pane`]; an unmounted network drive or checkout): a
-/// login shell at home stands in for the program until the folder is back
+/// A restored pane whose program's folder was not there or could not be
+/// entered ([`Daemon::restore_pane`]; an unmounted network drive or checkout):
+/// a login shell at home stands in for the program until the folder is back
 /// ([`Daemon::resume_awaiting`]), rather than the program running anywhere
 /// else or not at all.
 pub(super) struct Awaiting {
@@ -52,13 +52,13 @@ pub(super) struct Awaiting {
 }
 
 /// The folder `cwd` (a restart's: empty or `~` for the start folder) names
-/// when it is not there now.
+/// when it is not there now, or may not be entered.
 fn unavailable(cwd: &str) -> Option<PathBuf> {
 	if cwd.is_empty() || cwd == "~" {
 		return None;
 	}
 	let dir = expand_home(cwd);
-	(!dir.is_dir()).then_some(dir)
+	(!enterable_dir(&dir)).then_some(dir)
 }
 
 /// The state file and when the state last went into it.
@@ -584,7 +584,7 @@ impl Daemon {
 				.saves
 				.awaiting
 				.get(&id)
-				.is_some_and(|waiting| waiting.dir.is_dir())
+				.is_some_and(|waiting| enterable_dir(&waiting.dir))
 			{
 				continue;
 			}

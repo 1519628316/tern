@@ -867,7 +867,11 @@ impl Session {
 			*program = spec.program;
 			*args = spec.args;
 			*env = spec.env;
-			if let Some(dir) = spec.cwd.map(PathBuf::from).filter(|dir| dir.is_dir()) {
+			if let Some(dir) = spec
+				.cwd
+				.map(PathBuf::from)
+				.filter(|dir| stencil_os::path::enterable_dir(dir))
+			{
 				*cwd = dir;
 			}
 		}

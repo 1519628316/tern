@@ -641,6 +641,34 @@ fn a_program_whose_directory_is_gone_starts_at_home() {
 	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
 }
 
+#[test]
+fn a_program_whose_directory_cannot_be_entered_starts_at_home() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any directory.
+	}
+	let home = PathBuf::from(std::env::var("HOME").expect("HOME"));
+	let home = home.canonicalize().unwrap_or(home);
+	let locked = std::env::temp_dir().join(format!("stencil-pty-locked-{}", std::process::id()));
+	let _ = std::fs::remove_dir(&locked);
+	std::fs::create_dir(&locked).expect("a fixture directory");
+	std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+	let script = "printf 'PWD[%s]\\n' \"$(pwd -P)\"";
+	let started = Terminal::spawn_command(
+		"/bin/sh",
+		&["-c", script],
+		&locked,
+		200,
+		5,
+		stencil_thread::Wake::Noop,
+	);
+	std::fs::remove_dir(&locked).expect("the fixture removed");
+	let mut term = started.expect("spawn");
+	let expected = format!("PWD[{}]", home.display());
+	assert!(wait_for_text(&mut term, &expected, Duration::from_secs(10)), "{}", screen_text(&term));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_program_inherits_no_descriptor_when_linux_close_range_is_limited() {
