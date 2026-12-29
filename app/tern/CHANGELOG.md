@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+- On macOS and X11, a window no longer jumps from its default position when its saved position is ready at launch
+
 ## 1.0.7
 
 ### Changed

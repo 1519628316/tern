@@ -1197,8 +1197,9 @@ impl Session {
 		}
 	}
 
-	/// Takes a ready welcome without waiting. A Wayland window needs its
-	/// geometry before showing; programs still wait for [`Session::set_wake`].
+	/// Takes a ready welcome without waiting, so the view can restore the
+	/// window's place before showing it. Programs still wait for
+	/// [`Session::set_wake`].
 	#[cfg(native)]
 	pub(crate) fn poll_attach(&mut self) -> bool {
 		let Some(result) = self.attached.connecting.as_ref().and_then(Dial::take) else {

@@ -1539,8 +1539,8 @@ impl Doc for Tern {
 			super::quick::sync(self, host);
 		} else {
 			super::csd::request(self, host);
-			#[cfg(target_os = "linux")]
-			if !host.can_position_window() && self.session.poll_attach() {
+			#[cfg(any(target_os = "macos", target_os = "linux"))]
+			if self.session.poll_attach() {
 				self.render();
 			}
 			reopen(self, host, Reopen::BeforeShow);

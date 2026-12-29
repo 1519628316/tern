@@ -1325,8 +1325,9 @@ fn a_restart_launch_restores_window_geometry_before_starting_programs() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut previous = attached(dir.path());
 	let first = previous.focus_id().expect("pane to restore");
-	let size = DSize::new(2560.0, 1411.0);
-	assert!(previous.set_window_place(size, None, Some(false)));
+	let size = DSize::new(1100.0, 680.0);
+	let at = Some(WindowAnchor::ScreenPoints((100, 60)));
+	assert!(previous.set_window_place(size, at, Some(false)));
 	previous.publish();
 	previous
 		.host(LOCAL)
@@ -1357,7 +1358,7 @@ fn a_restart_launch_restores_window_geometry_before_starting_programs() {
 		.recv_timeout(Duration::from_secs(5))
 		.expect("welcome before first frame");
 	assert!(s.poll_attach());
-	assert_eq!(s.take_open_place(), Place { size: Some(size), ..Place::default() });
+	assert_eq!(s.take_open_place(), Place { size: Some(size), at, zoomed: false });
 	assert!(!s.local_settled());
 	assert!(s.panes.iter().all(|p| p.term.is_none()), "no shell before the first frame");
 	let (tx, rx) = flume::bounded(1);
