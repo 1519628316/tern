@@ -776,8 +776,10 @@ impl Interp {
 					.map(Item::Text),
 			);
 		}
+		// `every label` can give the generated node labels of its own.
 		for label in &st.labels {
-			self.label(out, &ctx, &g, label)?;
+			self.work()?;
+			self.nested("labels nested too deep", label, |this| this.label(out, &ctx, &g, label))?;
 		}
 		Ok(g)
 	}

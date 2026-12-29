@@ -144,6 +144,24 @@ fn macros_and_styles_expand() {
 }
 
 #[test]
+fn labels_and_pins_share_the_nesting_limit() {
+	let labels = shapes(
+		r"\tikzset{every label/.style={draw}}
+		\node[label={[pin=above:B]above:A},label=below:C] {};",
+	);
+	assert_eq!(labels.len(), 3);
+
+	// A finite chain exercises the same node-to-label recursion as a
+	// self-referencing `every label`, even without the depth guard.
+	let mut opts = "pin=above:B".to_owned();
+	for _ in 0..32 {
+		opts = format!("label={{[{opts}]above:A}}");
+	}
+	let src = format!(r"\tikzset{{every label/.style={{draw}}}}\node[{opts}] {{}};");
+	assert!(matches!(render(&src), Err(Error::Syntax { .. })));
+}
+
+#[test]
 fn black_is_the_theme_text_color() {
 	let s = shapes(r"\draw (0,0) -- (1,0); \fill[black!30] (0,0) circle (1);");
 	assert_eq!(s[0].stroke.as_ref().unwrap().ink, Ink::FG);
