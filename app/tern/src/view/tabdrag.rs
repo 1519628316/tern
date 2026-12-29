@@ -949,6 +949,7 @@ fn release(app: &mut Tern, p: &Press) {
 	app.ui.remove_class(host, "tearing");
 	unaim(&mut app.ui, p);
 	rest(&mut app.ui, &p.slots);
+	super::defer(&mut app.ui, vtabs::let_go);
 }
 
 /// [`release`]s `p`'s drag, the held tab springing back into its own place

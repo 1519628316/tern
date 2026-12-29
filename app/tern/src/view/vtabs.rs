@@ -355,7 +355,7 @@ pub fn mount_list(app: &mut Tern, side: NodeId) {
 }
 
 /// Something that held rows where they were went (the pointer, the focus, a
-/// menu): lists again the tabs whose change waits.
+/// menu, a drag): lists again the tabs whose change waits.
 pub fn let_go(app: &mut Tern) {
 	if app.vtabs.shown.values().any(Listed::waits) {
 		sync(app);
@@ -702,6 +702,7 @@ fn arrange(app: &mut Tern, faces: &HashMap<u64, Face>) {
 		return;
 	}
 	let held = super::menus::is_open(app)
+		|| tabdrag::lifted(app)
 		|| app.ui.hovered_within(list).is_some()
 		|| app.ui.focused_within(list).is_some();
 	let now = app.ui.now;
@@ -760,7 +761,8 @@ fn arranged(s: &Session, vtabs: &Vtabs) -> Vec<SideGroup> {
 		// Stable: equals keep their sessions' order.
 		group.tabs.sort_by(|&a, &b| match (sort(a), sort(b)) {
 			(Some(a), Some(b)) => a.cmp(b),
-			_ => Ordering::Equal,
+			// One not listed yet goes last.
+			(a, b) => b.is_some().cmp(&a.is_some()),
 		});
 	}
 	groups
