@@ -1566,7 +1566,8 @@ declare extern type SettingsCx with
 	function set(self, key: string, value: any): any
 	--- Atomically validates a dotted-key table or nested patch; returns effective preferences.
 	--- Example: set_many({["carly.model"] = "@smol", notebook = {start_on_open = true}}).
-	--- Unknown/type-invalid keys and overlapping paths fail before any changes.
+	--- Unknown/type-invalid keys, overlapping paths and a new profile_digest_url (the user's alone)
+	--- fail before any changes.
 	function set_many(self, values: {[string]: any}): {[string]: any}
 	--- Lists every leaf's dotted key and current value; prefix filters without hiding any domain.
 	--- Unset optional values stay present as tern.json.null; get(key) returns nil instead.
