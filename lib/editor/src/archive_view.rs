@@ -22,13 +22,18 @@ use crate::{EditorAction, host::with_state, human_size};
 
 /// Indentation per nesting level in the archive tree (CSS px).
 const INDENT_PX: usize = 16;
+/// Keep indents from pushing entry names out of a narrow block.
+const MAX_INDENT: usize = 6;
 /// Base left padding for depth-0 rows in the archive tree (CSS px).
 const BASE_PAD_PX: usize = 14;
+/// Bound both recursive tree walks and retained path prefixes. Any deeper
+/// path is displayed as a single suffix at the last level.
+const MAX_TREE_DEPTH: usize = 128;
 
 /// One node (directory, file, or symlink) in an [`ArchiveTree`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArchiveNode {
-	/// Single path segment name (e.g. `"main.rs"` or `"src"`).
+	/// Displayed path segment (the remaining suffix at the depth limit).
 	pub name:        String,
 	/// Full normalized archive-internal path (e.g. `"src/main.rs"` or `"src"`).
 	pub path:        String,
@@ -89,7 +94,8 @@ impl ArchiveTree {
 	///
 	/// When a single-stream archive (such as gzip without an embedded `FNAME`)
 	/// has an empty normalized entry path, `fallback_name` supplies the entry's
-	/// displayed file name.
+	/// displayed file name. Paths beyond the maximum display depth keep
+	/// their complete remaining suffix in the last row.
 	pub fn build(
 		format_label: impl Into<String>,
 		entries: &[Entry],
@@ -110,11 +116,7 @@ impl ArchiveTree {
 					continue;
 				}
 			}
-			let segments: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
-			if segments.is_empty() {
-				continue;
-			}
-			insert_entry(&mut roots, &segments, 0, &norm, entry);
+			insert_entry(&mut roots, &norm, entry);
 		}
 		sort_and_rollup(&mut roots);
 		let mut file_count = 0usize;
@@ -192,23 +194,18 @@ impl ArchiveTree {
 	}
 }
 
-/// Inserts `entry` (whose normalized path is `full_path`) into `siblings` at
-/// `segments[depth]`, synthesizing intermediate directory nodes as needed.
-fn insert_entry(
-	siblings: &mut Vec<ArchiveNode>,
-	segments: &[&str],
-	depth: usize,
-	full_path: &str,
-	entry: &Entry,
-) {
-	let seg = segments[depth];
-	let is_last = depth + 1 == segments.len();
-	let prefix = if is_last {
-		full_path.to_owned()
-	} else {
-		segments[..=depth].join("/")
-	};
-	if !is_last {
+/// Inserts `entry` at its normalized path, synthesizing intermediate
+/// directories as needed. A bounded split leaves an intact suffix for the
+/// final row, and byte offsets identify prefixes without joining segments.
+fn insert_entry(mut siblings: &mut Vec<ArchiveNode>, full_path: &str, entry: &Entry) {
+	let mut suffix = full_path;
+	let mut prefix_end = 0;
+	for _ in 1..MAX_TREE_DEPTH {
+		let Some((seg, rest)) = suffix.split_once('/') else {
+			break;
+		};
+		suffix = rest;
+		prefix_end += seg.len();
 		let idx = if let Some(idx) = siblings
 			.iter()
 			.position(|n| n.kind == EntryKind::Directory && n.name == seg)
@@ -217,7 +214,7 @@ fn insert_entry(
 		} else {
 			siblings.push(ArchiveNode {
 				name:        seg.to_owned(),
-				path:        prefix,
+				path:        full_path[..prefix_end].to_owned(),
 				kind:        EntryKind::Directory,
 				size:        0,
 				compressed:  None,
@@ -229,9 +226,10 @@ fn insert_entry(
 			});
 			siblings.len() - 1
 		};
-		insert_entry(&mut siblings[idx].children, segments, depth + 1, full_path, entry);
-		return;
+		siblings = &mut siblings[idx].children;
+		prefix_end += 1;
 	}
+	let seg = suffix;
 	if entry.kind == EntryKind::Directory {
 		if let Some(existing) = siblings
 			.iter_mut()
@@ -241,7 +239,7 @@ fn insert_entry(
 		} else {
 			siblings.push(ArchiveNode {
 				name:        seg.to_owned(),
-				path:        prefix,
+				path:        full_path.to_owned(),
 				kind:        EntryKind::Directory,
 				size:        0,
 				compressed:  None,
@@ -256,7 +254,7 @@ fn insert_entry(
 	}
 	let node = ArchiveNode {
 		name:        seg.to_owned(),
-		path:        prefix,
+		path:        full_path.to_owned(),
 		kind:        entry.kind,
 		size:        entry.size,
 		compressed:  entry.compressed,
@@ -1007,13 +1005,14 @@ impl ArchiveView {
 			} else {
 				IconEntry::File { exec: false }
 			};
+			let basename = node.name.rsplit('/').next().unwrap_or(&node.name);
 			(
 				row,
 				node,
 				is_dir,
-				Icon::for_entry(&node.name, kind),
+				Icon::for_entry(basename, kind),
 				node.path.clone(),
-				node.name.clone(),
+				basename.to_owned(),
 			)
 		});
 		ui!(patch ui, self.tree_el =>
@@ -1038,7 +1037,7 @@ impl ArchiveView {
 						class:encrypted={node.encrypted} class:busy={busy_path == Some(node.path.as_str())}
 						type="button" role="treeitem"
 						aria-expanded={is_dir.then_some(if row.expanded { "true" } else { "false" })}
-						style:padding-left={BASE_PAD_PX + row.depth * INDENT_PX}
+						style:padding-left={BASE_PAD_PX + row.depth.min(MAX_INDENT) * INDENT_PX}
 						on:click={move |ui, _| {
 							with_state::<ArchiveView, _>(ui, root, |ui, archive| {
 								if is_dir {
@@ -1388,6 +1387,46 @@ mod tests {
 			.map(|r| r.node.path.as_str())
 			.collect();
 		assert_eq!(filtered, vec!["src", "src/nested", "src/nested/util.rs"]);
+	}
+
+	#[test]
+	fn deep_archive_paths_stay_filterable_and_open_under_their_basename() {
+		let prefix = "é/".repeat(MAX_TREE_DEPTH + 4);
+		let path = format!("{prefix}retained.txt");
+		let sibling = format!("{prefix}sibling.txt");
+		let bytes = Builder::new()
+			.stored(&path, b"keep this")
+			.stored(&sibling, b"and this")
+			.finish(b"");
+		let archive = Archive::open_zip(&bytes, Limits::DEFAULT).unwrap();
+		let tree = ArchiveTree::build("ZIP", archive.entries(), bytes.len() as u64, None);
+		assert_eq!(tree.file_count, 2);
+		assert_eq!(tree.dir_count, MAX_TREE_DEPTH - 1);
+		assert_eq!(tree.total_size, 17);
+		let rows = tree.visible_rows(&HashSet::default(), "RETAINED.TXT");
+		assert_eq!(rows.len(), MAX_TREE_DEPTH);
+		assert_eq!(rows[1].node.path, "é/é");
+		let leaf = rows.last().unwrap();
+		assert_eq!(leaf.depth, MAX_TREE_DEPTH - 1);
+		assert_eq!(leaf.node.path, path);
+		assert_eq!(leaf.node.name, path["é/".len() * (MAX_TREE_DEPTH - 1)..]);
+		let mut app = mount_archive("deep.zip", bytes);
+		let handle = app.file.view(&app.doc).unwrap().archive().unwrap();
+		handle.with(&mut app.doc, |ui, view| view.set_filter(ui, "retained.txt".into()));
+		let tree_el = handle.get(&app.doc).unwrap().tree_el;
+		let row = *app
+			.doc
+			.children(tree_el)
+			.last()
+			.expect("matching archive entry");
+		app.doc.click(row);
+		settle(&mut app);
+		let attachments = app.attachments.borrow();
+		let [(name, contents)] = attachments.as_slice() else {
+			panic!("expected one opened archive entry");
+		};
+		assert_eq!(name, "retained.txt");
+		assert_eq!(contents.as_ref(), b"keep this");
 	}
 
 	#[test]
