@@ -32,6 +32,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
+- A hibernating chat could be gone, leaving a bare shell prompt, when your shell runs a command as its prompt appears
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 
 ## 1.0.7
