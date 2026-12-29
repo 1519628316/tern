@@ -3105,6 +3105,18 @@ vi = "Đóng sau khi mở trong trình duyệt mặc định"
 zh-Hans = "在默认浏览器中打开后关闭"
 zh-Hant = "在預設瀏覽器開啟後關閉"
 
+[prefs.pages.browser_proxy]
+en = "Proxy"
+
+[prefs.pages.browser_proxy_hint]
+en = "The HTTP proxy web pages load through; empty follows the system."
+
+[prefs.pages.browser_proxy_note]
+en = "Takes http://host:port or http://user:password@host:port, kept in settings.json. Addresses on this computer and the pages of remote hosts load without it."
+
+[prefs.pages.browser_proxy_unread]
+en = "Not an HTTP proxy address, so nothing changed. Type http://host:port or http://user:password@host:port."
+
 [prefs.pages.open_in_default_browser_also_closes]
 en = "Open in default browser also closes the browser block, or just its tab when it has more."
 ar = "يؤدي «الفتح في المتصفح الافتراضي» أيضًا إلى إغلاق كتلة المتصفح، أو علامة تبويبها فقط إذا كان فيها أكثر من علامة."

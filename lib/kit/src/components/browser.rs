@@ -3362,7 +3362,8 @@ mod tests {
 		};
 		assert!(attr(&app, "hidden").is_some(), "hidden while the page loads directly");
 		let proxy = WebProxy {
-			realm:    String::from("me@devbox"),
+			realm:    Some(String::from("me@devbox")),
+			host:     String::from("127.0.0.1"),
 			port:     4321,
 			user:     String::from("tern"),
 			password: String::from("secret"),

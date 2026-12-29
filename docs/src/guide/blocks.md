@@ -23,6 +23,14 @@ data for new browser blocks sets the default: one store for all, one per
 repository, one per session, or a profile you made with New profile… in
 the chip.
 
+Settings › General › Browser › Proxy sends web pages through an HTTP proxy,
+such as a local Clash or Surge: `http://127.0.0.1:7890`, or
+`http://user:password@host:port` for one that asks for a login (kept as
+typed in `settings.json`). Every profile keeps its cookies, `localhost` loads
+directly, and a remote host's pages still load through the host. Empty, pages
+follow the system's proxy. The setting shows on macOS 14 and later and on
+Linux, not where ABKit draws pages in a process of its own.
+
 On macOS 15.4 and later, browser blocks run WebExtensions: Settings ›
 General › Browser extensions › Add… takes an unpacked extension's folder or
 a `.zip` of one, as does `tern browser extension add PATH` (`list` and

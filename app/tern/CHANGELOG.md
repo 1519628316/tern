@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
+
 ### Changed
 
 - Each tab remembers its own Files pane width

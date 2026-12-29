@@ -1239,13 +1239,18 @@ fn adjust_row(
 		} else {
 			Cow::Owned(unread(&typed))
 		};
-		if let Some(h) = doc
-			.closest(ev.current, ".pf-row")
-			.and_then(|row| find(doc, row, "h"))
-		{
-			doc.set_text(h, &hint);
-		}
+		set_hint(doc, ev.current, &hint);
 	});
+}
+
+/// Has the row holding control `field` say `hint`.
+pub(super) fn set_hint(doc: &mut Document, field: NodeId, hint: &str) {
+	if let Some(h) = doc
+		.closest(field, ".pf-row")
+		.and_then(|row| find(doc, row, "h"))
+	{
+		doc.set_text(h, hint);
+	}
 }
 
 /// The Thicken text row: the switch, then the strength it

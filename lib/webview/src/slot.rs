@@ -293,30 +293,47 @@ pub enum WebProfile {
 	Private,
 }
 
-/// An HTTP proxy on this machine's loopback that a page loads through.
+/// An HTTP proxy that pages load through: one page's
+/// ([`WebDocument::set_web_proxy`]) or the whole document's
+/// ([`WebDocument::set_web_default_proxy`]).
 ///
-/// See [`WebDocument::set_web_proxy`]: `CONNECT` tunnels (and absolute-form
-/// requests) to `127.0.0.1:port` with Basic credentials `user` and
-/// `password`. Hosts set a proxy on a whole website data store, so the
-/// page keeps its data in a store of `realm` (where the proxy leads, the
-/// same in every run) beside its profile's. Hosts that cannot proxy a page
-/// (`stencil_platform::webview_proxies`) load it directly.
+/// `CONNECT` tunnels (and absolute-form requests) to `host:port` with Basic
+/// credentials `user` and `password`. Hosts set a proxy on a whole website
+/// data store: with a `realm` (another network the proxy leads into, the
+/// same in every run) the page keeps its data in a store of the realm beside
+/// its profile's; without one the profile's own store loads through it, all
+/// but this machine's own addresses (`localhost`, loopback IPs). Hosts that
+/// cannot proxy a page (`stencil_platform::webview_proxies`) load it
+/// directly.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct WebProxy {
-	/// Where the proxy leads: names the stores of its pages.
-	pub realm:    String,
-	/// The loopback port it listens on.
+	/// Where the proxy leads, when not to the network this machine is on:
+	/// names the stores of its pages.
+	pub realm:    Option<String>,
+	/// The host it listens on: a name or an IP address (IPv6 without
+	/// brackets).
+	pub host:     String,
+	/// The port it listens on.
 	pub port:     u16,
-	/// The user name it asks for.
+	/// The user name it asks for; empty when it asks for none.
 	pub user:     String,
 	/// The password it asks for.
 	pub password: String,
+}
+
+impl WebProxy {
+	/// Its address, `http://user:password@host:port`, the credentials (when
+	/// it asks for any) percent-encoded.
+	pub fn url(&self) -> String {
+		crate::convert::host_web_proxy(self).url()
+	}
 }
 
 impl std::fmt::Debug for WebProxy {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 		f.debug_struct("WebProxy")
 			.field("realm", &self.realm)
+			.field("host", &self.host)
 			.field("port", &self.port)
 			.finish_non_exhaustive()
 	}
@@ -407,8 +424,9 @@ pub struct WebSlot {
 	/// Where the page keeps its cookies and storage
 	/// ([`WebDocument::set_web_profile`]).
 	pub profile: WebProfile,
-	/// The proxy the page loads through ([`WebDocument::set_web_proxy`];
-	/// `None`: directly).
+	/// The proxy of its own the page loads through
+	/// ([`WebDocument::set_web_proxy`]; `None`: the document's,
+	/// [`WebDocument::web_proxy`]).
 	pub proxy: Option<WebProxy>,
 	/// What its addresses load as ([`WebDocument::set_web_addresses`];
 	/// `None`: as written).
@@ -570,6 +588,9 @@ struct WebState {
 	/// Addresses whose servers are to be readied for a page of a store
 	/// ([`WebDocument::warm_web`]), oldest first.
 	warms:  Vec<(WebProfile, String)>,
+	/// The proxy pages without one of their own load through
+	/// ([`WebDocument::set_web_default_proxy`]).
+	proxy:  Option<WebProxy>,
 	/// The document's native layers, as [`WebDocument::web_layers`] reads
 	/// them (capacity kept).
 	native: Vec<NativeLayer>,
@@ -590,11 +611,25 @@ pub trait WebDocument {
 	/// address afresh there, its history gone.
 	fn set_web_profile(&mut self, node: NodeId, profile: &WebProfile);
 
-	/// Loads element `node`'s page through `proxy` (`None`: directly),
-	/// giving the element a slot with no address yet when it has none. A
-	/// web view made already another way is made again this way: it loads
-	/// the slot's address afresh, its history gone.
+	/// Loads element `node`'s page through `proxy` (`None`: the document's,
+	/// [`Self::set_web_default_proxy`]), giving the element a slot with no
+	/// address yet when it has none. A web view made already another way is
+	/// made again this way: it loads the slot's address afresh, its history
+	/// gone.
 	fn set_web_proxy(&mut self, node: NodeId, proxy: Option<&WebProxy>);
+
+	/// Loads every page of the document without a proxy of its own
+	/// ([`Self::set_web_proxy`]) through `proxy` (`None`: directly). It names
+	/// no realm: the pages keep the stores they have. Web views made already
+	/// another way are made again, as [`Self::set_web_proxy`] says.
+	///
+	/// Documents of one process share their stores, so they are to agree on
+	/// the proxy: a store loads as the last view made in it says.
+	fn set_web_default_proxy(&mut self, proxy: Option<&WebProxy>);
+
+	/// The proxy element `node`'s page loads through: its own, else the
+	/// document's; `None` when it loads directly or has no web view.
+	fn web_proxy(&self, node: NodeId) -> Option<&WebProxy>;
 
 	/// Loads element `node`'s addresses as `addresses` maps them (`None`: as
 	/// written), giving the element a slot with no address yet when it has
@@ -625,8 +660,10 @@ pub trait WebDocument {
 	/// TCP and TLS), else looks its host up (Linux), else does nothing
 	/// (the system's `WKWebView` and `WebView2`, iOS, Android, the web). A
 	/// [`Private`] store is ignored (each page has its own), and so is an
-	/// address that is not `http` or `https`. Not for pages loaded through
-	/// a proxy ([`Self::set_web_proxy`]): their connections are the proxy's.
+	/// address that is not `http` or `https`, and every one while the
+	/// document has a proxy ([`Self::set_web_default_proxy`]). Not for pages
+	/// loaded through one of their own ([`Self::set_web_proxy`]): their
+	/// connections are the proxy's.
 	///
 	/// [`Private`]: WebProfile::Private
 	fn warm_web(&mut self, profile: &WebProfile, url: &str);
@@ -781,6 +818,21 @@ impl WebDocument for Document {
 		}
 	}
 
+	fn set_web_default_proxy(&mut self, proxy: Option<&WebProxy>) {
+		debug_assert!(proxy.is_none_or(|p| p.realm.is_none()), "a page of its own names a realm");
+		if self.ext_ref::<WebState>().and_then(|s| s.proxy.as_ref()) != proxy {
+			let state = self.ext::<WebState>();
+			state.proxy = proxy.cloned();
+			// Asked for before their connections were the proxy's.
+			state.warms.clear();
+		}
+	}
+
+	fn web_proxy(&self, node: NodeId) -> Option<&WebProxy> {
+		let own = self.web_slot(node)?.proxy.as_ref();
+		own.or_else(|| self.ext_ref::<WebState>()?.proxy.as_ref())
+	}
+
 	fn set_web_addresses(&mut self, node: NodeId, addresses: Option<&WebAddresses>) {
 		if let Some(slot) = slot_or_new(self, node)
 			&& slot.addresses.as_ref() != addresses
@@ -804,12 +856,12 @@ impl WebDocument for Document {
 	}
 
 	fn warm_web(&mut self, profile: &WebProfile, url: &str) {
-		if *profile == WebProfile::Private {
+		let state = self.ext::<WebState>();
+		if *profile == WebProfile::Private || state.proxy.is_some() {
 			return;
 		}
-		let warms = &mut self.ext::<WebState>().warms;
-		warms.retain(|(p, u)| p != profile || u != url);
-		warms.push((profile.clone(), url.to_owned()));
+		state.warms.retain(|(p, u)| p != profile || u != url);
+		state.warms.push((profile.clone(), url.to_owned()));
 	}
 
 	fn set_web_page_zoom(&mut self, node: NodeId, zoom: f32) {
@@ -1234,6 +1286,54 @@ mod tests {
 		assert!(!keyboard(&doc), "a hidden page has no keys");
 		doc.set_web_hidden(page, false);
 		assert!(keyboard(&doc));
+	}
+
+	#[test]
+	fn pages_load_through_the_documents_proxy_unless_they_have_their_own() {
+		let mut doc = Document::new();
+		let [local, remote] = std::array::from_fn(|_| {
+			let page = doc.create(Tag::Div);
+			doc.append(doc.body(), page);
+			doc.embed_web(page, "https://example.com/");
+			page
+		});
+		let upstream = WebProxy {
+			realm:    None,
+			host:     String::from("proxy.lan"),
+			port:     7890,
+			user:     String::new(),
+			password: String::new(),
+		};
+		let host = WebProxy { realm: Some(String::from("me@devbox")), ..upstream.clone() };
+		doc.set_web_proxy(remote, Some(&host));
+		doc.warm_web(&WebProfile::Default, "https://a.dev/");
+		doc.set_web_default_proxy(Some(&upstream));
+		doc.warm_web(&WebProfile::Default, "https://b.dev/");
+		assert_eq!(doc.web_proxy(local), Some(&upstream));
+		assert_eq!(doc.web_proxy(remote), Some(&host));
+		assert!(take_warms(&mut doc).is_empty(), "no connection goes around the proxy");
+		doc.set_web_default_proxy(None);
+		doc.warm_web(&WebProfile::Default, "https://b.dev/");
+		assert_eq!(doc.web_proxy(local), None);
+		assert_eq!(doc.web_proxy(remote), Some(&host));
+		assert_eq!(take_warms(&mut doc).len(), 1);
+	}
+
+	#[test]
+	fn a_proxys_address_escapes_its_credentials_and_brackets_ipv6() {
+		let proxy = |host: &str, user: &str, password: &str| WebProxy {
+			realm:    None,
+			host:     host.to_owned(),
+			port:     8080,
+			user:     user.to_owned(),
+			password: password.to_owned(),
+		};
+		assert_eq!(proxy("127.0.0.1", "", "").url(), "http://127.0.0.1:8080");
+		assert_eq!(proxy("::1", "", "").url(), "http://[::1]:8080");
+		assert_eq!(
+			proxy("proxy.lan", "a b:c@d/é", "tern-1.x_~").url(),
+			"http://a%20b%3Ac%40d%2F%C3%A9:tern-1.x_~@proxy.lan:8080"
+		);
 	}
 
 	#[test]

@@ -14,6 +14,9 @@
 //! another attached window opens and closes the tabs another did, and
 //! loads a tab's address only when it was sent somewhere since.
 
+#[cfg(native)]
+use std::net::Ipv4Addr;
+
 use stencil_kit::browser::{Page, TabEdit, Tabs};
 use stencil_math::Size;
 #[cfg(native)]
@@ -289,8 +292,13 @@ impl Session {
 			.client
 			.as_ref()?
 			.page_proxy(self.settings.remote_localhost)?;
-		let realm = host.address().to_owned();
-		let proxy = WebProxy { realm, port: proxy.port, user: proxy.user, password: proxy.password };
+		let proxy = WebProxy {
+			realm:    Some(host.address().to_owned()),
+			host:     Ipv4Addr::LOCALHOST.to_string(),
+			port:     proxy.port,
+			user:     proxy.user,
+			password: proxy.password,
+		};
 		Some((host.name.clone(), proxy))
 	}
 
