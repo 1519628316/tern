@@ -140,6 +140,8 @@ pub use options::RenderOptions;
 pub use path::{Edges, PreparedStroke, prepare_stroke, stretch};
 pub use plan::filter_margin;
 pub use raster::{axis_aligned, raster_scale, raster_stretch, transform_scale};
+#[cfg(native)]
+pub use renderer::PendingImage;
 pub use renderer::{PreparedImage, Renderer};
 pub use scene::{
 	BackdropScope, BlendMode, Dash, Filter, Fragment, FragmentId, GlyphEffect, GlyphFormat,

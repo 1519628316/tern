@@ -1254,6 +1254,55 @@ fn a_capture_goes_to_the_courier_and_holds_nobody_up() {
 	}
 }
 
+/// An image asked for on a window's thread (Linux Vulkan, Windows) is drawn
+/// and read back by the courier, even while the window sets up: asking for it
+/// waits for no GPU, its canvases keep their frame (and so free no texture a
+/// driver may hold the caller for) until it is read, the renderer tells when
+/// that is, and it holds the pixels an image rendered in place does.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn a_begun_image_is_read_back_without_holding_the_caller_up() {
+	use crate::renderer::Held;
+
+	const PATIENCE: Duration = Duration::from_secs(20);
+	let gpu = Gpu::new().unwrap();
+	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	fill(&mut scene, Rect::new(4.0, 2.0, 12.0, 8.0), Rgba::WHITE);
+	scene.fragment(Rect::new(0.0, 0.0, 32.0, 16.0), &fragment(1, FragmentId::next()));
+	let expected =
+		Renderer::new(&gpu).render_to_image(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+	assert_ne!(expected.pixels[5 * 32 + 8].0, expected.pixels[15 * 32 + 31].0, "it holds the fill");
+	let mut renderer = Renderer::new(&gpu);
+	if cfg!(target_os = "linux") && gpu.api() != crate::gpu::Api::Vulkan {
+		// OpenGL hands the courier no frames.
+		let image = renderer.begin_image(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+		assert!(image.ready());
+		assert_eq!(image.finish().pixels, expected.pixels);
+		return;
+	}
+	for past_setup in [false, true] {
+		// Declared after the renderer: dropped first, before it joins the
+		// courier.
+		let (gate, held_up) = flume::bounded::<()>(0);
+		assert!(renderer.fragments.courier.send(Flight::new(Hold(held_up))));
+		let image = renderer.begin_image(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+		assert!(!image.ready(), "past setup: {past_setup}");
+		assert_eq!(renderer.held, Some(Held::Side([32, 16])), "its canvases' frame goes on");
+		assert!(renderer.submitting(), "a window leaves its frames for later");
+		let (landed, woken) = flume::unbounded();
+		assert!(renderer.when_landed(move || landed.send(()).unwrap()));
+		drop(gate);
+		woken
+			.recv_timeout(PATIENCE)
+			.expect("the courier tells once the image is read");
+		assert!(image.ready());
+		assert_eq!(image.finish().pixels, expected.pixels, "past setup: {past_setup}");
+		// A frame submitted on this thread ends the setup.
+		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+		assert_eq!(renderer.held, None, "the next render ended its frame");
+	}
+}
+
 /// A window that left the screen lets go of its spares without waiting for
 /// the frame the courier still has: it is told when that is done, once, and
 /// at once when nothing is left to wait for.
