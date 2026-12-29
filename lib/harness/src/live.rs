@@ -24,7 +24,8 @@
 //! `touch move`) play their events one display frame apart, replying after
 //! the last. `size W H` resizes the window's content (then settles
 //! 300 ms like the harness), `shot <name>` renders the window's current
-//! frame at its pixel size to `<out>/<name>.png` plus its layout dump.
+//! frame at its pixel size to `<out>/<name>.png` plus its layout dump, once
+//! the renderer's courier thread is done presenting the frame before.
 //! `menu <id>` delivers the `Event::Menu` choosing the item would (closing
 //! the open context menu first when the item is in it; the platform's
 //! `MenuClosed` follows), `menu-close` closes the context menu. `a11y ACTION
@@ -72,6 +73,7 @@ use stencil_platform::{
 };
 use stencil_thread::{Builder, Later, Qos, Wake};
 use stencil_trace::profile::Stopping;
+use stencil_ui::gfx::Renderer;
 use stencil_window::{
 	Channel, ChannelHooks, ChannelWindow, MAIN,
 	grammar::{Grammar as _, Token, tokenize},
@@ -508,6 +510,9 @@ enum Wait {
 	Done(Cond, f64),
 	/// A condition on the app, then the request runs again.
 	Retry(Cond, String),
+	/// The renderer's courier thread being done with its frame ([`landing`]),
+	/// then the request runs.
+	Landed(String),
 	/// The reply the extension whose command set is named so leaves for
 	/// later ([`Extension::reply`](stencil_window::Extension::reply)).
 	Reply(&'static str),
@@ -600,6 +605,40 @@ fn holds(window: &mut dyn ChannelWindow, cond: &Cond) -> bool {
 	cond(window.pane().lent().any())
 }
 
+/// Whether running `line` has the renderer draw or change what its frames
+/// use, which waits for the frame its courier thread still has.
+fn renders(line: &str) -> bool {
+	match Control::parse(line) {
+		Some(control) => {
+			matches!(control, Ok(Control::Perf(PerfCmd::On | PerfCmd::Off | PerfCmd::Reset)))
+		},
+		None => matches!(scenario::parse_op(line), Ok(Some(Op::Shot(_) | Op::Compare { .. }))),
+	}
+}
+
+/// Whether `line` would wait on this thread for a frame the courier still
+/// submits or presents, which a slow driver can hold for seconds: `wake`
+/// then runs once it is done. Never blocks.
+fn landing(renderer: &Renderer, line: &str, wake: impl FnOnce() + Send + 'static) -> bool {
+	renders(line) && renderer.when_landed(wake)
+}
+
+/// [`landing`] for `window`, which wakes to pump again.
+fn window_landing(window: &mut dyn ChannelWindow, host: &Host, line: &str) -> bool {
+	let proxy = host.proxy();
+	let (_, renderer, _) = window.gpu();
+	landing(renderer, line, move || proxy.wake())
+}
+
+/// Whether what `wait` runs its request again for has come.
+fn runs_again(window: &mut dyn ChannelWindow, host: &Host, wait: &Wait) -> bool {
+	match wait {
+		Wait::Retry(ready, _) => holds(window, ready),
+		Wait::Landed(line) => !window_landing(window, host, line),
+		_ => false,
+	}
+}
+
 /// [`ChannelHooks::attach`]: registers the window with the hub.
 fn attach(window: &mut dyn ChannelWindow, host: &mut Host) {
 	let registration = register(window.name(), host.proxy());
@@ -688,7 +727,11 @@ fn pump(window: &mut dyn ChannelWindow, host: &mut Host) {
 		let Some(request) = live(window).own.pop_front().or_else(|| next(name)) else {
 			return;
 		};
-		let (result, wait) = run(window, host, &request.line);
+		let (result, wait) = if window_landing(window, host, &request.line) {
+			(Ok(None), Some(Wait::Landed(request.line)))
+		} else {
+			run(window, host, &request.line)
+		};
 		if let Err(error) = &result {
 			tracing::debug!(%error, "control command failed");
 		}
@@ -870,7 +913,9 @@ fn settle(window: &mut dyn ChannelWindow, host: &mut Host, mut busy: Busy) -> Op
 				host.request_frame_after(POLL_S);
 				return Some(busy);
 			},
-			Wait::Retry(ref ready, ref line) if holds(window, ready) => {
+			Wait::Retry(_, ref line) | Wait::Landed(ref line)
+				if runs_again(window, host, &busy.wait) =>
+			{
 				let line = line.clone();
 				let (result, wait) = run(window, host, &line);
 				match wait {
@@ -1544,6 +1589,67 @@ fn stats(window: &mut dyn ChannelWindow) -> Value {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A shot asked for while the courier still has a frame waits for a wake
+	/// instead of for the driver; commands that render nothing do not wait.
+	#[cfg(any(windows, target_os = "linux"))]
+	#[test]
+	fn a_shot_waits_for_a_wake_while_the_courier_has_a_frame() {
+		use std::time::Duration;
+
+		use stencil_color::{Rgba, Rgba8};
+		use stencil_ui::gfx::{GlyphImage, GlyphKey, GlyphSource, Gpu, Scene, gpu::Api};
+
+		struct NoGlyphs;
+		impl GlyphSource for NoGlyphs {
+			fn rasterize(&mut self, _: GlyphKey) -> Option<GlyphImage> {
+				None
+			}
+		}
+
+		const PATIENCE: Duration = Duration::from_secs(20);
+		let gpu = Gpu::new().unwrap();
+		if cfg!(target_os = "linux") && gpu.api() != Api::Vulkan {
+			// OpenGL hands the courier no frames.
+			return;
+		}
+		let scene = Scene::new(Rgba8::TRANSPARENT);
+		let mut renderer = Renderer::new(&gpu);
+		// A frame submitted on this thread ends the renderer's setup.
+		renderer.render_offscreen(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+		// Declared after the renderer: dropped first, before it joins the
+		// courier.
+		let (gate, held_up) = flume::bounded::<()>(0);
+		let (started, holding) = flume::unbounded();
+		// Holds the courier in the wake of a frame it finished; one that
+		// landed before it was asked has no wake to hold it in.
+		loop {
+			renderer.render_to_texture(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+			let (started, held_up) = (started.clone(), held_up.clone());
+			if renderer.when_landed(move || {
+				let _ = started.send(());
+				let _ = held_up.recv();
+			}) {
+				break;
+			}
+		}
+		holding.recv_timeout(PATIENCE).unwrap();
+		renderer.render_to_texture(&gpu, &scene, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+
+		let unasked = || panic!("nothing to wait for");
+		for line in ["state", "click 1 2", "wait 10", "perf", "perf mark"] {
+			assert!(!landing(&renderer, line, unasked), "{line} renders nothing");
+		}
+		let (landed, woken) = flume::unbounded();
+		for line in ["compare a b.png", "perf reset", "shot a"] {
+			let landed = landed.clone();
+			assert!(landing(&renderer, line, move || landed.send(line).unwrap()), "{line} waits");
+		}
+		assert!(woken.is_empty());
+		drop(gate);
+		assert_eq!(woken.recv_timeout(PATIENCE), Ok("shot a"), "the last to ask is woken");
+		assert!(!landing(&renderer, "shot a", unasked), "the shot runs now");
+	}
 
 	/// Queue a client's next line without a socket or event loop.
 	fn enqueue(line: &str) -> flume::Receiver<String> {
