@@ -644,6 +644,14 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 
 	/// The window opened: draws its first frame and shows it with that, or
 	/// asks for the frame where the window shows already.
+	#[cfg_attr(
+		not(target_os = "macos"),
+		expect(
+			clippy::unused_self,
+			clippy::needless_pass_by_ref_mut,
+			reason = "only macOS draws the frame ahead of showing the window"
+		)
+	)]
 	fn first_frame(&mut self, host: &mut Host) {
 		#[cfg(target_os = "macos")]
 		if let Some(window) = &mut self.window
@@ -651,9 +659,6 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		{
 			host.frame_before_showing(|host, time| window.frame(host, time));
 			host.window().show(true);
-			// Once it shows, the launch is interactive on this wake, not only
-			// at the first refresh the display link brings.
-			host.proxy().wake();
 			return;
 		}
 		host.request_frame();

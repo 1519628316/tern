@@ -1363,18 +1363,15 @@ impl<D: Doc> DocWindow<D> {
 		host.request_frame();
 	}
 
-	/// Whether the document and the surface have this size and scale already.
+	/// What the document and the surface were last sized for.
 	#[cfg(target_os = "macos")]
-	fn drawn_for(&mut self, size: Size, scale: f64) -> bool {
-		let px = |v: f32| (f64::from(v) * scale).round() as u32;
+	fn drawn_for(&mut self) -> DrawnFor {
 		let ui = self.doc.ui();
-		ui.viewport.w == size.w
-			&& ui.viewport.h == size.h
-			&& ui.scale == scale as f32
-			&& self
-				.surface
-				.as_ref()
-				.is_some_and(|surface| surface.size() == (px(size.w), px(size.h)))
+		DrawnFor {
+			viewport: (ui.viewport.w, ui.viewport.h),
+			scale:    ui.scale,
+			surface:  self.surface.as_ref().map(Surface::size),
+		}
 	}
 
 	/// Pastes the primary selection where the document asked for it
@@ -2347,8 +2344,8 @@ pub fn checked_surface(
 		surface.set_opaque(gpu, false);
 	}
 	let (size, scale) = (host.size(), host.scale());
-	let px = |v: f64| (v * scale).round() as u32;
-	surface.try_configure(gpu, px(f64::from(size.w)), px(f64::from(size.h)))?;
+	let (width, height) = device_px(f64::from(size.w), f64::from(size.h), scale);
+	surface.try_configure(gpu, width, height)?;
 	Ok(surface)
 }
 
@@ -2522,7 +2519,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// AppKit reports the size again as a window comes up: what is drawn
 		// for it stays good.
 		#[cfg(target_os = "macos")]
-		if !backing && self.drawn_for(size, scale) {
+		if !backing && self.drawn_for().fits(size, scale) {
 			self.sync_inset(host);
 			return;
 		}
@@ -2541,7 +2538,6 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			}
 			#[cfg(not(target_os = "android"))]
 			{
-				let px = |v: f64| (v * scale).round() as u32;
 				// The surface runs on under the right safe-area inset; the
 				// viewport stops before it, so only what overflows the
 				// window's right edge shows there.
@@ -2549,7 +2545,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 				let wide = f64::from(size.w) + host.overscan();
 				#[cfg(not(target_os = "ios"))]
 				let wide = f64::from(size.w);
-				let (width, height) = (px(wide), px(f64::from(size.h)));
+				let (width, height) = device_px(wide, f64::from(size.h), scale);
 				// On Linux the same size would only make the swapchain anew:
 				// the window's state changed, or its launch configured it
 				// ([`checked_surface`]).
@@ -2769,7 +2765,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// A window coming up counts as out of sight for a moment: the
 			// frame drawn ahead of it stays good unless the document changed.
 			#[cfg(target_os = "macos")]
-			let outdated = self.seen || self.doc.ui().needs_paint();
+			let outdated = hidden_outdates(self.seen, self.doc.ui().needs_paint());
 			#[cfg(not(target_os = "macos"))]
 			let outdated = true;
 			self.stale |= outdated;
@@ -3025,9 +3021,64 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 	}
 }
 
+/// The device pixels of a surface of `width` × `height` logical px.
+#[cfg(any(not(target_os = "android"), test))]
+fn device_px(width: f64, height: f64, scale: f64) -> (u32, u32) {
+	let px = |v: f64| (v * scale).round() as u32;
+	(px(width), px(height))
+}
+
+/// What a window's document and surface were last sized for.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy)]
+struct DrawnFor {
+	/// In logical px.
+	viewport: (f32, f32),
+	scale:    f32,
+	/// In device px; `None` without a surface.
+	surface:  Option<(u32, u32)>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl DrawnFor {
+	/// Whether a frame drawn for this is right at `size` and `scale` too.
+	fn fits(self, size: Size, scale: f64) -> bool {
+		self.viewport == (size.w, size.h)
+			&& self.scale == scale as f32
+			&& self.surface == Some(device_px(f64::from(size.w), f64::from(size.h), scale))
+	}
+}
+
+/// Whether a window out of sight must draw again before it shows. A window
+/// not `seen` on screen yet is coming up with the frame drawn ahead of it,
+/// which stays good unless the document `needs_paint`.
+#[cfg(any(target_os = "macos", test))]
+const fn hidden_outdates(seen: bool, needs_paint: bool) -> bool {
+	seen || needs_paint
+}
+
 #[cfg(test)]
 mod pacing_tests {
 	use super::*;
+
+	#[test]
+	fn a_window_coming_up_keeps_its_first_frame_while_it_is_right() {
+		assert!(!hidden_outdates(false, false), "drawn ahead, unchanged: kept");
+		assert!(hidden_outdates(false, true), "the document changed");
+		assert!(hidden_outdates(true, false), "out of sight after it showed");
+	}
+
+	#[test]
+	fn a_frame_fits_only_the_size_and_scale_it_was_drawn_for() {
+		let size = Size { w: 1280.5, h: 800.0 };
+		let drawn =
+			DrawnFor { viewport: (1280.5, 800.0), scale: 2.0, surface: Some((2561, 1600)) };
+		assert!(drawn.fits(size, 2.0));
+		assert!(!drawn.fits(size, 1.0), "another scale");
+		assert!(!drawn.fits(Size { w: 1281.0, h: 800.0 }, 2.0), "another size");
+		assert!(!DrawnFor { surface: Some((1281, 800)), ..drawn }.fits(size, 2.0), "a stale surface");
+		assert!(!DrawnFor { surface: None, ..drawn }.fits(size, 2.0), "no surface");
+	}
 
 	#[test]
 	fn unpaced_frames_hold_their_tick_at_most_a_60_hz_frame() {
