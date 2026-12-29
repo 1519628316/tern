@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
 
+#### macOS
+
+- Tern opens with less CPU and memory from the second launch of a version on
+
 ### Fixed
 
 - Files show their code again with the minimap on
