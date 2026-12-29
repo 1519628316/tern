@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
-- An ovnfs checkout's review opened from Files › Changes no longer closes when you scroll or click in the Files pane, and a click on a changed file there shows it in the review
+- An ovnfs checkout's review opened from Files › Changes no longer closes when you click or scroll in that pane; a file clicked there shows in it
 
 ## 1.0.6
 

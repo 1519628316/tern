@@ -607,8 +607,10 @@ mod tests {
 		assert_eq!(app.session.glimpse().map(|g| g.pane), Some(review));
 	}
 
+	/// The rows are virtual and none mounts here: Enter on the focused list
+	/// opens its row through the `open` a click on it reaches.
 	#[test]
-	fn a_working_tree_file_opened_under_a_checkout_review_shows_in_that_review() {
+	fn a_changes_row_opened_under_a_checkout_review_shows_in_that_review() {
 		use stencil_git::{
 			model::{DiffRequest, Scope},
 			repo::OpenMode,
@@ -618,18 +620,36 @@ mod tests {
 		let checkout = TempRepo::new("checkout-row-task");
 		let (mut app, review) = checkout_review(&source, &checkout);
 		let root = git::root(&app, review).unwrap();
+
+		// Another repository's file is not the review's to show.
 		let request = DiffRequest {
 			path:       "staged.txt".to_owned(),
 			old_path:   None,
 			scope:      Scope::Staged,
 			whitespace: Default::default(),
 		};
-
-		// Another repository's file is not the review's to show.
 		let elsewhere = root.at(source.0.clone());
 		assert!(!git::review::show(&mut app, &elsewhere, &request, OpenMode::Diff));
 
-		assert!(git::review::show(&mut app, &root, &request, OpenMode::Diff));
+		// The tab follows the review's checkout: its lists are Unstaged
+		// (`task.txt`, which the review opened on), then Staged (`staged.txt`).
+		let lists = ".gb-changes .ki-list";
+		settle(&mut app, |app| {
+			app.git.changes.panel.root.as_ref() == Some(&root)
+				&& app.ui.query_all(lists).unwrap().len() == 2
+		});
+		let list = app.ui.query_all(lists).unwrap()[1];
+		app.ui.focus(list);
+		app.ui.dispatch_pending();
+		app.drain_deferred();
+		app.render();
+		input(&mut app, InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Default::default(),
+		});
+		assert_eq!(app.session.glimpse().map(|g| g.pane), Some(review));
 		settle(&mut app, |app| {
 			git::review::showing(app, review)
 				.is_some_and(|shown| shown.path.as_deref() == Some("staged.txt"))
