@@ -17,6 +17,12 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 
+### Fixed
+
+#### omp & agent chats
+
+- Codex's questions no longer appear twice, as the heading and again above the answers
+
 ## 1.0.7
 
 ### Changed
