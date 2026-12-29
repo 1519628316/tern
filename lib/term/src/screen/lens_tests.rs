@@ -1008,3 +1008,21 @@ fn a_lost_commands_block_keeps_its_output() {
 	assert_eq!(native(&s), ["a.txt", "half"]);
 	assert_eq!((prop(&s, "state"), prop(&s, "exit")), (json!("done"), Value::Null));
 }
+
+/// Without a view a lost command's output replays into the grid: a
+/// synchronized update it left open must not hold there, hiding that output.
+#[test]
+fn a_lost_commands_replayed_update_ends() {
+	let (mut s, _) = lensed(20, 3, 100);
+	s.feed(run("cat log").as_bytes());
+	s.feed(b"start\r\n\x1b[?2026hprogress 40%");
+	assert!(!s.synchronized(), "the block holds the update, not the screen");
+	s.program_lost();
+	assert!(block(&s).is_none());
+	assert!(!s.synchronized());
+	let shown = [0, 1].map(|row| {
+		let runs = s.shown().runs(row).into_iter();
+		runs.map(|run| run.text).collect::<String>()
+	});
+	assert_eq!(shown.each_ref().map(|text| text.trim_end()), ["start", "progress 40%"]);
+}

@@ -679,9 +679,10 @@ impl Screen {
 	/// `main`, a full-screen one anchors below the grid's text, and a running
 	/// command block stops with what it printed.
 	pub fn program_lost(&mut self) {
-		self.clear_synchronized();
 		self.settle_reflow();
 		self.lens_lost();
+		// After the lens: output it replays may begin an update too.
+		self.clear_synchronized();
 		let pages = self.keep_surfaces();
 		self.shell.prompt_settings.redraws_prompts = false;
 		if self.alt_screen() {
