@@ -4,7 +4,7 @@ use super::{BasicParseError, Parser, Token};
 
 /// Parses an `An+B` expression, stopping before any trailing tokens (such as
 /// `of <selector-list>`).
-pub(crate) fn parse_nth(input: &mut Parser<'_>) -> Result<(i32, i32), BasicParseError> {
+pub fn parse_nth(input: &mut Parser<'_>) -> Result<(i32, i32), BasicParseError> {
 	match input.next_owned()? {
 		Token::Number { int_value: Some(b), .. } => Ok((0, b)),
 		Token::Dimension { int_value: Some(a), unit, .. } => parse_n_suffix(input, a, &unit),
@@ -28,7 +28,11 @@ pub(crate) fn parse_nth(input: &mut Parser<'_>) -> Result<(i32, i32), BasicParse
 }
 
 /// Handles the `n`, `n-`, or `n-<digits>` part after `a` has been read.
-fn parse_n_suffix(input: &mut Parser<'_>, a: i32, unit: &str) -> Result<(i32, i32), BasicParseError> {
+fn parse_n_suffix(
+	input: &mut Parser<'_>,
+	a: i32,
+	unit: &str,
+) -> Result<(i32, i32), BasicParseError> {
 	let Some(rest) = unit.strip_prefix(['n', 'N']) else {
 		return Err(BasicParseError::UnexpectedToken("identifier"));
 	};
@@ -139,8 +143,8 @@ mod tests {
 	#[test]
 	fn rejects_malformed_an_plus_b_forms() {
 		for bad in [
-			"", "2x", "2.5n", "1.5", "+ n", "2n + -1", "2n - -1", "2n +-1", "2n -+1", "2n+ -1",
-			"2n-", "n-a", "2n-1px",
+			"", "2x", "2.5n", "1.5", "+ n", "2n + -1", "2n - -1", "2n +-1", "2n -+1", "2n+ -1", "2n-",
+			"n-a", "2n-1px",
 		] {
 			assert!(nth(bad).is_err(), "should fail: {bad}");
 		}

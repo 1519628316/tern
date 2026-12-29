@@ -36,7 +36,8 @@ pub fn rewrite_urls<'a>(src: &'a str, f: &mut dyn FnMut(&str) -> Option<String>)
 	Cow::Owned(out)
 }
 
-/// Collects `(start, end, new url)` byte spans iteratively across all nesting depths.
+/// Collects `(start, end, new url)` byte spans iteratively across all nesting
+/// depths.
 fn walk(
 	input: &mut Parser<'_>,
 	f: &mut dyn FnMut(&str) -> Option<String>,
@@ -54,7 +55,8 @@ fn walk(
 				}
 			},
 			Token::Function(name) if name.eq_ignore_ascii_case("url") => {
-				// `url("…")`: exactly one string followed by `)` (modifiers stay as written).
+				// `url("…")`: exactly one string followed by `)` (modifiers stay as
+				// written).
 				let after_open = input.state();
 				input.skip_whitespace();
 				if let Ok(url) = input.expect_string_cloned() {

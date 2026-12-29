@@ -20,7 +20,8 @@ use crate::{
 	ColorSpace, Hsl, Hwb, Lab, Lch, LinearSrgb, Oklab, Oklch, Rgb8, Rgba, Srgb, XyzD50, XyzD65,
 };
 
-/// All 148 CSS Color 4 §6.1 named colors (lowercase ASCII, RGB packed as `0xRRGGBB`).
+/// All 148 CSS Color 4 §6.1 named colors (lowercase ASCII, RGB packed as
+/// `0xRRGGBB`).
 const NAMED_COLORS: [(&str, u32); 148] = [
 	("aliceblue", 0xf0_f8ff),
 	("antiquewhite", 0xfa_ebd7),

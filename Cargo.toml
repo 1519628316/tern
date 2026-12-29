@@ -538,9 +538,6 @@ parquet = { version = "60.1.0", default-features = false, features = [
 # 0.13 while lol_html and htmlize do: cssparser 0.38's phf 0.14 builds only
 # for runtime.
 phf = { version = "0.13.1", features = ["macros"] }
-# One build: runtime enables `std` (only); phf_macros 0.14 (merman's
-# cssparser 0.38) leaves it off.
-phf_shared = { version = "0.14.0", default-features = false, features = ["std"] }
 # One build: phf_macros 0.13 (cssparser 0.36, merman-core's lol_html) takes
 # the defaults; runtime phf leaves them off.
 phf_shared_0_13 = { package = "phf_shared", version = "0.13.1" }
@@ -1311,6 +1308,8 @@ codegen-units = 1
 [profile.wasm-player.package.tern]
 rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 
+# merman-core 0.9.2 with `// stencil patch:` replacing cssparser 0.38 with
+# stencil-css (vendor/merman-core.patch, to reapply on an upgrade).
 # merman-render 0.9.2 with `// stencil patch:` fixes that match the web
 # prototype's mermaid 11.16 (PLAN.md, diagram section) and omit invalid
 # `transform: none` from plain-SVG fallback labels, and that parse XML and
@@ -1385,6 +1384,7 @@ rustflags = ["-Zlocation-detail=none", "--cfg=stencil_shipping", "-Zthreads=8"]
 [patch.crates-io]
 android-activity = { path = "vendor/android-activity" }
 khronos-egl = { path = "vendor/khronos-egl" }
+merman-core = { path = "vendor/merman-core" }
 merman-render = { path = "vendor/merman-render" }
 mio = { path = "vendor/mio" }
 noq-proto = { path = "vendor/noq-proto" }
