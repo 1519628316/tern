@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Custom language server commands can start with `~/` to run a server installed in your home folder on the file’s host
+
 ### Changed
 
 - Each tab remembers its own Files pane width
