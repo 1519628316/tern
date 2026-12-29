@@ -338,6 +338,57 @@ fn a_block_going_from_page_to_source_restores_and_is_followed() {
 	assert_eq!(shown(&s), (Some(file), None), "unsaved text stays");
 }
 
+/// A file block that became its viewer or page stays that when another
+/// window's structure from before comes in first; one where the other window
+/// changed what the block shows is followed.
+#[test]
+fn a_viewer_bound_since_outlives_a_structure_from_before() {
+	use crate::session::{
+		Body,
+		file::{FileRef, Open, Where},
+		layout_sync::rebase,
+		notebook::NotebookBlock,
+	};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let open = |s: &mut Session, name: &str| {
+		let file = FileRef::local(dir.path().join(name));
+		s.open_file(&Open::new(file, Where::Beside))
+			.expect("opens")
+			.id
+	};
+	let (notebook, page) = (open(&mut s, "a.ipynb"), open(&mut s, "b.html"));
+	let kept = s.structure(LOCAL);
+	let html = FileRef::local(dir.path().join("b.html"));
+	let url = stencil_os::path::file_url(&html.path).expect("absolute");
+	let ipynb = dir.path().join("a.ipynb");
+	s.bind_file_body(notebook, Body::Notebook(Box::new(NotebookBlock::new(ipynb))));
+	s.bind_file_body(page, Body::Browser(Tabs::new(Page::new(url))));
+	let bound = |s: &Session| {
+		let notebook = s.pane(notebook).is_some_and(|p| p.notebook().is_some());
+		(notebook, s.page_file(page))
+	};
+
+	let mine = s.structure(LOCAL);
+	s.adopt(LOCAL, rebase(&kept, &mine, kept.clone()), Adopt::Update);
+	assert_eq!(bound(&s), (true, Some(html.clone())));
+	// Even as it is, it turns no viewer back.
+	s.adopt(LOCAL, kept, Adopt::Update);
+	assert!(bound(&s).0);
+
+	// The other window went to the page's source, from the page both showed.
+	s.adopt(LOCAL, mine.clone(), Adopt::Update);
+	let mut other = attached(dir.path());
+	other.adopt(LOCAL, mine.clone(), Adopt::Update);
+	other.show_page_source(page, html.clone());
+	let theirs = other.structure(LOCAL);
+	let now = s.structure(LOCAL);
+	s.adopt(LOCAL, rebase(&mine, &now, theirs), Adopt::Update);
+	assert_eq!(bound(&s), (true, None));
+	assert_eq!(s.pane(page).and_then(Pane::file).map(|b| b.file.clone()), Some(html));
+}
+
 #[test]
 fn adopting_keeps_session_keys_and_keys_older_sessions() {
 	let dir = tempfile::tempdir().expect("tmp");

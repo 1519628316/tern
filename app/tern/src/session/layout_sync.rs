@@ -110,8 +110,10 @@ impl LayoutSync {
 /// window's tab of its own; a block the window closed (its program ended)
 /// stays closed, and one theirs closed does not come back. A session or
 /// tab only the window changed is the window's; one both changed is
-/// theirs, with the window's blocks opened and closed in it. Each block
-/// ends up in one tab at most. What the window shows (its session, tab and
+/// theirs, with the window's blocks opened and closed in it. So is what a
+/// block shows: the window's where only the window changed it (a file block
+/// that became a notebook), else theirs. Each block ends up in one tab at
+/// most. What the window shows (its session, tab and
 /// size) stays its own as it adopts the result.
 pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) -> Structure {
 	let ids = |s: &Structure| -> HashSet<u64> { s.panes.iter().map(|p| p.id).collect() };
@@ -171,6 +173,15 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		.tabs
 		.retain_mut(|tab| keep_blocks(tab, |id| live.contains(&id) && placed.insert(id)));
 	theirs.panes.retain(|p| !closed.contains(&p.id));
+	for pane in &mut theirs.panes {
+		if let Some(shown) = mine.panes.iter().find(|p| p.id == pane.id)
+			&& let Some(was) = base.panes.iter().find(|p| p.id == pane.id)
+			// Only the window changed it.
+			&& same(was, pane)
+		{
+			*pane = shown.clone();
+		}
+	}
 	theirs.panes.extend(
 		mine
 			.panes
