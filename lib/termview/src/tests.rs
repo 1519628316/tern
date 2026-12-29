@@ -603,8 +603,10 @@ fn the_composer_spellchecks_unless_autocorrect_is_off() {
 	doc.append(grid.dock(), caret);
 	let input = grid.input();
 	assert!(!doc.spellchecks(input), "the cells take commands");
+	assert!(doc.key_repeat(input), "held keys repeat at the cells");
 	grid.set_caret(&mut doc, Some(caret));
 	assert!(doc.spellchecks(input), "the composer takes prose");
+	assert!(!doc.key_repeat(input), "and keeps the accent menu");
 	grid.set_options(&mut doc, Options { autocorrect: false, ..Options::default() });
 	assert!(!doc.spellchecks(input), "turned off where the caret is");
 	grid.set_caret(&mut doc, None);
@@ -624,6 +626,7 @@ fn the_composer_spellchecks_unless_autocorrect_is_off() {
 	assert!(doc.spellchecks(input), "a transcript field takes prose");
 	grid.set_caret(&mut doc, None);
 	assert!(!grid.at_surface_field() && !doc.spellchecks(input));
+	assert!(doc.key_repeat(input));
 }
 
 #[test]

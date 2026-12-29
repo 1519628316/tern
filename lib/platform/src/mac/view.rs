@@ -338,6 +338,9 @@ pub struct ViewIvars {
 	ime: Cell<bool>,
 	/// Keys' editing commands are what PCs bind them to (`set_pc_keys`).
 	pc_keys: Cell<bool>,
+	/// Held keys type again instead of going to the input system
+	/// (`set_key_repeat`).
+	key_repeat: Cell<bool>,
 	/// Current IME marked text.
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
@@ -458,6 +461,7 @@ impl ViewIvars {
 			caret: Cell::new(None),
 			ime: Cell::new(true),
 			pc_keys: Cell::new(false),
+			key_repeat: Cell::new(false),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			typed: RefCell::new(String::new()),
@@ -827,6 +831,18 @@ define_class!(
 			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				// The app moved on from what the input system typed.
 				self.ivars().typed.borrow_mut().clear();
+				return;
+			}
+			// A held key types again. The input system would read the repeats as
+			// press-and-hold; a composition still gets them.
+			if event.isARepeat()
+				&& self.ivars().key_repeat.get()
+				&& self.ivars().marked.borrow().is_empty()
+				&& self.is_first_responder()
+				&& let Some(text) = input::repeated_text(event)
+			{
+				self.ivars().typed.borrow_mut().clear();
+				self.dispatch_ns(event, Event::Text(text));
 				return;
 			}
 			// A key a web view left unhandled comes up the responder chain
@@ -2019,6 +2035,11 @@ impl StencilView {
 	/// ([`Host::set_pc_keys`]).
 	pub(crate) fn set_pc_keys(&self, on: bool) {
 		self.ivars().pc_keys.set(on);
+	}
+
+	/// See [`Host::set_key_repeat`](super::host::Host::set_key_repeat).
+	pub(crate) fn set_key_repeat(&self, on: bool) {
+		self.ivars().key_repeat.set(on);
 	}
 
 	/// Turns input methods on (the default) or off in focused text fields.

@@ -1888,6 +1888,7 @@ impl Grid {
 			flash: Flash { flashes, chip, pulse, ..Flash::default() },
 		};
 		grid.set_options(doc, Options::default());
+		grid.spellcheck(doc);
 		grid
 	}
 

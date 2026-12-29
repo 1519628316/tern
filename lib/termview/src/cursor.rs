@@ -5,10 +5,12 @@ use super::*;
 
 impl Grid {
 	/// Sets the field's `spellcheck`: on at a surface field's caret while
-	/// [`Options::autocorrect`] is, off where the cells take commands.
+	/// [`Options::autocorrect`] is, off where the cells take commands, which
+	/// is also where held keys repeat.
 	pub(super) fn spellcheck(&self, ui: &mut Document) {
 		let on = self.at_surface_field() && self.options.autocorrect;
 		ui.set_attr(self.typing.input, "spellcheck", if on { "true" } else { "false" });
+		ui.set_key_repeat(self.typing.input, !self.at_surface_field());
 	}
 
 	/// The IME composition under way in the field (`None`: none). At a

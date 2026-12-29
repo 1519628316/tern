@@ -215,6 +215,17 @@ fn printable(chars: Option<Retained<NSString>>) -> Option<char> {
 		.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch))
 }
 
+/// The text a repeating key-down types: `None` for chords and keys that type
+/// nothing (arrows, Return), which stay with the input system.
+pub fn repeated_text(event: &NSEvent) -> Option<String> {
+	let chord = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+	if event.modifierFlags().intersects(chord) {
+		return None;
+	}
+	printable(event.characters())?;
+	Some(event.characters()?.to_string())
+}
+
 /// Whether the modifier key behind a `flagsChanged:` event is now down.
 pub const fn modifier_key_down(code: u16, flags: NSEventModifierFlags) -> bool {
 	let flag = match code {
