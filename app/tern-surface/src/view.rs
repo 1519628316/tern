@@ -2158,16 +2158,31 @@ impl Scrolling {
 	}
 }
 
+/// Input already delivered to a waking prompt, in delivery order.
+pub struct Replay {
+	/// The prompt revision the replacement was sent against.
+	pub epoch:  EpochId,
+	/// The live editor.
+	pub node:   String,
+	/// The edited draft, or no draft after a submission.
+	pub text:   Option<String>,
+	/// The byte offset into the draft.
+	pub cursor: usize,
+	/// Plain-text writes after the replacement, each echoed separately.
+	pub typed:  Vec<String>,
+}
+
 /// The top of a chat transcript. A program may number its blocks by
 /// position and leave out transient notices when it redraws.
 pub struct Reading {
-	id:      String,
-	epoch:   EpochId,
-	index:   usize,
-	kind:    Kind,
-	text:    String,
-	offset:  f32,
-	element: NodeId,
+	id:        String,
+	epoch:     EpochId,
+	index:     usize,
+	kind:      Kind,
+	text:      String,
+	neighbors: [Option<u64>; 2],
+	offset:    f32,
+	element:   NodeId,
 }
 
 /// Keyboard focus and the editors the host's text input draws into.

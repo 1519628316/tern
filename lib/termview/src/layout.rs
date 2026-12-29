@@ -239,6 +239,7 @@ impl Grid {
 				self.view.pos.follow = true;
 			}
 		}
+		let mut awaiting_item = false;
 		let s = if self.view.pos.follow {
 			self.view.clamped = false;
 			self.tail()
@@ -246,7 +247,21 @@ impl Grid {
 			let tail = self.tail();
 			let want = match resume {
 				Resume::FromEnd(gap) => tail - gap,
-				Resume::Item { main, index, offset } => {
+				Resume::Item { main, index, mut offset, within } => {
+					if let Some(anchor) = within {
+						if let Some(el) = ui
+							.item_element(main, index)
+							.filter(|&el| ui.node(el).layout().has_box)
+						{
+							if let Ok(parts) = ui.query_all_in(el, anchor.selector)
+								&& let Some(&part) = parts.get(anchor.index)
+							{
+								offset = ui.offset_in(part, el)[1] + anchor.offset;
+							}
+						} else {
+							awaiting_item = true;
+						}
+					}
 					let origin = ui
 						.parent(main)
 						.map_or_default(|block| ui.offset_in(main, block)[1]);
@@ -269,13 +284,14 @@ impl Grid {
 			s
 		};
 		self.settle(term, s);
-		if self.view.pos.follow || !self.view.stale {
+		if self.view.pos.follow || !(self.view.stale || awaiting_item) {
 			self.view.resume = None;
 		}
 		if self.view.pos.follow {
 			self.view.spot = None;
 			self.let_go(ui, None);
 		} else if self.view.spot.is_none()
+			&& !awaiting_item
 			&& !self.view.clamped
 			&& !self.view.stale
 			&& ui.node(self.root).layout().has_box

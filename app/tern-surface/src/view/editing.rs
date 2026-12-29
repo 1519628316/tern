@@ -202,7 +202,7 @@ impl View {
 
 	/// Shows the whole edit sent when a program woke, without sending it
 	/// again. Further typing uses the same expectation as ordinary input.
-	pub fn replayed(&mut self, draft: LocalDraft) -> bool {
+	pub fn replayed(&mut self, draft: Replay) -> bool {
 		let mut st = self.st.borrow_mut();
 		if st.editing.focus.as_deref() != Some(&draft.node)
 			|| !st.editing.replayable_composers.contains(&draft.node)
@@ -212,8 +212,7 @@ impl View {
 		let Some(m) = st.nodes.get_mut(&draft.node) else {
 			return false;
 		};
-		let cursor = byte_to_utf16(&draft.text, draft.cursor);
-		kinds::editor::replayed(m, draft.text, cursor);
+		kinds::editor::replayed(m, draft.text, draft.cursor, &draft.typed);
 		st.editing.redraw.push(draft.node);
 		st.dirty = true;
 		true

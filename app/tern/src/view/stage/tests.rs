@@ -1350,8 +1350,26 @@ enum WakeChat {
 	Adopt,
 	Redraw,
 	Renumber,
+	FirstCopy,
+	SecondCopy,
+	Scrolled,
 	Sleep,
 	Long,
+}
+
+#[test]
+fn wake_distinguishes_the_first_repeated_message() {
+	wake_reading_chat(WakeChat::FirstCopy, false);
+}
+
+#[test]
+fn wake_distinguishes_the_second_repeated_message() {
+	wake_reading_chat(WakeChat::SecondCopy, false);
+}
+
+#[test]
+fn wake_does_not_undo_a_scroll_before_the_reply_is_measured() {
+	wake_reading_chat(WakeChat::Scrolled, false);
 }
 
 /// Unkeyed blocks take their position as id. A transient notice at the
@@ -1361,7 +1379,7 @@ fn numbered_chat(screen: &mut stencil_term::Screen, notice: bool) {
 	let ops = notice
 		.then_some("Notice".to_owned())
 		.into_iter()
-		.chain((0..50).map(|i| format!("Message {i}")))
+		.chain((0..50).map(|i| format!("Message {}", if i == 17 { 16 } else { i })))
 		.enumerate()
 		.map(|(i, text)| {
 			let id = format!("main/{i}");
@@ -1405,9 +1423,11 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 	// Start with the whole transcript in view's reach, without paging
 	// away the message under test before we scroll to it.
 	*term.screen_mut() = surface_screen();
-	if mode == WakeChat::Renumber {
+	let numbered = matches!(mode, WakeChat::Renumber | WakeChat::FirstCopy | WakeChat::SecondCopy);
+	let long = matches!(mode, WakeChat::Long | WakeChat::Scrolled);
+	if numbered {
 		numbered_chat(term.screen_mut(), true);
-	} else if mode == WakeChat::Long {
+	} else if long {
 		long_chat(term.screen_mut());
 	} else {
 		term.screen_mut().feed(&chat_surface(10));
@@ -1424,8 +1444,10 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 		frame_at(&mut app, f64::from(i) * 50.0);
 	}
 	let message = match mode {
-		WakeChat::Renumber => "main/17",
-		WakeChat::Long => "reply",
+		WakeChat::Renumber => "main/12",
+		WakeChat::FirstCopy => "main/17",
+		WakeChat::SecondCopy => "main/18",
+		WakeChat::Long | WakeChat::Scrolled => "reply",
 		_ if follow => "w9.2",
 		_ => "p4",
 	};
@@ -1435,7 +1457,7 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 		let surface = term.screen().surfaces().active_inline().unwrap();
 		let view = app.stage.surfaces(pane).unwrap().editing(term).unwrap();
 		let (top, h) = view.offset(&mut app.ui, surface, message).unwrap();
-		let top = if mode == WakeChat::Long {
+		let top = if long {
 			let p = app.ui.query_all(".sf-md > .md > p").unwrap()[63];
 			app.ui.offset_in(p, view.main_region())[1]
 		} else {
@@ -1452,10 +1474,11 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 	let position = |app: &Tern, key, frame: i32| {
 		let grid = app.stage.grid(&app.ui, pane).unwrap();
 		assert_eq!(grid.follows(), follow);
-		let message = if mode == WakeChat::Renumber && key != cold {
-			"main/16"
-		} else {
-			message
+		let message = match mode {
+			WakeChat::Renumber if key != cold => "main/11",
+			WakeChat::FirstCopy if key != cold => "main/16",
+			WakeChat::SecondCopy if key != cold => "main/17",
+			_ => message,
 		};
 		let selector = format!(".sf-main:not(.sf-hidden) > [data-id='{message}']");
 		let viewport = grid.block_view(key).unwrap();
@@ -1476,10 +1499,10 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 			.into_iter()
 			.find(|&el| app.ui.parent(el) == Some(main))
 			.unwrap_or_else(|| panic!("frame {frame}: {message} missing from {viewport:?}"));
-		if mode == WakeChat::Renumber {
+		if matches!(mode, WakeChat::FirstCopy | WakeChat::SecondCopy) {
 			assert_eq!(app.ui.text_content(el), "Message 16");
 		}
-		let el = if mode == WakeChat::Long {
+		let el = if long {
 			app.ui
 				.query_all(".sf-md > .md > p")
 				.unwrap()
@@ -1502,9 +1525,9 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 		live.seed_surfaces(cold.get() + 1, &[]);
 	}
 	live.load_hibernated_surface(&archive.header, &chunks);
-	if mode == WakeChat::Long {
+	if long {
 		long_chat(&mut live);
-	} else if mode == WakeChat::Renumber {
+	} else if numbered {
 		numbered_chat(&mut live, false);
 	} else if mode == WakeChat::Adopt {
 		live.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"adopt\":true,\"chat\":true}\x1b\\");
@@ -1525,8 +1548,28 @@ fn wake_reading_chat(mode: WakeChat, follow: bool) {
 		assert_ne!(key, cold);
 		woke_with(&mut app, &client, pane, &live);
 	}
+	if mode == WakeChat::Scrolled {
+		// The replacement has an estimated height but its reply has not
+		// yet been fitted. A user scroll must beat the pending correction.
+		app.ui.update(925.0);
+		app.stage.reclaim_terms(&mut app.session);
+		let term = app.session.pane_mut(pane).unwrap().term.as_mut().unwrap();
+		let handle = app.stage.grid_handle(pane).unwrap();
+		handle.with_grid(&mut app.ui, |grid, ui| {
+			grid.draw(ui, term);
+			assert!(grid.block_view(key).unwrap().0 > 0.0);
+			grid.scroll_by(ui, term, i32::MAX);
+			assert!(!grid.follows());
+			assert_eq!(grid.block_view(key).unwrap().0, 0.0);
+		});
+	}
 	for i in 0..12 {
 		frame_at(&mut app, 950.0 + f64::from(i) * 16.0);
+		if mode == WakeChat::Scrolled {
+			let grid = app.stage.grid(&app.ui, pane).unwrap();
+			assert_eq!(grid.block_view(key).unwrap().0, 0.0, "frame {i} undid the scroll");
+			continue;
+		}
 		let after = position(&app, key, i);
 		if follow {
 			assert!((200.0..400.0).contains(&after), "frame {i}: last reply at {after}");
@@ -2514,6 +2557,7 @@ fn install_wake_editor(
 	rx
 }
 
+#[track_caller]
 fn check_editor(app: &Tern, pane: u64, text: &str, cursor: usize) {
 	let el = app.ui.query_all(".tv-dock .sf-ed-text").unwrap()[0];
 	assert_eq!(app.ui.text_content(el), text);
@@ -2592,13 +2636,24 @@ fn wake_draws_the_draft_before_the_composer_accepts_input() {
 	use super::super::composer;
 	let Asleep { mut app, pane, client, .. } = asleep();
 	let file = omp_chat(&mut app, pane);
-	assert!(composer::insert(&mut app, "not yet"));
+	assert!(composer::insert(&mut app, "not yet!"));
+	assert!(composer::key(&mut app, &KeyPress::new(Key::Left, Modifiers::default())));
 	wakes(&mut app, &client, pane);
 	let rx = install_wake_editor(&mut app, pane, &file, "", false);
-	for t in [33.0, 50.0, 75.0] {
+	frame_at(&mut app, 33.0);
+	check_editor(&app, pane, "not yet!", 7);
+	focus_grid(&mut app);
+	app.stage.lend_terms(&mut app.session);
+	app.ui.handle_input(InputEvent::Text(String::from("é")));
+	app.stage.reclaim_terms(&mut app.session);
+	deliver(&mut app);
+	frame_at(&mut app, 50.0);
+	check_editor(&app, pane, "not yeté!", 9);
+	app.session.paste_into(pane, "more", Vec::new());
+	for t in [66.0, 75.0] {
 		frame_at(&mut app, t);
 		assert!(app.session.pane(pane).unwrap().handing_over());
-		check_editor(&app, pane, "not yet", 7);
+		check_editor(&app, pane, "not yetémore!", 13);
 	}
 	let events = captured_events(&rx.drain().flatten().collect::<Vec<_>>());
 	assert!(!events.iter().any(|e| e["ev"] == "edit"));
@@ -2606,11 +2661,26 @@ fn wake_draws_the_draft_before_the_composer_accepts_input() {
 	app.session.poll();
 	app.render();
 	frame_at(&mut app, 100.0);
-	check_editor(&app, pane, "not yet", 7);
-	let events = captured_events(&rx.drain().flatten().collect::<Vec<_>>());
+	check_editor(&app, pane, "not yetémore!", 13);
+	let bytes = rx.drain().flatten().collect::<Vec<_>>();
+	let events = captured_events(&bytes);
 	let edits: Vec<_> = events.iter().filter(|e| e["ev"] == "edit").collect();
 	assert_eq!(edits.len(), 1);
 	assert_eq!(edits[0]["len"], 3);
+	assert_eq!(edits[0]["text"], "not yet!");
+	let wire = std::str::from_utf8(&bytes).unwrap();
+	assert!(wire.find("not yet!").unwrap() < wire.find('é').unwrap());
+	assert!(wire.find('é').unwrap() < wire.find("more").unwrap());
+	// The program can acknowledge the replacement and each subsequent
+	// write separately. None of those frames should undo the paste.
+	for (n, text, cursor) in [(5, "not yet!", 7), (6, "not yeté!", 8), (7, "not yetémore!", 12)] {
+		let frame =
+			serde_json::json!({"sf":"s1","s":n,"ops":[["set","ed",{"text":text,"cursor":cursor}]]});
+		feed(&mut app, pane, format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+		app.render();
+		frame_at(&mut app, 100.0 + f64::from(n) * 16.0);
+		check_editor(&app, pane, "not yetémore!", 13);
+	}
 }
 
 fn wake_after_send(input: crate::session::WakeInput) {
@@ -2635,9 +2705,12 @@ fn wake_after_send(input: crate::session::WakeInput) {
 }
 
 #[test]
-fn wake_does_not_restore_a_draft_followed_by_move_or_paste() {
+fn wake_does_not_restore_a_draft_followed_by_move_or_rich_paste() {
 	wake_after_send(crate::session::WakeInput::Move("next".to_owned()));
-	wake_after_send(crate::session::WakeInput::Paste("more".to_owned(), Vec::new()));
+	wake_after_send(crate::session::WakeInput::Paste("more".to_owned(), vec![(
+		"image/png".into(),
+		vec![1],
+	)]));
 }
 
 #[test]
@@ -2660,9 +2733,23 @@ fn wake_keeps_the_editor_empty_after_return_over_a_saved_draft() {
 	assert!(composer::insert(&mut app, "old! now sent"));
 	assert!(composer::key(&mut app, &KeyPress::new(Key::Enter, Modifiers::default())));
 	wakes(&mut app, &client, pane);
-	let _rx = install_wake_editor(&mut app, pane, &file, "old!", true);
+	let rx = install_wake_editor(&mut app, pane, &file, "old!", true);
 	frame_at(&mut app, 33.0);
 	check_editor(&app, pane, "", 0);
+	rx.drain().for_each(drop);
+	let term = app.session.pane(pane).unwrap().term.as_ref().unwrap();
+	let view = app
+		.stage
+		.surfaces_only_mut(pane)
+		.unwrap()
+		.editing_mut(term)
+		.unwrap();
+	view.set_offline(true, app.ui.now);
+	view.set_offline(false, app.ui.now);
+	app.render();
+	frame_at(&mut app, 50.0);
+	let events = captured_events(&rx.drain().flatten().collect::<Vec<_>>());
+	assert!(!events.iter().any(|e| e["ev"] == "edit"), "reconnect erased the draft: {events:?}");
 }
 
 #[test]

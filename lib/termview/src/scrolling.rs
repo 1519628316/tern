@@ -23,9 +23,15 @@ impl Grid {
 
 	/// On wake, hold the same line in a matching virtual item of the new
 	/// owner instead of keeping the distance from the end.
-	pub const fn resume_item(&mut self, main: NodeId, index: usize, offset: f32) {
+	pub const fn resume_item(
+		&mut self,
+		main: NodeId,
+		index: usize,
+		offset: f32,
+		within: Option<ItemAnchor>,
+	) {
 		self.view.spot = None;
-		self.view.resume = Some(Resume::Item { main, index, offset });
+		self.view.resume = Some(Resume::Item { main, index, offset, within });
 	}
 
 	/// Scrolls the view to content y `s` (clamped) as the user asked,

@@ -347,18 +347,30 @@ fn selected_cold<'a>(ui: &stencil_ui::Document, main: NodeId, cold: &'a [Cold]) 
 }
 
 impl Reading {
+	fn neighbors(doc: &Document, ids: &[Arc<str>], index: usize) -> [Option<u64>; 2] {
+		[index.wrapping_sub(1), index + 1].map(|i| {
+			let node = doc.get(ids.get(i)?)?;
+			Some(stencil_hash::hash((node.kind(), copy_text(doc, node))))
+		})
+	}
+
 	/// Markdown estimates offscreen paragraphs. Their heights need not
 	/// agree across mounts, even at the same width. Remember the paragraph
 	/// and line inside it just before the old view goes.
-	pub fn paragraph(&self, ui: &stencil_ui::Document) -> Option<(usize, f32)> {
+	pub fn paragraph(&self, ui: &stencil_ui::Document) -> Option<stencil_termview::ItemAnchor> {
+		const SELECTOR: &str = ".sf-md > .md";
 		if !ui.contains(self.element) {
 			return None;
 		}
-		let chunks = ui.query_all_in(self.element, ".sf-md > .md").ok()?;
+		let chunks = ui.query_all_in(self.element, SELECTOR).ok()?;
 		let at = chunks.partition_point(|&el| ui.offset_in(el, self.element)[1] <= self.offset);
 		let i = at.checked_sub(1)?;
 		let offset = self.offset - ui.offset_in(chunks[i], self.element)[1];
-		(offset < ui.box_size(chunks[i]).h).then_some((i, offset))
+		(offset < ui.box_size(chunks[i]).h).then_some(stencil_termview::ItemAnchor {
+			selector: SELECTOR,
+			index: i,
+			offset,
+		})
 	}
 }
 
@@ -394,12 +406,14 @@ impl View {
 			index,
 			kind: node.kind(),
 			text: copy_text(doc, node),
+			neighbors: Reading::neighbors(doc, doc.get("main")?.children(), index),
 			offset,
 		}))
 	}
 
-	/// Prefer the same id, but only if it still names the same content.
-	/// Search outward once on wake, never through the entire conversation.
+	/// An id can be a position. Of nearby matches, take only the one its
+	/// neighbors identify most clearly. An unresolved tie falls back to
+	/// the distance from the end.
 	pub fn block_item(&self, surface: &Surface, reading: &Reading) -> Option<(usize, f32)> {
 		let st = self.st.borrow();
 		let blocks = &st.transcript.blocks;
@@ -409,15 +423,28 @@ impl View {
 			.sigs
 			.get(reading.id.as_str())
 			.map_or(reading.index, |&(i, _)| i);
-		let index = std::iter::once(at)
-			.chain((1..=32).flat_map(|d| [at.checked_sub(d), at.checked_add(d)].into_iter().flatten()))
-			.find(|&i| {
-				ids.get(i).and_then(|id| doc.get(id)).is_some_and(|node| {
-					node.kind() == reading.kind && copy_text(doc, node) == reading.text
-				})
-			})?;
-		let item = blocks.unit(index)?;
-		Some((item, reading.offset))
+		let mut best = None;
+		let mut score = None;
+		for i in at.saturating_sub(32)..ids.len().min(at + 33) {
+			let Some(node) = doc.get(&ids[i]) else {
+				continue;
+			};
+			if node.kind() != reading.kind || copy_text(doc, node) != reading.text {
+				continue;
+			}
+			let matches = Reading::neighbors(doc, ids, i)
+				.into_iter()
+				.zip(reading.neighbors)
+				.filter(|(a, b)| a == b)
+				.count();
+			if Some(matches) > score {
+				score = Some(matches);
+				best = Some(i);
+			} else if Some(matches) == score {
+				best = None;
+			}
+		}
+		Some((blocks.unit(best?)?, reading.offset))
 	}
 
 	/// Keeps a navigation target loaded until the host clears it with `None`.

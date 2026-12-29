@@ -169,13 +169,11 @@ pub struct Views {
 	/// Mounted surfaces.
 	mounted:       Vec<Mounted>,
 	/// A sent edit to show over the waking program's checkpoint.
-	wake_draft:    Option<Box<(stencil_term::surface::EpochId, tern_surface::LocalDraft)>>,
+	wake_draft:    Option<Box<tern_surface::view::Replay>>,
 	/// Drafting behind a startup screen, before the program accepts edits.
 	wake_queue:    Option<crate::session::WakeQueue>,
 	/// The last visible line before the sleeping document goes away.
 	reading:       Option<Box<tern_surface::view::Reading>>,
-	/// Resolve an offset inside a long reply once its virtual item mounts.
-	paragraph:     Option<(NodeId, usize, usize, f32)>,
 	/// A host resize, return to visibility or unfinished layout needs a
 	/// pass even without a new screen or document revision.
 	fit_pending:   bool,
@@ -1144,7 +1142,6 @@ impl Views {
 		let transferring = grid.chat_transition(screen);
 		if grid.follows() {
 			self.reading = None;
-			self.paragraph = None;
 		}
 		let reading = self.reading.take_if(|_| transferring);
 		let paragraph = reading.as_ref().and_then(|r| r.paragraph(ui));
@@ -1282,12 +1279,12 @@ impl Views {
 					environment.get_or_insert_with(|| env(surfaces, cx, pane, cell, held, ui.now));
 				let mut drawn = m.view.sync(ui, surface, env);
 				if Some(key) == live_id
-					&& let Some((epoch, draft)) = wake_draft.take().map(|replay| *replay)
+					&& let Some(draft) = wake_draft.take()
 					&& surface
 						.doc()
 						.get(&draft.node)
-						.is_some_and(|n| surface.doc().node_epoch(n) == epoch)
-					&& m.view.replayed(draft)
+						.is_some_and(|n| surface.doc().node_epoch(n) == draft.epoch)
+					&& m.view.replayed(*draft)
 				{
 					drawn |= m.view.sync(ui, surface, env);
 				}
@@ -1316,8 +1313,7 @@ impl Views {
 				&& let Some((index, offset)) = m.view.block_item(surface, reading)
 			{
 				// Even the same surface key can remount during sync.
-				grid.resume_item(m.view.main_region(), index, offset);
-				self.paragraph = paragraph.map(|(i, y)| (m.view.main_region(), index, i, y));
+				grid.resume_item(m.view.main_region(), index, offset, paragraph);
 			}
 			let doc = surface.doc();
 			let dock = doc.get("dock");
@@ -1481,20 +1477,6 @@ impl Views {
 				continue;
 			}
 			let revision = m.view.items_revision(ui);
-			if let Some((main, index, i, y)) = self.paragraph
-				&& main == m.view.main_region()
-				&& let Some(el) = ui.item_element(main, index)
-				&& ui.node(el).layout().has_box
-			{
-				self.paragraph = None;
-				if !grid.follows()
-					&& let Ok(chunks) = ui.query_all_in(el, ".sf-md > .md")
-					&& let Some(&chunk) = chunks.get(i)
-				{
-					grid.resume_item(main, index, ui.offset_in(chunk, el)[1] + y);
-					marked = true;
-				}
-			}
 			// The scrollbar's minimap: the transcript's prompts, read off
 			// the same layout as the track is drawn by.
 			if m.remark || m.fitted != measured || m.marked != revision {
