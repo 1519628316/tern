@@ -161,6 +161,10 @@ pub struct DocWindow<D: Doc> {
 	/// The first frame on a new backing must publish on the window thread.
 	#[cfg(target_os = "macos")]
 	sync_backing:           bool,
+	/// A frame ran with the window on screen. Until then what it shows is
+	/// the frame drawn ahead of it ([`Host::opening`]).
+	#[cfg(target_os = "macos")]
+	seen:                   bool,
 	/// The render options and clear color of the last frame rendered.
 	look:                   Option<(RenderOptions, stencil_ui::color::Rgba)>,
 	/// The device's hung command buffers ([`Gpu::hangs`]) as of the last
@@ -969,6 +973,8 @@ impl<D: Doc> DocWindow<D> {
 			stale: true,
 			#[cfg(target_os = "macos")]
 			sync_backing: false,
+			#[cfg(target_os = "macos")]
+			seen: false,
 			look: None,
 			hangs,
 			failures,
@@ -1355,6 +1361,20 @@ impl<D: Doc> DocWindow<D> {
 		}
 		self.stale = true;
 		host.request_frame();
+	}
+
+	/// Whether the document and the surface have this size and scale already.
+	#[cfg(target_os = "macos")]
+	fn drawn_for(&mut self, size: Size, scale: f64) -> bool {
+		let px = |v: f32| (f64::from(v) * scale).round() as u32;
+		let ui = self.doc.ui();
+		ui.viewport.w == size.w
+			&& ui.viewport.h == size.h
+			&& ui.scale == scale as f32
+			&& self
+				.surface
+				.as_ref()
+				.is_some_and(|surface| surface.size() == (px(size.w), px(size.h)))
 	}
 
 	/// Pastes the primary selection where the document asked for it
@@ -1978,6 +1998,11 @@ impl<D: Doc> DocWindow<D> {
 		)
 	)]
 	fn turn(&mut self, host: &mut Host) {
+		// A window drawn before it shows gets its focus as it comes up.
+		#[cfg(target_os = "macos")]
+		if host.showing() {
+			return;
+		}
 		if matches!(self.setup, Setup::Done) && self.perf.turn() {
 			#[cfg(target_os = "linux")]
 			crate::gpu_recovery::interactive();
@@ -2492,6 +2517,15 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			return;
 		}
 		crate::tap::send(self.tap, || crate::tap::Tapped::Resized { w: size.w, h: size.h, scale });
+		#[cfg(target_os = "macos")]
+		let backing = self.surface.is_some() && host.take_backing_change();
+		// AppKit reports the size again as a window comes up: what is drawn
+		// for it stays good.
+		#[cfg(target_os = "macos")]
+		if !backing && self.drawn_for(size, scale) {
+			self.sync_inset(host);
+			return;
+		}
 		self.stale = true;
 		// Drawn for the old size: the next frame draws for the new one.
 		self.held = None;
@@ -2501,7 +2535,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let scope = self.setup_scope();
 		if let Some(surface) = &mut self.surface {
 			#[cfg(target_os = "macos")]
-			if host.take_backing_change() {
+			if backing {
 				self.sync_backing = true;
 				surface.reset_backing();
 			}
@@ -2727,8 +2761,18 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			&& self.surface.is_some()
 			&& (!drawable_ready(host, self.surface.as_ref()) || self.renderer.submitting());
 		let waiting = (full && DRAWABLE_RETURNS).then(|| self.doc.ui().generation());
+		#[cfg(target_os = "macos")]
+		if visible && !host.opening() {
+			self.seen = true;
+		}
 		let scene = if !visible {
-			self.stale = true;
+			// A window coming up counts as out of sight for a moment: the
+			// frame drawn ahead of it stays good unless the document changed.
+			#[cfg(target_os = "macos")]
+			let outdated = self.seen || self.doc.ui().needs_paint();
+			#[cfg(not(target_os = "macos"))]
+			let outdated = true;
+			self.stale |= outdated;
 			self.trim_unseen(host);
 			None
 		} else if lost {

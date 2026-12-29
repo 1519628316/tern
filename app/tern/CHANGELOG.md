@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - Plain-text `tern capture --scrollback` uses less memory on long terminal histories without embedded surfaces
 
+#### macOS
+
+- Windows open with their content already drawn, instead of showing up empty first
+
 ### Fixed
 
 - Files show their code again with the minimap on
