@@ -170,7 +170,7 @@ use stencil_kit::{Button, ButtonHandle, IconButton, Tabs, decorative_icon, lazy_
 use stencil_markdown::{
 	Align, Block, CalloutKind, Cell, Definitions, DiffFile, DiffLine, DiffLineKind,
 	Document as MarkdownDocument, ImageSize, Inline, LengthUnit, ListItem, Options, Pane, Pill,
-	RunKind, SourceMap, StepsPart, Tile, TreeNode,
+	RunKind, SourceMap, StepsPart, Tile, TreeNode, extra_digits,
 	markup::{self, Element},
 	plain,
 };
@@ -4679,13 +4679,6 @@ struct ListShape {
 	tight: bool,
 	/// Some item is a task: `ul.tasks`.
 	tasks: bool,
-}
-
-/// Digits past the first in the last number of an ordered list of `items`
-/// counting from `start`; `None` when every number has one digit.
-fn extra_digits(start: u64, items: usize) -> Option<u32> {
-	let last = start.saturating_add((items as u64).saturating_sub(1));
-	last.checked_ilog10().filter(|&extra| extra > 0)
 }
 
 /// The inline children of a container node.

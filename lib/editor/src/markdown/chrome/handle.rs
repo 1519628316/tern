@@ -287,8 +287,8 @@ fn position(ed: &MarkdownEditor, ui: &mut UiDoc, els: Els, unit: (usize, usize),
 		.resolve(unit.0)
 		.node_after()
 		.is_some_and(|n| n.kind() == NodeType::ListItem);
-	// A list item's handle sits left of its marker (drawn in the list's
-	// padding), never over it.
+	// A list item's handle sits left of its marker (drawn inside the list's
+	// box), never over it.
 	let left = match ui.parent(el) {
 		Some(list) if item => ui.rect_now(list).raw().x,
 		_ => rect.x,
