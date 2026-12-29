@@ -228,6 +228,7 @@ impl Session {
 						let Some(run) = pane.commands.running.take() else {
 							continue;
 						};
+						Self::refresh_remotes(&mut self.side_groups, pane.id, &pane.dir.path);
 						// The command may have committed, staged or checked out.
 						#[cfg(native)]
 						if local {

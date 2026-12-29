@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
+#### Tabs
+
+- **Group side tabs** by session, git remote, directory or status, from the button at the filter's end or Settings › Appearance › Group side tabs
+
 ### Changed
 
 - Each tab remembers its own Files pane width

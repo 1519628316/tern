@@ -1387,13 +1387,14 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 /// Tab `id`'s Move submenu: a step left and right (up and down in a
 /// column, [`super::vtabs::column`]) among its session's tabs, then every
 /// other session on its host, then another window; nothing with nowhere to
-/// go. The steps and the window act on the open tab: in another tab's menu
-/// (`inactive`) they open it first ([`opening`]).
+/// go. No steps in side tabs that aren't in the sessions' order
+/// ([`super::vtabs::ordered`]). The steps and the window act on the open tab:
+/// in another tab's menu (`inactive`) they open it first ([`opening`]).
 fn tab_moves(app: &Tern, id: u64, inactive: bool) -> Option<MenuItem> {
 	let space = app.session.tab_by_id(id)?.space;
 	let on_tab = |row: MenuItem| if inactive { opening(row, id) } else { row };
 	let mut moves = Vec::new();
-	if app.session.space_tabs(space).len() > 1 {
+	if app.session.space_tabs(space).len() > 1 && super::vtabs::ordered(app) {
 		let (back, ahead) = if super::vtabs::column(app) {
 			(stencil_i18n::tr!("core.menus.up"), stencil_i18n::tr!("core.menus.down"))
 		} else {

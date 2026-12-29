@@ -2544,6 +2544,7 @@ impl Tern {
 			"menu": menus::is_open(self),
 			"layout": s.settings.layout.label().to_lowercase(),
 			"tab_orientation": if s.settings.tabs == crate::settings::TabOrientation::Vertical { "vertical" } else { "horizontal" },
+			"tab_grouping": s.settings.tab_grouping.key(),
 			"tab_badges": super::tabbar::numbers(self),
 			"widgets": super::widgets::state(self),
 			"pane_headers": s.settings.pane_headers.label(),

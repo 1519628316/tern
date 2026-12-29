@@ -3722,6 +3722,34 @@ fn a_git_session_names_the_github_repository_of_a_directorys_checkout() {
 	assert_eq!(ask(3, tmp.path()), Ok(None), "no checkout");
 }
 
+/// The daemon names remotes itself, so an address's token stays there.
+#[test]
+fn a_git_session_names_the_remotes_of_directories_without_their_credentials() {
+	use super::super::git::{GitReply, GitRequest};
+
+	let tmp = tempfile::tempdir().expect("tmp");
+	let git = tmp.path().join("repo/.git");
+	for path in [git.join("objects"), git.join("refs")] {
+		std::fs::create_dir_all(path).expect("dir");
+	}
+	std::fs::write(git.join("HEAD"), "ref: refs/heads/main\n").expect("HEAD");
+	std::fs::write(
+		git.join("config"),
+		"[remote \"origin\"]\n\turl = https://me:secret@github.com/Me/App.git\n",
+	)
+	.expect("config");
+	let (mut daemon, wakeup, rx) = git_daemon();
+	let dirs = [tmp.path().to_owned(), tmp.path().join("repo")]
+		.map(|dir| stencil_files::proto::path_string(&dir))
+		.to_vec();
+	send_git_request(&mut daemon, 1, &GitRequest::Remotes(dirs));
+	let remotes = git_reply(&mut daemon, &wakeup, &rx, |of, reply| match reply {
+		GitReply::Remotes(remotes) if of == 1 => Some(remotes),
+		_ => None,
+	});
+	assert_eq!(remotes, [None, Some(String::from("github.com/me/app"))]);
+}
+
 #[test]
 fn a_git_session_reads_ai_staging_units_on_the_daemons_machine() {
 	use stencil_git::{

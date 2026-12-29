@@ -252,6 +252,8 @@ pub struct Session {
 	/// The branch and changes of the visible panes' directories
 	/// ([`crate::gitinfo`]).
 	pub git:               crate::gitinfo::GitInfo,
+	/// The side tabs' groups: their folds and the remotes they go by.
+	side_groups:           grouping::SideGroups,
 	/// File watches of the repositories git views show on this machine
 	/// ([`crate::gitwatch`]).
 	#[cfg(native)]
@@ -820,6 +822,7 @@ impl Session {
 			power_off: false,
 			clock_origin: (!ephemeral).then(Instant::now),
 			git: crate::gitinfo::GitInfo::default(),
+			side_groups: grouping::SideGroups::default(),
 			#[cfg(native)]
 			gitwatch: crate::gitwatch::Watches::default(),
 			#[cfg(native)]
@@ -1425,18 +1428,6 @@ impl Session {
 			.find(|s| s.id == id && s.folded != folded)
 		{
 			space.folded = folded;
-			self.touch();
-		}
-	}
-
-	/// Folds (or unfolds) every space's group in the vertical tab list.
-	pub fn set_all_folded(&mut self, folded: bool) {
-		let mut changed = false;
-		for space in &mut self.spaces {
-			changed |= space.folded != folded;
-			space.folded = folded;
-		}
-		if changed {
 			self.touch();
 		}
 	}
@@ -4780,6 +4771,7 @@ pub mod fullscreen;
 pub mod git;
 pub mod github;
 pub mod glimpse;
+pub mod grouping;
 mod handoff;
 pub mod host_prefs;
 pub mod hosts;

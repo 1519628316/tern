@@ -273,10 +273,15 @@ pub fn attach(ui: &mut Document, host: NodeId, list: List) {
 
 /// A press on tab `tab` in `list`: a primary one (not ⌃ on a Mac, not a
 /// finger or a pen that touches as one) arms a drag.
+/// None in a vertical list that isn't in the sessions' order
+/// ([`vtabs::ordered`]): there is no place to drop it at.
 pub fn arm(app: &mut Tern, list: List, tab: u64, ev: &Event) {
 	let Some(space) = app.session.tab_by_id(tab).map(|t| t.space) else {
 		return;
 	};
+	if list == List::Vertical && !vtabs::ordered(app) {
+		return;
+	}
 	start(app, list, What::Tab, tab, space, ev);
 }
 
