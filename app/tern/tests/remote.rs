@@ -940,6 +940,71 @@ fn closing_the_last_remote_tab_removes_it_from_the_other_window() {
 	});
 }
 
+/// `tern park` and `tern unpark` on a host no window runs on move a block
+/// in the window attached from elsewhere, its program running on;
+/// `--no-focus` leaves what that window shows alone.
+#[test]
+fn park_and_unpark_run_on_the_host_move_the_block_in_the_attached_window() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let server = serve(&dir, 0);
+	let mut app = window(&dir);
+	attach(&mut app, &dir, &server);
+	let main = app.session.focus_id().expect("the host's shell");
+	app.session.split(Axis::Row);
+	let worker = app.session.focus_id().expect("the split");
+	type_into(&mut app.session, worker, "kept=pid$$\r");
+	app.session.focus(main);
+	app.session.publish();
+	app.session
+		.screen_client(host_of(worker))
+		.expect("remote connection")
+		.inspect()
+		.expect("the host has the split");
+
+	let id = hosts::native(worker).to_string();
+	let tern = |args: &[&str]| {
+		let output = Command::new(checkout::tern())
+			.args(args)
+			.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
+			.env_remove("TERN_PANE_SOCKET")
+			.env_remove("TERN_WINDOW_SOCKET")
+			.env_remove("TERN_WINDOW_KEY")
+			.output()
+			.expect("tern runs");
+		assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+		let printed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+		assert_eq!(printed["block"].to_string(), id);
+	};
+	let shows = |app: &Tern| (app.session.tab().map(|t| t.id), app.session.focus_id());
+	let shown = shows(&app);
+
+	tern(&["park", &id, "--json"]);
+	view_until(&mut app, "the parked block", |app| app.session.parked(worker).then_some(()));
+	assert_eq!(shows(&app), shown);
+	// What the window sends next keeps the block parked.
+	app.session.publish();
+
+	tern(&["unpark", &id, "--no-focus", "--json"]);
+	view_until(&mut app, "the block back in a tab", |app| {
+		app.session
+			.tab_of(worker)
+			.filter(|_| !app.session.parked(worker))
+	});
+	assert_eq!(shows(&app), shown);
+
+	tern(&["park", &id, "--json"]);
+	tern(&["unpark", &id, "--json"]);
+	view_until(&mut app, "the block shown", |app| {
+		(app.session.focus_id() == Some(worker)).then_some(())
+	});
+	type_into(&mut app.session, worker, "echo \"$kept\" | tr p P; echo $((40+2))end\r");
+	wait_pane(&mut app.session, worker, "the same shell", |t| {
+		t.contains("Pid") && t.contains("42end")
+	});
+}
+
 /// A phone asking for every window, through the network service, is
 /// welcomed with every window's sessions together, and its edit of one
 /// window's session reaches that window's structure alone.

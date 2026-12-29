@@ -4817,7 +4817,7 @@ pub use github::GitHubBlock;
 pub use glimpse::Glimpse;
 pub use handoff::Handoff;
 pub use notebook::NotebookBlock;
-pub use park::Park;
+pub use park::{Park, TabLabel};
 pub use plugin::{PluginBlock, PluginPane};
 pub use procs::ProcsBlock;
 pub use profiler::ProfileBlock;

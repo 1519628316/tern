@@ -709,7 +709,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("park", [block]) => {
 			args.allow(&[])?;
-			let script = args.script()?;
+			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			script.park(pane)?;
 			done(json, "block", pane)?;
@@ -717,7 +717,7 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 		},
 		("unpark", [block, session @ ..]) if session.len() <= 1 => {
 			args.allow(&["--no-focus"])?;
-			let script = args.script()?;
+			let mut script = args.script()?;
 			let pane = script.resolve(block)?;
 			let session = session
 				.first()

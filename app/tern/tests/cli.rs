@@ -6,7 +6,8 @@
 //! real window session that must show what the commands add and keep it
 //! when it publishes again; `tern agents` against stand-in windows that
 //! answer the control lines relayed to them; `tern park` and `tern unpark`
-//! with a stand-in window answering the lines they relay; and `tern plugin`
+//! with a stand-in window answering the lines they relay, and with none,
+//! editing the sessions in the daemon; and `tern plugin`
 //! on a temporary plugins directory with no daemon.
 #![cfg(unix)]
 
@@ -805,11 +806,94 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 	assert!(why.contains("block 9 is not parked"), "{why}");
 	let usage = tern(&d.socket, &["unpark", &shell_id, "other", "more"]);
 	assert_eq!(usage.status.code(), Some(2));
+}
 
-	// With no window showing the sessions, it fails at once.
-	window.detach();
-	let alone = tern(&d.socket, &["park", &shell_id]);
-	assert_eq!(alone.status.code(), Some(1));
+#[test]
+fn park_and_unpark_edit_the_sessions_with_no_window_on_the_machine() {
+	let d = daemon("park-alone");
+	let leave = |window: Client| {
+		window.detach();
+		eventually("the window to leave", || {
+			json_of(&d.socket, &["inspect", "--json"])["clients"]
+				.as_array()?
+				.iter()
+				.all(|c| c["kind"] != "window")
+				.then_some(())
+		});
+	};
+	// What the daemon keeps for the next window.
+	let kept = || {
+		let (window, welcome) = connect(&d.socket);
+		leave(window);
+		let json = welcome.layout.expect("a structure");
+		serde_json::from_str::<Value>(&json).expect("the structure is JSON")
+	};
+	// A window opens a tab split between two programs and leaves.
+	let (window, welcome) = connect(&d.socket);
+	let ids = welcome.ids;
+	let (work, tab, main, worker) = (ids, ids + 1, ids + 2, ids + 3);
+	let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+	for pane in [main, worker] {
+		window.start(Spawn {
+			pane,
+			cwd: tmp.clone(),
+			program: String::from("/bin/sh"),
+			args: vec![String::from("-c"), String::from("sleep 600")],
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		});
+	}
+	let split = json!({
+		"Split": { "id": ids + 4, "axis": "Row", "ratio": 0.5, "a": { "Leaf": main }, "b": { "Leaf": worker } }
+	});
+	window.publish(
+		json!({
+			"spaces": [{ "id": work, "name": "work" }],
+			"space": work,
+			"tabs": [{
+				"id": tab, "space": work, "name": null, "root": split,
+				"focus": main, "zoomed": false,
+			}],
+			"active": tab,
+			"panes": [
+				{ "id": main, "cwd": tmp, "command": null },
+				{ "id": worker, "cwd": tmp, "command": null },
+			],
+			"recent": [],
+		})
+		.to_string(),
+	);
+	window.inspect().expect("the daemon answers");
+	leave(window);
+	let id = worker.to_string();
+	let program = || json_of(&d.socket, &["process", &id, "--json"])["child"]["pid"].as_u64();
+	let running = program();
+	assert!(running.is_some());
+
+	assert_eq!(json_of(&d.socket, &["park", &id, "--json"]), json!({ "block": worker }));
+	let work = &json_of(&d.socket, &["ls", "--json"])["sessions"][0];
+	assert_eq!(work["parked"][0]["id"], worker);
+	assert_eq!(work["tabs"].as_array().map(Vec::len), Some(1));
+	let again = tern(&d.socket, &["park", &id]);
+	assert_eq!(again.status.code(), Some(1), "parked already");
+	assert!(!again.stderr.is_empty());
+	// Its program runs on, and a window attaching later finds the deck.
+	assert_eq!(program(), running);
+	let parked = kept();
+	assert_eq!(parked["spaces"][0]["park"]["quiet"], json!([worker]));
+
+	// --no-focus leaves the tab shown.
+	let quiet = ["unpark", &id, "--no-focus", "--json"];
+	assert_eq!(json_of(&d.socket, &quiet), json!({ "block": worker }));
+	let back = kept();
+	assert_eq!(back["active"], parked["active"]);
+	assert_eq!(back["tabs"][1]["root"], json!({ "Leaf": worker }));
 }
 
 /// `tern plugin ARGS…` with Tern's config (and so its plugins directory)
