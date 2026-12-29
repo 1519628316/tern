@@ -28,6 +28,8 @@ const LOOP: f64 = 14.226;
 const SMOOTH: f64 = 0.55 / 3.0;
 /// Most grid lines one `grid` draws.
 const GRID: usize = 2000;
+/// Ten turns in either direction, at most forty quarter-arc cubics.
+const ARC_SWEEP: f64 = 3600.0;
 
 /// A path under construction.
 struct Builder {
@@ -423,6 +425,7 @@ impl Interp {
 			return Ok(());
 		}
 		if cur.eat_word("arc") {
+			let near = cur.rest();
 			let mut ctx = b.ctx.clone();
 			if let Some(opts) = cur.options()? {
 				self.apply(&mut ctx, opts, false)?;
@@ -445,6 +448,9 @@ impl Interp {
 				(None, Some(e), Some(d)) => (e - d, e),
 				_ => return Err(syntax("missing arc angles", cur.rest())),
 			};
+			if !(-ARC_SWEEP..=ARC_SWEEP).contains(&(e - s)) {
+				return Err(syntax("arc sweep too large", near));
+			}
 			let (ax, ay) = radii(&ctx, r)?;
 			let p0 = b.pen.unwrap_or_else(|| b.here().p);
 			let (sr, er) = (s.to_radians(), e.to_radians());
