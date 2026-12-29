@@ -118,7 +118,7 @@ impl ArchiveTree {
 			}
 			insert_entry(&mut roots, &norm, entry);
 		}
-		sort_and_rollup(&mut roots);
+		sort_and_rollup(&mut roots, 0);
 		let mut file_count = 0usize;
 		let mut dir_count = 0usize;
 		let mut total_size = 0u64;
@@ -274,12 +274,40 @@ fn insert_entry(mut siblings: &mut Vec<ArchiveNode>, full_path: &str, entry: &En
 	}
 }
 
+/// At the display boundary, a directory's children are separate path rows.
+/// Omit explicit directory entries that those rows already represent, while
+/// preserving genuinely empty directories. A sorted index locates descendants
+/// by prefix without scanning the other rows for each directory.
+fn prune_flattened_dirs(nodes: &mut Vec<ArchiveNode>) {
+	if !nodes.iter().any(|node| node.kind == EntryKind::Directory) {
+		return;
+	}
+	let mut names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
+	names.sort_unstable();
+	let keep: Vec<bool> = nodes
+		.iter()
+		.map(|node| {
+			if node.kind != EntryKind::Directory {
+				return true;
+			}
+			let prefix = format!("{}/", node.name);
+			let at = names.partition_point(|name| *name < prefix.as_str());
+			!names.get(at).is_some_and(|name| name.starts_with(&prefix))
+		})
+		.collect();
+	let mut keep = keep.into_iter();
+	nodes.retain(|_| keep.next().expect("one decision per row"));
+}
+
 /// Recursively sorts children (directories before files, ASCII
 /// case-insensitive) and aggregates directory sizes, counts, and encryption.
-fn sort_and_rollup(nodes: &mut [ArchiveNode]) {
+fn sort_and_rollup(nodes: &mut Vec<ArchiveNode>, depth: usize) {
+	if depth + 1 == MAX_TREE_DEPTH {
+		prune_flattened_dirs(nodes);
+	}
 	for node in nodes.iter_mut() {
 		if node.kind == EntryKind::Directory {
-			sort_and_rollup(&mut node.children);
+			sort_and_rollup(&mut node.children, depth + 1);
 			let mut size = 0u64;
 			let mut compressed = 0u64;
 			let mut any_compressed = false;
@@ -1054,7 +1082,12 @@ impl ArchiveView {
 								}
 							</span>
 							<span class="ed-arch-ic" aria-hidden="true"><i:{icon}/></span>
-							<span class="ed-arch-name">{&node.name}</span>
+							if let Some((parent, basename)) = node.name.rsplit_once('/') {
+								<span class="ed-arch-name">{basename}</span>
+								<span class="ed-arch-parent" title={&node.path}>{parent}</span>
+							} else {
+								<span class="ed-arch-name">{&node.name}</span>
+							}
 							if let Some(target) = &node.link_target {
 								<span class="ed-arch-link">{format!("→ {target}")}</span>
 							}
@@ -1387,6 +1420,30 @@ mod tests {
 			.map(|r| r.node.path.as_str())
 			.collect();
 		assert_eq!(filtered, vec!["src", "src/nested", "src/nested/util.rs"]);
+	}
+
+	#[test]
+	fn explicit_directories_at_the_cap_are_only_shown_when_empty() {
+		let prefix = "folder/".repeat(MAX_TREE_DEPTH - 1);
+		let path = format!("{prefix}pkg/main.rs");
+		let empty = format!("{prefix}pkg-other/");
+		let bytes = Builder::new()
+			.stored(&format!("{prefix}pkg/"), b"")
+			.stored(&empty, b"")
+			.stored(&path, b"fn main() {}")
+			.finish(b"");
+		let archive = Archive::open_zip(&bytes, Limits::DEFAULT).unwrap();
+		let tree = ArchiveTree::build("ZIP", archive.entries(), bytes.len() as u64, None);
+		assert_eq!(tree.file_count, 1);
+		assert_eq!(tree.dir_count, MAX_TREE_DEPTH);
+		assert_eq!(tree.total_size, 12);
+		let rows = tree.visible_rows(&HashSet::default(), "pkg");
+		let leaves: Vec<_> = rows
+			.iter()
+			.filter(|row| row.depth == MAX_TREE_DEPTH - 1)
+			.map(|row| (row.node.name.as_str(), row.node.kind))
+			.collect();
+		assert_eq!(leaves, [("pkg-other", EntryKind::Directory), ("pkg/main.rs", EntryKind::File)]);
 	}
 
 	#[test]
