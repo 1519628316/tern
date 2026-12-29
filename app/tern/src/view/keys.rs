@@ -2486,6 +2486,53 @@ mod tests {
 		assert_eq!(mode(&app), Some(Mode::Source));
 	}
 
+	#[test]
+	fn markdown_file_menu_shows_only_a_shortcut_that_runs_use_selection_for_find() {
+		use stencil_code::MenuContext;
+
+		use crate::view::file;
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let path = dir.path().join("notes.md");
+		std::fs::write(&path, "# Notes\n\nSome text.\n").expect("write");
+		let (mut app, block, _) = pc_markdown(dir.path(), &path);
+		let menu_keys = |app: &mut Tern| {
+			file::menu(app, block, 400.0, 300.0, &MenuContext::Text {
+				selection: true,
+				target:    None,
+				read_only: false,
+				block:     false,
+				diagram:   false,
+			});
+			app.ui.update(2000.0);
+			let label = stencil_i18n::tr!("files_carly.file_context_menu.use_selection_for_find");
+			let menu = app.ui.top_layer().expect("open menu");
+			let row = app
+				.ui
+				.query_all_in(menu, ".mi")
+				.expect("selector")
+				.into_iter()
+				.find(|&row| app.ui.text_content(row).starts_with(label.as_ref()))
+				.expect("Use Selection for Find remains available in the menu");
+			let shown = app
+				.ui
+				.children(row)
+				.iter()
+				.find(|&&node| app.ui.has_class(node, "sub"))
+				.map_or_default(|&node| app.ui.text_content(node));
+			crate::view::menus::close(app);
+			shown
+		};
+
+		assert_eq!(menu_keys(&mut app), "");
+		app.session.settings.keybinds.insert(
+			"f6".into(),
+			crate::settings::Binding::One("editor.use_selection_for_find".into()),
+		);
+		apply(&mut app);
+		assert_eq!(menu_keys(&mut app), "F6");
+	}
+
 	/// On PC keyboards kitty's paste key over a terminal pastes into a
 	/// focused text field (an omp popup's), not the pane's program.
 	#[test]

@@ -1156,11 +1156,12 @@ fn hint(action: &Action) -> String {
 		Action::Edge(_) => tr!("prefs.keyboard.context_block"),
 		Action::Send(_) => tr!("prefs.keyboard.context_shell"),
 		Action::Edit(_) => tr!("prefs.keyboard.context_text"),
-		Action::Code(
-			stencil_code::keys::Chord::Find(_)
-			| stencil_code::keys::Chord::FindStep(_)
-			| stencil_code::keys::Chord::UseSelection,
-		) => tr!("prefs.keyboard.context_code_and_markdown"),
+		Action::Code(stencil_code::keys::Chord::Find(_) | stencil_code::keys::Chord::FindStep(_)) => {
+			tr!("prefs.keyboard.context_code_and_markdown")
+		},
+		Action::Code(stencil_code::keys::Chord::UseSelection) => {
+			tr!("prefs.keyboard.context_use_selection_for_find")
+		},
 		Action::Code(_) => tr!("prefs.keyboard.context_code"),
 		Action::Markdown(_) => tr!("prefs.keyboard.context_markdown"),
 		Action::Git(_) => tr!("prefs.keyboard.context_git"),
