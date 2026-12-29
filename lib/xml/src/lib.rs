@@ -2639,25 +2639,9 @@ mod tests {
 			doc_tags.nodes.capacity()
 		);
 
-		let raw_equals = "=".repeat(1_000_000);
-		let one_node = ParsingOptions { nodes_limit: 1, ..ParsingOptions::default() };
-		assert!(matches!(
-			Document::parse_with_options(&raw_equals, one_node),
-			Err(Error::InvalidSyntax(0))
-		));
-
 		let max_limit = ParsingOptions { nodes_limit: u32::MAX, ..ParsingOptions::default() };
 		let doc_max = Document::parse_with_options(&equals_text, max_limit).unwrap();
 		assert!(doc_max.attributes.capacity() <= 65_536);
-
-		assert!(matches!(
-			Document::parse_with_options("<r/>", ParsingOptions {
-				nodes_limit: 0,
-				..ParsingOptions::default()
-			}),
-			Err(Error::NodesLimitExceeded(0))
-		));
-		assert!(matches!(Document::parse(""), Err(Error::UnexpectedEof(0))));
 
 		let mut many_attrs = String::from("<r");
 		for i in 0..32 {

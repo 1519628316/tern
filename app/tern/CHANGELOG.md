@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Opening certain SVG or XML files could cause a large memory spike
+
 ## 1.0.6
 
 ### Added
