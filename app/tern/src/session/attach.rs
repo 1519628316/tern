@@ -3248,7 +3248,7 @@ impl Session {
 						p.drop_terminal(&gone, clock);
 						p.program_ended();
 						// One whose screen still waited had no terminal to end.
-						p.error = Some(gone.into_owned());
+						p.lose_program(gone.into_owned());
 						self.attached.histories.retain(|(of, ..)| *of != id);
 						self.attached.resyncs.remove(&id);
 						// It ran there: a new program is the user's to start.

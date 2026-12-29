@@ -4815,12 +4815,10 @@ fn a_lost_hosts_card_is_titled_with_the_loss() {
 	assert_card_says(&mut app, pane, &why);
 }
 
-/// Nor in one its daemon no longer runs: its card says that the session is
-/// gone.
+/// Has the daemon of `client` run pane `pane`, whose screen the window takes if
+/// `shown`, and then, after the link dropped, answer that it runs it no more.
 #[cfg(desktop)]
-#[test]
-fn a_gone_panes_card_is_titled_with_the_reason() {
-	let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+fn goes(app: &mut Tern, client: &Client, pane: u64, shown: bool) {
 	let native = crate::session::hosts::native(pane);
 	let synced = |gone| wire::Reply::Synced {
 		pane: native,
@@ -4843,7 +4841,7 @@ fn a_gone_panes_card_is_titled_with_the_reason() {
 		restart_id: 0,
 	});
 	client.hear(synced(false));
-	for _ in 0..200 {
+	for _ in 0..if shown { 200 } else { 0 } {
 		app.session.poll();
 		if !client.screen_waits(native) {
 			break;
@@ -4855,8 +4853,49 @@ fn a_gone_panes_card_is_titled_with_the_reason() {
 	client.hear(wire::Reply::Panes { epoch: 8, panes: Vec::new() });
 	client.hear(synced(true));
 	app.session.poll();
+}
+
+/// Nor in one its daemon no longer runs: its card says that the session is
+/// gone.
+#[cfg(desktop)]
+#[test]
+fn a_gone_panes_card_is_titled_with_the_reason() {
+	let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+	goes(&mut app, &client, pane, true);
 	assert!(app.session.pane(pane).unwrap().keeps_text());
-	assert_card_says(&mut app, pane, "The session is gone");
+	assert_card_says(&mut app, pane, &tr!("stage.session_link.the_session_is_gone"));
+
+	// A Retry that fails is a failed start, though the text stays.
+	client.hear(wire::Reply::Failed {
+		pane:       crate::session::hosts::native(pane),
+		error:      String::from("no such program"),
+		terminal:   false,
+		restart_id: 0,
+	});
+	app.session.poll();
+	assert!(app.session.pane(pane).unwrap().keeps_text());
+	let title = tr!("stage.stage.could_not_start_shell").into_owned();
+	assert_eq!(card_texts(&mut app, pane), (title, Some(String::from("no such program"))));
+}
+
+/// Also in one without text: a plugin's block, or a pane whose screen never
+/// came.
+#[cfg(desktop)]
+#[test]
+fn a_gone_panes_card_names_the_reason_without_text_too() {
+	for block in [true, false] {
+		let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
+		let p = app.session.pane_mut(pane).unwrap();
+		if block {
+			p.plugin = Some(counter_block());
+		} else {
+			p.term = None;
+		}
+		goes(&mut app, &client, pane, block);
+		assert!(!app.session.pane(pane).unwrap().keeps_text());
+		let why = tr!("stage.session_link.the_session_is_gone").into_owned();
+		assert_eq!(card_texts(&mut app, pane), (why, None), "block: {block}");
+	}
 }
 
 /// What the card over pane `id` says: its title, and its detail if it has one.

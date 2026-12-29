@@ -3112,7 +3112,12 @@ fn sync(app: &mut Tern, change: Change) {
 		let zoomed = worn.zoomed && on && !session_pip;
 		let lone = worn.lone && lying.is_none();
 		sync_head(ui, view, pane, &place, git, zoomed, lone, studio, float);
-		sync_card(ui, view, pane, &place, one.then_some(reconnects));
+		let card = if one {
+			Card::Phone { reconnects }
+		} else {
+			Card::Desktop
+		};
+		sync_card(ui, view, pane, &place, card);
 		sync_wait(ui, view.inner, wait);
 		// A program drawing a live surface shows its own progress (omp's
 		// composer takes the live tint): the bar steps aside.
@@ -4551,14 +4556,22 @@ fn card_host(doc: &mut Document, inner: NodeId) -> NodeId {
 	ui!(retain doc, inner => <div class="tn-card-host"/>)
 }
 
+/// Which card an ended pane shows.
+#[derive(Clone, Copy)]
+enum Card {
+	/// The desktop's, in the pane.
+	Desktop,
+	/// The phone shell's bar, whose Retry `reconnects` the pane's host or
+	/// starts a program there.
+	Phone { reconnects: bool },
+}
+
 /// Syncs a pane's exit or error card (an exit's detail: where, as `place`
 /// names it). A lost program did not fail to start: the reason is its card's
-/// title. On the phone shell (`phone`: whether Retry reconnects the pane's
-/// host) the scrollback stays at full contrast and the card is the exit line
-/// and recover bar instead ([`super::term_run::exit_card`]).
-fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, phone: Option<bool>) {
-	let reconnects = phone.unwrap_or_default();
-	let phone = phone.is_some();
+/// title. On the phone shell the scrollback stays at full contrast and the card
+/// is the exit line and recover bar instead ([`super::term_run::exit_card`]).
+fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, card: Card) {
+	let phone = matches!(card, Card::Phone { .. });
 	let ended = pane.error.is_some() || pane.exited.is_some();
 	ui.toggle_class(view.root, "ended", ended);
 	ui.toggle_class(view.root, "kept", pane.keeps_text());
@@ -4618,7 +4631,7 @@ fn sync_card(ui: &mut Document, view: &PaneView, pane: &Pane, place: &Place, pho
 			}
 		</div>
 	);
-	if let Some(slot) = phone_slot {
+	if let (Some(slot), Card::Phone { reconnects }) = (phone_slot, card) {
 		if ui.children(slot).is_empty() {
 			super::term_run::exit_card(ui, slot, id, pane, pane.error.as_deref());
 		}
