@@ -2081,7 +2081,9 @@ fn open_rename(
 		true
 	});
 	let rect = app.ui.rect(origin);
-	let raw = rect.raw();
+	// The field stays where it opens, so a tab still sliding over gets it
+	// under where the tab comes to rest.
+	let raw = rect.raw() - tabbar::shift(app, origin);
 	if !super::phone::on(app) {
 		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
 	} else if origin == app.ui.body() || raw.is_empty() {

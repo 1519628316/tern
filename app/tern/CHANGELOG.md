@@ -48,6 +48,11 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 
+#### Tabs
+
+- Selecting a tab at the edge of a crowded tab bar made every tab jump sideways; they now slide over with the selection
+- Scrolling a crowded tab bar back right after opening a tab no longer leaves it empty for a moment
+
 ## 1.0.7
 
 ### Changed
