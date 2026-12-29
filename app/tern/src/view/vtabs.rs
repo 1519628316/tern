@@ -177,6 +177,8 @@ struct Group {
 	space:   u64,
 	/// Its name.
 	name:    String,
+	/// Its color label.
+	color:   Option<TabColor>,
 	/// The current session.
 	current: bool,
 	/// Its tabs (matching the filter).
@@ -476,6 +478,7 @@ fn groups(
 			keep.then(|| Group {
 				space: sp.id,
 				name: sp.name.clone(),
+				color: sp.color,
 				current,
 				rows,
 				total,
@@ -773,6 +776,11 @@ fn mount_group(ui: &mut Document, parent: NodeId, group: &Group) -> NodeId {
 			&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
 		))
 		.mount(ui, parent);
+	let dot = ui.create(Tag::Span);
+	ui.add_class(dot, "tn-tc");
+	ui.set_attr(dot, "part", "tc");
+	ui.set_attr(dot, "aria-hidden", "true");
+	ui.insert_before(h.head, dot, Some(h.label));
 	ui.set_state(h.root, SpaceKey(space));
 	ui.attach_component_sheets(h.items, "tn-vt-items", &[tabbar::TABS]);
 	ui.on_action::<NavGroupAction>(h.root, move |doc, action| {
@@ -816,6 +824,11 @@ fn patch_entry(ui: &mut Document, root: NodeId, entry: &Entry<'_>) {
 			let h = *ui.component_state::<NavGroup>(root).expect("session group");
 			ui.toggle_class(root, "g-sp-cur", group.current);
 			ui.toggle_class(root, "g-sp", !group.current);
+			match group.color {
+				Some(color) => ui.patch_attr(root, "data-sc-g", color.key()),
+				None => ui.remove_attr(root, "data-sc-g"),
+			}
+			tabbar::color(ui, h.head, group.color);
 			if ui.text_content(h.label) != group.name {
 				ui.set_text(h.label, &group.name);
 			}

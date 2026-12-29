@@ -11,6 +11,8 @@ pub struct Space {
 	pub id:                u64,
 	/// What the user calls it ("drifting cedar").
 	pub name:              String,
+	/// The color the user labeled it with (tints the top bar while shown).
+	pub color:             Option<TabColor>,
 	/// The tab created with this session, while the two go by one name: this
 	/// session's, whatever the tab has stored.
 	pub(crate) shared_tab: Option<u64>,

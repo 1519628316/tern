@@ -2530,6 +2530,7 @@ impl Tern {
 			"palette_scope": palette::is_open(self).then(|| palette::scope(self).label()),
 			"sessions": s.spaces.iter().map(|x| json!({
 				"name": x.name,
+				"color": x.color.map(TabColor::key),
 				"tabs": s.space_tabs(x.id).len(),
 				"current": x.id == s.space,
 			})).collect::<Vec<_>>(),

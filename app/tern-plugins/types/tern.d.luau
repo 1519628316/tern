@@ -1246,8 +1246,8 @@ export type BlockRead = { info: PaneInfo } & (
 
 --- A session lifecycle row; ids use the same exact Lua numbering as panes and tabs.
 export type ManagedSession = {
-	id: number, name: string, host: number, current: boolean,
-	locked: boolean, note: string?, tabs: number,
+	id: number, name: string, color: TabColor?, host: number, current: boolean, locked: boolean,
+	note: string?, tabs: number,
 }
 --- Session ids, exact names, or "@current"; nil also means the current session.
 export type SessionSpec = number | string
@@ -1720,7 +1720,7 @@ export type FloatOpts = { focus: boolean?, size: { number }? }
 --- share of the split it opens in, set before it shows, so it appears at that width with no resize.
 export type BlockOpts = { focus: boolean?, target: number?, dir: Dir?, ratio: number? }
 --- Window only: a named session and its ordered tabs.
-export type SessionInfo = { id: number, name: string, current: boolean, locked: boolean, tabs: { number } }
+export type SessionInfo = { id: number, name: string, color: TabColor?, current: boolean, locked: boolean, tabs: { number } }
 --- A split tree: pane and its kind at a leaf; id, [1] left/top and [2] right/bottom at a split.
 export type TabTree = { pane: number?, kind: PaneKind?, id: number?, split: ("right" | "down")?, ratio: number?, [number]: TabTree }
 --- A floating block and its tiled owner.
@@ -2775,6 +2775,8 @@ declare extern type LayoutCx with
 	function order_tab(self, tab: number, position: number): ()
 	--- Renames a session; blank and unknown sessions return false with a reason.
 	function rename_session(self, session: number, name: string): (boolean, string?)
+	--- Sets a session's color; nil clears it. Unknown sessions return false with a reason.
+	function color_session(self, session: number, color: TabColor?): (boolean, string?)
 	--- Captures all trees, floats, names, colors, tab order and parked panes.
 	function snapshot(self): LayoutSnapshot
 	--- Restores a snapshot, refusing if blocks opened or closed since.

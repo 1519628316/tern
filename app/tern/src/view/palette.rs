@@ -591,9 +591,9 @@ enum Dress {
 	Pane { deck: super::deck::Deck, alert: bool },
 	/// A git row's author avatar and trailing hint.
 	Git(super::git::palette::Dress),
-	/// Session `id`'s waiting, failed and working pane counts, and its
-	/// rename and close buttons.
-	Space { id: u64, marks: [usize; 3] },
+	/// Session `id`'s color label, waiting, failed and working pane counts,
+	/// and its rename and close buttons.
+	Space { id: u64, color: Option<crate::session::TabColor>, marks: [usize; 3] },
 	/// Host `id`'s row, with a Disconnect button when it `disconnects`.
 	Host { id: crate::session::hosts::HostId, disconnects: bool },
 	/// A search hit's syntax tokens over its label (none yet: plain).
@@ -828,7 +828,11 @@ fn prepare_source(app: &mut Tern, query: &str) {
 					alert: pane.signals.alert.is_some(),
 				}),
 			Action::Git(n) => Dress::Git(super::git::palette::dress(app, n)),
-			Action::Space(id) => Dress::Space { id, marks: space_marks(app, id) },
+			Action::Space(id) => Dress::Space {
+				id,
+				color: app.session.space_of(id).and_then(|s| s.color),
+				marks: space_marks(app, id),
+			},
 			Action::Host(id) => Dress::Host { id, disconnects: disconnects(app, id) },
 			Action::Hit(n) => Dress::Code(
 				app.palette
@@ -2547,8 +2551,16 @@ fn dress(doc: &mut Document, root: NodeId, view: &RowView) {
 				ui!(retain doc, root => <span class="ck-hint">{hint.as_str()}</span>);
 			}
 		},
-		Dress::Space { id, marks } => {
+		Dress::Space { id, color, marks } => {
+			super::tabbar::color(doc, root, *color);
 			if let Some(label_node) = label_node {
+				if color.is_some() {
+					let dot = doc.create(Tag::Span);
+					doc.add_class(dot, "tn-tc");
+					doc.set_attr(dot, "aria-hidden", "true");
+					let first = doc.children(label_node).first().copied();
+					doc.insert_before(label_node, dot, first);
+				}
 				space_state(doc, label_node, *marks);
 			}
 			space_buttons(doc, root, *id, &view.label);

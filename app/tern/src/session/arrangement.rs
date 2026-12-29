@@ -189,8 +189,8 @@ impl Shown {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Arrangement {
 	tabs:   Vec<Tab>,
-	/// Each session's id, name, tab sharing that name and deck.
-	spaces: Vec<(u64, String, Option<u64>, Park)>,
+	/// Each session's id, name, color, tab sharing that name and deck.
+	spaces: Vec<(u64, String, Option<TabColor>, Option<u64>, Park)>,
 	/// Every block in a tab or a deck.
 	panes:  HashSet<u64>,
 }
@@ -399,7 +399,7 @@ impl Session {
 			spaces: self
 				.spaces
 				.iter()
-				.map(|s| (s.id, s.name.clone(), s.shared_tab, s.park.clone()))
+				.map(|s| (s.id, s.name.clone(), s.color, s.shared_tab, s.park.clone()))
 				.collect(),
 			panes:  self.placed(),
 		}
@@ -435,8 +435,9 @@ impl Session {
 		self.tabs.clone_from(&snap.tabs);
 		for space in &mut self.spaces {
 			match snap.spaces.iter().find(|(id, ..)| *id == space.id) {
-				Some((_, name, shared_tab, park)) => {
+				Some((_, name, color, shared_tab, park)) => {
 					space.name.clone_from(name);
+					space.color = *color;
 					space.shared_tab = *shared_tab;
 					space.park.clone_from(park);
 				},
@@ -1020,8 +1021,10 @@ mod tests {
 		s.color_tab(tab, Some(TabColor::Teal));
 		s.move_tab_to(tab, 1);
 		s.rename_space(s.space, String::from("changed session"));
+		s.color_space(s.space, Some(TabColor::Purple));
 		s.restore(&before).expect("restore");
 		assert_eq!(s.snapshot(), before);
+		assert_eq!(s.current_space().color, None);
 		s.new_tab();
 		assert_eq!(s.restore(&before), Err("blocks opened or closed since"));
 		s.close_focused();
@@ -1042,6 +1045,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:         other,
 			name:       String::from("other"),
+			color:      None,
 			shared_tab: None,
 			key:        crate::session::webdata::space_key(),
 			locked:     false,
@@ -1308,6 +1312,7 @@ mod tests {
 		s.spaces.push(Space {
 			id:         remote,
 			name:       String::from("far"),
+			color:      None,
 			shared_tab: None,
 			key:        crate::session::webdata::space_key(),
 			locked:     false,

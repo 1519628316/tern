@@ -995,6 +995,21 @@ pub fn mount(app: &mut Tern) {
 			});
 		}
 	});
+	// Right-clicking empty chrome on the tab bar opens the current session's
+	// menu (rename, color, lock, close), even when the session button hides
+	// for a single session.
+	ui.on_event(bar, EventKind::PointerDown, |doc, ev| {
+		if ev.button == PointerButton::Secondary && doc.closest(ev.target, "button").is_none() {
+			ev.prevent();
+			ev.stop();
+			let (x, y) = (ev.x, ev.y);
+			super::defer(doc, move |app| {
+				let space = app.session.space;
+				let anchor = super::sessions::anchor(app);
+				super::menus::session_menu(app, space, anchor, x, y);
+			});
+		}
+	});
 	// Tracked: `moved` and `sync_find` patch the classes and attributes
 	// they change themselves, so an idle sweep presents nothing.
 	ui.on_event(body, EventKind::PointerMove, |doc, ev| {

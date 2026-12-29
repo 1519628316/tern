@@ -392,15 +392,21 @@ fn show_font(ui: &mut Document, step: phone_sheet::Stepper, font: u16) {
 	ui.set_attr(step.plus, "disabled", font >= max);
 }
 
-/// Color: the tab's color as a line of dots (none, then each color); a tap
-/// colors the tab and draws the ring round its dot.
-fn colors(ui: &mut Document, group: NodeId, tab: u64, current: Option<TabColor>) {
+/// Color: a line of dots (none, then each color); a tap applies `apply` and
+/// draws the ring round its dot.
+pub(super) fn color_dots(
+	ui: &mut Document,
+	group: NodeId,
+	aria_label: &str,
+	current: Option<TabColor>,
+	apply: impl Fn(&mut Tern, Option<TabColor>) + Copy + 'static,
+) {
 	let row = phone_sheet::control_row(ui, group, &tr!("phone.actions.color"), Some(Icon::Palette));
 	ui.add_class(row, "ps-colors");
 	let dots = ui.create(Tag::Span);
 	ui.append(row, dots);
 	ui!(patch ui, dots =>
-		<span class="ps-dots" role="radiogroup" aria-label={tr!("phone.actions.tab_color")}/>
+		<span class="ps-dots" role="radiogroup" aria-label={aria_label}/>
 	);
 	for color in std::iter::once(None).chain(TabColor::ALL.map(Some)) {
 		let (key, label) = color
@@ -414,7 +420,7 @@ fn colors(ui: &mut Document, group: NodeId, tab: u64, current: Option<TabColor>)
 		);
 		ui.on(dot, EventKind::Click, move |doc, _| {
 			crate::view::defer(doc, move |app| {
-				app.session.color_tab(tab, color);
+				apply(app, color);
 				let ui = &mut app.ui;
 				for &other in &ui.children(dots).to_vec() {
 					let on = other == dot;
@@ -426,6 +432,13 @@ fn colors(ui: &mut Document, group: NodeId, tab: u64, current: Option<TabColor>)
 			})
 		});
 	}
+}
+
+/// Color: the tab's color as a line of dots (none, then each color).
+fn colors(ui: &mut Document, group: NodeId, tab: u64, current: Option<TabColor>) {
+	color_dots(ui, group, &tr!("phone.actions.tab_color"), current, move |app, color| {
+		app.session.color_tab(tab, color);
+	});
 }
 
 /// What a tab's limits read as in its row: `2 vCPU · 8 GB`, or Off.

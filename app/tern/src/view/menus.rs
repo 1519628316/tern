@@ -1455,13 +1455,14 @@ fn session_lock(app: &Tern, space: u64) -> MenuItem {
 		})
 }
 
-/// The menu of session `space`'s head `head` in the vertical tab list:
-/// rename, a new tab in it, lock and close, about that session without
-/// switching to it (but for New tab, which shows the tab it makes).
+/// The menu of session `space` (its vertical list head, tab bar session
+/// button, or empty top bar strip): rename, color label, a new tab in it,
+/// lock and close, about that session without switching to it (but for New
+/// tab, which shows the tab it makes).
 pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
-	if app.session.space_of(space).is_none() {
+	let Some(color) = app.session.space_of(space).map(|s| s.color) else {
 		return;
-	}
+	};
 	let row = |command: Command| {
 		MenuItem::new(command.label_in(app))
 			.lead(command.icon())
@@ -1471,6 +1472,9 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 		row(Command::RenameSession).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| rename_session(app, space, head));
 		}),
+		MenuItem::row(stencil_i18n::tr!("core.menus.color"), space_swatches(space, color))
+			.lead(Icon::Palette),
+		MenuItem::separator(),
 		row(Command::NewTab).on_click(move |doc: &mut Document| {
 			super::defer(doc, move |app| {
 				if space != app.session.space {
@@ -1791,34 +1795,39 @@ fn tab_menu_skin(ui: &mut Document, host: NodeId) {
 	]);
 }
 
-/// The tab menu's color swatches: every [`TabColor`], `current` checked. A
-/// click labels the tab that opened the menu; on the checked one it takes
-/// the color off (as Finder's tag colors do), its × showing under the
-/// pointer.
-fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
+fn swatch_label(color: TabColor) -> Cow<'static, str> {
+	match color {
+		TabColor::Red => stencil_i18n::tr!("core.menus.swatch_red"),
+		TabColor::Orange => stencil_i18n::tr!("core.menus.swatch_orange"),
+		TabColor::Yellow => stencil_i18n::tr!("core.menus.swatch_yellow"),
+		TabColor::Green => stencil_i18n::tr!("core.menus.swatch_green"),
+		TabColor::Teal => stencil_i18n::tr!("core.menus.swatch_teal"),
+		TabColor::Blue => stencil_i18n::tr!("core.menus.swatch_blue"),
+		TabColor::Purple => stencil_i18n::tr!("core.menus.swatch_purple"),
+		TabColor::Pink => stencil_i18n::tr!("core.menus.swatch_pink"),
+	}
+}
+
+/// Color swatches for a tab or session menu: every [`TabColor`], `current`
+/// checked. A click labels the target; on the checked one it takes the color
+/// off (as Finder's tag colors do), its × showing under the pointer.
+fn color_swatches(
+	current: Option<TabColor>,
+	apply: impl Fn(&mut Tern, Option<TabColor>) + Copy + 'static,
+) -> MenuChild {
 	MenuChild::new(move |ui, slot| {
-		let label = |color| match color {
-			TabColor::Red => stencil_i18n::tr!("core.menus.swatch_red"),
-			TabColor::Orange => stencil_i18n::tr!("core.menus.swatch_orange"),
-			TabColor::Yellow => stencil_i18n::tr!("core.menus.swatch_yellow"),
-			TabColor::Green => stencil_i18n::tr!("core.menus.swatch_green"),
-			TabColor::Teal => stencil_i18n::tr!("core.menus.swatch_teal"),
-			TabColor::Blue => stencil_i18n::tr!("core.menus.swatch_blue"),
-			TabColor::Purple => stencil_i18n::tr!("core.menus.swatch_purple"),
-			TabColor::Pink => stencil_i18n::tr!("core.menus.swatch_pink"),
-		};
 		let remove = stencil_i18n::tr!("core.menus.remove_color");
 		let host = ui!(retain ui, slot =>
 			<span class="tn-tc-sws">
 				for color in TabColor::ALL, key = color.key() {
 					<button class="tn-tc-sw" class:on={Some(color) == current}
 						data-tc={color.key()} role="menuitemcheckbox"
-						aria-checked={(Some(color) == current).to_string()} aria-label={label(color)}
-						title={if Some(color) == current { remove.clone() } else { label(color) }}
+						aria-checked={(Some(color) == current).to_string()} aria-label={swatch_label(color)}
+						title={if Some(color) == current { remove.clone() } else { swatch_label(color) }}
 						on:click={move |doc: &mut Document, _| {
 							let pick = (Some(color) != current).then_some(color);
 							super::defer(doc, move |app| {
-								app.session.color_tab(id, pick);
+								apply(app, pick);
 								app.render();
 							});
 						}}><i:x/></button>
@@ -1827,6 +1836,16 @@ fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
 		);
 		tab_menu_skin(ui, host);
 	})
+}
+
+/// The tab menu's color swatches.
+fn swatches(id: u64, current: Option<TabColor>) -> MenuChild {
+	color_swatches(current, move |app, pick| app.session.color_tab(id, pick))
+}
+
+/// The session menu's color swatches.
+fn space_swatches(space: u64, current: Option<TabColor>) -> MenuChild {
+	color_swatches(current, move |app, pick| app.session.color_space(space, pick))
 }
 
 /// Opens the active tab's rename field, shared with the session when linked.
@@ -1855,23 +1874,28 @@ fn rename_tab(app: &mut Tern, id: u64, anchor: NodeId) {
 	let current = app.session.tab_title(tab);
 	let blank = app.session.auto_title(tab);
 	let tidy = app.session.tidy_name(id);
-	let title = if app.session.shared_name_tab(tab.space) == Some(id) {
+	let shared = app.session.shared_name_tab(tab.space) == Some(id);
+	let title = if shared {
 		stencil_i18n::tr!("core.menus.rename_session")
 	} else {
 		stencil_i18n::tr!("core.menus.rename_tab_2")
 	};
-	open_rename(app, &title, &current, &blank, anchor, Renaming::Tab(id), tidy);
+	let space_color = shared.then(|| {
+		let color = app.session.space_of(tab.space).and_then(|s| s.color);
+		(tab.space, color)
+	});
+	open_rename(app, &title, &current, &blank, anchor, Renaming::Tab(id), tidy, space_color);
 }
 
-/// Opens the rename field under `anchor` for session `id`, holding its name:
-/// under the session button for Rename session…, under its row in the
-/// session switcher ([`super::palette`]).
+/// Opens the rename field under `anchor` for session `id`, holding its name
+/// and a swatch row to tint its top bar: under the session button for Rename
+/// session…, under its row in the session switcher ([`super::palette`]).
 pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 	if let Some(tab) = app.session.shared_name_tab(id) {
 		return rename_tab(app, tab, anchor);
 	}
 	close(app);
-	let Some(current) = app.session.space_of(id).map(|s| s.name.clone()) else {
+	let Some((current, color)) = app.session.space_of(id).map(|s| (s.name.clone(), s.color)) else {
 		return;
 	};
 	open_rename(
@@ -1882,6 +1906,7 @@ pub fn rename_session(app: &mut Tern, id: u64, anchor: NodeId) {
 		anchor,
 		Renaming::Session(id),
 		None,
+		Some((id, color)),
 	);
 }
 
@@ -1909,6 +1934,7 @@ pub fn rename_host(
 		anchor,
 		Renaming::Host(id),
 		None,
+		None,
 	);
 }
 
@@ -1930,6 +1956,7 @@ pub fn rename_saved_host(
 		&blank,
 		anchor,
 		Renaming::Saved(spec),
+		None,
 		None,
 	);
 }
@@ -1954,6 +1981,7 @@ pub fn rename_github(
 		anchor,
 		Renaming::GitHub(repo, number, pull),
 		None,
+		None,
 	);
 	if let Some(pop) = app.menus.rename {
 		app.ui.add_class(pop, "wide");
@@ -1972,16 +2000,20 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 		anchor,
 		Renaming::Profile(id),
 		None,
+		None,
 	);
 }
 
 /// The rename field under `anchor`, holding `current`: a menu whose first
 /// row is the field itself, borderless, `blank` (what a blank name gives)
 /// as its italic placeholder and `title` (what ↵ does) at its end; `tidy`,
-/// a name it offers (a tab's tidy title), is a row under it. ↓ and ↑ move
-/// the highlight between them, typing brings it back to the field, and ↵
-/// saves the highlighted one, as a click on the offer does. No title, no
-/// key legend, no buttons: ↵, Esc and a press outside say themselves.
+/// a name it offers (a tab's tidy title), is a row under it, and
+/// `space_color` adds a color swatch row for session `id` (live-updating
+/// without blurring the field). ↓ and ↑ move the highlight between the field
+/// and offer, typing brings it back to the field, and ↵ saves the
+/// highlighted one, as a click on the offer does. No title, no key legend,
+/// no buttons: ↵, Esc and a press outside say themselves.
+#[allow(clippy::too_many_arguments, reason = "internal popover builder")]
 fn open_rename(
 	app: &mut Tern,
 	title: &str,
@@ -1990,6 +2022,7 @@ fn open_rename(
 	anchor: NodeId,
 	target: Renaming,
 	tidy: Option<String>,
+	space_color: Option<(u64, Option<TabColor>)>,
 ) {
 	app.menus.opener = opener(app);
 	let origin = if app.ui.contains(anchor) {
@@ -2004,12 +2037,14 @@ fn open_rename(
 	)
 	.expect("shell menu mount");
 	let ui = &mut app.ui;
-	let (mut row, mut field, mut offer) = (NodeId::default(), NodeId::default(), NodeId::default());
+	let (mut row, mut field, mut offer, mut sws) =
+		(NodeId::default(), NodeId::default(), NodeId::default(), NodeId::default());
 	// Patch markup binds only a closure literal as a handler (any other
 	// expression is an action it emits): the offer's click takes its own copy.
 	let offered = tidy.clone().unwrap_or_default();
+	let remove = stencil_i18n::tr!("core.menus.remove_color");
 	let pop = ui!(retain ui, body =>
-		<div class="pop tn-rename" role="dialog" aria-label={title.to_owned()}>
+		<div class="pop tn-rename" class:has-colors={space_color.is_some()} role="dialog" aria-label={title.to_owned()}>
 			<div class="tn-rename-row sel" data-field="" ref={&mut row}>
 				<i:pen/>
 				<div class="tn-rename-slot" ref={&mut field}></div>
@@ -2031,8 +2066,52 @@ fn open_rename(
 					<span class="tn-rename-act">{stencil_i18n::tr!("core.menus.suggested")}</span>
 				</button>
 			}
+			if let Some((space, current_color)) = space_color {
+				<div class="tn-rename-colors">
+					<i:palette/>
+					<span class="tn-rename-color-lbl">{stencil_i18n::tr!("core.menus.color")}</span>
+					<span class="tn-tc-sws" ref={&mut sws}>
+						for color in TabColor::ALL, key = color.key() {
+							<button class="tn-tc-sw" class:on={Some(color) == current_color}
+								tabindex="-1" data-tc={color.key()} role="menuitemcheckbox"
+								aria-checked={(Some(color) == current_color).to_string()}
+								aria-label={swatch_label(color)}
+								title={if Some(color) == current_color { remove.clone() } else { swatch_label(color) }}
+								on:pointerdown={|_: &mut Document, ev: &mut Event| ev.prevent()}
+								on:click={move |doc: &mut Document, _| {
+									super::defer(doc, move |app| {
+										let cur = app.session.space_of(space).and_then(|s| s.color);
+										let pick = (cur != Some(color)).then_some(color);
+										app.session.color_space(space, pick);
+										if app.ui.contains(sws) {
+											let remove = stencil_i18n::tr!("core.menus.remove_color");
+											for &btn in &app.ui.children(sws).to_vec() {
+												let key = app
+													.ui
+													.attr(btn, "data-tc")
+													.and_then(|v| v.text())
+													.map(Cow::into_owned);
+												let on = pick.is_some_and(|c| Some(c.key()) == key.as_deref());
+												app.ui.toggle_class(btn, "on", on);
+												app.ui.set_attr(btn, "aria-checked", on.to_string());
+												if let Some(c) = TabColor::ALL.into_iter().find(|c| Some(c.key()) == key.as_deref()) {
+													let tip = if on { remove.clone() } else { swatch_label(c) };
+													app.ui.set_attr(btn, "title", tip);
+												}
+											}
+										}
+										app.render();
+									});
+								}}><i:x/></button>
+						}
+					</span>
+				</div>
+			}
 		</div>
 	);
+	if space_color.is_some() {
+		tab_menu_skin(ui, pop);
+	}
 	ui.set_state(pop, target);
 	let edit_root = ui.mount_component::<InlineEdit>(
 		field,
@@ -2521,5 +2600,65 @@ mod tests {
 		click_new_tab(&mut app, first);
 		assert!(toasts(&app).iter().any(|t| t.contains("override 2")));
 		assert_eq!(app.session.space_tabs(first).len(), 3);
+	}
+
+	/// Picking a session color from the session menu or the Rename session
+	/// popover persists on the session, toggles off on a second click, and
+	/// drives `html[data-sc]` only while that session is active.
+	#[test]
+	fn session_color_pickers_update_topbar_attribute_and_toggle_off() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let first = app.session.space;
+		let second = app.session.new_space(Some(String::from("prod")));
+		app.render();
+
+		let html_color = |app: &Tern| {
+			app.ui
+				.attr(app.ui.root(), "data-sc")
+				.and_then(|v| v.text())
+				.map(std::borrow::Cow::into_owned)
+		};
+		assert_eq!(html_color(&app), None);
+
+		// Session menu swatch sets the color on `second` and `html[data-sc]`.
+		let anchor = super::super::sessions::anchor(&app);
+		super::session_menu(&mut app, second, anchor, 100.0, 40.0);
+		app.drain_deferred();
+		let teal = app
+			.ui
+			.query_all(".tn-tc-sw[data-tc='teal']")
+			.expect("session color swatches")[0];
+		assert!(app.ui.click(teal));
+		app.drain_deferred();
+		assert_eq!(
+			app.session.space_of(second).and_then(|s| s.color),
+			Some(crate::session::TabColor::Teal)
+		);
+		assert_eq!(html_color(&app).as_deref(), Some("teal"));
+
+		// Switching to an uncolored session clears `html[data-sc]`; switching
+		// back restores it.
+		app.session.switch_space(first);
+		app.render();
+		assert_eq!(html_color(&app), None);
+		app.session.switch_space(second);
+		app.render();
+		assert_eq!(html_color(&app).as_deref(), Some("teal"));
+
+		// Rename session popover exposes the live swatch row and toggles color
+		// off.
+		super::rename_session(&mut app, second, anchor);
+		app.drain_deferred();
+		let rename_teal = app
+			.ui
+			.query_all(".tn-rename .tn-tc-sw[data-tc='teal']")
+			.expect("rename color swatches")[0];
+		assert!(app.ui.has_class(rename_teal, "on"));
+		assert!(app.ui.click(rename_teal));
+		app.drain_deferred();
+		assert_eq!(app.session.space_of(second).and_then(|s| s.color), None);
+		assert_eq!(html_color(&app), None);
+		assert!(!app.ui.has_class(rename_teal, "on"));
 	}
 }

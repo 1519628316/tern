@@ -282,7 +282,7 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 	let Some(space) = app.session.space_of(id) else {
 		return;
 	};
-	let (name, locked) = (space.name.clone(), space.locked);
+	let (name, color, locked) = (space.name.clone(), space.color, space.locked);
 	let ids: Vec<u64> = app
 		.session
 		.host_spaces(crate::session::hosts::host_of(id))
@@ -310,6 +310,13 @@ pub fn session_actions(app: &mut Tern, id: u64) {
 					});
 				})
 				.mount(ui, group);
+			super::phone_actions::color_dots(
+				ui,
+				group,
+				&tr!("phone.actions.color"),
+				color,
+				move |app, pick| app.session.color_space(id, pick),
+			);
 			Row::new(tr!("phone.switch.session_note"))
 				.icon(Icon::Note)
 				.on_click(move |doc| {

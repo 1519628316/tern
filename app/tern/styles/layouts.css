@@ -1181,6 +1181,33 @@
    and none is "its own width, at most N": a `min-width` pads short titles
    out to N, a `width` (with `flex-basis: content`) sizes the strip to the
    floors */
+	/* Session color Soft Wash (html[data-sc], themes.css --sc-bar / --sc-edge / --sc-glass-tint):
+	   tints the top bar across Tiles, Studio, Float's glass pill, Rail/vertical column heads,
+	   and auto-hidden drag bands. */
+	html[data-sc]:is(.lay-tiles, .lay-studio) #tabbar,
+	html[data-sc]:is(.lay-rail, .lay-float).tabs-v #tabbar,
+	html[data-sc].lay-rail.tabs-h #tabbar,
+	html[data-sc] #tn-band {
+		background-color: var(--sc-bar);
+		box-shadow: inset 0 -1px 0 var(--sc-edge);
+		transition:
+			background-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+	}
+	html[data-sc].lay-rail.tabs-h #tabbar {
+		box-shadow: inset -1px 0 0 var(--sc-edge);
+	}
+	html[data-sc].lay-float.tabs-h #tabbar .tb-in:not(.tn-typing),
+	html[data-sc].lay-float.tabs-h #tabbar .tb-in:focus-within {
+		backdrop-filter: glass(var(--glass-frost), var(--sc-glass-tint));
+		background-color: var(--sc-bar);
+	}
+	/* Studio's vertical sidebar head is a compact bar over the session list:
+	   keep its wash clean with no divider bleeding onto the stage. */
+	html[data-sc].lay-studio.tabs-v #tabbar {
+		box-shadow: inset 0 -1px 0 var(--sc-edge);
+	}
+
 	html.lay-tiles {
 		#tabbar {
 			top: 0;
