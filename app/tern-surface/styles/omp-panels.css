@@ -4886,6 +4886,8 @@
 	.sf-col[data-role='omp.dock.dialog'] {
 		position: relative;
 		isolation: isolate;
+		/* gives up height with the dock in a short pane, also where a chat style doesn't clip it */
+		min-height: 0;
 		margin: 0 12px 8px;
 		border-radius: 16px;
 		overflow: hidden;
@@ -4939,6 +4941,12 @@
 		gap: 0;
 		padding: 0;
 		border-radius: 16px;
+		/* a long question scrolls, title and all; its answers stay in sight */
+		max-height: 60vh;
+		overflow: hidden;
+		> * {
+			flex-shrink: 0;
+		}
 		font: 13px/1.4 var(--sans);
 		letter-spacing: -0.003em;
 		color: var(--t1);
@@ -4946,6 +4954,10 @@
 			gap: 3px;
 			min-width: 0;
 			padding: 14px var(--hi-x) 12px;
+			flex: 0 1 auto;
+			min-height: 0;
+			overflow-y: auto;
+			overscroll-behavior-y: contain;
 			box-shadow: inset 0 -1px 0 var(--l1);
 		}
 		.sf-text:is([data-role='omp.hook-input.title'], [data-role='omp.hook-select.title']) {
@@ -5133,20 +5145,32 @@
 		}
 	}
 	/* a yes/no question is one band: the question at the start, its answers at the end (under it
-	   once the band is too narrow for both) */
+	   once the band is too narrow for both). It never wraps: a wrapping row takes its question's
+	   whole height, however little room the card has. */
+	.sf-col[data-role='omp.dock.dialog']:has(> [data-role='omp.overlay.hook-confirm']) {
+		container: sf-hook-confirm / inline-size;
+	}
 	.sf-col[data-role='omp.overlay.hook-confirm'] {
 		flex-direction: row;
-		flex-wrap: wrap;
 		align-items: center;
 		> .sf-col[data-role='omp.hook-select.head'] {
 			flex: 1 1 260px;
+			max-height: 100%;
 			box-shadow: none;
 		}
 		> .sf-row[data-role='omp.actions']:last-child {
-			flex: 0 0 auto;
 			margin-left: auto;
 			padding: 10px 14px 10px 0;
 			box-shadow: none;
+		}
+	}
+	@container sf-hook-confirm (width < 376px) {
+		.sf-col[data-role='omp.overlay.hook-confirm'] {
+			flex-direction: column;
+			align-items: stretch;
+			> .sf-col[data-role='omp.hook-select.head'] {
+				flex: 0 1 auto;
+			}
 		}
 	}
 

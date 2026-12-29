@@ -17,6 +17,10 @@
 //! fold, the tab strip scrolls to the active tab, which used to stay clipped
 //! past the strip's end, and Review's answers keep their room, which the
 //! labels used to take whole.
+//!
+//! An extension's yes/no question with 80 lines under its title
+//! (`omp-panel-confirm-long.jsonl`) used to put its answers below the
+//! window: its text scrolls, and the answers stay in the pane.
 
 use stencil_harness::{Session, Viewport};
 use stencil_math::DRect;
@@ -145,6 +149,46 @@ fn long_permission_choices_keep_the_enter_default_in_view() {
 				);
 			}
 		}
+	}
+}
+
+#[test]
+fn a_long_confirm_scrolls_with_its_answers_in_reach() {
+	const CARD: &str = "[data-role='omp.overlay.hook-confirm']";
+	let mut session = boot("dock-confirm");
+	for line in ["ready", &play("omp-panel-confirm-long.jsonl", 1), "wait 500"] {
+		run(&mut session, line);
+	}
+	// Beside the question, under it in a narrow pane, then in half the height.
+	for (style, setup) in
+		[("Reader", "size 760 600"), ("Console", "size 340 600"), ("Spine", "size 760 300")]
+	{
+		run(&mut session, setup);
+		run(&mut session, &format!("palette \"Chat style: {style}\""));
+		run(&mut session, "key Enter");
+		run(&mut session, "wait 500");
+		let pane = rects(&mut session, ".tv")[0];
+		let question =
+			rects(&mut session, &format!("{CARD} > [data-role='omp.hook-select.head']"))[0];
+		let text = format!("{CARD} [data-role='omp.hook-select.detail']");
+		assert!(question.y >= pane.y, "{style}: the question {question:?} leaves its pane {pane:?}");
+		for answer in rects(&mut session, &format!("{CARD} [data-role='omp.btn']")) {
+			assert!(
+				answer.h > 0.0 && answer.y >= pane.y && answer.y + answer.h <= pane.y + pane.h,
+				"{style}: the answer {answer:?} leaves its pane {pane:?}"
+			);
+		}
+		let below = rects(&mut session, &text)[0];
+		assert!(below.y + below.h > question.y + question.h, "{style}: nothing to scroll");
+		run(&mut session, &format!("move {} {}", question.x + 40.0, question.y + 40.0));
+		run(&mut session, "wheel 0 5000");
+		run(&mut session, "wait 500");
+		let end = rects(&mut session, &text)[0];
+		assert!(
+			end.y + end.h <= question.y + question.h,
+			"{style}: the last line ends at {}, below the question's foot {question:?}",
+			end.y + end.h
+		);
 	}
 }
 
