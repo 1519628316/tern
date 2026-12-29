@@ -256,7 +256,7 @@ impl Index {
 
 	/// The face CSS font matching picks from family `key` at `weight`/style,
 	/// plus whether italic must be synthesized.
-	fn family(&self, key: &str, weight: f32, italic: bool, width: f32) -> Option<(Pick, bool)> {
+	fn family(&self, key: &str, weight: f32, italic: bool, width: f32) -> Option<(&FaceInfo, bool)> {
 		let ids = self.names.get(key)?;
 		let faces: SmallVec<[(&FaceInfo, FaceStyle); 8]> = {
 			let mut widths = self.widths.lock();
@@ -284,30 +284,53 @@ impl Index {
 				.collect()
 		};
 		let ((face, _), synthetic) = match_face(&faces, |(_, style)| *style, weight, italic, width)?;
-		Some((Pick::new(face), synthetic))
+		Some((*face, synthetic))
 	}
 
 	/// The first face in scan order whose cmap maps `ch`, with color glyphs
-	/// or without when `color` asks. Verify only hits against the current
+	/// or without when `color` asks; its family's face at CSS `weight`
+	/// instead when that maps `ch` too. Verify only hits against the current
 	/// file: an installed face can disappear after discovery.
-	fn covering(&self, ch: char, color: Option<bool>) -> Option<Pick> {
+	fn covering(&self, ch: char, color: Option<bool>, weight: u16) -> Option<Pick> {
 		self.scan.iter().find_map(|&(id, ref cached)| {
 			let coverage = cached.get_or_init(|| self.coverage(id));
 			if color.is_some_and(|want| want != coverage.color) || !coverage.chars.contains(ch as u32)
 			{
 				return None;
 			}
-			let maps = self.db.with_face_data(id, |data, index| {
+			if !self.maps(id, ch, color) {
+				return None;
+			}
+			let found = self.db.face(id)?;
+			let weighted = if found.weight.0 == weight {
+				None
+			} else {
+				self
+					.family(
+						&family_key(canonical(found)?),
+						f32::from(weight),
+						found.style != Style::Normal,
+						width_percent(found.stretch.to_number()),
+					)
+					.map(|(face, _)| face)
+					.filter(|face| self.maps(face.id, ch, color))
+			};
+			Some(Pick::new(weighted.unwrap_or(found)))
+		})
+	}
+
+	/// Whether face `id`'s file maps `ch` now, with color glyphs or without
+	/// when `color` asks.
+	fn maps(&self, id: ID, ch: char, color: Option<bool>) -> bool {
+		self
+			.db
+			.with_face_data(id, |data, index| {
 				FontRef::from_index(data, index).is_ok_and(|font| {
 					font.charmap().map(ch).is_some()
 						&& color.is_none_or(|color| has_color_tables(&font) == color)
 				})
-			});
-			if maps != Some(true) {
-				return None;
-			}
-			self.db.face(id).map(Pick::new)
-		})
+			})
+			.unwrap_or(false)
 	}
 
 	fn coverage(&self, id: ID) -> Coverage {
@@ -380,14 +403,15 @@ pub struct Installed {
 	extra:     Option<Index>,
 	/// (file, collection index) → loaded face.
 	loaded:    HashMap<(PathBuf, u32), FaceId>,
-	/// Preferred fallback family → its regular face, when installed.
-	preferred: HashMap<&'static str, Option<FaceId>>,
-	/// Faces earlier coverage scans picked, tried before scanning again.
-	scanned:   Vec<FaceId>,
-	/// (codepoint, presentation) → installed face covering it (or none),
-	/// whatever the primary face, so every codepoint is searched once per
-	/// presentation.
-	chars:     HashMap<(u32, Presentation), Option<FaceId>>,
+	/// Preferred fallback family and CSS weight → its face, when installed.
+	preferred: HashMap<(&'static str, u16), Option<FaceId>>,
+	/// Faces earlier coverage scans picked, with the CSS weight they were
+	/// picked for: tried before scanning again for that weight.
+	scanned:   Vec<(u16, FaceId)>,
+	/// (codepoint, presentation, CSS weight) → installed face covering it (or
+	/// none), whatever the primary face, so every codepoint is searched once
+	/// per presentation and weight.
+	chars:     HashMap<(u32, Presentation, u16), Option<FaceId>>,
 }
 
 impl Installed {
@@ -438,9 +462,10 @@ impl Installed {
 	fn family(&self, name: &str, weight: f32, italic: bool, width: f32) -> Option<(Pick, bool)> {
 		let key = family_key(name);
 		let registered = registered();
-		self
-			.indexes(registered.as_deref())
-			.find_map(|index| index.family(&key, weight, italic, width))
+		self.indexes(registered.as_deref()).find_map(|index| {
+			let (face, synthetic) = index.family(&key, weight, italic, width)?;
+			Some((Pick::new(face), synthetic))
+		})
 	}
 
 	/// Forgets the fallback picks made before [`register_font_folder`] last
@@ -546,13 +571,16 @@ pub fn system(
 	load(fonts, pick).map(|face| (face, synthetic))
 }
 
+/// The CSS weight of regular text.
+const REGULAR: u16 = 400;
+
 /// An installed face drawing Latin text (the preferred families for `a`,
 /// else the first installed face mapping it): what text draws with when
 /// nothing registered or aliased resolves, as fontconfig's default font
 /// does for Chrome on Linux.
 pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
 	fonts.installed.sync();
-	search(fonts, 'a', Presentation::Text)
+	search(fonts, 'a', Presentation::Text, REGULAR)
 }
 
 /// Cascade fallback for `ch` in `presentation` after `primary`: the first
@@ -564,13 +592,15 @@ pub fn latin(fonts: &mut FontSystem) -> Option<FaceId> {
 /// that name them, nor the private-use fallback
 /// ([`FontSystem::add_private_use_fallback`]), which answers private-use
 /// characters ahead of this cascade. Faces of the presentation (color for
-/// emoji) win; a face of the other one is the last resort. The installed
-/// pick is cached per codepoint and presentation.
+/// emoji) win; a face of the other one is the last resort. An installed
+/// family draws with its face at CSS `weight`; the installed pick is cached
+/// per codepoint, presentation and weight.
 pub fn fallback(
 	fonts: &mut FontSystem,
 	primary: FaceId,
 	ch: char,
 	presentation: Presentation,
+	weight: u16,
 ) -> Option<FaceId> {
 	let color = presentation == Presentation::Emoji;
 	let mut other = None;
@@ -582,12 +612,12 @@ pub fn fallback(
 			other.get_or_insert(id);
 		}
 	}
-	let key = (ch as u32, presentation);
+	let key = (ch as u32, presentation, weight);
 	fonts.installed.sync();
 	let found = if let Some(&found) = fonts.installed.chars.get(&key) {
 		found
 	} else {
-		let found = search(fonts, ch, presentation);
+		let found = search(fonts, ch, presentation, weight);
 		fonts.installed.chars.insert(key, found);
 		found
 	};
@@ -598,56 +628,69 @@ pub fn fallback(
 }
 
 /// Installed face for `ch` in `presentation` (see [`fallback`]): the first
-/// candidate of the presentation, else the first of the other.
-fn search(fonts: &mut FontSystem, ch: char, presentation: Presentation) -> Option<FaceId> {
+/// candidate of the presentation, else the first of the other. A preferred
+/// family is tried at `weight`, then in its regular face, which may map
+/// characters its others lack.
+fn search(
+	fonts: &mut FontSystem,
+	ch: char,
+	presentation: Presentation,
+	weight: u16,
+) -> Option<FaceId> {
 	let color = presentation == Presentation::Emoji;
 	let mut other = None;
 	for &family in preferred(ch, presentation).iter().copied().flatten() {
-		let face = if let Some(&face) = fonts.installed.preferred.get(family) {
-			face
-		} else {
-			let face = fonts
-				.installed
-				.family(family, 400.0, false, 100.0)
-				.and_then(|(pick, _)| load(fonts, pick));
-			fonts.installed.preferred.insert(family, face);
-			face
-		};
-		if let Some(face) = face
-			&& fonts.faces[face as usize].glyph(ch) != 0
-		{
-			if fonts.faces[face as usize].color == color {
-				return Some(face);
+		for weight in [weight, REGULAR] {
+			if let Some(face) = preferred_face(fonts, family, weight)
+				&& fonts.faces[face as usize].glyph(ch) != 0
+			{
+				if fonts.faces[face as usize].color == color {
+					return Some(face);
+				}
+				other.get_or_insert(face);
 			}
-			other.get_or_insert(face);
 		}
 	}
 	for i in 0..fonts.installed.scanned.len() {
-		let face = fonts.installed.scanned[i];
-		if fonts.faces[face as usize].glyph(ch) != 0 {
+		let (scanned, face) = fonts.installed.scanned[i];
+		if scanned == weight && fonts.faces[face as usize].glyph(ch) != 0 {
 			if fonts.faces[face as usize].color == color {
 				return Some(face);
 			}
 			other.get_or_insert(face);
 		}
 	}
-	scan(fonts, ch, Some(color))
+	scan(fonts, ch, Some(color), weight)
 		.or(other)
-		.or_else(|| scan(fonts, ch, None))
+		.or_else(|| scan(fonts, ch, None, weight))
+}
+
+/// The upright face of preferred `family` at CSS `weight`, loaded once, when
+/// the family is installed.
+fn preferred_face(fonts: &mut FontSystem, family: &'static str, weight: u16) -> Option<FaceId> {
+	if let Some(&face) = fonts.installed.preferred.get(&(family, weight)) {
+		return face;
+	}
+	let face = fonts
+		.installed
+		.family(family, f32::from(weight), false, 100.0)
+		.and_then(|(pick, _)| load(fonts, pick));
+	fonts.installed.preferred.insert((family, weight), face);
+	face
 }
 
 /// Coverage scan of every installed face for `ch` (with color glyphs or
-/// without when `color` asks); the face found joins the faces later searches
-/// try first.
-fn scan(fonts: &mut FontSystem, ch: char, color: Option<bool>) -> Option<FaceId> {
+/// without when `color` asks) at CSS `weight`; the face found joins the faces
+/// later searches at that weight try first.
+fn scan(fonts: &mut FontSystem, ch: char, color: Option<bool>, weight: u16) -> Option<FaceId> {
 	let registered = registered();
 	let pick = fonts
 		.installed
 		.indexes(registered.as_deref())
-		.find_map(|index| index.covering(ch, color))?;
+		.find_map(|index| index.covering(ch, color, weight))?;
 	let face = load(fonts, pick)?;
-	if !fonts.installed.scanned.contains(&face) {
-		fonts.installed.scanned.push(face);
+	if !fonts.installed.scanned.contains(&(weight, face)) {
+		fonts.installed.scanned.push((weight, face));
 	}
 	Some(face)
 }
@@ -980,6 +1023,89 @@ mod tests {
 				Some(locale.tag())
 			);
 		}
+	}
+
+	/// Fixture `file` of family `from` as a face of `family` (no longer than
+	/// `from`; spaces, which [`family_key`] drops, pad it) of `weight`.
+	fn installed_as(file: &str, from: &str, family: &str, weight: u16) -> Vec<u8> {
+		let mut data = fs::read(Path::new("tests/fixtures").join(file)).unwrap();
+		let wide =
+			|name: &str| -> Vec<u8> { name.encode_utf16().flat_map(u16::to_be_bytes).collect() };
+		let family = format!("{family:<width$}", width = from.len());
+		for (from, to) in [(wide(from), wide(&family)), (from.into(), family.clone().into_bytes())] {
+			while let Some(at) = data.windows(from.len()).position(|bytes| bytes == from) {
+				data[at..at + to.len()].copy_from_slice(&to);
+			}
+		}
+		let os2 = data
+			.windows(4)
+			.position(|tag| tag == b"OS/2")
+			.map(|record| u32::from_be_bytes(*data[record + 8..].first_chunk().unwrap()) as usize)
+			.unwrap();
+		data[os2 + 4..os2 + 6].copy_from_slice(&weight.to_be_bytes());
+		data
+	}
+
+	/// Fallback text takes the fallback family's face of its own weight,
+	/// though a variable primary face serves every weight itself, and the
+	/// family's regular face for a character the bold one lacks.
+	#[test]
+	fn fallback_faces_follow_the_weight_of_the_text() {
+		use crate::{Family, TextStyle};
+		// The first preferred family of `█`, which Geist and Excalifont lack.
+		const FAMILY: &str = "Segoe UI";
+		let ioskeley = |weight, file| installed_as(file, "Ioskeley Mono Term", FAMILY, weight);
+		let regular = ioskeley(400, "IoskeleyMonoTerm-Regular.ttf");
+		let bold = ioskeley(700, "IoskeleyMonoTerm-Medium.ttf");
+		let lacking = installed_as("Excalifont-Regular.ttf", "Excalifont", FAMILY, 700);
+		let drawn = |heavy: &[u8], weights: &[f32]| -> Vec<Vec<u8>> {
+			let dir = env::temp_dir().join(format!("stencil-text-weights-{}", process::id()));
+			fs::create_dir_all(&dir).unwrap();
+			fs::write(dir.join("regular.ttf"), &regular).unwrap();
+			fs::write(dir.join("bold.ttf"), heavy).unwrap();
+			let mut fonts = FontSystem::new();
+			let geist = Path::new("tests/fixtures/GeistVariable.ttf");
+			fonts
+				.add_face("Geist", geist, (100.0, 900.0), false)
+				.unwrap();
+			fonts.add_font_dir(&dir);
+			let faces = weights
+				.iter()
+				.map(|&weight| {
+					let families = vec![Family::Named("Geist".to_owned())];
+					let style = TextStyle { weight, ..TextStyle::with_families(families) };
+					fonts.face_for_char(&style, '█').unwrap().1.data.to_vec()
+				})
+				.collect();
+			fs::remove_dir_all(&dir).unwrap();
+			faces
+		};
+		let faces = drawn(&bold, &[400.0, 700.0, 400.0]);
+		assert!(faces[0] == regular && faces[2] == regular, "regular text draws regular");
+		assert!(faces[1] == bold, "bold text draws bold");
+		assert!(drawn(&lacking, &[700.0]) == [regular.clone()], "the bold face lacks it");
+	}
+
+	/// A family only a coverage scan finds draws with its face at the text's
+	/// weight too, unless that face lacks the character.
+	#[test]
+	fn coverage_scans_follow_the_weight_of_the_text() {
+		let dir = env::temp_dir().join(format!("stencil-text-scan-weights-{}", process::id()));
+		fs::create_dir_all(&dir).unwrap();
+		for (name, file, from, weight) in [
+			("regular.ttf", "IoskeleyMonoTerm-Regular.ttf", "Ioskeley Mono Term", 400),
+			("bold.ttf", "IoskeleyMonoTerm-Medium.ttf", "Ioskeley Mono Term", 700),
+			("light.ttf", "Excalifont-Regular.ttf", "Excalifont", 300),
+		] {
+			fs::write(dir.join(name), installed_as(file, from, "Scanned", weight)).unwrap();
+		}
+		let index = Index::scan(std::slice::from_ref(&dir));
+		let picks = [300, 400, 700].map(|weight| {
+			let pick = index.covering('█', Some(false), weight).unwrap();
+			pick.path.file_name().unwrap().to_owned()
+		});
+		fs::remove_dir_all(&dir).unwrap();
+		assert_eq!(picks, ["regular.ttf", "regular.ttf", "bold.ttf"]);
 	}
 
 	#[test]
