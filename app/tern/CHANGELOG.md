@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- ⌘-click (Ctrl-click on Windows and Linux) a canvas object to add it to the selection or remove it.
+
 ## 1.0.7
 
 ### Changed

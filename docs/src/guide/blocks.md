@@ -57,6 +57,10 @@ clipboard or pick where downloads go.
 ink, arrows, text and images that saves with the session. **Open canvas
 file…** opens one from a file. Carly can read and draw on canvases.
 
+With the Select tool, ⌘-click (Ctrl-click on Windows and Linux) to add an
+object to the selection. Click it again with the same key held to remove
+it. This works inside groups, too. Shift-click still toggles whole groups.
+
 ## Board blocks
 
 **New board block** ⌥⌘K (Ctrl+Alt+Shift+K) opens the project's task file
