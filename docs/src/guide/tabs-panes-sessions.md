@@ -152,6 +152,10 @@ sessions…** ⌃⌥⌘K (Ctrl+Alt+Shift+Space), or the palette's Panes tab, fin
 them in every session: each pane is listed under its session's name, and ⏎
 switches to that session and focuses the pane.
 
+Both also find a pane or tab in any session by its whole ID. **Copy pane ID**
+and **Copy tab ID** copy one, from the palette or a right-click on the block or
+tab.
+
 Settings › Sessions › This window › Clicking another session's tab sets
 whether clicking a tab of another session in the side tabs switches to it
 at once.

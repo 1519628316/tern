@@ -1263,6 +1263,7 @@ const fn topic(command: Command) -> usize {
 		| Command::ShowPreviousTab
 		| Command::TidyTabTitle
 		| Command::CopySessionLink
+		| Command::CopyTabId
 		| Command::FocusTabs
 		| Command::Peek
 		| Command::MissionControl

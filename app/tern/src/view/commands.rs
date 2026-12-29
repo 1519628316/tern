@@ -41,6 +41,19 @@ fn working_directory(pane: &Pane) -> Option<&Path> {
 	(!path.is_empty()).then_some(path)
 }
 
+/// Copies tab `id`'s id in its daemon and confirms it in the window.
+pub(super) fn copy_tab_id(app: &mut Tern, id: u64) {
+	copy_id(app, id, &stencil_i18n::tr!("core.command_feedback.copied_tab_id"));
+}
+
+/// Copies pane or tab `id` as its daemon knows it, a toast titled `title`
+/// showing it.
+fn copy_id(app: &mut Tern, id: u64, title: &str) {
+	let native = crate::session::hosts::native(id).to_string();
+	stencil_kit::toast(&mut app.ui, title, &native);
+	app.ui.copy(native);
+}
+
 /// Copies the named pane's working directory and confirms it in the window.
 pub(super) fn copy_working_directory(app: &mut Tern, id: u64) {
 	let Some(path) = app.session.pane(id).and_then(working_directory) else {
@@ -873,6 +886,10 @@ pub enum Command {
 	/// what `tern capture`, `tern process` and `tern wait` take on its host).
 	#[key(label = "core.commands.copy_pane_id", icon = Icon::Copy)]
 	CopyPaneId,
+	/// Copy the active tab's id as its daemon knows it (what `tern ls`
+	/// lists), to find the tab again by ([`super::jump`]).
+	#[key(label = "core.commands.copy_tab_id", icon = Icon::Copy)]
+	CopyTabId,
 	/// Copy the focused pane's full working directory path.
 	#[key(label = "core.commands.copy_working_directory", icon = Icon::Copy)]
 	CopyWorkingDirectory,
@@ -1993,6 +2010,7 @@ impl Command {
 				.focus_id()
 				.and_then(|id| app.session.pane(id))
 				.is_some_and(|p| p.term.is_some()),
+			Self::CopyTabId => app.session.tab().is_some(),
 			Self::CopyWorkingDirectory => app.session.focused().and_then(working_directory).is_some(),
 			// The devtools' meter.
 			Self::Fps => cfg!(feature = "devtools"),
@@ -2629,13 +2647,13 @@ impl Command {
 			Self::CopyPaneId => {
 				palette::close(app);
 				if let Some(id) = app.session.focus_id() {
-					let native = crate::session::hosts::native(id).to_string();
-					app.ui.copy(native.clone());
-					stencil_kit::toast(
-						&mut app.ui,
-						&stencil_i18n::tr!("core.command_feedback.copied_pane_id"),
-						&native,
-					);
+					copy_id(app, id, &stencil_i18n::tr!("core.command_feedback.copied_pane_id"));
+				}
+			},
+			Self::CopyTabId => {
+				palette::close(app);
+				if let Some(id) = app.session.tab().map(|tab| tab.id) {
+					copy_tab_id(app, id);
 				}
 			},
 			Self::CopyWorkingDirectory => {

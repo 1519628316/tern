@@ -115,6 +115,7 @@ pub mod hud;
 pub mod inbox;
 mod inspector;
 pub mod inspector_dock;
+pub mod jump;
 pub(crate) mod keymap;
 pub(crate) mod keys;
 pub mod lightbox;
@@ -722,7 +723,8 @@ pub struct Desktop {
 	pub cloud_env:     cloud_env::Sheet,
 	/// The Connect from mobile sheet ([`pair`]).
 	pub pair:          pair::Sheet,
-	/// Session links being looked up in the daemon ([`session_link`]).
+	/// Session, pane and tab links being looked up in the daemon
+	/// ([`session_link`]).
 	pub session_links: session_link::Lookups,
 	/// Files moved between this machine and a remote host ([`transfer`]).
 	pub transfers:     transfer::Transfers,
@@ -1914,7 +1916,8 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 
 /// The built-in handling of link `url` in pane `id` with `mods` held
 /// ([`open_url`]): an in-page `#fragment` the pane's Markdown
-/// heading it names ([`reveal_heading`]), a file in a file block
+/// heading it names ([`reveal_heading`]), the pane or tab a `tern://` link
+/// names ([`jump::follow`]), a file in a file block
 /// (`routes`: through the plugins' `tern.route.open` handlers first), a
 /// folder in the Files pane, a web link in a browser block or the browser,
 /// anything else but a [`plugin_scheme`] through the system.
@@ -1934,6 +1937,9 @@ pub(crate) fn follow_link(
 	#[cfg(wasm)]
 	if app.is_embed() {
 		crate::web::embed::open_url(app, url);
+		return;
+	}
+	if jump::follow(app, id, url) {
 		return;
 	}
 	let host = crate::session::hosts::host_of(id);

@@ -9855,6 +9855,18 @@ vi = "để để nó lại trong hộp thư"
 zh-Hans = "将其留在收件箱"
 zh-Hant = "將它留在收件匣"
 
+[stage.jump.couldn_t_find_it]
+en = "Couldn't find that pane or tab"
+
+[stage.jump.no_open_pane_has_this_id]
+en = "No open pane has this ID"
+
+[stage.jump.no_open_tab_has_this_id]
+en = "No open tab has this ID"
+
+[stage.jump.not_a_link_to_a_pane_or_tab]
+en = "It isn't a link to a pane or tab"
+
 [stage.summon.bring_label_forward]
 en = "Bring {label} forward"
 ar = "إحضار {label} إلى الأمام"

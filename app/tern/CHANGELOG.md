@@ -15,6 +15,9 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Pane and tab IDs**: paste one into ⌘K, or ⌘-click one in terminal output, to go to that pane or tab in any session
+- Copy tab ID in a tab's right-click menu and the palette
+- `tern://pane/ID` and `tern://tab/ID` links go to that pane or tab
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
