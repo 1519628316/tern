@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Tern skips workspace patterns with too many alternatives instead of freezing during package discovery
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
