@@ -1016,6 +1016,48 @@ fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
 	(app, block)
 }
 
+/// A file opens and shows its text while its folder's `.editorconfig` is
+/// slow to read (a sleeping disk, a network mount), then takes its indent.
+#[test]
+fn a_slow_editorconfig_does_not_hold_the_window() {
+	use std::{ffi::CString, os::unix::ffi::OsStrExt as _};
+
+	use stencil_textbuf::encoding::Indent;
+
+	let dir = tempfile::tempdir().unwrap();
+	let hub = hub();
+	let (mut app, block) = window_on(&hub, dir.path());
+	let slow = dir.path().join("slow");
+	std::fs::create_dir(&slow).unwrap();
+	let config = slow.join(".editorconfig");
+	let name = CString::new(config.as_os_str().as_bytes()).unwrap();
+	// Opening a FIFO blocks its reader until a writer comes.
+	// SAFETY: `name` is a live, NUL-terminated path; mkfifo retains no
+	// pointer.
+	assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+	let (shown, answer) = flume::bounded::<()>(1);
+	// Answers once the window shows the text, or after a while so that a
+	// window stuck in the read fails instead of hanging.
+	let disk = stencil_thread::Builder::new("slow-disk", stencil_thread::Qos::User)
+		.spawn(move || {
+			let in_time = answer.recv_timeout(Duration::from_secs(5)).is_ok();
+			std::fs::write(&config, "root = true\n[*]\nindent_style = space\nindent_size = 3\n")
+				.unwrap();
+			in_time
+		})
+		.unwrap();
+
+	let file = file_in(&slow, "main.rs", "fn main() {}\n");
+	open(&mut app, Open::new(file.clone(), Where::Replace(block))).expect("a block");
+	until(&mut app, "the text", |app| open_text(app, &file).is_some());
+	let _ = shown.send(());
+	assert!(disk.join().unwrap(), "the window waited for .editorconfig");
+	until(&mut app, "the .editorconfig indent", |app| {
+		open_text(app, &file)
+			.is_some_and(|(_, meta)| meta.indent == Indent::Spaces(3) && meta.tab_width == 3)
+	});
+}
+
 /// A function that calls itself, one nobody calls and a call from outside,
 /// where the mock language server expects them.
 const TWICE: &str =
