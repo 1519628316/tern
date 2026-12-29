@@ -23,7 +23,7 @@ use stencil_ui::{
 	css::{Keyword as K, Property as P},
 };
 
-use super::{CodeView, Layout, WrapMode};
+use super::{CodeView, Layout, WrapIndent, WrapMode};
 use crate::{CodeAction, CodeHandle, Document, FileMeta, Kind, limits};
 
 /// The host requests the view made since the last call.
@@ -439,6 +439,14 @@ fn rows_shown_follow_their_line_as_its_rows_are_measured() {
 		assert!(view.text.map.touch_rows(0), "the worker's row starts");
 		assert_eq!(view.text.map.line_rows(0), n, "the count held");
 		assert_rows_agree(view, doc, "measured");
+
+		view.set_wrap_indent(ui, doc, WrapIndent::None);
+		view.schedule_measure(doc);
+		pull_until(view, doc, |v| v.work.measuring.is_none() && v.work.long_rows.is_empty());
+		view.layout(ui, doc);
+		assert!(view.text.map.touch_rows(0), "continuation starts were remeasured");
+		assert_rows_agree(view, doc, "flat");
+		assert_eq!(view.text.map.row(&doc.text, 0, 1).0.indent, 0);
 	});
 }
 
@@ -560,7 +568,7 @@ fn an_inline_view_of_many_long_lines_goes_idle() {
 		let (mut app, wakes) = app(&text, Layout::Inline, w, h);
 		app.code.with(&mut app.ui, |ui, view, doc| {
 			view.set_range(ui, doc, 0..doc.text.len() - 1);
-			view.set_hang(ui, doc, true);
+			view.set_wrap_indent(ui, doc, WrapIndent::Hanging);
 			view.set_wrap(ui, doc, WrapMode::Whitespace);
 			view.show(ui, doc);
 		});

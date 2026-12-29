@@ -19,7 +19,7 @@ use std::{
 
 pub use files::{
 	EditorConfigOverrides, IndentSetting, LanguageSettings, LineNumberSetting, ResolvedFileSettings,
-	WhitespaceSetting, format_rulers, parse_rulers,
+	WhitespaceSetting, WrapIndentSetting, format_rulers, parse_rulers,
 };
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
 pub use layout::{
@@ -1510,6 +1510,8 @@ pub struct FileSettings {
 	pub wrap_code:                bool = PHONE,
 	/// Prose (Markdown, plain text) wraps long lines.
 	pub wrap_prose:               bool = true,
+	/// Display inset for soft-wrapped rows (`none`, `same`, `indent`).
+	pub wrap_indent:              WrapIndentSetting = WrapIndentSetting::Indent,
 	/// The code view shows line numbers (legacy toggle; synced with
 	/// [`Self::line_number_mode`]).
 	pub line_numbers:             bool = true,

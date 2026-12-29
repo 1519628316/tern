@@ -57420,6 +57420,18 @@ vi = "Các dòng dài trong tệp Markdown và văn bản thuần được ngắ
 zh-Hans = "Markdown 和纯文本文件中的长行按块宽度换行。"
 zh-Hant = "Markdown 和純文字檔案中的長行會按區塊寬度換行。"
 
+[prefs.files.wrap_indent]
+en = "Wrapping indent"
+
+[prefs.files.wrap_indent_hint]
+en = "Align wrapped rows with the left edge, match the line’s indent, or indent two more columns."
+
+[prefs.files.wrap_indent_same]
+en = "Same"
+
+[prefs.files.wrap_indent_extra]
+en = "Indent"
+
 [prefs.files.editor_hint]
 en = "What Open in editor starts, with the file's path added: a program and its arguments, such as code --wait. Git blocks use it too."
 ar = "ما يشغّله «فتح في المحرّر» مع إضافة مسار الملف: برنامج ووسائطه، مثل code --wait. وتستخدمه كتل Git أيضًا."
