@@ -68,7 +68,13 @@ impl FileView {
 		if let Some(hex) = self.views.hex {
 			hex.with(ui, |ui, hex| hex.set_font(ui, prefs.font));
 		}
+		let had_git = self.text_bases().is_some();
 		self.prefs = Some(prefs);
+		if let Some(doc) = doc
+			&& had_git != self.text_bases().is_some()
+		{
+			self.feed_git(ui, doc);
+		}
 	}
 
 	/// Shows `doc` (text kinds; `None` until its metadata arrived) in the
@@ -130,12 +136,16 @@ impl FileView {
 				let md = *self.views.markdown.get_or_insert_with(|| {
 					crate::markdown::MarkdownHandle::mount(ui, body, source, waker)
 				});
-				let git_bases = self.git.bases.clone();
+				let git_bases = if fresh {
+					self.text_bases().cloned()
+				} else {
+					None
+				};
 				let prefs = self.prefs.clone();
 				let touch_on = self.touch.on;
 				let pending = self.fed.pending_anchor.take();
 				md.with_view(ui, |ui, md| {
-					if fresh && git_bases.is_some() {
+					if git_bases.is_some() {
 						md.set_git_bases(git_bases);
 					}
 					if fresh && let Some(ref prefs) = prefs {
@@ -163,7 +173,11 @@ impl FileView {
 				let fresh = self.views.code.is_none();
 				let (kind, prefs) = (self.kind, self.prefs.clone());
 				let pending = self.fed.pending_anchor.take();
-				let git = if fresh { self.git.bases.clone() } else { None };
+				let git = if fresh {
+					self.text_bases().cloned()
+				} else {
+					None
+				};
 				let blame = if fresh && !self.git.blame.is_empty() {
 					Some(self.git.blame.clone())
 				} else {

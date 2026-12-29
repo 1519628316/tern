@@ -8,7 +8,10 @@ use stencil_ui::Document;
 
 use super::TernPrefsModel;
 use crate::{
-	settings::{self, AutoSave, LineNumberSetting, WhitespaceSetting, format_rulers, parse_rulers},
+	settings::{
+		self, AutoSave, GitChangesSetting, LineNumberSetting, WhitespaceSetting, format_rulers,
+		parse_rulers,
+	},
 	view::{
 		commands::Command,
 		keymap::{chord_label, command_label as key},
@@ -412,6 +415,21 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.files.rulers_placeholder"),
 		|s| format_rulers(&s.files.rulers),
 		|s, v| s.files.rulers = parse_rulers(&v),
+	);
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.files.git_changes"),
+		&stencil_i18n::tr!("prefs.files.git_changes_hint"),
+		&[
+			(GitChangesSetting::Full, &GitChangesSetting::Full.label()),
+			(GitChangesSetting::Gutter, &GitChangesSetting::Gutter.label()),
+			(GitChangesSetting::Off, &GitChangesSetting::Off.label()),
+		],
+		|s| s.files.git_changes,
+		|s, v| s.files.set_git_changes(v),
 	);
 	switch(
 		doc,

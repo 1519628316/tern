@@ -1432,6 +1432,129 @@ fn a_hunk_bar_makes_blank_room_in_flow_under_its_hunks_first_line() {
 	assert_eq!(rows_of(&app), before, "the room is gone with the bar");
 }
 
+/// A view of `a B c` against `a b x y c`, "b" modified and "x y" deleted, its
+/// changes in the gutter lane alone; `numbers`: with line numbers.
+fn lane_only_app(numbers: crate::LineNumberMode) -> App {
+	let (mut app, _) = app("a\nB\nc\nd\n", Layout::Block, 320.0, 400.0);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view.set_line_number_mode(ui, numbers);
+		view.set_git_inline(ui, doc, false);
+		view.set_git_bases(
+			ui,
+			doc,
+			Some(crate::git::Bases {
+				index: Some(Rope::from("a\nb\nc\nx\ny\nd\n")),
+				head:  None,
+				stage: true,
+			}),
+		);
+	});
+	let mut now = 0.0;
+	loop {
+		frame(&mut app, now);
+		let view = app.code.view(&app.ui).expect("mounted");
+		if view.changes().settled(&app.doc.borrow()) && view.hunks().len() == 2 {
+			break;
+		}
+		now += 16.0;
+		assert!(now < 60_000.0, "the diff never landed");
+		std::thread::yield_now();
+	}
+	frame(&mut app, now + 16.0);
+	app
+}
+
+/// Where row `row`'s git marker is, in window px.
+fn marker(app: &mut App, row: f32) -> stencil_math::Vec2 {
+	let view = app.code.view(&app.ui).expect("mounted");
+	let m = view.font.metrics.expect("measured");
+	let lane = crate::paint::git_lane_x(view.gutter_cols(&app.doc.borrow()), m.w);
+	let text = view.nodes.text;
+	let text = app.ui.rect(text).raw();
+	stencil_math::Vec2::new(text.x + lane + 1.0, (row + 0.5).mul_add(m.h, text.y))
+}
+
+#[test]
+fn changes_in_the_gutter_alone_mark_lines_without_touching_the_text() {
+	use crate::{LineNumberMode, paint};
+
+	for numbers in [LineNumberMode::Absolute, LineNumberMode::Off] {
+		let app = lane_only_app(numbers);
+		let view = app.code.view(&app.ui).expect("mounted");
+		let frame = view.rows.frame.borrow();
+		let rows: Vec<_> = frame
+			.rows
+			.iter()
+			.filter(|r| r.line != usize::MAX)
+			.map(|r| (r.text.as_str(), r.ghost, r.git))
+			.collect();
+		assert_eq!(
+			rows,
+			[
+				("a", None, 0),
+				("B", None, paint::GIT_MOD),
+				("c", None, 0),
+				("d", None, paint::GIT_DEL),
+				("", None, 0),
+			],
+			"{numbers:?}: the file's own rows, the deletion marked where it was"
+		);
+		assert!(frame.rows.iter().all(|r| r.tint == 0 && r.words.is_empty()));
+		assert!(frame.gutter > paint::GUTTER_PAD, "{numbers:?}: the lane has room to paint");
+	}
+}
+
+#[test]
+fn a_gutter_marker_opens_its_change_and_the_text_stays_quiet() {
+	let mut app = lane_only_app(crate::LineNumberMode::Off);
+	let at = marker(&mut app, 3.0);
+	let (pointer, mods) = (Pointer::MOUSE, stencil_ui::Modifiers::default());
+	app.ui
+		.handle_input(InputEvent::PointerMove { x: at.x + 60.0, y: at.y, pointer, mods });
+	frame(&mut app, 70_000.0);
+	assert!(app.ui.query_all(".ed-hunk").expect("a selector").is_empty());
+
+	app.ui.handle_input(InputEvent::PointerDown {
+		x: at.x,
+		y: at.y,
+		button: PointerButton::Primary,
+		clicks: 1,
+		pointer,
+		mods,
+	});
+	app.ui.handle_input(InputEvent::PointerUp {
+		x: at.x,
+		y: at.y,
+		button: PointerButton::Primary,
+		pointer,
+		mods,
+	});
+	frame(&mut app, 70_016.0);
+	let old: Vec<_> = app
+		.ui
+		.query_all(".ed-peek-l")
+		.expect("a selector")
+		.into_iter()
+		.map(|n| app.ui.text_content(n))
+		.collect();
+	assert_eq!(old, ["x", "y"], "the peek shows the deleted lines");
+
+	let staged = Rc::new(RefCell::new(Vec::new()));
+	let out = Rc::clone(&staged);
+	app.ui
+		.on_action::<CodeAction>(app.code.root(), move |_, action| {
+			if let CodeAction::Stage(patch) = action {
+				out.borrow_mut().push(patch.clone());
+			}
+			true
+		});
+	let stage = app.ui.query_all(".ed-peek .ed-hb").expect("a selector")[0];
+	app.ui.click(stage);
+	assert_eq!(staged.borrow().len(), 1, "the peek stages its change");
+	assert!(staged.borrow()[0].contains("-x\n-y\n"));
+	assert!(app.ui.query_all(".ed-peek").expect("a selector").is_empty());
+}
+
 #[test]
 fn guide_levels_match_rope_scans_across_row_and_blank_boundaries() {
 	use crate::paint::Row;

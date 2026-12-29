@@ -1444,11 +1444,12 @@ pub(crate) fn revert_key(ui: &mut stencil_ui::Document, root: NodeId, key: (usiz
 	}
 }
 
-/// The hunk hover bar's Stage: the host applies hunk `key`'s patch to the
-/// index ([`CodeAction::Stage`]).
+/// The hunk hover bar's and the peek's Stage: the host applies hunk `key`'s
+/// patch to the index ([`CodeAction::Stage`]).
 pub(crate) fn stage_key(ui: &mut stencil_ui::Document, root: NodeId, key: (usize, usize)) {
 	host::run(ui, root, |ui, view, doc, out| {
 		view.close_hover(ui);
+		view.close_peek(ui);
 		if let Some(hunk) = view
 			.hunk_by_key(key)
 			.and_then(|i| view.stage_change(doc, i))
@@ -2303,7 +2304,8 @@ fn pointermove(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 				};
 				view.hover_blame(ui, doc, blame_line);
 			}
-			if view.layout == Layout::Block && !view.git.changes.hunks().is_empty() {
+			if view.layout == Layout::Block && view.git.inline && !view.git.changes.hunks().is_empty()
+			{
 				let hunk = view.row_at(ui, ev.y).and_then(|row| view.hunk_on_row(row));
 				view.hover_hunk(ui, doc, hunk);
 			}
