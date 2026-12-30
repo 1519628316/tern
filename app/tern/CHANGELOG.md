@@ -67,6 +67,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Two open windows could try updating the same remote host and keep showing an update failure after it had updated successfully
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
