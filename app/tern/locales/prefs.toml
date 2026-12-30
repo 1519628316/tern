@@ -66425,3 +66425,9 @@ en = "Relayout on close"
 
 [prefs.pages.relayout_on_close_hint]
 en = "Arrange remaining blocks into an even layout when closing, parking or moving one leaves fewer than this many."
+
+[prefs.pages.open_scrollback_in]
+en = "Open scrollback in"
+
+[prefs.pages.open_scrollback_in_hint]
+en = "Each open creates a separate temporary text snapshot."

@@ -145,6 +145,8 @@ rusqlite.workspace = true
 stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
+# Private scrollback snapshots for the native and external editors.
+tempfile.workspace = true
 # Pane recordings (the daemon's `server::cast`), crash reports (`crash`):
 # gzipped; ABKit's `.tar.gz` builds (`managed::unpack`) too.
 flate2.workspace = true
@@ -197,16 +199,13 @@ sha1.workspace = true
 [target.'cfg(unix)'.dependencies]
 tern-demo.workspace = true
 
-# The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
-# agent hooks and usage limits, on the hosts that open its window. tempfile:
-# the launch record's atomic rewrite (`launch_guard`), and on macOS a private,
-# short-lived editor for `crontab -e` when the user opts into a boot-time host.
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
 # The remote login helper's bounded connect to a user's socket.
 socket2.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
-tempfile.workspace = true
+# The desktop pet (Clawdi) the palette turns on (`view::clawdi`): its window,
+# agent hooks and usage limits, on the hosts that open its window.
 tern-clawdi = { workspace = true, default-features = false }
 
 # mimalloc's options: its heap tagged as app memory, not IOAccelerator (`main.rs`).

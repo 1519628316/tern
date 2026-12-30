@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+- Open scrollback in editor opens a Tern editor block by default, with an External editor choice in Settings › Terminal › Scrolling
 
 #### Carly
 

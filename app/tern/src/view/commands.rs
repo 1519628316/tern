@@ -3276,8 +3276,7 @@ fn fold_output(app: &mut Tern) {
 
 /// Writes command output a pane's scrollback keeps only in part (the
 /// whole of it, [`stencil_termview::TermAction::Output`]) to a
-/// temporary file and opens it in the external editor, as
-/// [`open_scrollback`] does the scrollback.
+/// temporary file and opens it in the external editor.
 #[cfg(native)]
 pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 	let path = std::env::temp_dir().join(format!(
@@ -3312,32 +3311,61 @@ pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 	);
 }
 
-/// Writes the focused pane's scrollback to a temporary file and opens it in
-/// the external editor (Settings › Files), else the default application.
+/// Opens a local text snapshot of the focused terminal in the chosen editor.
 #[cfg(native)]
 fn open_scrollback(app: &mut Tern) {
-	let Some(pane) = app.session.focused() else {
+	use super::file::{self, FileRef, Open, Where};
+
+	let Some(term) = app.session.focused().and_then(|pane| pane.term.as_ref()) else {
 		return;
 	};
-	let Some(text) = pane.term.as_ref().map(|t| t.screen().scrollback_text()) else {
-		return;
-	};
-	let path =
-		std::env::temp_dir().join(format!("tern-scrollback-{}-{}.txt", std::process::id(), pane.id));
-	match std::fs::write(&path, text) {
-		#[cfg(desktop)]
-		Ok(()) if !app.session.settings.git.external_editor.trim().is_empty() => {
-			let line = app.session.settings.git.external_editor.clone();
-			super::git::menus::spawn_line(app, &line, &path, &stencil_i18n::tr!("git.menus.editor"));
+	let path = match scrollback_snapshot(&term.screen().scrollback_text()) {
+		Ok(path) => path,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
+				&error.to_string(),
+			);
+			return;
 		},
-		Ok(()) => app.system.open_path(path),
-		Err(error) => stencil_kit::toast_level(
-			&mut app.ui,
-			stencil_kit::ToastLevel::Error,
-			&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
-			&error.to_string(),
-		),
+	};
+	if app.session.settings.scrollback_target == settings::ScrollbackTarget::Tern {
+		// A command invoked from a terminal menu can still have a pending
+		// focus claim on that terminal. Release its input before switching
+		// to the local editor, especially when capturing a remote pane.
+		app.ui.blur();
+		let mut file = FileRef::local(path);
+		file.path = file::resolve(app, &file);
+		file::open_source(app, Open::new(file, Where::Beside));
+		super::stage::focus_grid(app);
+		return;
 	}
+	#[cfg(desktop)]
+	if !app.session.settings.git.external_editor.trim().is_empty() {
+		let line = app.session.settings.git.external_editor.clone();
+		super::git::menus::spawn_line(app, &line, &path, &stencil_i18n::tr!("git.menus.editor"));
+		return;
+	}
+	app.system.open_path(path);
+}
+
+/// A private file per invocation, retained in the system temp directory so
+/// a restored editor block or an external editor can read it after Tern exits.
+#[cfg(native)]
+fn scrollback_snapshot(text: &str) -> std::io::Result<std::path::PathBuf> {
+	use std::io::Write as _;
+
+	let mut file = tempfile::Builder::new()
+		.prefix("tern-scrollback-")
+		.suffix(".txt")
+		.tempfile()?;
+	file.write_all(text.as_bytes())?;
+	file
+		.keep()
+		.map(|(_, path)| path)
+		.map_err(|error| error.error)
 }
 
 /// A browser tab has no files or editors: says so.
