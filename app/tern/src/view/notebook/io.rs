@@ -1050,6 +1050,10 @@ fn reload_unsaved(app: &mut Tern, id: u64) -> bool {
 	let Some(f) = file_mut(app, id) else {
 		return false;
 	};
+	// The save the user chose is under way: it decides what the file holds.
+	if f.saving.is_some() {
+		return true;
+	}
 	f.reading = true;
 	let file = f.at.clone();
 	let key = format!("{RELOAD}{}", file.path.display());

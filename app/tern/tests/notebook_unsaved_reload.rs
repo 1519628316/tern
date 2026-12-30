@@ -60,6 +60,22 @@ impl Desk {
 		(desk, path)
 	}
 
+	/// The same, but the file block saw their write first: the question about
+	/// a change on disk is open too, behind the overwrite question.
+	fn asked_twice(name: &str) -> (Self, PathBuf) {
+		let mut desk = Self::open(name);
+		let path = desk.dir.path().join("a.json");
+		std::fs::write(&path, "{}\n").expect("a file");
+		desk.run(&format!("file open {}", path.display()));
+		desk.run("file disk []");
+		desk.run("type x");
+		std::fs::write(&path, THEIRS).expect("their write");
+		desk.save_new(&path);
+		desk.run("notebook wait");
+		assert_eq!(desk.dialogs().len(), 2);
+		(desk, path)
+	}
+
 	fn run(&mut self, line: &str) -> Option<Json> {
 		let (result, _) = self.session.control(line);
 		result.unwrap_or_else(|e| panic!("{line}: {e}"))
@@ -207,19 +223,22 @@ fn reload_shows_a_file_rewritten_in_another_encoding() {
 /// that too, and Reload there is the same.
 #[test]
 fn reload_in_the_changed_on_disk_question_shows_the_file() {
-	let mut desk = Desk::open("notebook-reload-changed");
-	let path = desk.dir.path().join("a.json");
-	std::fs::write(&path, "{}\n").expect("a file");
-	desk.run(&format!("file open {}", path.display()));
-	desk.run("file disk []");
-	desk.run("type x");
-	std::fs::write(&path, THEIRS).expect("their write");
-	desk.save_new(&path);
-	desk.run("notebook wait");
-	assert_eq!(desk.dialogs().len(), 2);
+	let (mut desk, path) = Desk::asked_twice("notebook-reload-changed");
 	desk.press(0, CANCEL);
 	desk.press(0, RELOAD_CHANGED);
 	desk.shows_theirs(&path, THEIRS);
+}
+
+/// The save the user chose is still running when the second question is
+/// answered: it decides what the file and the notebook hold.
+#[test]
+fn reload_while_an_overwrite_is_saving_keeps_the_cells() {
+	let (mut desk, path) = Desk::asked_twice("notebook-reload-saving");
+	desk.press(0, OVERWRITE);
+	desk.press(0, RELOAD_CHANGED);
+	desk.lands(&path, "mine = 1");
+	assert_eq!(desk.cells(), ["mine = 1"]);
+	assert_eq!(desk.notebook()["dirty"], false);
 }
 
 #[test]
