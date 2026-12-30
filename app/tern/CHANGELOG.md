@@ -15,7 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
-- Each tab remembers its own Files pane width, even when another window splits the tab at the same time
+- Each tab remembers its own Files pane width
 
 ## 1.0.7
 

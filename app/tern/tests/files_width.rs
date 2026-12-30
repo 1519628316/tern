@@ -108,11 +108,12 @@ fn switching_tabs_mid_drag_cancels_the_files_resize_for_both_tabs() {
 	run(&mut session, &format!("move {x} {y}"));
 	assert_eq!(width(&mut session), 380.0, "the grip moved before switching tabs");
 
-	run(&mut session, "key Meta+2");
+	run(&mut session, "tab 2");
+	assert_eq!(session.app().session.nav.active, 1, "switched tabs before releasing the grip");
 	run(&mut session, &format!("up {x} {y}"));
 	run(&mut session, "wait 600");
 	assert_eq!(width(&mut session), 440.0, "release did not resize the destination tab");
-	run(&mut session, "key Meta+1");
+	run(&mut session, "tab 1");
 	run(&mut session, "wait 600");
 	assert_eq!(width(&mut session), 320.0, "the original tab kept its saved width");
 }
