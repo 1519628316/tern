@@ -1261,8 +1261,8 @@ struct Walk {
 	resolve:              Option<NodeId>,
 	/// Publish only the current element; leave changes below it for the frame.
 	reading_path:         bool,
-	/// An element stopped being `display: none`.
-	revealed:             bool,
+	/// Elements that stopped being `display: none`.
+	revealed:             Vec<NodeId>,
 	/// Styled elements that became `display: none`.
 	hid:                  Vec<NodeId>,
 	/// The elements whose children the walk is in, outermost first: the
@@ -1624,10 +1624,13 @@ fn restyle_for(doc: &mut Document, resolve: Option<NodeId>) {
 	// configured while hidden start, now: a pass samples the changed ones.
 	let hid = !walk.hid.is_empty() && anim::stop_hidden(doc, &walk.hid);
 	walk.hid.clear();
-	let revealed = std::mem::take(&mut walk.revealed) && anim::start_revealed(doc);
+	let revealed = !walk.revealed.is_empty() && anim::start_revealed(doc, &walk.revealed);
+	walk.revealed.clear();
 	if hid || revealed {
+		// An extension hook may have changed the document since the first
+		// visit. What this one reveals stays in `walk.revealed` for the next
+		// pass: nothing else starts the animations waiting on it.
 		visit(doc, root, Pass::default(), &mut walk);
-		walk.revealed = false;
 		walk.hid.clear();
 	}
 	doc.styles.walking = walking;
@@ -1782,7 +1785,7 @@ impl Document {
 		walk.reading_path = false;
 		self.styles.walking = walking;
 		self.styles.dirty = true;
-		let visibility_changed = walk.revealed || !walk.hid.is_empty();
+		let visibility_changed = !walk.revealed.is_empty() || !walk.hid.is_empty();
 		self.styles.walk = walk;
 		// A display change has document-wide animation lifecycle work, even
 		// for clean descendants. Consume it via the ordinary pipeline.
@@ -3444,7 +3447,9 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		.style
 		.computed
 		.is(Property::Display, Keyword::None);
-	walk.revealed |= display_before == Some(Keyword::None) && !none;
+	if display_before == Some(Keyword::None) && !none {
+		walk.revealed.push(node);
+	}
 	if styled && none && display_before != Some(Keyword::None) {
 		walk.hid.push(node);
 	}
