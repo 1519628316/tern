@@ -48,9 +48,18 @@ impl Window {
 		self.run("key Enter");
 	}
 
+	fn wait_for(&mut self, mut ready: impl FnMut(&Tern) -> bool) {
+		let start = std::time::Instant::now();
+		while !ready(self.session.app()) {
+			assert!(start.elapsed() < std::time::Duration::from_secs(5), "snapshot did not open");
+			self.run("wait 16");
+		}
+	}
+
 	fn native_snapshot(&mut self, expected: &str) -> TempPath {
 		let before = self.session.app().session.file_block_ids();
 		self.open_scrollback();
+		self.wait_for(|app| app.session.file_block_ids().len() > before.len());
 		let app = self.session.app();
 		let new: Vec<_> = app
 			.session
@@ -118,6 +127,11 @@ fn scrollback_editor_keeps_each_snapshot_and_uses_the_selected_editor() {
 	window.run("click \".pf-seg[aria-label='Open scrollback in'] button:nth-child(2)\"");
 	window.run("prefs close");
 	window.open_scrollback();
+	window.wait_for(|app| {
+		app.system.json()["log"]
+			.as_array()
+			.is_some_and(|log| log.iter().any(|call| call["op"] == "open-path"))
+	});
 
 	let app = window.session.app();
 	assert_eq!(app.session.focus_id(), Some(terminal));
@@ -132,6 +146,22 @@ fn scrollback_editor_keeps_each_snapshot_and_uses_the_selected_editor() {
 	let external = TempPath::try_from_path(path).expect("a snapshot path");
 	let text = std::fs::read_to_string(&external).expect("the external snapshot");
 	assert!(text.contains("second scrollback snapshot"));
+}
+
+#[test]
+fn scrollback_editor_on_phone_returns_to_the_terminal() {
+	let mut window = Window::new("phone-scrollback-editor");
+	window.run("size 390 844 3");
+	window.run("phone");
+	let terminal = window.session.app().session.focus_id().expect("a terminal");
+	window.feed("scrollback shown on the phone");
+	let _snapshot = window.native_snapshot("scrollback shown on the phone");
+	let app = window.session.app();
+	let editor = app.session.focus_id().expect("an editor");
+	assert_eq!(app.session.covered(editor), Some(terminal));
+	window.run("click \"#tn-ph-back\"");
+	window.run("wait 300");
+	assert_eq!(window.session.app().session.focus_id(), Some(terminal));
 }
 
 #[test]

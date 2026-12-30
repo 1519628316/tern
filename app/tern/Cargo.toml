@@ -145,7 +145,8 @@ rusqlite.workspace = true
 stencil-harness.workspace = true
 # The file hub: hot-exit journals (deflate).
 miniz_oxide.workspace = true
-# Private scrollback snapshots for the native and external editors.
+# Private scrollback snapshots, atomic launch records (`launch_guard`),
+# and the temporary `crontab -e` editor (`daemon::remote::install::cron`).
 tempfile.workspace = true
 # Pane recordings (the daemon's `server::cast`), crash reports (`crash`):
 # gzipped; ABKit's `.tar.gz` builds (`managed::unpack`) too.

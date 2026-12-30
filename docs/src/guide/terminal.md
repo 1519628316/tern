@@ -67,7 +67,9 @@ host. Choose **External editor** in Settings › Terminal › Scrolling ›
 Open scrollback in to use the editor command in Settings › Files & Editor
 or your system's default text editor. In `settings.json`, set
 `"scrollback_target": "external"` to make the same choice. The default
-value is `"tern"`.
+value is `"tern"`. Snapshots are stored in Tern's local cache. Capturing
+another snapshot removes cached snapshots older than 30 days that are
+no longer open in the current session. Use Save As to keep a permanent copy.
 
 ## Links
 
