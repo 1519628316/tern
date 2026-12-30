@@ -48,6 +48,10 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 
+#### Windows
+
+- Running an external formatter could briefly open a console window
+
 ## 1.0.7
 
 ### Changed
