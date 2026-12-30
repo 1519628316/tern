@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- Faster desktop window startup by deferring post-interactive housekeeping and checking release notes off the UI thread
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window

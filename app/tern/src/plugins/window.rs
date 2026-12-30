@@ -1864,8 +1864,13 @@ pub fn load(app: &mut Tern) {
 	// fixtures`).
 	let found = if app.session.ephemeral() {
 		None
+	} else if let Some(mut job) = job(app, Asked::All) {
+		job.switches = Some(super::switches(&app.session.settings));
+		job.boot_installed = super::take_boot_installed(&job.paths.plugins);
+		Some(job.read())
 	} else {
-		job(app, Asked::All).map(Job::read)
+		super::clear_boot_installed();
+		None
 	};
 	app.plugins = start(app, found, wake, version, &[], HashMap::new());
 	settle(app);
@@ -1929,6 +1934,7 @@ fn job(app: &Tern, asked: Asked) -> Option<Job> {
 		watch: (!ephemeral && asked == Asked::All)
 			.then(|| stencil_thread::Wake::Later(app.plugins.host.wake.clone())),
 		asked,
+		boot_installed: None,
 	})
 }
 
