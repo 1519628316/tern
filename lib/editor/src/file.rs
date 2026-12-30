@@ -104,6 +104,18 @@ const DIAGRAM_REDRAW_MS: f64 = 150.0;
 /// Markdown source reads as prose: a taller line than code.
 const PROSE_LINE_HEIGHT: f32 = 1.55;
 
+/// How the text views show a file's git changes ([`Prefs::git_changes`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GitChanges {
+	/// In the text: tinted lines, changed words, old lines between them.
+	#[default]
+	Full,
+	/// Marked in the gutter alone; a marker opens its change.
+	Gutter,
+	/// Not at all, nor the toolbar's chip.
+	Off,
+}
+
 /// What the host's settings say about text views ([`FileView::set_prefs`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -132,6 +144,8 @@ pub struct Prefs {
 	/// Whitespace rendering mode (`None`, `Selection`, `Boundary`, `Trailing`,
 	/// `All`).
 	pub render_whitespace: WhitespaceMode,
+	/// How the code view and the Markdown editor show git changes.
+	pub git_changes:       GitChanges,
 	/// Show inline git blame at the end of the primary caret's line.
 	pub blame_inline:      bool,
 	/// Show the age-tinted git blame lane in the gutter.
@@ -162,6 +176,7 @@ impl Default for Prefs {
 			minimap:           false,
 			rulers:            Vec::new(),
 			render_whitespace: WhitespaceMode::Selection,
+			git_changes:       GitChanges::Full,
 			blame_inline:      false,
 			blame_gutter:      false,
 			sticky_scroll:     false,
@@ -1099,9 +1114,10 @@ impl FileView {
 
 	/// Sets the stored versions of the file its host read from the
 	/// repository (the index and `HEAD`; `None`: not in one, no git
-	/// changes): the code view shows the changes inline and rendered
-	/// Markdown marks changed blocks in its margin, against the baseline
-	/// [`stencil_code::git::pick_first`] picks, named by the toolbar's chip.
+	/// changes): the code view shows the changes and rendered Markdown marks
+	/// changed blocks in its margin, as [`Prefs::git_changes`] says, against
+	/// the baseline [`stencil_code::git::pick_first`] picks, named by the
+	/// toolbar's chip.
 	pub fn set_git_bases(
 		&mut self,
 		ui: &mut UiDocument,
@@ -1109,14 +1125,30 @@ impl FileView {
 		bases: Option<git::Bases>,
 	) {
 		self.git.bases = bases;
-		let Some(doc) = doc else {
-			return;
-		};
+		if let Some(doc) = doc {
+			self.feed_git(ui, doc);
+		}
+	}
+
+	/// The git bases the text views compare with: none while
+	/// [`Prefs::git_changes`] is off.
+	fn text_bases(&self) -> Option<&git::Bases> {
+		self.git.bases.as_ref().filter(|_| {
+			self
+				.prefs
+				.as_ref()
+				.is_none_or(|p| p.git_changes != GitChanges::Off)
+		})
+	}
+
+	/// Hands the mounted text views their git bases.
+	fn feed_git(&self, ui: &mut UiDocument, doc: &Document) {
+		let bases = self.text_bases();
 		if let Some(code) = self.views.code {
-			code.with_view(ui, |ui, code| code.set_git_bases(ui, doc, self.git.bases.clone()));
+			code.with_view(ui, |ui, code| code.set_git_bases(ui, doc, bases.cloned()));
 		}
 		if let Some(md) = self.views.markdown {
-			md.with_view(ui, |_, md| md.set_git_bases(self.git.bases.clone()));
+			md.with_view(ui, |_, md| md.set_git_bases(bases.cloned()));
 		}
 	}
 
@@ -2008,6 +2040,7 @@ fn apply_prefs(
 	code.set_minimap(ui, doc, prefs.minimap);
 	code.set_rulers(ui, &prefs.rulers);
 	code.set_whitespace(ui, prefs.render_whitespace);
+	code.set_git_inline(ui, doc, prefs.git_changes != GitChanges::Gutter);
 	code.set_blame_inline(ui, prefs.blame_inline);
 	code.set_blame_gutter(ui, doc, prefs.blame_gutter);
 	code.set_cursor(ui, prefs.cursor);

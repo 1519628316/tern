@@ -459,7 +459,7 @@
 }
 
 /* ---------- git hunk hover bar: floats at the right of the change under
-   the pointer (Show old / Stage / Revert) */
+   the pointer (Show old / Stage / Revert); its buttons are the peek's too */
 .ed-hunk {
 	position: absolute;
 	right: 18px;

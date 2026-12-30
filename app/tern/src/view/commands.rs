@@ -1302,6 +1302,10 @@ pub enum Command {
 	/// Jump forward in the workspace navigation jump list.
 	#[key(label = "core.commands.navigate_forward", icon = Icon::ChevR)]
 	NavigateForward,
+	/// Switch file editors between full git changes and the quieter view last
+	/// used (gutter only or off).
+	#[key(label = "core.commands.toggle_git_changes", icon = Icon::Diff)]
+	ToggleGitChanges,
 	/// Toggle inline git blame annotations in code views.
 	#[key(label = "core.commands.toggle_git_blame", icon = Icon::Commit)]
 	ToggleGitBlame,
@@ -1735,6 +1739,7 @@ impl Command {
 				file.is_some_and(|b| super::file::editor_host::can_save(b.kind, b.mode))
 			},
 			Self::GoToLine
+			| Self::ToggleGitChanges
 			| Self::ReopenWithEncoding
 			| Self::FormatDocument
 			| Self::FormatSelection
@@ -3110,6 +3115,7 @@ impl Command {
 			| Self::InsertSnippet
 			| Self::NavigateBack
 			| Self::NavigateForward
+			| Self::ToggleGitChanges
 			| Self::ToggleGitBlame
 			| Self::ToggleGitBlameGutter
 			| Self::ToggleMinimap

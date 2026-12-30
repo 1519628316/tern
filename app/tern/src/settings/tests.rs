@@ -686,6 +686,33 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	assert_eq!(Settings::load_from(dir.path()), settings);
 }
 
+#[test]
+fn toggling_git_changes_returns_to_the_quieter_view_last_used() {
+	use GitChangesSetting::{Full, Gutter, Off};
+
+	let dir = tempfile::tempdir().unwrap();
+	let mut settings = Settings::default();
+	let toggled = |settings: &mut Settings| {
+		settings.files.toggle_git_changes();
+		// Every step survives a restart.
+		write(dir.path(), settings.changes().unwrap()).unwrap();
+		*settings = Settings::load_from(dir.path());
+		settings.files.git_changes
+	};
+	assert_eq!(toggled(&mut settings), Gutter, "nothing quieter was used yet");
+	assert_eq!(toggled(&mut settings), Full);
+	// Chosen in Settings, then left there too.
+	settings.files.set_git_changes(Off);
+	settings.files.set_git_changes(Full);
+	assert_eq!(toggled(&mut settings), Off);
+	assert_eq!(toggled(&mut settings), Full);
+	assert_eq!(toggled(&mut settings), Off);
+	// Written to `settings.json` or by a plugin, past the setter.
+	settings.files.git_changes = Gutter;
+	assert_eq!(toggled(&mut settings), Full);
+	assert_eq!(toggled(&mut settings), Gutter);
+}
+
 #[cfg(unix)]
 #[test]
 fn local_state_changes_leave_a_linked_dotfile_untouched_after_migration() {

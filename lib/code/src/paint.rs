@@ -1926,7 +1926,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>) {
 			}
 			let base = snap(y + baseline);
 			// Paint the sticky row's line number in the gutter.
-			if *gutter > GUTTER_PAD {
+			if line_numbers.shows_gutter() && *gutter > GUTTER_PAD {
 				let slot = if *sticky_hover == Some(idx) {
 					ink::NUM_CUR
 				} else {

@@ -157,6 +157,7 @@ impl Reaction for FilePane {
 			minimap: settings.files.minimap,
 			rulers: resolved.rulers,
 			render_whitespace: resolved.render_whitespace,
+			git_changes: settings.files.git_changes.into(),
 			blame_inline: settings.files.git_blame_inline,
 			blame_gutter: settings.files.git_blame_gutter,
 			cursor: settings.cursor.style(settings.cursor.editors),

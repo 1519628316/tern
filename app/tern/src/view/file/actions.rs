@@ -243,6 +243,17 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		Command::NavigateForward => {
 			nav::step(app, true);
 		},
+		Command::ToggleGitChanges => {
+			let files = &mut app.session.settings.files;
+			files.toggle_git_changes();
+			let shown = files.git_changes;
+			app.session.save_settings();
+			stencil_kit::toast(
+				&mut app.ui,
+				&stencil_i18n::tr!("prefs.files.git_changes"),
+				&shown.label(),
+			);
+		},
 		Command::ToggleGitBlame => {
 			let files = &mut app.session.settings.files;
 			files.git_blame_inline = !files.git_blame_inline;

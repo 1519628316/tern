@@ -18,8 +18,8 @@ use std::{
 };
 
 pub use files::{
-	EditorConfigOverrides, IndentSetting, LanguageSettings, LineNumberSetting, ResolvedFileSettings,
-	WhitespaceSetting, format_rulers, parse_rulers,
+	EditorConfigOverrides, GitChangesSetting, IndentSetting, LanguageSettings, LineNumberSetting,
+	ResolvedFileSettings, WhitespaceSetting, format_rulers, parse_rulers,
 };
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
 pub use layout::{
@@ -1548,6 +1548,13 @@ pub struct FileSettings {
 	/// Whitespace rendering mode (`none`, `selection`, `boundary`, `trailing`,
 	/// `all`).
 	pub render_whitespace:        WhitespaceSetting = WhitespaceSetting::Selection,
+	/// How file editors show git changes: `full` in the text with the old
+	/// lines, `gutter` as gutter markers alone, `off` not at all. Git views
+	/// always show the full diff.
+	pub git_changes:              GitChangesSetting = GitChangesSetting::Full,
+	/// Toggling Git changes in the editor turns them off rather than to
+	/// gutter only: the quieter of the two last used.
+	pub git_changes_toggle_off:   bool,
 	/// Show inline git blame at the end of the primary caret's line.
 	pub git_blame_inline:         bool,
 	/// Show the age-tinted git blame lane in the gutter.
