@@ -408,7 +408,7 @@ impl Drawable {
 #[cfg(target_os = "macos")]
 impl crate::gpu::Drawable<Metal> {
 	/// What this particular drawable lacks after `set_damage`.
-	pub(crate) fn repair_area(&self) -> Option<[u32; 4]> {
+	pub(crate) fn repair_area(&mut self) -> Option<crate::gpu::Repair> {
 		self.raw.raw.repair_area()
 	}
 }

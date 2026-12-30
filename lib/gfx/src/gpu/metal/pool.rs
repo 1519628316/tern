@@ -68,7 +68,10 @@ use parking_lot::{Condvar, Mutex};
 
 use super::{Obj, device::Shared, resources::Texture};
 use crate::{
-	gpu::types::{Error, Format, SurfaceConfig},
+	gpu::{
+		Repair, clip,
+		types::{Error, Format, SurfaceConfig},
+	},
 	presentation::DisplayMonitor,
 };
 
@@ -118,22 +121,71 @@ unsafe impl Send for Watch {}
 /// `None` requires a full repaint (new, leased, abandoned, or unknown damage).
 struct Buffer {
 	slot:  Arc<Slot>,
-	stale: Option<[u32; 4]>,
+	stale: Option<Repair>,
 }
 
-/// A single scissor for a repair. Empty rectangles contribute no pixels.
+fn pixels([_, _, w, h]: [u32; 4]) -> u64 {
+	u64::from(w) * u64::from(h)
+}
+
 fn include(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
-	if a[2] == 0 || a[3] == 0 {
-		return b;
-	}
-	if b[2] == 0 || b[3] == 0 {
-		return a;
-	}
 	let x = a[0].min(b[0]);
 	let y = a[1].min(b[1]);
 	let right = a[0].saturating_add(a[2]).max(b[0].saturating_add(b[2]));
 	let bottom = a[1].saturating_add(a[3]).max(b[1].saturating_add(b[3]));
 	[x, y, right - x, bottom - y]
+}
+
+/// Keep distant changes separate, but never blend a translucent piece twice
+/// at the same pixel. A merge can reach an earlier rectangle: start over.
+/// Give up rather than issuing unbounded draws for scattered damage.
+fn accumulate(regions: &mut Repair, damage: &[[u32; 4]]) -> bool {
+	for mut rect in damage.iter().copied() {
+		if pixels(rect) == 0 {
+			continue;
+		}
+		let mut i = 0;
+		while i < regions.len() {
+			let old = regions[i];
+			let union = include(old, rect);
+			if pixels(clip(rect, old)) != 0 || pixels(union) <= pixels(old) + pixels(rect) {
+				regions.swap_remove(i);
+				rect = union;
+				i = 0;
+			} else {
+				i += 1;
+			}
+		}
+		if regions.len() == regions.inline_size() {
+			return false;
+		}
+		regions.push(rect);
+	}
+	true
+}
+
+/// Cut the patches out of the background without overlapping layers (even
+/// translucent pixels must appear exactly once). A cut can split another
+/// patch; each strip then takes only the part of it inside the strip.
+fn partition(bounds: [u32; 4], patches: &[[u32; 4]], place: &mut impl FnMut([u32; 4])) {
+	let [x, y, w, h] = bounds;
+	if w == 0 || h == 0 {
+		return;
+	}
+	for (i, &patch) in patches.iter().enumerate() {
+		let hit @ [l, t, pw, ph] = clip(patch, bounds);
+		if pw == 0 || ph == 0 {
+			continue;
+		}
+		place(hit);
+		let rest = &patches[i + 1..];
+		partition([x, y, w, t - y], rest, place);
+		partition([x, t + ph, w, y + h - (t + ph)], rest, place);
+		partition([x, t, l - x, ph], rest, place);
+		partition([l + pw, t, x + w - (l + pw), ph], rest, place);
+		return;
+	}
+	place(bounds);
 }
 
 #[derive(Default)]
@@ -228,35 +280,46 @@ struct Published {
 	scale:     f64,
 	/// Last applied device-pixel size on `child`.
 	last_size: [u32; 2],
-	/// The grid over `child`, or a small patch and up to four surrounding
-	/// strips.
+	/// The grid over `child`, or stationary patches and surrounding strips.
 	tiles:     Vec<Tile>,
-	/// Consecutive frames damaging only this small rectangle.
-	patch:     [u32; 4],
+	/// The footprint of the last run of small changes, frozen once active.
+	patches:   Repair,
 	repeats:   u8,
-	/// Tiles replaced without having changed since every tile last was
-	/// ([`Self::mark`]).
-	excess:    usize,
+	/// Pixels replaced without having changed since every tile last was
+	/// ([`Self::mark`]). Strips and animation patches can differ greatly in
+	/// size.
+	excess:    u64,
 }
 
 impl Published {
-	/// A stationary animation can cost a whole tile every frame. Once it
-	/// settles, crop exactly its damage out of the rest of the surface.
-	/// Fall back to the grid as soon as the damage moves or is unknown.
-	fn track_patch(&mut self, size: [u32; 2], damage: Option<[u32; 4]>) -> bool {
+	/// Learn the combined footprint across frames: a spinner and a title
+	/// can tick at different rates. Once settled, give each its own layer.
+	/// Never change the active partition without republishing every layer.
+	fn track_patch(&mut self, size: [u32; 2], damage: Option<&[[u32; 4]]>) -> bool {
 		let active = self.repeats == PATCH_AFTER;
-		if let Some(rect @ [x, y, w, h]) = damage
-			&& (1..=TILE / 2).contains(&w)
-			&& (1..=TILE / 2).contains(&h)
-			&& x.saturating_add(w) <= size[0]
-			&& y.saturating_add(h) <= size[1]
-		{
-			if include(self.patch, rect) != self.patch || self.repeats == 0 {
-				self.patch = rect;
-				self.repeats = 0;
-			}
-			self.repeats = (self.repeats + 1).min(PATCH_AFTER);
+		if active
+			&& damage.is_some_and(|rects| {
+				rects
+					.iter()
+					.all(|&r| self.patches.iter().any(|&p| include(p, r) == p))
+			}) {
+			return false;
+		}
+		if active {
+			self.patches.clear();
+			self.repeats = 0;
+		}
+		// Rolling damage (e.g. typing or a drag) should stay on the grid
+		// until its footprint stops growing. Bound both layer count and area.
+		let area = |patches: &Repair| patches.iter().copied().map(pixels).sum::<u64>();
+		let before = area(&self.patches);
+		let limit = pixels([0, 0, TILE, TILE]).min(pixels([0, 0, size[0], size[1]]) / 4);
+		let gathered = damage.is_some_and(|rects| accumulate(&mut self.patches, rects));
+		let after = area(&self.patches);
+		if gathered && after != 0 && self.patches.len() <= 6 && after <= limit {
+			self.repeats = if after == before { self.repeats + 1 } else { 1 };
 		} else {
+			self.patches.clear();
 			self.repeats = 0;
 		}
 		active != (self.repeats == PATCH_AFTER)
@@ -276,10 +339,11 @@ impl Published {
 				if tile.hit(damage) {
 					tile.based = false;
 				} else if !tile.based {
-					self.excess += 1;
+					self.excess += pixels(tile.rect);
 				}
 			}
-			if self.excess < self.tiles.len() && self.tiles.iter().any(|tile| tile.based) {
+			let [w, h] = self.last_size;
+			if self.excess < pixels([0, 0, w, h]) && self.tiles.iter().any(|tile| tile.based) {
 				return false;
 			}
 		}
@@ -417,7 +481,6 @@ impl Pool {
 			tiled: false,
 			damage: None,
 			stale,
-			changed: None,
 		}))
 	}
 
@@ -484,12 +547,7 @@ impl Pool {
 			));
 		};
 		if published.repeats == PATCH_AFTER {
-			let [x, y, w, h] = published.patch;
-			place([0, 0, x, height]);
-			place([x + w, 0, width - x - w, height]);
-			place([x, 0, w, y]);
-			place([x, y + h, w, height - y - h]);
-			place(published.patch);
+			partition([0, 0, width, height], &published.patches, &mut place);
 		} else {
 			for y in (0..height).step_by(TILE as usize) {
 				for x in (0..width).step_by(TILE as usize) {
@@ -524,7 +582,7 @@ impl Pool {
 			.damage
 			.as_deref()
 			.filter(|_| tiled && follows && !layout);
-		layout |= published.track_patch(slot.size, damage.and(lease.changed));
+		layout |= published.track_patch(slot.size, damage);
 		if layout {
 			self.lay_out(&mut published, slot.size, tiled);
 		}
@@ -562,16 +620,15 @@ impl Pool {
 			self.monitor.acquired(frame_id(frame), lease.at);
 		}
 		let mut state = self.state.lock();
-		let changed = lease.changed.filter(|_| follows);
+		let changed = lease.damage.as_deref().filter(|_| follows);
 		for buffer in &mut state.slots {
-			buffer.stale = if Arc::ptr_eq(&buffer.slot, slot) {
-				Some([0; 4])
-			} else {
-				buffer
-					.stale
-					.zip(changed)
-					.map(|(old, new)| include(old, new))
-			};
+			if Arc::ptr_eq(&buffer.slot, slot) {
+				buffer.stale = Some(Repair::new());
+			} else if let Some(old) = &mut buffer.stale
+				&& !changed.is_some_and(|rects| accumulate(old, rects))
+			{
+				buffer.stale = None;
+			}
 		}
 		state.front_order = lease.order;
 		state.front = Some(Arc::clone(slot));
@@ -674,28 +731,25 @@ pub(super) struct Lease {
 	/// See [`Self::set_damage`].
 	damage:           Option<Vec<[u32; 4]>>,
 	/// Changes since this slot last showed, up to the previous frame.
-	stale:            Option<[u32; 4]>,
-	/// Bounding box of this frame's damage alone.
-	changed:          Option<[u32; 4]>,
+	stale:            Option<Repair>,
 }
 
 impl Lease {
 	/// Records what the frame changed of the one leased before it, as
 	/// `[x, y, w, h]` in device pixels from the top-left (`None`: unknown).
 	pub(super) fn set_damage(&mut self, damage: Option<Vec<[u32; 4]>>) {
-		self.changed = damage
-			.as_ref()
-			.map(|rects| rects.iter().copied().fold([0; 4], include));
 		self.damage = damage;
 	}
 
-	/// Scissor for a retained final pass. Loading old tiles to overwrite
+	/// Scissors for a retained final pass. Loading old tiles to overwrite
 	/// most of the frame costs more bandwidth than clearing and copying it.
-	pub(super) fn repair_area(&self) -> Option<[u32; 4]> {
-		let area @ [_, _, w, h] = include(self.stale?, self.changed?);
+	pub(super) fn repair_area(&mut self) -> Option<Repair> {
+		let mut regions = self.stale.take()?;
 		let [width, height] = self.slot.size;
-		(w != 0 && h != 0 && u64::from(w) * u64::from(h) < u64::from(width) * u64::from(height) / 2)
-			.then_some(area)
+		(accumulate(&mut regions, self.damage.as_deref()?)
+			&& !regions.is_empty()
+			&& regions.iter().copied().map(pixels).sum::<u64>() < pixels([0, 0, width, height]) / 2)
+			.then_some(regions)
 	}
 
 	pub(super) fn texture(&self) -> Texture {
@@ -1142,6 +1196,21 @@ mod tests {
 			// Motion leaving the patch must replace the old strips too.
 			show(&pool, shared, RED, Some(vec![[200, 240, 64, 64]]));
 			assert_eq!(drawn(&TILES), [RED; 6], "leaving patch, flipped: {flipped}");
+			// Two distant animations tick on alternating frames. Neither
+			// should invalidate the strip between them, even across a seam.
+			let title = [480, 16, 96, 24];
+			let spinner = [560, 500, 20, 24];
+			for i in 0..=PATCH_AFTER {
+				show(&pool, shared, WHITE, Some(vec![if i % 2 == 0 { title } else { spinner }]));
+			}
+			show(&pool, shared, GREEN, Some(vec![title, spinner]));
+			assert_eq!(
+				drawn(&[[479, 16], [480, 16], [575, 39], [576, 39], [565, 300], [565, 512], [
+					565, 524
+				]]),
+				[WHITE, GREEN, GREEN, WHITE, WHITE, GREEN, WHITE],
+				"distant patches, flipped: {flipped}"
+			);
 			// Switching back removes the entire grid, not just the front tile.
 			paint(pool.lease(shared).unwrap().unwrap(), GREEN, Some(vec![[0, 0, 1, 1]]));
 			assert_eq!(drawn(&TILES), [GREEN; 6], "flipped: {flipped}");
@@ -1188,27 +1257,47 @@ mod tests {
 			lease
 		};
 		let a = [4, 6, 3, 5];
-		let b = [20, 16, 7, 8];
+		let b = [56, 39, 7, 8];
 		next(a).publish_nested();
-		let fresh = next(b);
+		let mut fresh = next(b);
 		assert_eq!(fresh.repair_area(), None);
 		fresh.publish_nested();
-		let repair = next(a);
-		assert_eq!(repair.repair_area(), Some([4, 6, 23, 18]));
+		let mut repair = next(a);
+		let areas = repair.repair_area().unwrap();
+		assert_eq!(areas.len(), 2);
+		assert!(areas.contains(&a) && areas.contains(&b));
 		repair.publish_nested();
 
 		// Neither a pending frame nor an abandoned lease can be used as
 		// the previous frame, even if its surface was previously valid.
 		let pending = next(b);
-		let ahead = next(a);
+		let mut ahead = next(a);
 		assert_eq!(ahead.repair_area(), None);
 		ahead.publish_nested();
 		drop(pending);
-		let reused = next(b);
+		let mut reused = next(b);
 		assert_eq!(reused.repair_area(), None);
 		reused.publish_nested();
 		drop(next(a));
 		assert_eq!(next(b).repair_area(), None);
+	}
+
+	#[test]
+	fn overlapping_changes_never_blend_a_pixel_twice() {
+		let mut areas = Repair::new();
+		// The last change extends the second over the first one's corner.
+		let damage = [[1, 1, 3, 3], [2, 8, 4, 2], [5, 2, 2, 7], [0, 0, 0, 4]];
+		assert!(accumulate(&mut areas, &damage));
+		for y in 0..10 {
+			for x in 0..7 {
+				let covers = |r: &&[u32; 4]| pixels(clip([x, y, 1, 1], **r)) > 0;
+				let count = areas.iter().filter(covers).count();
+				assert!(count <= 1);
+				if damage.iter().any(|r| covers(&r)) {
+					assert_eq!(count, 1, "missed ({x}, {y})");
+				}
+			}
+		}
 	}
 
 	#[test]

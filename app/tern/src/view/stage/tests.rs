@@ -22,6 +22,23 @@ use crate::{
 mod folds;
 mod select;
 
+/// Two panes first sampled on different frames share a wake. A driver
+/// delivering it a few ms late must not halve their rate on the next tick.
+#[test]
+fn background_panes_keep_the_motion_grid_after_a_late_frame() {
+	for first in [3.0, 19.0] {
+		let mut ui = Document::new();
+		let mut pace = PanePace { capped: true, ..PanePace::default() };
+		assert!(pace.sample(first, 1, true));
+		assert!(!pace.sample(28.0, 2, true));
+		pace.wake(&mut ui);
+		assert_eq!(ui.app_wake(), Some(1000.0 / 30.0));
+		assert!(pace.sample(39.0, 3, true));
+		assert!(!pace.sample(55.0, 4, true));
+		assert!(pace.sample(1000.0 / 15.0, 5, true));
+	}
+}
+
 /// A frame at `t` ms, as a window draws it; whether it asks for another.
 fn frame_at(app: &mut Tern, t: f64) -> bool {
 	let ticked = stencil_window::Doc::tick(app, t);

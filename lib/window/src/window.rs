@@ -298,8 +298,9 @@ pub struct DocWindow<D: Doc> {
 	battery_polled:         Option<(Instant, bool)>,
 	/// App time (ms) of the user's last input ([`interactive`]).
 	input_at:               f64,
-	/// Document time (ms) of the last frame that drew ([`Self::paced`]).
-	drawn_at:               Option<f64>,
+	/// Document time (ms) of the last draw or out-of-sight tick
+	/// ([`Self::paced`]).
+	paced_at:               Option<f64>,
 	/// The user's cap as last set on the host.
 	frame_limit:            Option<u32>,
 	/// [`RenderOptions::paced`] as last asked of the host.
@@ -881,15 +882,15 @@ impl<D: Doc> DocWindow<D> {
 	/// ask for (output a wake delivered, the app's tick, a timer come due):
 	/// [`INPUT_HOLD_MS`] after the last input such frames step on the
 	/// document's motion grid ([`stencil_ui::anim::FramePolicy::pace`]) after
-	/// the last one drawn, so streaming output redraws at 60 Hz rather than
-	/// on every refresh of a 120 or 165 Hz display, each of which the system
-	/// compositor composites too. `None`: the next refresh.
+	/// the last draw or hidden tick, so streaming output redraws at 60 Hz rather
+	/// than on every refresh of a 120 or 165 Hz display, each of which the
+	/// system compositor composites too. `None`: the next refresh.
 	fn paced(&mut self, app_now: f64) -> Option<f64> {
 		if app_now - self.input_at < INPUT_HOLD_MS {
 			return None;
 		}
 		let hz = self.doc.ui().frame_policy().hz(AnimClass::Motion)?;
-		let due = grid_after(self.drawn_at?, hz);
+		let due = grid_after(self.paced_at?, hz);
 		let ms = self.timeline.app_ms(due - self.timeline.at(app_now))?;
 		(ms > 0.0).then_some(ms / 1000.0)
 	}
@@ -1021,7 +1022,7 @@ impl<D: Doc> DocWindow<D> {
 			battery: None,
 			battery_polled: None,
 			input_at: f64::NEG_INFINITY,
-			drawn_at: None,
+			paced_at: None,
 			frame_limit: None,
 			#[cfg(any(target_os = "macos", target_os = "linux"))]
 			paced_asked: true,
@@ -1897,7 +1898,7 @@ impl<D: Doc> DocWindow<D> {
 			let redraw = self.stale;
 			self.present(host, web, painted_at, source);
 			self.stale |= redraw;
-			self.drawn_at = Some(now);
+			self.paced_at = Some(now);
 			// The trim above ran before this frame, perhaps the last for long.
 			host.request_frame_after(Renderer::REST.as_secs_f64());
 			sample.web = web;
@@ -2582,7 +2583,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// pool alone does not imply the GPU is behind: the display can be
 		// a refresh deeper even after all the GPU work has finished.
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		let behind = self.renderer.gpu_behind(&self.gpu);
+		let behind = visible && self.renderer.gpu_behind(&self.gpu);
 		#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 		let behind = false;
 		if let Some(held) = self.held.take()
@@ -2739,6 +2740,10 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			&& (!drawable_ready(host, self.surface.as_ref()) || self.renderer.submitting());
 		let waiting = (full && DRAWABLE_RETURNS).then(|| self.doc.ui().generation());
 		let scene = if !visible {
+			// No draw advances the grid here. Without a fresh anchor every
+			// subsequent wake or app tick is overdue, even on a fast display
+			// or an unpaced host. Reveal requests its own immediate frame.
+			self.paced_at = Some(now);
 			self.stale = true;
 			self.trim_unseen(host);
 			None
@@ -2869,6 +2874,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// come due too. Out of sight, only the tick keeps frames coming.
 		let paced = self.paced(self.now);
 		let next = (more && visible) || self.scrolls.pending() || (ticking && paced.is_none());
+		// Hidden ticks pace app work, not independent timer deadlines.
+		let paced = paced.filter(|_| visible || ticking);
 		let more = more || ticking;
 		// Only paced work (or nothing) pending and no input for a while: the
 		// display may refresh at the motion rate.

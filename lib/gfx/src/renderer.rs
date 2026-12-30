@@ -1025,9 +1025,10 @@ struct Drawn {
 	/// changed relative to the previous frame drawn into it (`None`: full or
 	/// unknown). [`Self::damage_since`] adds the pieces'.
 	present_damage: Option<Vec<[u32; 4]>>,
-	/// Part of the acquired buffer the final pass must replace. Unlike
-	/// presentation damage this also includes frames the buffer missed.
-	repair:         Option<[u32; 4]>,
+	/// Disjoint parts of the acquired buffer the final pass must replace,
+	/// including changes from frames this buffer missed.
+	#[cfg(target_os = "macos")]
+	repair:         Option<gpu::Repair>,
 }
 
 impl Drawn {
@@ -5024,6 +5025,7 @@ impl Renderer {
 			epoch: self.fragments.epoch(),
 			shown,
 			present_damage,
+			#[cfg(target_os = "macos")]
 			repair: None,
 		});
 		self.root.timings.passes = passes;
@@ -5137,8 +5139,11 @@ impl Renderer {
 			.filter(|_| samples > 1)
 			.map(|m| &m.texture);
 		let stamp = self.gpu_timer.as_ref().and_then(|t| t.last_pass());
+		#[cfg(target_os = "macos")]
+		let repair = drawn.repair.as_deref();
+		#[cfg(not(target_os = "macos"))]
+		let repair: Option<&[[u32; 4]]> = None;
 		let mut pass = commands.pass(&PassDesc {
-			area: drawn.repair,
 			resolve: msaa.map(|_| target),
 			// Under MSAA only the resolved drawable is kept.
 			store: if msaa.is_some() {
@@ -5150,7 +5155,7 @@ impl Renderer {
 			..PassDesc::new(
 				"stencil present",
 				msaa.unwrap_or(target),
-				if drawn.repair.is_some() {
+				if repair.is_some() {
 					Load::Load
 				} else {
 					Load::Clear(drawn.background)
@@ -5168,12 +5173,11 @@ impl Renderer {
 			Root::Blit(params) => {
 				if let Some([left, top]) = origin {
 					pass.viewport(Rect::new(left as f32, top as f32, w as f32, h as f32));
-					pass.scissor([left, top, w, h]);
 				}
 				// On a blank root a full pass already cleared the background.
 				// A repair must replace it under the pieces before blending,
 				// otherwise e.g. a fading glyph accumulates over its old self.
-				let params = params.or(drawn.repair.map(|_| self.root.bufs.clear_params));
+				let params = params.or(repair.map(|_| self.root.bufs.clear_params));
 				if let (Some(params), Some(bind), Some(blit)) =
 					(params, filter_bind, self.sh.pipes.blit.get(&format))
 				{
@@ -5187,7 +5191,12 @@ impl Renderer {
 					pass.bind(0, bind, &[params]);
 					pass.bind(1, &root.bind, &[]);
 					pass.bind(2, &self.sh.dummy.bind, &[]);
-					pass.draw(0..3, 0..1);
+					let [left, top] = origin.unwrap_or_default();
+					let bounds = [left, top, w, h];
+					for &rect in repair.unwrap_or(std::slice::from_ref(&bounds)) {
+						pass.scissor(gpu::clip(rect, bounds));
+						pass.draw(0..3, 0..1);
+					}
 				}
 			},
 		}
@@ -5200,10 +5209,20 @@ impl Renderer {
 			pass.pipeline(over);
 			pass.bind(2, &self.sh.dummy.bind, &[]);
 			for piece in pieces {
-				pass.scissor(piece.scissor);
-				pass.bind(0, bind, &[piece.params]);
-				pass.bind(1, &piece.published.bind, &[]);
-				pass.draw(0..3, 0..1);
+				let mut bound = false;
+				for &rect in repair.unwrap_or(std::slice::from_ref(&piece.scissor)) {
+					let clip = gpu::clip(rect, piece.scissor);
+					if clip[2] == 0 || clip[3] == 0 {
+						continue;
+					}
+					if !bound {
+						pass.bind(0, bind, &[piece.params]);
+						pass.bind(1, &piece.published.bind, &[]);
+						bound = true;
+					}
+					pass.scissor(clip);
+					pass.draw(0..3, 0..1);
+				}
 			}
 		}
 		drop(pass);
@@ -6441,6 +6460,7 @@ mod tests {
 			let mut reference = Renderer::new(&gpu);
 			let target = renderer.offscreen_target(&gpu.device, size, placement.format);
 			let id = FragmentId::next();
+			let lower = FragmentId::next();
 			let mut base = None;
 			for version in 1..=3 {
 				let mut frag = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -6467,6 +6487,22 @@ mod tests {
 						scene: frag,
 					}),
 				);
+				let mut indicator = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+				indicator.fill(
+					Rect::new(version as f32 * 4.0, 2.0, 8.0, 8.0),
+					Radii::ZERO,
+					&Paint::Solid(Rgba::new(0.0, 1.0, 0.0, 0.5)),
+				);
+				scene.fragment(
+					Rect::new(512.0, 200.0, 32.0, 32.0),
+					&Arc::new(Fragment {
+						id: lower,
+						version,
+						size: crate::Size::new(32.0, 32.0),
+						origin: crate::Vec2::ZERO,
+						scene: indicator,
+					}),
+				);
 				renderer.draw_frame(
 					&gpu,
 					placement,
@@ -6480,8 +6516,8 @@ mod tests {
 				let mut drawn = renderer.drawn.take().unwrap();
 				if let Some(last) = &base {
 					let damage = drawn.damage_since(last).unwrap();
-					assert_eq!(damage, [[256, 32, 128, 64]]);
-					drawn.repair = Some(damage[0]);
+					assert_eq!(damage, [[256, 32, 128, 64], [512, 200, 32, 32]]);
+					drawn.repair = Some(gpu::Repair::from_slice(&damage));
 				}
 				base = drawn.base(base);
 				renderer.submit_frame(&gpu, &target, drawn, None, None);

@@ -50,7 +50,7 @@ versions (`src/changelog.rs`).
 
 #### macOS
 
-- Large windows use less GPU time for small updates such as a blinking cursor, across all window materials
+- Large windows use less GPU time for small updates such as a blinking cursor or animated progress indicators far apart, across all window materials
 
 ## 1.0.7
 
