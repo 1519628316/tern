@@ -556,6 +556,17 @@ impl Canvas {
 		if visible.is_empty() || !surf.near_pixel_aligned(bounds) {
 			return None;
 		}
+		// Upscaled atlas tiles sample closer than half a texel to the tile edge
+		// and need the UV clamp that `CompBlit` / `CompLinearMask` omit.
+		if c.params[3] >= 0.0 && c.shape.w <= 0.0 && c.sr1[2] > 0.0 {
+			let half_px = 0.5 / surf.scale;
+			let eps = 1.0 - 1e-3;
+			if half_px * (c.extra[0] / c.src.w) < c.sr1[2] * eps
+				|| half_px * (c.extra[1] / c.src.h) < c.sr1[3] * eps
+			{
+				return None;
+			}
+		}
 		// Trimming a tilted mask horizontally can shift its interpolated alpha.
 		let vertical = c.params[3] == 1.0 && (c.mask[2] - c.mask[0]).abs() * surf.scale < 2e-3;
 		let (NONE, trimmed) = self.trim_to_clips(surf, c.params[2].to_bits(), bounds, vertical)?

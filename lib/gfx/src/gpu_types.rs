@@ -154,8 +154,12 @@ pub struct Comp {
 	/// clip: superellipse corners take that form). Standalone images instead
 	/// store the two device-pixel steps in original image texels.
 	pub sr0:    [f32; 4],
-	/// Shape radii br.xy, bl.xy. For standalone images: the surface origin
-	/// and the guarded tile origin, both in original image texels.
+	/// Shape radii br.xy, bl.xy. For standalone images (`params[3] < 0.0`):
+	/// the surface origin and the guarded tile origin, both in original image
+	/// texels. For atlas-backed or bucketed sub-rect layer composites
+	/// (`shape.w <= 0.0 && params[3] >= 0.0 && sr1[2] > 0.0`):
+	/// `[u0, v0, 0.5 / aw, 0.5 / ah]`, the sub-rect origin and half-texel
+	/// inset in normalized texture UVs.
 	pub sr1:    [f32; 4],
 	/// Mask geometry (local): linear `x0 y0 x1 y1` or radial `cx cy rx ry`.
 	/// When `params[3] == 0.0` (unmasked narrow layer composites):
