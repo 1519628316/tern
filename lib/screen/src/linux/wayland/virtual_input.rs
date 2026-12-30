@@ -18,13 +18,14 @@ use std::{
 		fd::{AsFd as _, AsRawFd as _, BorrowedFd, FromRawFd as _, OwnedFd},
 		unix::net::UnixStream,
 	},
+	path::{Path, PathBuf},
 	ptr::{self, NonNull},
 	time::{Duration, Instant},
 };
 
+use parking_lot::Mutex;
 use wayland_client::{
-	Connection, Dispatch, EventQueue, Proxy as _, QueueHandle, WEnum, delegate_noop,
-	globals::{GlobalListContents, registry_queue_init},
+	Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
 	protocol::{
 		wl_callback::{self, WlCallback},
 		wl_keyboard::{self, KeymapFormat, WlKeyboard},
@@ -43,7 +44,7 @@ use wayland_protocols_wlr::virtual_pointer::v1::client::{
 	zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
 };
 use xkbcommon_dl::{
-	XkbCommon, xkb_context, xkb_context_flags, xkb_key_direction, xkb_keymap,
+	XkbCommon, keysyms, xkb_context, xkb_context_flags, xkb_key_direction, xkb_keymap,
 	xkb_keymap_compile_flags, xkb_keymap_format, xkb_rule_names, xkb_state, xkb_state_component,
 	xkbcommon_option,
 };
@@ -52,7 +53,10 @@ use super::{AXIS_VERTICAL, evdev_button, keysym, portal::Stream};
 use crate::{Button, Failure, FailureKind, keys::Code, proto::SessionEnv};
 
 /// The longest the compositor may take to answer or to take input.
+#[cfg(not(test))]
 const TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(test)]
+const TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Offset of xkb key codes over evdev codes.
 const EVDEV_OFFSET: u32 = 8;
@@ -103,45 +107,71 @@ pub struct Input {
 	start:    Instant,
 }
 
+impl std::fmt::Debug for Input {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("Input").finish_non_exhaustive()
+	}
+}
+
 impl Input {
-	/// Input into the output of `env`'s compositor that `stream` shares;
-	/// `None` (logged) when it shares something else (a window, a region) or
-	/// the compositor takes no virtual input.
-	pub fn connect(env: &SessionEnv, stream: &Stream) -> Option<Self> {
-		if !stream.is_monitor() {
-			tracing::debug!("only a whole monitor can be controlled");
-			return None;
+	/// Input into the output of `env`'s compositor that `stream` shares.
+	///
+	/// # Errors
+	///
+	/// [`FailureKind::InputPermission`] when it shares something else (a window,
+	/// a region) or the compositor takes no virtual input.
+	pub fn connect(env: &SessionEnv, stream: &Stream) -> Result<Self, Failure> {
+		let compositors = compositors(env);
+		let alone = compositors.len() == 1;
+		let mut refused = super::view_only();
+		for (path, socket) in compositors {
+			match Self::open(&path, socket, stream, alone) {
+				Ok(input) => return Ok(input),
+				Err(Refused::NotAMonitor) => {
+					refused = Failure::new(
+						FailureKind::InputPermission,
+						stencil_i18n::tr!("portal.monitor_only"),
+					);
+				},
+				Err(Refused::Unsupported(error)) => {
+					tracing::debug!(%error, path = %path.display(), "no virtual input in the compositor");
+				},
+			}
 		}
-		Self::open(env, stream)
-			.inspect_err(|error| tracing::debug!(%error, "no virtual input in the compositor"))
-			.ok()
+		Err(refused)
 	}
 
-	fn open(env: &SessionEnv, stream: &Stream) -> io::Result<Self> {
-		let conn = Connection::from_socket(compositor(env)?).map_err(io::Error::other)?;
-		let (globals, mut queue) = registry_queue_init::<State>(&conn).map_err(io::Error::other)?;
+	/// [`Input::connect`] to the compositor at `path`, which `socket` reaches;
+	/// not `alone`, it is the portal's only if it has the output `stream`
+	/// names.
+	fn open(path: &Path, socket: UnixStream, stream: &Stream, alone: bool) -> Result<Self, Refused> {
+		let conn = Connection::from_socket(socket).map_err(io::Error::other)?;
+		let mut queue = conn.new_event_queue::<State>();
 		let qh = queue.handle();
-		let pointers: ZwlrVirtualPointerManagerV1 =
-			globals.bind(&qh, 2..=2, ()).map_err(io::Error::other)?;
-		let keyboards: ZwpVirtualKeyboardManagerV1 =
-			globals.bind(&qh, 1..=1, ()).map_err(io::Error::other)?;
-		let seat: WlSeat = globals.bind(&qh, 1..=7, ()).map_err(io::Error::other)?;
+		let registry = conn.display().get_registry(&qh, ());
 		let mut state = State::default();
-		globals.contents().with_list(|list| {
-			for global in list {
-				if global.interface == WlOutput::interface().name {
-					let index = state.places.len();
-					let output = globals
-						.registry()
-						.bind(global.name, global.version.min(4), &qh, index);
-					state.outputs.push(output);
-					state.places.push(Place::default());
-				}
+		sync(&conn, &mut queue, &mut state)?;
+		let pointers: ZwlrVirtualPointerManagerV1 = state.bind(&registry, &qh, 2, 2)?;
+		let keyboards: ZwpVirtualKeyboardManagerV1 = state.bind(&registry, &qh, 1, 1)?;
+		let seat: WlSeat = state.bind(&registry, &qh, 1, 7)?;
+		// Nothing shows a compositor without virtual input a whole monitor would
+		// change that, nor a portal that doesn't say what it shares.
+		match stream.is_monitor() {
+			Some(true) => {},
+			Some(false) => return Err(Refused::NotAMonitor),
+			None => return Err(io::Error::other("the portal does not say what it shares").into()),
+		}
+		for global in &state.globals {
+			if global.interface == WlOutput::interface().name {
+				let version = global.version.min(4);
+				let output = registry.bind(global.name, version, &qh, state.places.len());
+				state.outputs.push(output);
+				state.places.push(Place::default());
 			}
-		});
+		}
 		sync(&conn, &mut queue, &mut state)?;
 
-		let output = shared_output(&state.places, stream)
+		let output = shared_output(&state.places, stream, alone)
 			.ok_or_else(|| io::Error::new(ErrorKind::NotFound, "the shared output is not here"))?;
 		let pointer = pointers.create_virtual_pointer_with_output(
 			Some(&seat),
@@ -150,8 +180,7 @@ impl Input {
 			(),
 		);
 
-		// The keymap of the keyboard in use, read once: later ones may be the
-		// virtual keyboards' own.
+		// Read once: later ones may be the virtual keyboards' own.
 		if state.has_keyboard {
 			let keyboard = seat.get_keyboard(&qh, ());
 			sync(&conn, &mut queue, &mut state)?;
@@ -159,7 +188,7 @@ impl Input {
 				keyboard.release();
 			}
 		}
-		let keymap = Keymap::new(state.keymap.take().as_deref())
+		let keymap = host_keymap(path, state.keymap.take())
 			.ok_or_else(|| io::Error::other("cannot compile the keymap"))?;
 		let keyboard = keyboards.create_virtual_keyboard(&seat, &qh, ());
 		send_keymap(&keyboard, &keymap.text()?)?;
@@ -343,15 +372,58 @@ fn failed(error: &io::Error) -> Failure {
 	)
 }
 
-/// A connection to the compositor of the graphical session `env` names: its
-/// `WAYLAND_DISPLAY`, else the one listening in its runtime directory.
-fn compositor(env: &SessionEnv) -> io::Result<UnixStream> {
+/// Why a compositor takes no input for a stream.
+#[derive(Debug)]
+enum Refused {
+	/// It could, but the stream shows no whole monitor.
+	NotAMonitor,
+	/// It cannot, or is not the one sharing.
+	Unsupported(io::Error),
+}
+
+impl From<io::Error> for Refused {
+	fn from(error: io::Error) -> Self {
+		Self::Unsupported(error)
+	}
+}
+
+/// The compositors the graphical session `env` names may be in: its
+/// `WAYLAND_DISPLAY`, else every one listening in its runtime directory.
+fn compositors(env: &SessionEnv) -> Vec<(PathBuf, UnixStream)> {
 	let dir = crate::linux::runtime_dir(env);
 	match env.get("WAYLAND_DISPLAY") {
 		// An absolute path stands on its own.
-		Some(name) => UnixStream::connect(dir.join(name)),
-		None => super::compositor_in(&dir).ok_or_else(|| ErrorKind::NotFound.into()),
+		Some(name) => {
+			let path = dir.join(name);
+			let socket = UnixStream::connect(&path).ok();
+			socket.map(|socket| (path, socket)).into_iter().collect()
+		},
+		None => super::compositors_in(&dir).collect(),
 	}
+}
+
+/// The host's layout, from the keymap `sent` by the compositor at `path`.
+///
+/// The compositor sends the keymap of the keyboard used last, which may be one
+/// that only types text (another session's, `wtype`'s) and has no Shift. The
+/// last layout read there stands in for it, else the system's default one.
+fn host_keymap(path: &Path, sent: Option<CString>) -> Option<Keymap> {
+	/// The last layout read, and where.
+	static LAST: Mutex<Option<(PathBuf, CString)>> = Mutex::new(None);
+
+	let mut last = LAST.lock();
+	if let Some(text) = sent
+		&& let Some(keymap) = Keymap::new(Some(&text))
+		&& keymap.has_shift()
+	{
+		*last = Some((path.to_owned(), text));
+		return Some(keymap);
+	}
+	let known = last.as_ref().filter(|(at, _)| at == path);
+	if known.is_none() {
+		tracing::warn!("the compositor sent no layout: typing with the system's default one");
+	}
+	Keymap::new(known.map(|(_, text)| text.as_c_str()))
 }
 
 /// Which output of the compositor one is.
@@ -364,23 +436,39 @@ struct Place {
 }
 
 /// Which of the outputs at `places` `stream` shares: the one it names, else the
-/// one where it is; the only one there is needs neither.
-fn shared_output(places: &[Place], stream: &Stream) -> Option<usize> {
+/// one where it is; the only one there is needs neither. Unless the compositor
+/// is `alone`, only the name tells: others have outputs in the same places.
+fn shared_output(places: &[Place], stream: &Stream, alone: bool) -> Option<usize> {
 	let named = stream.output.as_deref().and_then(|name| {
 		places
 			.iter()
 			.position(|place| place.name.as_deref() == Some(name))
 	});
-	named.or_else(|| match (stream.position, places) {
+	if named.is_some() || !alone {
+		return named;
+	}
+	match (stream.position, places) {
 		(Some(at), _) => places.iter().position(|place| place.position == at),
 		(None, [_]) => Some(0),
 		(None, _) => None,
-	})
+	}
+}
+
+/// What the compositor offers.
+struct Global {
+	/// Its number.
+	name:      u32,
+	/// Its interface.
+	interface: String,
+	/// The interface's version.
+	version:   u32,
 }
 
 /// What the compositor tells the connection.
 #[derive(Default)]
 struct State {
+	/// What it offers.
+	globals:      Vec<Global>,
 	/// Its outputs.
 	outputs:      Vec<WlOutput>,
 	/// Which each of them is.
@@ -393,15 +481,42 @@ struct State {
 	synced:       bool,
 }
 
-impl Dispatch<WlRegistry, GlobalListContents> for State {
+impl State {
+	/// Binds the compositor's `I`, at least version `oldest` and at most
+	/// `newest`.
+	fn bind<I>(
+		&self,
+		registry: &WlRegistry,
+		qh: &QueueHandle<Self>,
+		oldest: u32,
+		newest: u32,
+	) -> io::Result<I>
+	where
+		I: Proxy + 'static,
+		Self: Dispatch<I, ()>,
+	{
+		let name = I::interface().name;
+		let global = self
+			.globals
+			.iter()
+			.find(|global| global.interface == name && global.version >= oldest)
+			.ok_or_else(|| io::Error::new(ErrorKind::Unsupported, name))?;
+		Ok(registry.bind(global.name, global.version.min(newest), qh, ()))
+	}
+}
+
+impl Dispatch<WlRegistry, ()> for State {
 	fn event(
-		_: &mut Self,
+		state: &mut Self,
 		_: &WlRegistry,
-		_: wl_registry::Event,
-		_: &GlobalListContents,
+		event: wl_registry::Event,
+		(): &(),
 		_: &Connection,
 		_: &QueueHandle<Self>,
 	) {
+		if let wl_registry::Event::Global { name, interface, version } = event {
+			state.globals.push(Global { name, interface, version });
+		}
 	}
 }
 
@@ -640,6 +755,21 @@ impl Keymap {
 		None
 	}
 
+	/// Whether some key is Shift, as in every layout for people.
+	fn has_shift(&self) -> bool {
+		// SAFETY: `map` and `state` are live; any code is accepted.
+		unsafe {
+			let (first, last) = (
+				(self.lib.xkb_keymap_min_keycode)(self.map.as_ptr()),
+				(self.lib.xkb_keymap_max_keycode)(self.map.as_ptr()),
+			);
+			(first..=last).any(|code| {
+				let sym = (self.lib.xkb_state_key_get_one_sym)(self.state.as_ptr(), code);
+				matches!(sym, keysyms::Shift_L | keysyms::Shift_R)
+			})
+		}
+	}
+
 	/// The keymap as text.
 	fn text(&self) -> io::Result<CString> {
 		let format = xkb_keymap_format::XKB_KEYMAP_FORMAT_TEXT_V1;
@@ -755,14 +885,60 @@ mod tests {
 			position,
 			..Stream::default()
 		};
+		let shared = |places: &[Place], stream: &Stream| shared_output(places, stream, true);
 		let two = [place(Some("eDP-1"), (0, 0)), place(Some("DP-2"), (1920, 0))];
-		assert_eq!(shared_output(&two, &stream(Some("DP-2"), Some((1920, 0)))), Some(1));
+		assert_eq!(shared(&two, &stream(Some("DP-2"), Some((1920, 0)))), Some(1));
 		// A portal that names it otherwise, or not at all.
-		assert_eq!(shared_output(&two, &stream(Some("7"), Some((1920, 0)))), Some(1));
-		assert_eq!(shared_output(&two, &stream(None, Some((0, 0)))), Some(0));
+		assert_eq!(shared(&two, &stream(Some("7"), Some((1920, 0)))), Some(1));
+		assert_eq!(shared(&two, &stream(None, Some((0, 0)))), Some(0));
 		// Never a guess between two.
-		assert_eq!(shared_output(&two, &stream(None, None)), None);
-		assert_eq!(shared_output(&two, &stream(None, Some((5, 5)))), None);
-		assert_eq!(shared_output(&two[..1], &stream(None, None)), Some(0));
+		assert_eq!(shared(&two, &stream(None, None)), None);
+		assert_eq!(shared(&two, &stream(None, Some((5, 5)))), None);
+		assert_eq!(shared(&two[..1], &stream(None, None)), Some(0));
+		// Another compositor's only output may well be in the same place.
+		let nested = [place(Some("WL-1"), (0, 0))];
+		let monitor = stream(Some("eDP-1"), Some((0, 0)));
+		assert_eq!(shared_output(&nested, &monitor, false), None);
+		assert_eq!(shared_output(&two, &monitor, false), Some(0));
+	}
+
+	#[test]
+	fn a_text_keyboard_is_not_taken_for_the_hosts_layout() {
+		let german = c"xkb_keymap {
+			xkb_keycodes { include \"evdev\" };
+			xkb_types { include \"complete\" };
+			xkb_compatibility { include \"complete\" };
+			xkb_symbols { include \"pc+de+inet(evdev)\" };
+		};";
+		let text = || Some(text_keymap(&[0x61, 0x62]));
+		// Where Z is on the US layout.
+		let types_there = |path: &str, sent| {
+			let keymap = host_keymap(Path::new(path), sent).expect("a keymap");
+			types(&keymap, 44)
+		};
+		assert_eq!(types_there("/run/wayland-1", Some(german.to_owned())), Some('y'));
+		assert_eq!(types_there("/run/wayland-1", text()), Some('y'), "the layout known there");
+		assert_eq!(types_there("/run/wayland-1", None), Some('y'));
+		assert_ne!(types_there("/run/wayland-2", text()), None, "a layout, not two letters");
+	}
+
+	#[test]
+	fn a_compositor_that_never_answers_is_given_up() {
+		let dir = std::env::temp_dir().join(format!("stencil-screen-hung-{}", std::process::id()));
+		std::fs::create_dir_all(&dir).expect("runtime directory");
+		// Takes connections and says nothing.
+		let _hung = std::os::unix::net::UnixListener::bind(dir.join("wayland-0")).expect("socket");
+		let env: SessionEnv =
+			std::iter::once(("XDG_RUNTIME_DIR", dir.to_str().expect("UTF-8"))).collect();
+		let (done, given_up) = flume::bounded(1);
+		stencil_thread::Builder::new("connects", stencil_thread::Qos::User)
+			.spawn(move || {
+				let refused = Input::connect(&env, &Stream::default()).err();
+				let _ = done.send(refused.map(|failure| failure.kind));
+			})
+			.expect("thread");
+		let refused = given_up.recv_timeout(Duration::from_secs(20));
+		assert_eq!(refused, Ok(Some(FailureKind::InputPermission)));
+		let _ = std::fs::remove_dir_all(&dir);
 	}
 }

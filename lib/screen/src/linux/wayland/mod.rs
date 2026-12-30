@@ -12,8 +12,10 @@
 //! session's `Notify*` calls. A portal without `RemoteDesktop` (Hyprland,
 //! wlroots compositors), or whose `RemoteDesktop` cannot create a session
 //! (GNOME's backend under niri), gives a `ScreenCast` session: input then goes
-//! through the compositor's virtual pointer and keyboard ([`virtual_input`]),
-//! else the session is view only. One without `ScreenCast` cannot share.
+//! through the compositor's virtual pointer and keyboard ([`virtual_input`]).
+//! Where the host was asked for remote control and it did not come about, or
+//! the compositor takes no such input, the session is view only. One without
+//! `ScreenCast` cannot share.
 //!
 //! Where the portal can (GNOME, KDE), a session may instead share a virtual
 //! display ([`Display::VIRTUAL_ID`]): the compositor adds a monitor to the
@@ -30,7 +32,7 @@ mod virtual_input;
 use std::{
 	collections::HashMap,
 	os::unix::net::UnixStream,
-	path::Path,
+	path::{Path, PathBuf},
 	sync::{
 		Arc,
 		atomic::{AtomicBool, AtomicU64, Ordering},
@@ -114,31 +116,34 @@ impl Target {
 /// `WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland` say so; an environment
 /// from outside the graphical session (a daemon launched over SSH, by
 /// systemd, or at login before the compositor) finds a compositor's socket
-/// in the runtime directory instead ([`compositor_in`]), unless the
+/// in the runtime directory instead ([`compositors_in`]), unless the
 /// session type says X11.
 pub fn detect(env: &SessionEnv) -> bool {
 	let kind = env.get("XDG_SESSION_TYPE");
 	env.get("WAYLAND_DISPLAY").is_some()
 		|| kind == Some("wayland")
-		|| (kind != Some("x11") && compositor_in(&super::runtime_dir(env)).is_some())
+		|| (kind != Some("x11") && compositors_in(&super::runtime_dir(env)).next().is_some())
 }
 
-/// A connection to the Wayland compositor listening in runtime directory
-/// `dir`: the first `wayland-*` socket there that takes one. A compositor takes
-/// the first free name, so not always `wayland-0` (Hyprland is often
-/// `wayland-1`); the `wayland-N.lock` beside each is a plain file, and a
+/// The Wayland compositors listening in runtime directory `dir`: each
+/// `wayland-*` socket there that takes a connection, with that connection. A
+/// compositor takes the first free name, so not always `wayland-0` (Hyprland is
+/// often `wayland-1`); the `wayland-N.lock` beside each is a plain file, and a
 /// socket whose compositor is gone refuses.
-fn compositor_in(dir: &Path) -> Option<UnixStream> {
-	let entries = std::fs::read_dir(dir).ok()?;
-	entries.flatten().find_map(|entry| {
-		let named = entry
-			.file_name()
-			.to_str()
-			.is_some_and(|name| name.starts_with("wayland-"));
-		named
-			.then(|| UnixStream::connect(entry.path()).ok())
-			.flatten()
-	})
+fn compositors_in(dir: &Path) -> impl Iterator<Item = (PathBuf, UnixStream)> {
+	let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+	entries
+		.filter(|entry| {
+			entry
+				.file_name()
+				.to_str()
+				.is_some_and(|name| name.starts_with("wayland-"))
+		})
+		.filter_map(|entry| {
+			let path = entry.path();
+			let socket = UnixStream::connect(&path).ok()?;
+			Some((path, socket))
+		})
 }
 
 /// What portal sessions of the graphical session `env` names can share: the
@@ -291,25 +296,22 @@ impl Handshake {
 					stencil_i18n::tr!("capture.thread_start", error = stencil_i18n::Arg::display(&e)),
 				)
 			})?;
-		// Only where the portal has no say in input: a person at the host who
-		// declined remote control has declined it.
-		let input = match session.devices {
-			None => virtual_input::Input::connect(&self.env, &session.stream),
-			Some(_) => None,
+		let input = match session.input {
+			portal::Access::Portal(devices) => Input::Portal(devices),
+			portal::Access::Compositor => {
+				match virtual_input::Input::connect(&self.env, &session.stream) {
+					Ok(input) => Input::Compositor(Box::new(input)),
+					Err(refused) => Input::Refused(refused),
+				}
+			},
+			portal::Access::Nobody => Input::Refused(view_only()),
 		};
-		tracing::debug!(
-			node,
-			devices = ?session.devices,
-			virtual_input = input.is_some(),
-			clipboard = session.clipboard,
-			"portal session started"
-		);
+		tracing::debug!(node, ?input, clipboard = session.clipboard, "portal session started");
 		Ok(Live {
 			capture,
 			chores,
 			session: session.path,
 			node,
-			devices: session.devices,
 			input,
 			logical: session.stream.size,
 			clipboard: session.clipboard,
@@ -327,15 +329,28 @@ struct Live {
 	session:   OwnedObjectPath,
 	/// The stream's `PipeWire` node (input names it).
 	node:      u32,
-	/// `RemoteDesktop` devices the host granted; `None` for a `ScreenCast`
-	/// session.
-	devices:   Option<u32>,
-	/// The way in for a `ScreenCast` session's input; `None`: view only.
-	input:     Option<virtual_input::Input>,
+	/// Where input goes.
+	input:     Input,
 	/// The stream's size in the compositor's logical coordinates.
 	logical:   Option<(u32, u32)>,
 	/// The portal shares the host's clipboard with the session.
 	clipboard: bool,
+}
+
+/// Where a started session's input goes.
+#[derive(Debug)]
+enum Input {
+	/// To the portal, on the `RemoteDesktop` devices the host granted.
+	Portal(u32),
+	/// To the compositor.
+	Compositor(Box<virtual_input::Input>),
+	/// Nowhere, and why: the session is view only.
+	Refused(Failure),
+}
+
+/// Input refused on a host that offers none.
+fn view_only() -> Failure {
+	Failure::new(FailureKind::InputPermission, stencil_i18n::tr!("portal.view_only"))
 }
 
 /// What the capture thread, the portal's signal thread and the session's
@@ -442,14 +457,10 @@ impl Wayland {
 		let Some(live) = live.as_mut() else {
 			return Ok(());
 		};
-		if let Some(input) = &mut live.input {
-			return direct(input);
-		}
-		let Some(devices) = live.devices else {
-			return Err(Failure::new(
-				FailureKind::InputPermission,
-				stencil_i18n::tr!("portal.view_only"),
-			));
+		let devices = match &mut live.input {
+			Input::Portal(devices) => *devices,
+			Input::Compositor(input) => return direct(input),
+			Input::Refused(why) => return Err(why.clone()),
 		};
 		if devices & device == 0 {
 			let message = if device == DEVICE_POINTER {
