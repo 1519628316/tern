@@ -194,9 +194,9 @@ const RECENT: usize = 4;
 /// the stylesheet's ([`CLOSING`], the same duration).
 pub(crate) const MOTION_MS: f64 = 260.0;
 
-/// Mounted DOM nodes of a run's head, created lazily when the run's first
-/// block enters the mounted window so offscreen runs in long transcripts keep
-/// only their lightweight model.
+/// Mounted DOM nodes of a run's head, created when the run's first block
+/// enters the mounted window and dropped as it leaves ([`unmount_gone`]), so
+/// offscreen runs in long transcripts keep only their lightweight model.
 struct HeadDom {
 	/// The head element.
 	el:           NodeId,
@@ -230,7 +230,7 @@ impl HeadDom {
 		}
 		for el in [self.el, self.shots.el, self.more.el] {
 			if ui.contains(el) {
-				ui.remove(el);
+				ui.discard(el);
 			}
 		}
 	}
@@ -266,7 +266,7 @@ impl HeadDom {
 /// by the run's first block id, with the run as last found and the lines
 /// drawn for it.
 pub struct Head {
-	/// Mounted head DOM, built lazily when the run's first block is mounted.
+	/// The head's DOM while the run's first block is mounted.
 	dom:           Option<HeadDom>,
 	/// The run's pictures from its tools and read galleries (model).
 	shots:         Vec<Shot>,
@@ -298,8 +298,7 @@ pub struct Head {
 	/// id, to close again when it folds back: those its opening opened and
 	/// those it left at their preview, which their button may open.
 	opens:         HashMap<String, Vec<String>>,
-	/// The lines drawn (for the steps mounted), by their step's first block
-	/// id.
+	/// The lines of the steps mounted, by their step's first block id.
 	lines:         HashMap<String, Line>,
 	/// The user's hand changed what the run shows ([`flip`], [`toggle`]),
 	/// or an [`apply`] began a closing: the next [`place`] grows in what it
@@ -344,7 +343,7 @@ impl Head {
 		}
 		for line in self.lines.into_values() {
 			if ui.contains(line.el) {
-				ui.remove(line.el);
+				ui.discard(line.el);
 			}
 		}
 	}
@@ -1592,6 +1591,8 @@ enum Work {
 /// (`write`, `execute`) draws its corner dot.
 struct Line {
 	el:   NodeId,
+	/// The block it sits before ([`Step::at`]), whose window it shares.
+	at:   String,
 	/// A folded-away step only needs its event target until it first shows.
 	body: Option<LineBody>,
 	/// The last open state drawn on this line and its accessibility state.
@@ -1744,6 +1745,7 @@ pub fn sync(cx: &mut Cx<'_>, region: NodeId, changed: &[String], unfolded: bool)
 			closing.insert(key.clone());
 		}
 	}
+	unmount_gone(cx, region);
 	for key in &keys {
 		open_pending(cx.ui, cx.st, key);
 		mount_head(cx, key, region);
@@ -1963,6 +1965,7 @@ fn draw_run(cx: &mut Cx<'_>, key: &str, run: Run) {
 			let Some(line) = head.lines.get_mut(&step.ids[0]) else {
 				continue;
 			};
+			line.at.clone_from(&step.at);
 			if let Some(body) = &mut line.body {
 				draw(cx.ui, line.el, body, step);
 			}
@@ -1999,6 +2002,39 @@ fn bodies(doc: &Document, ids: &[String], lens: &mut HashMap<String, Derived<usi
 		}
 	}
 	out
+}
+
+/// Drops the heads and lines whose blocks left `region`'s window: they are
+/// built again with their blocks ([`mount_head`], [`mount_lines`]), so what a
+/// view holds, and frees when it goes, follows its window rather than every
+/// run it was scrolled past. What the user opened stays in the model.
+fn unmount_gone(cx: &mut Cx<'_>, region: NodeId) {
+	let ui = &*cx.ui;
+	let nodes = &cx.st.nodes;
+	let mounted = |at: &str| {
+		nodes
+			.get(at)
+			.is_some_and(|m| slot(ui, m.el, region).is_some())
+	};
+	let mut heads = Vec::new();
+	let mut lines = Vec::new();
+	for head in cx.st.transcript.folds.values_mut() {
+		if head.dom.is_none() && head.lines.is_empty() {
+			continue;
+		}
+		if !head.steps.first().is_some_and(|step| mounted(&step.at)) {
+			heads.extend(head.dom.take());
+		}
+		// Only the lines held, not the run's steps: a run can have thousands.
+		let gone = head.lines.extract_if(|_, line| !mounted(&line.at));
+		lines.extend(gone.map(|(_, line)| line.el));
+	}
+	for el in lines {
+		cx.ui.discard(el);
+	}
+	for dom in heads {
+		dom.remove(cx.ui, cx.st);
+	}
 }
 
 /// Mounts the DOM of the run's head when its first block is in `region`,
@@ -2128,27 +2164,29 @@ fn mount_lines(cx: &mut Cx<'_>, key: &str, region: NodeId) {
 	let Some(first) = head.steps.iter().position(|step| missing(cx, head, step)) else {
 		return;
 	};
-	// Line handlers need the whole context to register. Take the head out
-	// while creating them instead of collecting the missing steps first.
-	let Some((key, mut head)) = cx.st.transcript.folds.remove_entry(key) else {
+	// Line handlers need the whole context to register. Take the head out of
+	// its entry while creating them instead of collecting the missing steps
+	// first; the entry stays, so the runs keep the order find scans them in.
+	let Some(head) = cx.st.transcript.folds.get_mut(key) else {
 		return;
 	};
+	let mut head = std::mem::replace(head, Head::empty());
 	for i in first..head.steps.len() {
 		let step = &head.steps[i];
 		if i == first || missing(cx, &head, step) {
 			let id = step.ids[0].clone();
-			let line = line(cx, &key, &id);
+			let line = line(cx, key, &id, step.at.clone());
 			head.lines.insert(id, line);
 		}
 	}
-	cx.st.transcript.folds.insert(key, head);
-	// Reinserting the head can change the order in which find scans the runs.
-	cx.st.transcript.fold_index.changed();
+	if let Some(entry) = cx.st.transcript.folds.get_mut(key) {
+		*entry = head;
+	}
 }
 
 /// Mounts the line of step `step` (its first block id) of the run at `run`,
-/// with its open handlers.
-fn line(cx: &mut Cx<'_>, run: &str, step: &str) -> Line {
+/// to sit before block `at`, with its open handlers.
+fn line(cx: &mut Cx<'_>, run: &str, step: &str, at: String) -> Line {
 	let el = deco(cx.ui, "sf-work-line");
 	let (key, id) = (run.to_owned(), step.to_owned());
 	cx.on(el, EventKind::Click, move |st: &mut State, ui, ev| {
@@ -2180,7 +2218,7 @@ fn line(cx: &mut Cx<'_>, run: &str, step: &str) -> Line {
 			}
 		}
 	});
-	Line { el, body: None, open: None }
+	Line { el, at, body: None, open: None }
 }
 
 /// If `ev` is on the path of a step's line, opens the file and returns
@@ -2769,14 +2807,8 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 			.and_then(|m| Some((m.el, slot(ui, m.el, region)?)));
 		let line = head.lines.get(&step.ids[0]).map(|l| l.el);
 		let more_el = head.dom.as_ref().map(|dom| dom.more.el);
+		// Its head and line left with it ([`unmount_gone`]).
 		let Some((block, slot)) = block else {
-			// The engine released this keyed prefix with its block.
-			for el in line
-				.into_iter()
-				.chain(item.head.then_some(more_el).flatten())
-			{
-				stay(ui, el);
-			}
 			continue;
 		};
 		let lined = line.is_some_and(|line| {
