@@ -43,9 +43,10 @@ Links › Open GitHub pages in Tern turns this off.
   annotations and artifacts, each job's steps and logs. Re-run all or
   failed jobs, re-run one job, or cancel a run.
 
-The toolbar goes Back and Forward (⌘[ and ⌘]), reloads (⌘R) and, in its
-corner, opens the page on GitHub in your browser. Pages that run (a run in
-progress, pending checks) refresh on their own.
+The toolbar goes Back and Forward (⌘[ and ⌘]), reloads (⌘R) and opens the
+page on GitHub in your browser (↗). The × at the right closes the block,
+not the pull request or issue. With pane headers on, the × is in the header.
+Runs in progress and pending checks refresh on their own.
 
 GitHub blocks talk to GitHub through the [GitHub CLI](https://cli.github.com)
 on the computer running the Tern window, for panes on remote hosts too.

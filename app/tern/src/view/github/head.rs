@@ -1,7 +1,7 @@
 //! A GitHub block's toolbar: Back and Forward, where the page is
 //! (`owner/name › Pull requests › #91`: the repository opens its pull
-//! requests, the section switches lists), Reload, and ↗ in the corner,
-//! which opens the page in the default browser.
+//! requests, the section switches lists), Reload, Open on GitHub and
+//! Close block.
 
 use stencil_i18n::tr;
 use stencil_kit::MenuItem;
@@ -12,6 +12,7 @@ use super::Tern;
 use crate::{
 	github::{Page, Repo, RunFilter, State, Target},
 	session::GitHubBlock,
+	view::{commands::Command, guard},
 };
 
 /// What the toolbar shows.
@@ -41,6 +42,7 @@ enum BarAction {
 	Sections(NodeId),
 	Reload,
 	External,
+	Close,
 }
 
 /// The toolbar of a GitHub block.
@@ -100,6 +102,10 @@ impl RetainedComponent for Toolbar {
 					aria-label={tr!("github.head.open_on_github")}
 					title={format!("{}\n{}", tr!("github.head.open_on_github"), bar.url)}
 					on:click={BarAction::External}><i:open/></button>
+				<button class="icon-btn gh-tb-b tn-bar-x" type="button"
+					aria-label={tr!("stage.stage.close_block")} title={Command::ClosePane.title()}
+					on:pointerdown={|_, ev| ev.stop()}
+					on:click={BarAction::Close}><i:x/></button>
 			</div>
 		);
 	}
@@ -145,6 +151,9 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, block: &GitHubBlock) {
 				BarAction::Sections(anchor) => sections(app, id, anchor),
 				BarAction::Reload => super::reload(app, id),
 				BarAction::External => super::external(app, id),
+				BarAction::Close => {
+					guard::close(app, guard::Target::Pane(id));
+				},
 			});
 			true
 		}}/>

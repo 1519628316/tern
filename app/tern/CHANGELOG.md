@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
+- Close a GitHub block with the × at the right end of its toolbar
 
 ### Changed
 
