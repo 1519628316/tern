@@ -1171,7 +1171,7 @@ pub fn fit(app: &mut Tern) {
 		let Some(body) = body_of(ui, root) else {
 			continue;
 		};
-		let b = ui.rect(body).raw();
+		let b = ui.rect_now(body).raw();
 		let vp = ui.viewport;
 		let visible =
 			b.w > 0.0 && b.h > 0.0 && b.x < vp.w && b.y < vp.h && b.x + b.w > 0.0 && b.y + b.h > 0.0;

@@ -243,6 +243,13 @@
 			opacity: 0.55;
 		}
 	}
+	/* An inactive window holds working tab icon pulses and gloss sweeps still,
+	   matching stage.css glows so background tabs stop waking the display link. */
+	html.inactive .tn-face[data-st='working']:not([data-still]),
+	html.inactive .tn-dk-c[data-st='working']:not([data-still])::before,
+	html.inactive .tn-dk-c[data-st='working']:not([data-still])::after {
+		animation-play-state: paused;
+	}
 
 	/* the state's shape, not only its color (tab lists, the switcher), in the
    fleet's grammar (omp-fleet.css): waiting on you a diamond, a failure a

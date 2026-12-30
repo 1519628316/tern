@@ -541,17 +541,20 @@ struct Daemon {
 /// otherwise.
 struct ScreenDefaults {
 	/// How every pane's screen looks and behaves ([`Looks`]).
-	looks:     Looks,
+	looks:           Looks,
 	/// A window said [`Self::surfaces`] (or the state file kept what one
 	/// said): saved with the state, overriding the settings next start.
-	told:      bool,
+	told:            bool,
 	/// The built-in lenses every pane's screen runs, with the ones turned off:
 	/// the user's `lenses_disabled` setting, then what a window says
 	/// ([`Request::Lenses`]).
-	lenses:    Registry,
+	lenses:          Registry,
 	/// When idle panes go to sleep ([`hibernate`]): the user's settings,
-	/// read again at each idle scan.
-	hibernate: HibernateSettings,
+	/// re-read only when `settings.json` changed on disk or a host-settings
+	/// patch arrived.
+	hibernate:       HibernateSettings,
+	/// `(modified, len)` of `settings.json` as of the last hibernate reload.
+	hibernate_stamp: Option<(Option<std::time::SystemTime>, u64)>,
 }
 
 /// When the daemon idles out, stops, restarts or becomes another build.
@@ -878,6 +881,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	daemon.defaults.looks.scrollback = settings.scrollback_lines;
 	daemon.defaults.lenses.set_off(&settings.lenses_disabled);
 	daemon.defaults.hibernate = settings.hibernate.clone();
+	daemon.defaults.hibernate_stamp = daemon.settings_file_stamp();
 	daemon.defaults.looks.prompt = settings.prompt_config();
 	// Control files of panes an earlier daemon ran: those handed over or
 	// restored below get theirs again.
@@ -1200,10 +1204,14 @@ impl Daemon {
 				showing:    stencil_hash::HashMap::default(),
 			},
 			defaults: ScreenDefaults {
-				looks:     Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
-				told:      false,
-				lenses:    Registry::default(),
-				hibernate: HibernateSettings::default(),
+				looks:           Looks {
+					surfaces: surfaces_of(&Settings::default()),
+					..Looks::default()
+				},
+				told:            false,
+				lenses:          Registry::default(),
+				hibernate:       HibernateSettings::default(),
+				hibernate_stamp: None,
 			},
 			socket: socket.to_path_buf(),
 			local: Identity::local(),

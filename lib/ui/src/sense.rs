@@ -210,18 +210,17 @@ impl Hub {
 		hub
 	}
 
-	/// During input, sample changed backdrops together at 25 Hz. The first
-	/// suppressed request wakes the driver: even if scrolling stops at that
-	/// exact frame we revisit its *final* pixels, not the last sampled ones.
+	/// Sample changed backdrops at a paced interval instead of every frame:
+	/// 12.5 Hz (80 ms) during active input/scroll, 4 Hz (250 ms) during
+	/// steady-state streaming or ambient animations, and 2 Hz (500 ms) while
+	/// saving power / unfocused (`Pace::Saving`). The first suppressed request
+	/// wakes the driver so when moving frames settle we sample the *final*
+	/// pixels once rather than leaving stale readings.
 	fn pace(&self, doc: &mut Document, scrolling: bool) {
 		let now = doc.now;
-		let interacting = doc.frame_policy().interacting;
+		let policy = doc.frame_policy();
 		let next = self.next_sample.get();
 		let mut retry = self.retry.lock();
-		// Pace backdrop sensing both during interaction (25 Hz) and during
-		// steady-state streaming/animations (15 Hz) so non-interactive output
-		// cannot flood `gfx-sense` with 70+ Hz readbacks. Once moving frames
-		// settle, sample immediately on the final frame.
 		let defer = now < next && (retry.is_empty() || scrolling || doc.needs_paint());
 		self.sink.defer(defer);
 		if defer {
@@ -230,9 +229,14 @@ impl Hub {
 			}
 			return;
 		}
-		self
-			.next_sample
-			.set(if interacting { now + 40.0 } else { now + 66.0 });
+		let gap = if policy.interacting {
+			80.0
+		} else if policy.pace == crate::anim::Pace::Saving {
+			500.0
+		} else {
+			250.0
+		};
+		self.next_sample.set(now + gap);
 		if retry.is_empty() {
 			return;
 		}
@@ -488,5 +492,62 @@ mod tests {
 			r = r.next(&stats(0.9, spread));
 			assert_eq!(r.busy, busy, "at {spread}");
 		}
+	}
+
+	/// Steady-state streaming samples backdrops at 4 Hz (250 ms), active
+	/// interaction at 12.5 Hz (80 ms), and saving/unfocused windows at 2 Hz
+	/// (500 ms), while still catching up once frames settle.
+	#[test]
+	fn pacing_throttles_readbacks_by_policy_and_recovers_on_settle() {
+		let mut doc = Document::new();
+		let hub = Rc::clone(doc.senses.hub.get_or_init(|| Hub::new(Wake::Noop)));
+
+		// Ambient steady-state: first sample schedules next at +250 ms.
+		doc.now = 1000.0;
+		doc.set_frame_policy(crate::anim::FramePolicy {
+			pace: crate::anim::Pace::Ambient,
+			interacting: false,
+			..Default::default()
+		});
+		hub.pace(&mut doc, false);
+		assert_eq!(hub.next_sample.get(), 1250.0);
+
+		// Before 1250 ms with a queued retry while still scrolling, pace defers
+		// and schedules a wake at 1250 ms instead of flushing immediately.
+		let id = id_of(doc.body());
+		hub.retry.lock().insert(id);
+		doc.now = 1100.0;
+		hub.pace(&mut doc, true);
+		assert!(hub.retry.lock().contains(&id), "scrolling defers retry before 250 ms");
+		assert_eq!(hub.next_sample.get(), 1250.0);
+
+		// Once settled (no scroll, no paint pending), retry flushes immediately
+		// and bumps next_sample by +250 ms from doc.now.
+		doc.now = 1200.0;
+		doc.flush();
+		doc.paint.dirty = false;
+		hub.pace(&mut doc, false);
+		assert!(hub.retry.lock().is_empty(), "settled frame drains deferred retries");
+		assert_eq!(hub.next_sample.get(), 1450.0);
+
+		// Saving / unfocused pace widens the gap to 500 ms.
+		doc.now = 1500.0;
+		doc.set_frame_policy(crate::anim::FramePolicy {
+			pace: crate::anim::Pace::Saving,
+			interacting: false,
+			..Default::default()
+		});
+		hub.pace(&mut doc, false);
+		assert_eq!(hub.next_sample.get(), 2000.0);
+
+		// Active interaction uses 80 ms (12.5 Hz).
+		doc.now = 2100.0;
+		doc.set_frame_policy(crate::anim::FramePolicy {
+			pace: crate::anim::Pace::Ambient,
+			interacting: true,
+			..Default::default()
+		});
+		hub.pace(&mut doc, false);
+		assert_eq!(hub.next_sample.get(), 2180.0);
 	}
 }

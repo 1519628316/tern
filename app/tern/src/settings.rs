@@ -1839,6 +1839,21 @@ impl Settings {
 		saved::<Saved>().tray_icon
 	}
 
+	/// The saved [`Settings::hibernate`] alone, clamped, or the default: what
+	/// the session daemon checks when `settings.json` changed on disk, without
+	/// deserializing every setting or logging `settings loaded` on every scan.
+	#[cfg(native)]
+	pub fn saved_hibernate() -> HibernateSettings {
+		#[derive(Default, Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			hibernate: HibernateSettings,
+		}
+		let mut hibernate = saved::<Saved>().hibernate;
+		hibernate.clamp();
+		hibernate
+	}
+
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
 	/// the tray's Share Sessions row checks each time the file changes,
 	/// without building every setting.

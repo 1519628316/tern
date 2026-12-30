@@ -1065,6 +1065,9 @@
 		&.ind {
 			animation: tnInd 1.3s var(--ease) infinite;
 		}
+		html.inactive &.ind {
+			animation-play-state: paused;
+		}
 	}
 	@keyframes tnInd {
 		from {

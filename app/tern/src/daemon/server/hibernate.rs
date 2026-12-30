@@ -1473,11 +1473,21 @@ impl Daemon {
 		}
 	}
 
+	/// Metadata stamp `(mtime, len)` of `settings.json`, or `None` when
+	/// missing/inaccessible. Used by [`Self::scan_idle`] to skip reading and
+	/// parsing `settings.json` every 30 s when nothing changed on disk.
+	pub(super) fn settings_file_stamp(&self) -> Option<(Option<std::time::SystemTime>, u64)> {
+		let path = crate::settings::file()?;
+		let meta = std::fs::metadata(path).ok()?;
+		Some((meta.modified().ok(), meta.len()))
+	}
+
 	/// Rereads the user's hibernation settings. Turning hibernation on or
 	/// off changes every pane's sleep capability, which windows hear at once
 	/// ([`Self::refresh_sleep_states`]).
 	pub(super) fn reload_hibernate(&mut self) {
-		let settings = Settings::load().hibernate;
+		self.defaults.hibernate_stamp = self.settings_file_stamp();
+		let settings = Settings::saved_hibernate();
 		let toggled = settings.enabled != self.defaults.hibernate.enabled;
 		self.defaults.hibernate = settings;
 		if toggled {
@@ -1491,7 +1501,10 @@ impl Daemon {
 		if !Self::supports_sleep() {
 			return;
 		}
-		self.reload_hibernate();
+		let stamp = self.settings_file_stamp();
+		if stamp != self.defaults.hibernate_stamp {
+			self.reload_hibernate();
+		}
 		self.scan_idle_with(self.defaults.hibernate.clone());
 	}
 

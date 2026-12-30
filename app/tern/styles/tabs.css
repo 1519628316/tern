@@ -725,6 +725,12 @@
 			background-position: -30% 0;
 		}
 	}
+	/* An inactive window holds tab shimmers still, matching stage.css glows so
+	   background working tabs do not keep the compositor drawing continuously. */
+	html.inactive .tt.working .nm,
+	html.inactive .tn-vt .nav-row.working .lbl {
+		animation-play-state: paused;
+	}
 
 	/* the tab menu's swatches: the colors, the current one ringed over a gap; a
    click on it takes the color off, which its × says under the pointer */
