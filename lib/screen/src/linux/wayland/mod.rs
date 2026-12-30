@@ -9,10 +9,11 @@
 //! token kept in `$XDG_STATE_HOME/stencil-screen/portal-restore-token`). The
 //! stream's frames then arrive over `PipeWire` ([`pipewire`], loaded at run
 //! time) on its own thread, and input goes back as the `RemoteDesktop`
-//! session's `Notify*` calls. A portal without `RemoteDesktop` (wlroots
-//! compositors), or whose `RemoteDesktop` cannot create a session (GNOME's
-//! backend under niri), gives a view-only `ScreenCast` session; one without
-//! `ScreenCast` cannot share.
+//! session's `Notify*` calls. A portal without `RemoteDesktop` (Hyprland,
+//! wlroots compositors), or whose `RemoteDesktop` cannot create a session
+//! (GNOME's backend under niri), gives a `ScreenCast` session: input then goes
+//! through the compositor's virtual pointer and keyboard ([`virtual_input`]),
+//! else the session is view only. One without `ScreenCast` cannot share.
 //!
 //! Where the portal can (GNOME, KDE), a session may instead share a virtual
 //! display ([`Display::VIRTUAL_ID`]): the compositor adds a monitor to the
@@ -24,6 +25,7 @@ mod pipewire;
 mod pod;
 mod portal;
 mod restore;
+mod virtual_input;
 
 use std::{
 	collections::HashMap,
@@ -112,30 +114,30 @@ impl Target {
 /// `WAYLAND_DISPLAY` or `XDG_SESSION_TYPE=wayland` say so; an environment
 /// from outside the graphical session (a daemon launched over SSH, by
 /// systemd, or at login before the compositor) finds a compositor's socket
-/// in the runtime directory instead ([`compositor_listens`]), unless the
+/// in the runtime directory instead ([`compositor_in`]), unless the
 /// session type says X11.
 pub fn detect(env: &SessionEnv) -> bool {
 	let kind = env.get("XDG_SESSION_TYPE");
 	env.get("WAYLAND_DISPLAY").is_some()
 		|| kind == Some("wayland")
-		|| (kind != Some("x11") && compositor_listens(&super::runtime_dir(env)))
+		|| (kind != Some("x11") && compositor_in(&super::runtime_dir(env)).is_some())
 }
 
-/// Whether a Wayland compositor listens in runtime directory `dir`: any
-/// `wayland-*` socket there that takes a connection. A compositor takes the
-/// first free name, so not always `wayland-0` (Hyprland is often
+/// A connection to the Wayland compositor listening in runtime directory
+/// `dir`: the first `wayland-*` socket there that takes one. A compositor takes
+/// the first free name, so not always `wayland-0` (Hyprland is often
 /// `wayland-1`); the `wayland-N.lock` beside each is a plain file, and a
 /// socket whose compositor is gone refuses.
-fn compositor_listens(dir: &Path) -> bool {
-	let Ok(entries) = std::fs::read_dir(dir) else {
-		return false;
-	};
-	entries.flatten().any(|entry| {
-		entry
+fn compositor_in(dir: &Path) -> Option<UnixStream> {
+	let entries = std::fs::read_dir(dir).ok()?;
+	entries.flatten().find_map(|entry| {
+		let named = entry
 			.file_name()
 			.to_str()
-			.is_some_and(|name| name.starts_with("wayland-"))
-			&& UnixStream::connect(entry.path()).is_ok()
+			.is_some_and(|name| name.starts_with("wayland-"));
+		named
+			.then(|| UnixStream::connect(entry.path()).ok())
+			.flatten()
 	})
 }
 
@@ -186,6 +188,7 @@ pub fn open(display: &Display, env: &SessionEnv, sink: Sink) -> Result<Box<dyn S
 		plan,
 		status: status.clone(),
 		live: live.clone(),
+		env: env.clone(),
 		clipboard: clipboard.clone(),
 		chores: (chores_tx, chores_rx),
 	};
@@ -202,7 +205,6 @@ pub fn open(display: &Display, env: &SessionEnv, sink: Sink) -> Result<Box<dyn S
 		status,
 		live,
 		handshake: Some(handshake),
-		remote: plan.remote(),
 		clipboard,
 		lines: Lines::default(),
 	}))
@@ -221,6 +223,8 @@ struct Handshake {
 	status:    Arc<Status>,
 	/// Where the started session goes.
 	live:      Arc<Mutex<Option<Live>>>,
+	/// The graphical session shared.
+	env:       SessionEnv,
 	/// The clipboard, when the portal shares it.
 	clipboard: Option<Arc<chores::Clipboard>>,
 	/// The chores thread's queue (the signal thread feeds it too).
@@ -287,9 +291,16 @@ impl Handshake {
 					stencil_i18n::tr!("capture.thread_start", error = stencil_i18n::Arg::display(&e)),
 				)
 			})?;
+		// Only where the portal has no say in input: a person at the host who
+		// declined remote control has declined it.
+		let input = match session.devices {
+			None => virtual_input::Input::connect(&self.env, &session.stream),
+			Some(_) => None,
+		};
 		tracing::debug!(
 			node,
 			devices = ?session.devices,
+			virtual_input = input.is_some(),
 			clipboard = session.clipboard,
 			"portal session started"
 		);
@@ -299,6 +310,7 @@ impl Handshake {
 			session: session.path,
 			node,
 			devices: session.devices,
+			input,
 			logical: session.stream.size,
 			clipboard: session.clipboard,
 		})
@@ -315,9 +327,11 @@ struct Live {
 	session:   OwnedObjectPath,
 	/// The stream's `PipeWire` node (input names it).
 	node:      u32,
-	/// `RemoteDesktop` devices the host granted; `None` for a view-only
-	/// `ScreenCast` session.
+	/// `RemoteDesktop` devices the host granted; `None` for a `ScreenCast`
+	/// session.
 	devices:   Option<u32>,
+	/// The way in for a `ScreenCast` session's input; `None`: view only.
+	input:     Option<virtual_input::Input>,
 	/// The stream's size in the compositor's logical coordinates.
 	logical:   Option<(u32, u32)>,
 	/// The portal shares the host's clipboard with the session.
@@ -408,8 +422,6 @@ struct Wayland {
 	live:      Arc<Mutex<Option<Live>>>,
 	/// The thread starting the session.
 	handshake: Option<JoinHandle<()>>,
-	/// The portal offers `RemoteDesktop` (input at all).
-	remote:    bool,
 	/// Text crossing the host's clipboard, when the portal shares it.
 	clipboard: Option<Arc<chores::Clipboard>>,
 	/// Fractions of wheel lines not sent yet.
@@ -417,24 +429,27 @@ struct Wayland {
 }
 
 impl Wayland {
-	/// Runs `inject` with the started session when the host granted
-	/// `device`; drops the input before the session started.
+	/// Runs `portal` with the started session when the host granted `device`,
+	/// or `direct` with the compositor's own way in; drops the input before the
+	/// session started.
 	fn inject(
 		&self,
 		device: u32,
-		inject: impl FnOnce(&Live) -> Result<(), Failure>,
+		portal: impl FnOnce(&Live) -> Result<(), Failure>,
+		direct: impl FnOnce(&mut virtual_input::Input) -> Result<(), Failure>,
 	) -> Result<(), Failure> {
-		let view_only =
-			|| Failure::new(FailureKind::InputPermission, stencil_i18n::tr!("portal.view_only"));
-		if !self.remote {
-			return Err(view_only());
-		}
-		let live = self.live.lock();
-		let Some(live) = live.as_ref() else {
+		let mut live = self.live.lock();
+		let Some(live) = live.as_mut() else {
 			return Ok(());
 		};
+		if let Some(input) = &mut live.input {
+			return direct(input);
+		}
 		let Some(devices) = live.devices else {
-			return Err(view_only());
+			return Err(Failure::new(
+				FailureKind::InputPermission,
+				stencil_i18n::tr!("portal.view_only"),
+			));
 		};
 		if devices & device == 0 {
 			let message = if device == DEVICE_POINTER {
@@ -444,12 +459,12 @@ impl Wayland {
 			};
 			return Err(Failure::new(FailureKind::InputPermission, message));
 		}
-		inject(live)
+		portal(live)
 	}
 
 	/// The logical size of one display px (the stream's scale inverted).
-	fn px(&self, live: &Live) -> f64 {
-		match (self.status.frame(), live.logical) {
+	fn px(&self, logical: Option<(u32, u32)>) -> f64 {
+		match (self.status.frame(), logical) {
 			(Some((width, _)), Some((logical, _))) if width != 0 && logical != 0 => {
 				f64::from(logical) / f64::from(width)
 			},
@@ -460,18 +475,28 @@ impl Wayland {
 
 impl Source for Wayland {
 	fn motion(&mut self, x: f32, y: f32) -> Result<(), Failure> {
-		self.inject(DEVICE_POINTER, |live| {
-			let at = to_stream(x, y, self.status.frame(), live.logical);
-			let body = (&live.session, options(), live.node, at.x, at.y);
-			self.portal.notify("NotifyPointerMotionAbsolute", &body)
-		})
+		let frame = self.status.frame();
+		self.inject(
+			DEVICE_POINTER,
+			|live| {
+				let at = to_stream(x, y, frame, live.logical);
+				let body = (&live.session, options(), live.node, at.x, at.y);
+				self.portal.notify("NotifyPointerMotionAbsolute", &body)
+			},
+			// Before the first frame there is nothing to aim at.
+			|input| frame.map_or(Ok(()), |frame| input.motion(x, y, frame)),
+		)
 	}
 
 	fn button(&mut self, button: Button, down: bool) -> Result<(), Failure> {
-		self.inject(DEVICE_POINTER, |live| {
-			let body = (&live.session, options(), evdev_button(button), u32::from(down));
-			self.portal.notify("NotifyPointerButton", &body)
-		})
+		self.inject(
+			DEVICE_POINTER,
+			|live| {
+				let body = (&live.session, options(), evdev_button(button), u32::from(down));
+				self.portal.notify("NotifyPointerButton", &body)
+			},
+			|input| input.button(button, down),
+		)
 	}
 
 	fn wheel(&mut self, dx: f32, dy: f32, lines: bool) -> Result<(), Failure> {
@@ -480,43 +505,63 @@ impl Source for Wayland {
 		} else {
 			Vec::new()
 		};
-		self.inject(DEVICE_POINTER, |live| {
-			if lines {
-				for (axis, steps) in steps {
-					let body = (&live.session, options(), axis, steps);
-					self.portal.notify("NotifyPointerAxisDiscrete", &body)?;
+		let logical = self.live.lock().as_ref().and_then(|live| live.logical);
+		let px = self.px(logical);
+		let (dx, dy) = (f64::from(dx) * px, f64::from(dy) * px);
+		self.inject(
+			DEVICE_POINTER,
+			|live| {
+				if lines {
+					for &(axis, steps) in &steps {
+						let body = (&live.session, options(), axis, steps);
+						self.portal.notify("NotifyPointerAxisDiscrete", &body)?;
+					}
+					return Ok(());
 				}
-				return Ok(());
-			}
-			let px = self.px(live);
-			let finish = HashMap::from([("finish", Variant::from(false))]);
-			let body = (&live.session, finish, f64::from(dx) * px, f64::from(dy) * px);
-			self.portal.notify("NotifyPointerAxis", &body)?;
-			live.chores.scrolled();
-			Ok(())
-		})
+				let finish = HashMap::from([("finish", Variant::from(false))]);
+				let body = (&live.session, finish, dx, dy);
+				self.portal.notify("NotifyPointerAxis", &body)?;
+				live.chores.scrolled();
+				Ok(())
+			},
+			|input| {
+				if lines {
+					input.notches(steps.iter().copied())
+				} else {
+					input.scroll(dx, dy)
+				}
+			},
+		)
 	}
 
 	fn key(&mut self, code: Code, down: bool) -> Result<(), Failure> {
-		self.inject(DEVICE_KEYBOARD, |live| {
-			let Some(key) = code.evdev() else {
-				return Ok(());
-			};
-			let body = (&live.session, options(), i32::from(key), u32::from(down));
-			self.portal.notify("NotifyKeyboardKeycode", &body)
-		})
+		self.inject(
+			DEVICE_KEYBOARD,
+			|live| {
+				let Some(key) = code.evdev() else {
+					return Ok(());
+				};
+				let body = (&live.session, options(), i32::from(key), u32::from(down));
+				self.portal.notify("NotifyKeyboardKeycode", &body)
+			},
+			|input| input.key(code, down),
+		)
 	}
 
 	fn text(&mut self, text: &str) -> Result<(), Failure> {
-		self.inject(DEVICE_KEYBOARD, |live| {
-			for keysym in text.chars().filter_map(keysym) {
-				for state in [1_u32, 0] {
-					let body = (&live.session, options(), keysym, state);
-					self.portal.notify("NotifyKeyboardKeysym", &body)?;
+		self.inject(
+			DEVICE_KEYBOARD,
+			|live| {
+				for keysym in text.chars().filter_map(keysym) {
+					for state in [1_u32, 0] {
+						let body = (&live.session, options(), keysym, state);
+						self.portal.notify("NotifyKeyboardKeysym", &body)?;
+					}
 				}
-			}
-			Ok(())
-		})
+				Ok(())
+			},
+			|input| input.text(text),
+		)
 	}
 
 	fn clipboard(&mut self) -> Option<String> {

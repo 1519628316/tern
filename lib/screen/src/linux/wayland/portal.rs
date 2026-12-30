@@ -142,14 +142,27 @@ pub struct Session {
 }
 
 /// A stream a started session shares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stream {
 	/// Its `PipeWire` node.
-	pub node: u32,
+	pub node:     u32,
 	/// Its size in the compositor's logical coordinates (what input speaks).
-	pub size: Option<(u32, u32)>,
+	pub size:     Option<(u32, u32)>,
+	/// Its place in the compositor's logical coordinates.
+	pub position: Option<(i32, i32)>,
+	/// What the portal calls the output it shows: its connector's name, from
+	/// Hyprland's.
+	pub output:   Option<String>,
 	/// Its `ScreenCast` source type, from portals that say.
-	source:   Option<u32>,
+	pub source:   Option<u32>,
+}
+
+impl Stream {
+	/// Whether it shows a whole monitor, as asked: Hyprland's portal lets the
+	/// host pick a window or a region instead, and says so.
+	pub fn is_monitor(&self) -> bool {
+		self.source.is_none_or(|source| source == SOURCE_MONITOR)
+	}
 }
 
 /// What `Start` granted.
@@ -273,7 +286,7 @@ impl Portal {
 	/// desktop lacks it: GNOME's under niri; or a `RemoteDesktop`-only
 	/// backend's session reaches a `ScreenCast` backend that never made it:
 	/// Hyprland's), the session is closed and the screen shared alone through
-	/// a `ScreenCast` session, view only.
+	/// a `ScreenCast` session, which grants no input.
 	pub fn start(&self, plan: &Plan) -> Result<Session, Failure> {
 		if let Some(version) = plan.remote {
 			match self.share(plan, Some(version)) {
@@ -282,7 +295,7 @@ impl Portal {
 				{
 					tracing::warn!(
 						error = %failure,
-						"the desktop portal's remote desktop session failed; sharing view only"
+						"the desktop portal's remote desktop session failed; sharing the screen alone"
 					);
 				},
 				shared => return shared,
@@ -608,10 +621,10 @@ impl Target {
 	/// The stream `started` shares of it. A portal may ignore the source type
 	/// asked for and share something real: that is no virtual display.
 	fn stream(self, started: &Started) -> Result<Stream, Failure> {
-		let stream = *started
-			.streams
-			.first()
-			.ok_or_else(|| Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_screen")))?;
+		let stream =
+			started.streams.first().cloned().ok_or_else(|| {
+				Failure::new(FailureKind::Other, stencil_i18n::tr!("portal.no_screen"))
+			})?;
 		if self == Self::Virtual && stream.source.is_some_and(|source| source != SOURCE_VIRTUAL) {
 			return Err(Failure::new(
 				FailureKind::Unsupported,
@@ -926,8 +939,9 @@ fn string_list(value: Option<&OwnedVariant>) -> Vec<String> {
 }
 
 /// What a `Start` answer granted: `streams` (`a(ua{sv})`: node, then
-/// properties with the logical `size` as `(ii)` and the `source_type` as
-/// `u`), `devices` (`u`), `clipboard_enabled` (`b`), `restore_token` (`s`).
+/// properties with the logical `size` and `position` as `(ii)`, the
+/// `source_type` as `u` and the `mapping_id` as `s`), `devices` (`u`),
+/// `clipboard_enabled` (`b`), `restore_token` (`s`).
 fn parse_start(results: &Results) -> Started {
 	let mut started = Started::default();
 	if let Some(Variant::U32(devices)) = results.get("devices").map(|value| unwrap(value)) {
@@ -948,16 +962,16 @@ fn parse_start(results: &Results) -> Started {
 
 /// One `(ua{sv})` stream.
 fn stream(value: &Variant<'_>) -> Option<Stream> {
-	let Variant::Structure(stream) = unwrap(value) else {
+	let Variant::Structure(fields) = unwrap(value) else {
 		return None;
 	};
-	let [node, properties] = stream.fields() else {
+	let [node, properties] = fields.fields() else {
 		return None;
 	};
 	let Variant::U32(node) = unwrap(node) else {
 		return None;
 	};
-	let (mut size, mut source) = (None, None);
+	let mut stream = Stream { node: *node, ..Stream::default() };
 	if let Variant::Dict(properties) = unwrap(properties) {
 		for (key, value) in properties.iter() {
 			let Variant::Str(key) = unwrap(key) else {
@@ -969,15 +983,21 @@ fn stream(value: &Variant<'_>) -> Option<Stream> {
 						&& *width > 0
 						&& *height > 0
 					{
-						size = Some((*width as u32, *height as u32));
+						stream.size = Some((*width as u32, *height as u32));
 					}
 				},
-				("source_type", Variant::U32(kind)) => source = Some(*kind),
+				("position", Variant::Structure(pair)) => {
+					if let [Variant::I32(x), Variant::I32(y)] = pair.fields() {
+						stream.position = Some((*x, *y));
+					}
+				},
+				("mapping_id", Variant::Str(id)) => stream.output = Some(id.as_str().to_owned()),
+				("source_type", Variant::U32(kind)) => stream.source = Some(*kind),
 				_ => {},
 			}
 		}
 	}
-	Some(Stream { node: *node, size, source })
+	Some(stream)
 }
 
 /// Only a portal rejection of a selection or Start can be a rejected
@@ -1239,7 +1259,6 @@ mod tests {
 				portal,
 				live: Arc::default(),
 				handshake: Some(handshake),
-				remote: plan.remote(),
 				clipboard: None,
 				lines: Lines::default(),
 			}
@@ -1482,8 +1501,14 @@ mod tests {
 		]));
 		assert_eq!(parse_start(&results), Started {
 			streams:       vec![
-				Stream { node: 61, size: Some((1280, 800)), source: Some(SOURCE_MONITOR) },
-				Stream { node: 62, size: None, source: Some(SOURCE_MONITOR) },
+				Stream {
+					node: 61,
+					size: Some((1280, 800)),
+					position: Some((0, 0)),
+					source: Some(SOURCE_MONITOR),
+					..Stream::default()
+				},
+				Stream { node: 62, source: Some(SOURCE_MONITOR), ..Stream::default() },
 			],
 			devices:       3,
 			clipboard:     true,
@@ -1497,10 +1522,33 @@ mod tests {
 		let streams = vec![(44_u32, HashMap::from([("size", Variant::from((1920_i32, 1080_i32)))]))];
 		let results = over_the_wire(HashMap::from([("streams", Variant::from(streams))]));
 		assert_eq!(parse_start(&results), Started {
-			streams: vec![Stream { node: 44, size: Some((1920, 1080)), source: None }],
+			streams: vec![Stream { node: 44, size: Some((1920, 1080)), ..Stream::default() }],
 			..Started::default()
 		});
 		assert_eq!(parse_start(&Results::new()), Started::default());
+	}
+
+	#[test]
+	fn tells_a_monitor_from_what_hyprland_shares_instead() {
+		// xdg-desktop-portal-hyprland: a monitor by its connector's name, a
+		// window or a region by its source type alone.
+		let shared = |source: u32, name: Option<&str>| {
+			let mut stream = HashMap::from([
+				("position", Variant::from((1920_i32, -200_i32))),
+				("source_type", Variant::from(source)),
+			]);
+			if let Some(name) = name {
+				stream.insert("mapping_id", Variant::from(name));
+			}
+			let streams = vec![(7_u32, stream)];
+			let results = over_the_wire(HashMap::from([("streams", Variant::from(streams))]));
+			parse_start(&results).streams.remove(0)
+		};
+		let monitor = shared(SOURCE_MONITOR, Some("DP-2"));
+		assert!(monitor.is_monitor());
+		assert_eq!((monitor.output.as_deref(), monitor.position), (Some("DP-2"), Some((1920, -200))));
+		assert!(!shared(2, None).is_monitor(), "a window");
+		assert!(!shared(SOURCE_VIRTUAL, None).is_monitor(), "a region");
 	}
 
 	#[test]
