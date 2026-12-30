@@ -668,7 +668,9 @@ impl App {
 		// session or a resume keeps the scrollback, not its agent routes.
 		let reopened = self.session.opening.as_ref() == Some(&id);
 		let selection = self.saved_selection(&id);
-		let unsaved = selection.is_none();
+		// A copy opening for the first time has only its parent's choice.
+		let copied = !self.session.started && matches!(self.launch.start, Start::Fork(_));
+		let unsaved = selection.is_none() || copied;
 		let replayed = reopened && self.agent.caps().is_some_and(|c| c.load_session);
 		self.session.opening = None;
 		if self.agy() && self.session.id.is_some() {

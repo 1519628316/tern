@@ -257,13 +257,24 @@ fn a_fork_opens_on_the_level_of_the_chat_it_copies() {
 	drop(extra(state.path()));
 	// `/fork` opens the copy in a pane of its own, so with another agy, which
 	// knows nothing of the level.
-	let mut chat = chat_in(state.path(), true);
-	chat.app.session.id = None;
-	chat.app.launch.start = Start::Fork("s1".to_owned());
-	chat.app.open_start();
-	chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": "s2"})));
-	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
-	assert_eq!(set(&chat, 3), (json!("s2"), json!("xhigh")));
+	let forked = |to: &str, effort: Option<&str>| {
+		let mut chat = chat_in(state.path(), true);
+		chat.app.session.id = None;
+		chat.app.launch.start = Start::Fork("s1".to_owned());
+		chat.app.launch.effort = effort.map(str::to_owned);
+		chat.app.open_start();
+		chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": to})));
+		chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+		chat
+	};
+	assert_eq!(set(&forked("s2", None), 3), (json!("s2"), json!("xhigh")));
+
+	// Launched on the level agy opens with, the copy needs no request, and is
+	// still on that level the next time.
+	assert!(!forked("s3", Some("high")).app.settling());
+	let mut again = chat_in(state.path(), true);
+	reopen(&mut again, "s3", neon("high"));
+	assert!(!again.app.settling());
 }
 
 #[test]

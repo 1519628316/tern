@@ -148,17 +148,13 @@ impl App {
 						if let Some(selection) = selection {
 							selection.save(&self.launch.state_dir, &r.session_id);
 						}
-						let default = self.configured_model();
-						self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
+						self.session_opened(ui, r.session_id, r.modes, r.config_options);
 					},
 					Err(err) => self.malformed("session/new", &err),
 				}
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
-				Ok(r) => {
-					let default = self.configured_model();
-					self.adopt(ui, id, r.modes, r.config_options, default.as_deref());
-				},
+				Ok(r) => self.session_opened(ui, id, r.modes, r.config_options),
 				Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 			},
 			Pending::Resume(id) => {
@@ -172,8 +168,7 @@ impl App {
 								agent = self.name()
 							),
 						);
-						let default = self.configured_model();
-						self.adopt(ui, id, r.modes, r.config_options, default.as_deref());
+						self.session_opened(ui, id, r.modes, r.config_options);
 					},
 					Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 				}
@@ -188,7 +183,7 @@ impl App {
 							self.reopen(r.session_id);
 						} else {
 							self.transcript.forget_rewind_context();
-							self.adopt(ui, r.session_id, r.modes, r.config_options, None);
+							self.session_opened(ui, r.session_id, r.modes, r.config_options);
 						}
 					},
 					Err(err) => self.malformed("session/fork", &err),
@@ -311,11 +306,18 @@ impl App {
 		}
 	}
 
-	/// The model agy's own settings start a chat on. Over ACP it opens each
-	/// one on a model of its own instead.
-	fn configured_model(&self) -> Option<String> {
-		let home = self.home.as_deref().filter(|_| self.agy())?;
-		crate::agy::default_model(home)
+	/// Session `id` opened. Over ACP, agy opens every one on the same model,
+	/// so a chat with no saved choice goes on the one in agy's settings.
+	fn session_opened(
+		&mut self,
+		ui: &mut Ui,
+		id: acp::SessionId,
+		modes: Option<acp::SessionModeState>,
+		config: Option<Vec<acp::SessionConfigOption>>,
+	) {
+		let home = self.home.as_deref().filter(|_| self.agy());
+		let default = home.and_then(crate::agy::default_model);
+		self.adopt(ui, id, modes, config, default.as_deref());
 	}
 
 	/// Roll back only the value this request put on screen. An agent
