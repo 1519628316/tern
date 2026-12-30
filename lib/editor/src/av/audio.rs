@@ -583,7 +583,7 @@ impl AudioView {
 		self.duration_secs = None;
 		self.last_pos_secs = 0.0;
 
-		let title = file_display_name(&self.name, "Audio");
+		let title = file_display_name(&self.name, &stencil_i18n::tr!("av.audio"));
 		doc.set_text(self.title_el, &title);
 		doc.set_text(self.sub_el, "");
 		doc.set_text(self.badge_el, "");
@@ -720,7 +720,10 @@ impl AudioView {
 					.title
 					.as_deref()
 					.filter(|s| !s.trim().is_empty())
-					.map_or_else(|| file_display_name(&self.name, "Audio"), str::to_owned);
+					.map_or_else(
+						|| file_display_name(&self.name, &stencil_i18n::tr!("av.audio")),
+						str::to_owned,
+					);
 				doc.set_text(self.title_el, &title);
 
 				let sub = match (

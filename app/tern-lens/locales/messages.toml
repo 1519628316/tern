@@ -17611,8 +17611,8 @@ zh-Hans = "名称"
 zh-Hant = "名稱"
 
 [system.pages]
-en = "{count} {count, plural, one {page} other {pages}}"
-vi = "{count} {count, plural, other {trang}}"
+en = "{count, plural, one {# page} other {# pages}}"
+vi = "{count, plural, other {# trang}}"
 
 [system.pid]
 en = "PID"

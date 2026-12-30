@@ -1207,10 +1207,7 @@ fn vm_stat(texts: &[&str]) -> Option<Node> {
 			let value = if pages {
 				vec![
 					span(human(n * page), "num"),
-					span(
-						format!("  {}", stencil_i18n::tr!("system.pages", count = grouped(*n))),
-						"muted",
-					),
+					span(format!("  {}", stencil_i18n::tr!("system.pages", count = *n)), "muted"),
 				]
 			} else {
 				vec![span(grouped(*n), "num")]
@@ -2181,6 +2178,16 @@ mod tests {
 		let all = text(&v);
 		assert!(all.contains("26.9 GiB"), "{all}");
 		assert!(all.contains("19,945,191,427"));
+		// The plural argument must stay a raw number: a grouped "1,000"
+		// string cannot be parsed by the formatter and leaks ICU syntax.
+		for (count, expected) in [(999, "999 pages"), (1000, "1,000 pages")] {
+			let input = format!(
+				"Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: {count}.\n"
+			);
+			let all = text(&run("vm_stat", &input));
+			assert!(all.contains(expected), "{all}");
+			assert!(!all.contains("plural"), "{all}");
+		}
 	}
 
 	#[test]

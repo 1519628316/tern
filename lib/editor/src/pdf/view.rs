@@ -363,6 +363,10 @@ pub struct PdfView {
 	next_btn:        NodeId,
 	/// Zoom readout label (`"Fit"`, `"125%"`).
 	zoom_readout:    NodeId,
+	/// Zoom cycle button wrapping [`Self::zoom_readout`].
+	zoom_btn:        NodeId,
+	/// Outline sidebar heading label.
+	outline_title:   NodeId,
 	/// Shared scene read by [`PdfStagePainted`].
 	scene:           Shared,
 	/// Shared font handle for `PdfDrawing::new`.
@@ -455,6 +459,8 @@ pub struct PdfView {
 	last_cursor:     Option<Cursor>,
 	/// Monotonic key for `.ed-pdf-overlay` reconciliation.
 	overlay_gen:     u64,
+	/// Localization revision the mount-time labels were rendered with.
+	i18n_revision:   u64,
 }
 
 impl PdfView {
@@ -463,6 +469,7 @@ impl PdfView {
 		let (
 			mut shell,
 			mut sidebar,
+			mut outline_title,
 			mut outline_list,
 			mut scroll,
 			mut canvas,
@@ -476,13 +483,14 @@ impl PdfView {
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
+			NodeId::default(),
 		);
 		let root = ui!(retain ui, parent =>
 			<div class="ed-pdf" tabindex="0" role="document" aria-label={stencil_i18n::tr!("pdf.document")}>
 				<div ref={&mut shell} class="ed-pdf-shell">
 					<aside ref={&mut sidebar} class="ed-pdf-outline ed-off" aria-label={stencil_i18n::tr!("pdf.document_outline")}>
 						<div class="ed-pdf-outline-head">
-							<span class="ed-pdf-outline-title">{stencil_i18n::tr!("pdf.outline")}</span>
+							<span ref={&mut outline_title} class="ed-pdf-outline-title">{stencil_i18n::tr!("pdf.outline")}</span>
 						</div>
 						<div ref={&mut outline_list} class="ed-pdf-outline-list" role="tree"/>
 					</aside>
@@ -503,10 +511,12 @@ impl PdfView {
 			mut page_readout,
 			mut next_slot,
 			mut zoom_out_slot,
+			mut zoom_btn,
 			mut zoom_readout,
 			mut zoom_in_slot,
 			mut rotate_slot,
 		) = (
+			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
@@ -526,7 +536,7 @@ impl PdfView {
 				<span ref={&mut next_slot}/>
 				<span class="ed-pdf-sep" aria-hidden="true"/>
 				<span ref={&mut zoom_out_slot}/>
-				<button class="ed-pdf-zoom-btn" title={stencil_i18n::tr!("pdf.cycle_zoom")} aria-label={stencil_i18n::tr!("media_image.zoom")}
+				<button ref={&mut zoom_btn} class="ed-pdf-zoom-btn" title={stencil_i18n::tr!("pdf.cycle_zoom")} aria-label={stencil_i18n::tr!("media_image.zoom")}
 					on:pointerdown={|_, ev| ev.stop()}
 					on:click={move |ui, _| {
 						PdfHandle::from_root(root).with(ui, |ui, view| {
@@ -667,6 +677,8 @@ impl PdfView {
 			page_readout,
 			next_btn,
 			zoom_readout,
+			zoom_btn,
+			outline_title,
 			scene,
 			fonts,
 			cache: PageCache::new(CACHE_BUDGET_BYTES),
@@ -712,6 +724,7 @@ impl PdfView {
 			next_disabled: true,
 			last_cursor: None,
 			overlay_gen: 0,
+			i18n_revision: stencil_i18n::revision(),
 		};
 		ui.set_state(root, view);
 		PdfHandle::from_root(root)
@@ -873,6 +886,31 @@ impl PdfView {
 	/// changes, and queues visible pages when dirty.
 	pub fn tick(&mut self, ui: &mut Document, now: f64) -> bool {
 		let mut busy = false;
+
+		// 0a. A language switch re-renders mount-time labels in place; the
+		// open document, scroll position and zoom stay untouched.
+		let revision = stencil_i18n::revision();
+		if revision != self.i18n_revision {
+			self.i18n_revision = revision;
+			ui.set_attr(self.root, "aria-label", stencil_i18n::tr!("pdf.document").into_owned());
+			ui.set_attr(
+				self.sidebar,
+				"aria-label",
+				stencil_i18n::tr!("pdf.document_outline").into_owned(),
+			);
+			ui.set_text(self.outline_title, &stencil_i18n::tr!("pdf.outline"));
+			ui.set_attr(self.zoom_btn, "title", stencil_i18n::tr!("pdf.cycle_zoom").into_owned());
+			ui.set_attr(
+				self.zoom_btn,
+				"aria-label",
+				stencil_i18n::tr!("media_image.zoom").into_owned(),
+			);
+			self.shown_zoom_text.clear();
+			self.sync_toolbar_readouts(ui);
+			if self.locked {
+				self.show_password_prompt(ui, false);
+			}
+		}
 
 		// 0. Settle live GPU preview zoom once its debounce window elapses.
 		if let Some(live) = self.live_zoom
@@ -1795,7 +1833,7 @@ impl PdfView {
 					<div class="ed-pdf-lock" role="dialog" aria-label={stencil_i18n::tr!("pdf.unlock_encrypted")}>
 						<span class="ed-pdf-lock-ic"><i:lock/></span>
 						<div class="ed-pdf-lock-t">{stencil_i18n::tr!("pdf.password_protected")}</div>
-						<div class="ed-pdf-lock-s">"Enter the password to view this document."</div>
+						<div class="ed-pdf-lock-s">{stencil_i18n::tr!("pdf.password_instruction")}</div>
 						<div class="ed-pdf-lock-row">
 							<input ref={&mut pw} class="ed-pdf-pw" type="password" placeholder={stencil_i18n::tr!("pdf.password_placeholder")} autocomplete="off"
 								aria-label={stencil_i18n::tr!("pdf.password_label")}

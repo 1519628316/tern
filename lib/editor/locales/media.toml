@@ -6330,6 +6330,10 @@ vi = "Mở khóa PDF đã mã hóa"
 en = "This PDF is password protected"
 vi = "PDF này được bảo vệ bằng mật khẩu"
 
+[pdf.password_instruction]
+en = "Enter the password to view this document."
+vi = "Nhập mật khẩu để xem tài liệu này."
+
 [pdf.password_placeholder]
 en = "Password"
 vi = "Mật khẩu"
