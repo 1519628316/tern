@@ -45,6 +45,7 @@ use crate::{
 	},
 	custom::{FilterDesc, FilterKind, PaintDesc, PaintKind},
 	damage::mix,
+	discard::discard,
 	gpu::{
 		self, Bind, Blend, Caps, Entry, EntryKind, Factor, Format, LayoutDesc, Load, PassDesc,
 		SamplerDesc, Stages, Store, TextureCopy, TextureDesc, TextureWrite, Topology, Uses,
@@ -542,40 +543,43 @@ struct FreeImages {
 }
 
 impl FreeImages {
-	/// Keeps `entry` for reuse, dropping the oldest beyond the byte budget.
+	/// Keeps `entry` for reuse, discarding the oldest beyond the byte budget.
 	fn put(&mut self, entry: ImageEntry) {
 		let bytes = entry.bytes();
 		if bytes > FREE_IMAGE_BYTES {
+			discard([entry]);
 			return;
 		}
 		self.bytes += bytes;
 		self.entries.push_back((entry, web_time::Instant::now()));
-		while self.bytes > FREE_IMAGE_BYTES {
-			let Some((old, _)) = self.entries.pop_front() else {
-				break;
-			};
+		discard(std::iter::from_fn(|| {
+			let (old, _) = self
+				.entries
+				.pop_front_if(|_| self.bytes > FREE_IMAGE_BYTES)?;
 			self.bytes -= old.bytes();
-		}
+			Some(old)
+		}));
 	}
 
-	/// Drops the images freed too long before `now`. Returns how long until
-	/// the next one goes (`None`: none is left).
+	/// Discards the images freed too long before `now`. Returns how long
+	/// until the next one goes (`None`: none is left).
 	fn age(&mut self, now: web_time::Instant) -> Option<std::time::Duration> {
-		while let Some((old, _)) = self
-			.entries
-			.pop_front_if(|(_, since)| spare_for(*since, now).is_none())
-		{
+		discard(std::iter::from_fn(|| {
+			let (old, _) = self
+				.entries
+				.pop_front_if(|(_, since)| spare_for(*since, now).is_none())?;
 			self.bytes -= old.bytes();
-		}
+			Some(old)
+		}));
 		self
 			.entries
 			.front()
 			.and_then(|(_, since)| spare_for(*since, now))
 	}
 
-	/// Drops every image kept for reuse.
+	/// Discards every image kept for reuse.
 	fn clear(&mut self) {
-		self.entries.clear();
+		discard(self.entries.drain(..));
 		self.bytes = 0;
 	}
 
@@ -3719,7 +3723,7 @@ impl Renderer {
 			"render options changed"
 		);
 		if samples != self.samples() {
-			self.multisampled = None;
+			discard(self.multisampled.take());
 			let sh = shared_mut(&mut self.sh);
 			sh.pipes.drawables.retain(|r| r.samples == 1);
 			sh.pipes.blit_over.retain(|&(_, n), _| n == 1);
@@ -4035,7 +4039,7 @@ impl Renderer {
 			#[cfg(native)]
 			self.root.device.retire_completed();
 			self.ended = None;
-			self.multisampled = None;
+			discard(self.multisampled.take());
 			if self.drawn.is_none() {
 				self.root.rest(&self.sh, ended);
 			}
@@ -4087,7 +4091,7 @@ impl Renderer {
 		#[cfg(native)]
 		self.root.device.retire_completed();
 		self.ended = None;
-		self.multisampled = None;
+		discard(self.multisampled.take());
 		let now = web_time::Instant::now();
 		if self.drawn.is_some() {
 			self.root.release_targets(&self.sh, now);
@@ -4103,13 +4107,12 @@ impl Renderer {
 	/// one goes. Between frames.
 	pub(crate) fn trim_spares(&mut self, now: web_time::Instant) -> Option<std::time::Duration> {
 		let recycler = &self.sh.recycler;
-		self.scratch.retain_mut(|s| {
-			let keep = spare_for(s.used, now).is_some();
-			if !keep {
-				s.canvas.recycle_into(recycler, s.used);
-			}
-			keep
-		});
+		for s in self
+			.scratch
+			.extract_if(.., |s| spare_for(s.used, now).is_none())
+		{
+			s.canvas.recycle_into(recycler, s.used);
+		}
 		let scratch = self
 			.scratch
 			.iter()
@@ -5188,7 +5191,7 @@ impl Renderer {
 					.min_by_key(|(_, s)| s.used)
 					.map(|(i, _)| i)
 			{
-				let mut old = self.scratch.swap_remove(oldest);
+				let old = self.scratch.swap_remove(oldest);
 				old.canvas.recycle_into(&self.sh.recycler, old.used);
 			}
 			tracing::debug!(width = px[0], height = px[1], "scratch canvas created");
@@ -5546,7 +5549,7 @@ impl Renderer {
 	/// targets do not stay allocated while the window idles.
 	pub fn release_side_canvases(&mut self) {
 		let recycler = &self.sh.recycler;
-		for mut scratch in self.scratch.drain(..) {
+		for scratch in self.scratch.drain(..) {
 			scratch.canvas.recycle_into(recycler, scratch.used);
 		}
 	}

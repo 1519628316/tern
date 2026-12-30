@@ -1746,6 +1746,47 @@ fn an_idle_window_lets_go_of_spare_targets_and_images() {
 	assert!(held.root.total() > 0, "what the window shows stays");
 }
 
+/// A driver that sits in the call freeing a spare (short of memory, it can
+/// for seconds) holds up neither the window letting go of it nor the frames
+/// drawn meanwhile, which make bindings of their own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_driver_slow_to_free_a_spare_holds_up_no_window() {
+	let gpu = Gpu::new().unwrap();
+	let mut renderer = Renderer::new(&gpu);
+	renderer.set_options(&gpu, &RenderOptions {
+		fragment_retain_age: Duration::ZERO,
+		..Default::default()
+	});
+	let mut shown = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	shown.fragment(Rect::new(8.0, 8.0, 40.0, 30.0), &fragment(1, FragmentId::next()));
+	frame(&mut renderer, &gpu, &shown);
+	let image = renderer.render_to_texture(&gpu, &shown, &mut NoGlyphs, 32, 16, 1.0, Rgba::BLACK);
+	frame(&mut renderer, &gpu, &Scene::new(stencil_color::Rgba8::TRANSPARENT));
+	renderer.remove_image(image);
+	renderer.trim_fragments();
+	gpu.device.wait();
+	let Some(open) = gpu.device.stall_frees() else {
+		return; // Only Vulkan has descriptor sets to free.
+	};
+	let (done, landed) = flume::bounded(2);
+	let steps = std::thread::scope(|scope| {
+		stencil_thread::Builder::new("window", Qos::Interactive)
+			.spawn_scoped(scope, || {
+				assert_eq!(renderer.trim_spares(Instant::now() + SPARE_AGE), None);
+				let _ = done.send("let go");
+				frame(&mut renderer, &gpu, &shown);
+				let _ = done.send("drew");
+			})
+			.unwrap();
+		let step = || landed.recv_timeout(Duration::from_secs(20)).ok();
+		let steps = [step(), step()];
+		drop(open);
+		steps
+	});
+	assert_eq!(steps, [Some("let go"), Some("drew")], "the window waited for the driver");
+}
+
 /// A half transparent layer, whose target returns to the root's pool.
 fn layered(opacity: f32) -> Scene {
 	let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
@@ -2532,7 +2573,6 @@ fn free_targets_move_between_canvases_through_the_recycler() {
 	assert_eq!(c.timings.created, 1);
 	let dims = c.frame.frame_dims;
 	c.recycle_into(&sh.recycler, Instant::now());
-	assert!(c.frame.frame_target.is_none() && c.damage.full_redraw, "a recycled canvas starts over");
 	ensure_frame(&mut b, sh, device, [250, 90]);
 	assert_eq!(b.timings.created, 0, "a dropped canvas's frame serves another frame");
 	assert_eq!(b.frame.frame_target.as_ref().map(|t| [t.w, t.h]), Some(dims));

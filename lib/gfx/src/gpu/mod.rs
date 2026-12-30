@@ -213,6 +213,17 @@ impl<B: Backend> Adapter<B> {
 	}
 }
 
+#[cfg(all(test, target_os = "linux"))]
+impl Device {
+	/// [`vulkan::Device::stall_frees`]; `None` on OpenGL.
+	pub(crate) fn stall_frees(&self) -> Option<flume::Sender<()>> {
+		match self.0.raw.either() {
+			Either::A(device) => Some(device.stall_frees()),
+			Either::B(_) => None,
+		}
+	}
+}
+
 #[cfg(target_os = "linux")]
 impl Adapter {
 	/// The Vulkan adapters [`Self::list`] lists first.

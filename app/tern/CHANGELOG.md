@@ -58,6 +58,7 @@ versions (`src/changelog.rs`).
 - On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds on a machine without a GPU driver
 - Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine or a slow disk
 - On Linux, moving the pointer over something new could freeze the window while a slow disk loaded the cursor theme
+- A window could freeze for seconds while the graphics driver was slow to free memory it no longer needed
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer

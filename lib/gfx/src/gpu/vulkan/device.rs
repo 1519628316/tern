@@ -147,27 +147,50 @@ struct Flights {
 }
 
 /// One descriptor pool and how many live descriptor sets belong to it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 struct PoolEntry {
-	raw:  vk::DescriptorPool,
-	live: usize,
+	raw:     vk::DescriptorPool,
+	live:    usize,
+	/// While a thread frees sets of the pool, unlocked: those let go of
+	/// since, which it frees next.
+	freeing: Option<SmallVec<[vk::DescriptorSet; 4]>>,
+}
+
+/// What the thread freeing a pool's sets does next ([`DescriptorPools::next`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Freeing {
+	/// Free these sets, then ask again.
+	Sets(SmallVec<[vk::DescriptorSet; 4]>),
+	/// Destroy the pool, which was drained and taken out.
+	Pool,
+	/// Nothing: the pool serves allocations again.
+	Done,
 }
 
 /// Descriptor pools; newer pools are tried first and drained non-last pools are
 /// reclaimed.
+///
+/// A pool is used by one thread at a time: under the lock to allocate, and
+/// unlocked to free, when allocations pass it over instead of waiting for the
+/// driver.
 #[derive(Debug, Default)]
 pub struct DescriptorPools {
 	pools: Vec<PoolEntry>,
 }
 
 impl DescriptorPools {
-	/// Tries allocating from existing pools in reverse order (newest first),
-	/// incrementing `live` on the pool that succeeds.
+	/// Tries allocating from the pools no thread frees sets of in reverse
+	/// order (newest first), incrementing `live` on the pool that succeeds.
 	fn try_allocate<T>(
 		&mut self,
 		mut alloc: impl FnMut(vk::DescriptorPool) -> Result<T, vk::Result>,
 	) -> Result<Option<(vk::DescriptorPool, T)>, vk::Result> {
-		for entry in self.pools.iter_mut().rev() {
+		for entry in self
+			.pools
+			.iter_mut()
+			.rev()
+			.filter(|entry| entry.freeing.is_none())
+		{
 			match alloc(entry.raw) {
 				Ok(set) => {
 					entry.live += 1;
@@ -182,22 +205,39 @@ impl DescriptorPools {
 
 	/// Records a newly created pool with one live set already allocated from it.
 	fn push_allocated(&mut self, raw: vk::DescriptorPool) {
-		self.pools.push(PoolEntry { raw, live: 1 });
+		self.pools.push(PoolEntry { raw, live: 1, freeing: None });
 	}
 
-	/// Decrements `pool`'s live count and removes it when drained and not the
-	/// sole remaining pool. Returns `true` when the caller must destroy `pool`.
-	fn release(&mut self, pool: vk::DescriptorPool) -> bool {
-		let Some(at) = self.pools.iter().position(|entry| entry.raw == pool) else {
+	/// Lets go of `set` of `pool`. Returns whether the caller frees the
+	/// pool's sets now, as [`Self::next`] says until it is done; otherwise
+	/// the thread already doing so frees this one too.
+	fn release(&mut self, pool: vk::DescriptorPool, set: vk::DescriptorSet) -> bool {
+		let Some(entry) = self.pools.iter_mut().find(|entry| entry.raw == pool) else {
 			return false;
 		};
+		let first = entry.freeing.is_none();
+		entry.freeing.get_or_insert_default().push(set);
+		first
+	}
+
+	/// What the thread freeing `pool`'s sets does next. Once none is left, a
+	/// drained pool goes unless it is the sole remaining one.
+	fn next(&mut self, pool: vk::DescriptorPool) -> Freeing {
+		let Some(at) = self.pools.iter().position(|entry| entry.raw == pool) else {
+			return Freeing::Done;
+		};
 		let entry = &mut self.pools[at];
-		entry.live = entry.live.saturating_sub(1);
+		let sets = entry.freeing.take().unwrap_or_default();
+		if !sets.is_empty() {
+			entry.live = entry.live.saturating_sub(sets.len());
+			entry.freeing = Some(SmallVec::new());
+			return Freeing::Sets(sets);
+		}
 		if entry.live == 0 && self.pools.len() > 1 {
 			self.pools.remove(at);
-			return true;
+			return Freeing::Pool;
 		}
-		false
+		Freeing::Done
 	}
 }
 
@@ -351,6 +391,8 @@ struct TestFaults {
 	queue_idle_results: VecDeque<Result<(), vk::Result>>,
 	/// Count of `vkQueueWaitIdle` calls made for drain/recovery paths.
 	queue_idles:        usize,
+	/// The next `vkFreeDescriptorSets` call waits until its sender drops.
+	free_gate:          Option<flume::Receiver<()>>,
 }
 
 /// One submission lane. Uploads, stream reuse, and flight retirement all use
@@ -685,21 +727,46 @@ impl Core {
 		Ok((pool, sets[0]))
 	}
 
-	/// Frees a descriptor set no work reads any more.
+	/// Frees a descriptor set no work reads any more. The driver may take its
+	/// time: no lock is held meanwhile.
 	pub fn free_set(&self, pool: vk::DescriptorPool, set: vk::DescriptorSet) {
-		let destroy = {
-			let mut pools = self.descriptors.lock();
-			// SAFETY: the pool allows freeing sets and is used under the lock.
-			let _ = unsafe { self.raw.free_descriptor_sets(pool, &[set]) };
-			pools.release(pool)
-		};
-		if destroy {
-			// SAFETY: `live` reached 0 and `pool` was removed under the lock, so
-			// no live descriptor set belongs to it, no thread can allocate from
-			// it, and `free_set` only runs after GPU work reading its sets has
-			// completed.
-			unsafe { self.raw.destroy_descriptor_pool(pool, None) };
+		if !self.descriptors.lock().release(pool, set) {
+			return;
 		}
+		loop {
+			let next = self.descriptors.lock().next(pool);
+			match next {
+				// SAFETY: the pool allows freeing sets, each was let go of once,
+				// and until `next` is done no other thread uses the pool.
+				Freeing::Sets(sets) => unsafe { self.free_descriptor_sets(pool, &sets) },
+				Freeing::Pool => {
+					// SAFETY: `live` reached 0 and `pool` was removed under the
+					// lock, so no live descriptor set belongs to it, no thread can
+					// allocate from it, and `free_set` only runs after GPU work
+					// reading its sets has completed.
+					unsafe { self.raw.destroy_descriptor_pool(pool, None) };
+					return;
+				},
+				Freeing::Done => return,
+			}
+		}
+	}
+
+	/// Calls `vkFreeDescriptorSets`, held up by tests where configured.
+	///
+	/// # Safety
+	/// No work reads `sets`, which came from `pool` and are freed once, and
+	/// nothing else uses `pool` during the call.
+	unsafe fn free_descriptor_sets(&self, pool: vk::DescriptorPool, sets: &[vk::DescriptorSet]) {
+		#[cfg(test)]
+		{
+			let gate = self.test_faults.lock().free_gate.take();
+			if let Some(gate) = gate {
+				let _ = gate.recv();
+			}
+		}
+		// SAFETY: the caller upholds it. The call only ever succeeds.
+		let _ = unsafe { self.raw.free_descriptor_sets(pool, sets) };
 	}
 
 	/// The render pass of `key`, made once.
@@ -1895,6 +1962,15 @@ impl Device {
 		&self.core
 	}
 
+	/// Has the driver sit in the next `vkFreeDescriptorSets` until the
+	/// returned sender drops.
+	#[cfg(all(test, target_os = "linux"))]
+	pub(crate) fn stall_frees(&self) -> flume::Sender<()> {
+		let (open, gate) = flume::bounded(0);
+		self.core.test_faults.lock().free_gate = Some(gate);
+		open
+	}
+
 	/// Opens `adapter`'s device.
 	pub fn open(adapter: &Adapter, faults: Arc<Faults>) -> Result<Self, Error> {
 		let instance = &adapter.instance;
@@ -2269,8 +2345,9 @@ impl backend::Device<Vulkan> for Device {
 #[cfg(test)]
 mod tests {
 	use ash::vk::{self, Handle as _};
+	use smallvec::smallvec;
 
-	use super::DescriptorPools;
+	use super::{DescriptorPools, Freeing};
 
 	#[test]
 	fn worker_copy_imports_pending_uploads_and_exports_visible_texels() {
@@ -3126,6 +3203,10 @@ mod tests {
 		vk::DescriptorPool::from_raw(id)
 	}
 
+	fn set(id: u64) -> vk::DescriptorSet {
+		vk::DescriptorSet::from_raw(id)
+	}
+
 	#[test]
 	fn descriptor_pools_retry_earlier_pools_before_growing() {
 		let mut pools = DescriptorPools::default();
@@ -3169,14 +3250,18 @@ mod tests {
 		pools.push_allocated(pool(2));
 
 		// Draining pool 1 while pool 2 exists destroys pool 1.
-		assert!(pools.release(pool(1)));
+		assert!(pools.release(pool(1), set(1)));
+		assert_eq!(pools.next(pool(1)), Freeing::Sets(smallvec![set(1)]));
+		assert_eq!(pools.next(pool(1)), Freeing::Pool);
 		assert_eq!(pools.pools.len(), 1);
 		assert_eq!(pools.pools[0].raw, pool(2));
 		assert_eq!(pools.pools[0].live, 1);
 
 		// Draining the sole remaining pool keeps it warm instead of destroying
 		// it.
-		assert!(!pools.release(pool(2)));
+		assert!(pools.release(pool(2), set(2)));
+		assert_eq!(pools.next(pool(2)), Freeing::Sets(smallvec![set(2)]));
+		assert_eq!(pools.next(pool(2)), Freeing::Done);
 		assert_eq!(pools.pools.len(), 1);
 		assert_eq!(pools.pools[0].live, 0);
 
@@ -3185,6 +3270,25 @@ mod tests {
 		assert_eq!(pools.pools[0].live, 1);
 
 		// Unknown pool handle is a no-op.
-		assert!(!pools.release(pool(99)));
+		assert!(!pools.release(pool(99), set(3)));
+	}
+
+	#[test]
+	fn a_pool_being_freed_from_takes_no_other_call_until_it_is_done() {
+		let mut pools = DescriptorPools::default();
+		pools.push_allocated(pool(1));
+		assert_eq!(pools.try_allocate(|_| Ok(())), Ok(Some((pool(1), ()))));
+		assert!(pools.release(pool(1), set(1)));
+		assert_eq!(pools.next(pool(1)), Freeing::Sets(smallvec![set(1)]));
+
+		// Another thread meanwhile: its set is left to the first, and it
+		// allocates elsewhere.
+		assert!(!pools.release(pool(1), set(2)));
+		assert_eq!(pools.try_allocate(|_| Ok(())), Ok(None));
+		pools.push_allocated(pool(2));
+
+		assert_eq!(pools.next(pool(1)), Freeing::Sets(smallvec![set(2)]));
+		assert_eq!(pools.next(pool(1)), Freeing::Pool);
+		assert_eq!(pools.try_allocate(|_| Ok(())), Ok(Some((pool(2), ()))));
 	}
 }
