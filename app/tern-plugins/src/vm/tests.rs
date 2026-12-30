@@ -918,6 +918,22 @@ fn fetch_results_surface_through_ready() {
 	assert_eq!(summary, "404|gone|a, b|nil|false|0|true|true|0|false|true");
 }
 
+fn remove_result(vm: &Vm, path: &str) -> Result<Value, String> {
+	let fs: Table = vm.api().get("fs").unwrap();
+	let remove: Function = fs.get("remove").unwrap();
+	let value: AnyUserData = remove.call(path).unwrap();
+	let id = value.borrow::<Awaitable>().unwrap().id;
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		let _ = vm.ready();
+		if let Some(result) = vm.outcome(id) {
+			return result;
+		}
+		assert!(Instant::now() < deadline, "file removal never settled");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
 #[test]
 fn kv_and_fs() {
 	let f = fixture(&[]);
@@ -936,12 +952,12 @@ fn kv_and_fs() {
 		assert(tern.fs.exists("out/deep/a.txt"))
 		assert(tern.fs.list("out")[1] == "deep")
 		assert(tern.json.encode(tern.fs.list("out/deep")) == '["a.txt"]')
-		tern.fs.remove("out")
-		assert(not tern.fs.exists("out"))
 		assert(not pcall(tern.fs.read, "nope.txt"))
 		"#,
 	)
 	.unwrap();
+	remove_result(&f.vm, "out").unwrap();
+	assert!(!f.dir.join("out").exists());
 	let data = PathBuf::from(eval::<String>(&f.vm, "return tern.plugin.data").unwrap());
 	let kv: serde_json::Value =
 		serde_json::from_slice(&fs::read(data.join("kv.json")).unwrap()).unwrap();
@@ -1110,16 +1126,15 @@ fn write_root_blocks_traversal_and_allows_new_descendants() {
 	let f = fixture(&[]);
 	let root = f.dir.join("workspace");
 	fs::create_dir(&root).unwrap();
+	fs::write(f.dir.join("snippet"), "keep").unwrap();
 	f.vm.set_write_root(Some(root));
 	eval::<()>(&f.vm, "tern.fs.mkdir('workspace/a'); tern.fs.write('workspace/a/file', 'ok')")
 		.unwrap();
-	for code in [
-		"tern.fs.write('outside', 'bad')",
-		"tern.fs.mkdir('workspace/../outside')",
-		"tern.fs.remove('workspace/../snippet')",
-	] {
+	for code in ["tern.fs.write('outside', 'bad')", "tern.fs.mkdir('workspace/../outside')"] {
 		assert!(eval::<()>(&f.vm, code).is_err(), "{code}");
 	}
+	assert!(remove_result(&f.vm, "workspace/../snippet").is_err());
+	assert_eq!(fs::read_to_string(f.dir.join("snippet")).unwrap(), "keep");
 	assert_eq!(fs::read_to_string(f.dir.join("workspace/a/file")).unwrap(), "ok");
 }
 
@@ -1135,7 +1150,7 @@ fn carly_writes_refuse_symlink_escapes_while_modules_resolve_anywhere() {
 	f.vm.set_write_root(Some(f.dir.clone()));
 	assert!(eval::<()>(&f.vm, "tern.fs.write('escape/file', 'bad')").is_err());
 	assert!(eval::<()>(&f.vm, "tern.fs.mkdir('escape/new')").is_err());
-	assert!(eval::<()>(&f.vm, "tern.fs.remove('escape/module.luau')").is_err());
+	assert!(remove_result(&f.vm, "escape/module.luau").is_err());
 	assert_eq!(eval::<i64>(&f.vm, "return require('./escape/module')").unwrap(), 99);
 }
 

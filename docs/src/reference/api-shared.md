@@ -401,23 +401,25 @@ tern.fs.write: (path: string, text: string) -> ()
 tern.fs.list: (path: string) -> { string }
 tern.fs.exists: (path: string) -> boolean
 tern.fs.mkdir: (path: string) -> ()
-tern.fs.remove: (path: string) -> ()
+tern.fs.remove: (path: string) -> Awaitable<nil>
 ```
 
-Synchronous file access on the machine this context runs on. A relative path
+File access on the machine this context runs on. A relative path
 resolves against the plugin directory (`tern.plugin.dir`), not a pane's
 working directory; `~` is not expanded.
 
-| Function | Behavior | Raises |
+| Function | Behavior | Error |
 | --- | --- | --- |
 | `read(path, max_bytes?)` | Raw bytes (not checked for UTF-8); an optional nonnegative integer byte bound requires a regular, non-symlink file | `tern.fs.read <path>: <error>` |
 | `write(path, text)` | Creates or truncates the file and writes `text`; parent directories must exist | `tern.fs.write <path>: <error>` |
 | `list(path)` | Entry names of a directory, sorted, as an array | `tern.fs.list <path>: <error>` |
 | `exists(path)` | Whether the path exists (follows symlinks) | never |
 | `mkdir(path)` | Creates the directory and missing parents; an existing directory is fine | `tern.fs.mkdir <path>: <error>` |
-| `remove(path)` | Removes a file or symlink, or a directory with everything in it | `tern.fs.remove <path>: <error>` |
+| `remove(path)` | Removes a file or symlink, or a directory with everything in it, without blocking the caller | `tern.fs.remove <path>: <error>` (in the awaitable) |
 
-The path in the error is the resolved absolute path.
+The path in the error is the resolved absolute path. `remove` raises if the
+caller lacks permission to start it. Handle completion and filesystem errors
+in `:next(function(_, err, cx) … end)`, or use `await` in Carly Lua.
 
 Use `tern.fs.read(path, 64 * 1024)` for untrusted small files. With a bound,
 directories, FIFOs, devices, and final-component symlinks/reparse points

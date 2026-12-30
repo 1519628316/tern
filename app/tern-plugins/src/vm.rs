@@ -407,6 +407,50 @@ struct Slicing {
 	ms:      u128,
 }
 
+/// An authorized write whose path still needs its filesystem confinement check.
+pub(crate) struct WritePath {
+	path: PathBuf,
+	root: Option<PathBuf>,
+}
+
+impl WritePath {
+	/// Rejects paths that resolve outside the configured root, including through
+	/// symlinks.
+	pub(crate) fn checked(self) -> mlua::Result<PathBuf> {
+		if let Some(root) = self.root {
+			let canonical_root = root.canonicalize().map_err(mlua::Error::external)?;
+			// Canonicalize the existing ancestor; missing descendants cannot
+			// contain symlinks.
+			let mut ancestor = self.path.as_path();
+			let mut missing = Vec::new();
+			loop {
+				match std::fs::symlink_metadata(ancestor) {
+					Ok(_) => break,
+					Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+						missing.push(
+							ancestor
+								.file_name()
+								.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?,
+						);
+						ancestor = ancestor
+							.parent()
+							.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?;
+					},
+					Err(error) => return Err(mlua::Error::external(error)),
+				}
+			}
+			let mut resolved = ancestor.canonicalize().map_err(mlua::Error::external)?;
+			for part in missing.into_iter().rev() {
+				resolved.push(part);
+			}
+			if !normalize(&resolved).starts_with(&canonical_root) {
+				return Err(mlua::Error::runtime(tr!("fs.write_outside_workspace")));
+			}
+		}
+		Ok(self.path)
+	}
+}
+
 /// What the VM and the `tern` API's callbacks share.
 pub(crate) struct State {
 	/// The context the VM runs.
@@ -539,42 +583,11 @@ impl State {
 		Ok(())
 	}
 
-	/// Resolves a write and rejects escaping a configured root, including
-	/// symlinks.
-	pub(crate) fn write_path(&self, path: &str) -> mlua::Result<PathBuf> {
+	/// Authorizes a write and captures its path and confinement without touching
+	/// the disk.
+	pub(crate) fn write_path(&self, path: &str) -> mlua::Result<WritePath> {
 		self.check(Cap::FsWrite)?;
-		let path = self.resolve(path);
-		if let Some(root) = self.write_root.borrow().as_ref() {
-			let canonical_root = root.canonicalize().map_err(mlua::Error::external)?;
-			// Canonicalize the existing ancestor; missing descendants cannot
-			// contain symlinks.
-			let mut ancestor = path.as_path();
-			let mut missing = Vec::new();
-			loop {
-				match std::fs::symlink_metadata(ancestor) {
-					Ok(_) => break,
-					Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-						missing.push(
-							ancestor
-								.file_name()
-								.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?,
-						);
-						ancestor = ancestor
-							.parent()
-							.ok_or_else(|| mlua::Error::runtime(tr!("fs.invalid_write_path")))?;
-					},
-					Err(error) => return Err(mlua::Error::external(error)),
-				}
-			}
-			let mut resolved = ancestor.canonicalize().map_err(mlua::Error::external)?;
-			for part in missing.into_iter().rev() {
-				resolved.push(part);
-			}
-			if !normalize(&resolved).starts_with(&canonical_root) {
-				return Err(mlua::Error::runtime(tr!("fs.write_outside_workspace")));
-			}
-		}
-		Ok(path)
+		Ok(WritePath { path: self.resolve(path), root: self.write_root.borrow().clone() })
 	}
 
 	/// The interrupt: errors once the innermost call's Lua time or wall

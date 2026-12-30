@@ -64,6 +64,10 @@ versions (`src/changelog.rs`).
 - Very long chats with thousands of thoughts no longer stutter with every new message
 - Long chats whose replies name many files that are not there could freeze the window
 
+### Breaking Changes
+
+- `tern.fs.remove` returns an awaitable so slow deletes no longer freeze the window; handle errors and dependent work in `:next`
+
 ## 1.0.7
 
 ### Changed
