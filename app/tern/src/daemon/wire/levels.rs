@@ -231,13 +231,15 @@ use super::*;
 /// checkout (`daemon::git::GitRequest::GitHub`, [`GITHUB_REPO_LEVEL`]).
 /// 105: git sessions name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`, [`GIT_REMOTES_LEVEL`]).
+/// 106: Files filters accept path exclusions and report whether the engine
+/// applied them before ranking and counting the results.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 105;
+pub const VERSION: u32 = 106;
 
 /// The first level whose daemons name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`).

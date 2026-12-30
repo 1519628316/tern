@@ -29,6 +29,7 @@ versions (`src/changelog.rs`).
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
 - Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`
+- Settings › Files & Editor › Exclude files hides selected file and folder names or glob patterns even while hidden files are shown
 
 #### Tabs
 
