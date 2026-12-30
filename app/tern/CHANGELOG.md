@@ -26,6 +26,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - In git diffs, plugins can color notes and file badges and quote a line so the note follows it or shows Outdated if it disappears
+- Window plugins can hear when a preference changes with `tern.on("settings_changed", …)`
 
 ### Changed
 
