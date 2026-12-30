@@ -182,12 +182,11 @@ pub fn file(app: &mut Tern, sheet: Sheet, kind: &ListKind, path: &str) {
 				.filter(|_| matches!(change, Some(Change::Renamed | Change::Copied)));
 			(change, stat, old)
 		});
-	let request = DiffRequest {
-		path: path.to_owned(),
-		old_path,
-		scope: kind.scope(),
-		whitespace: Default::default(),
+	let Some(scope) = kind.scope() else {
+		return;
 	};
+	let request =
+		DiffRequest { path: path.to_owned(), old_path, scope, whitespace: Default::default() };
 	let can_edit = editor::can_edit(app, &origin, path);
 	let (dir, name) = fmt::split_path(path);
 	let sub = if dir.is_empty() {
@@ -550,7 +549,7 @@ mod tests {
 
 	/// A line numbered `no` saying `text`.
 	fn line(no: u32, text: &str) -> Line {
-		Line { no, text: text.to_owned(), mark: None, raw: None }
+		Line { no, text: text.to_owned(), mark: None, marks: Vec::new(), raw: None }
 	}
 
 	/// A diff of `rows` whose hunks start at `starts`.
@@ -582,6 +581,8 @@ mod tests {
 			dels: 0,
 			patchable: true,
 			assets: None,
+			mode_change: None,
+			submodule: None,
 		}
 	}
 

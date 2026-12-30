@@ -224,6 +224,22 @@ pub enum GitKey {
 	/// Select the previous commit (no diff open).
 	#[key(id = "previous_commit")]
 	PrevCommit,
+	/// Jump to the selected commit's first parent (`parents[0]`).
+	FirstParent,
+	/// Jump to the selected commit's first non-stash child.
+	FirstChild,
+	/// Jump to the `HEAD` commit.
+	#[key(id = "jump_to_head")]
+	JumpHead,
+	/// Jump to `HEAD`'s upstream commit.
+	#[key(id = "jump_to_upstream")]
+	JumpUpstream,
+	/// Jump to the first (newest) loaded commit.
+	FirstCommit,
+	/// Jump to the last (oldest) loaded commit.
+	LastCommit,
+	/// Fetch remotes in the active git block.
+	Fetch,
 	/// Peek at the selected commit, or close the peek.
 	Peek,
 	/// Select the working tree (no diff open).
@@ -236,6 +252,8 @@ pub enum GitKey {
 	Refresh,
 	/// The Refs tab's filter.
 	FilterRefs,
+	/// Open or toggle File History for the active file.
+	FileHistory,
 	/// The next hunk (the whole file: change) of the open diff.
 	NextHunk,
 	/// The previous hunk of the open diff.
@@ -277,6 +295,11 @@ pub enum GitKey {
 	Comment,
 	/// Mark the file a review shows reviewed, or no longer.
 	MarkReviewed,
+	/// Open the open diff in the external diff tool.
+	ExternalDiff,
+	/// Save and stage the open 3-way merge conflict resolution.
+	#[key(id = "save_merge")]
+	SaveMerge,
 }
 
 /// What a browser key does, where focus is in a browser block: its page
@@ -578,6 +601,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("apple:ctrl+alt+cmd+r", Action::Run(Command::ShowRunning)),
 	("pc:ctrl+alt+shift+d", Action::Run(Command::ShowRunning)),
+	("pc:ctrl+shift+h", Action::Git(GitKey::FileHistory)),
 	("pc:ctrl+shift+h", Action::Run(Command::OpenScrollback)),
 	("apple:ctrl+cmd+h", Action::Run(Command::SwitchHost)),
 	("pc:ctrl+shift+j", Action::Run(Command::SwitchHost)),
@@ -605,12 +629,16 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// Joining lines on PCs: the editor's ⌃J lands on the Windows key there.
 	("pc:ctrl+j", Action::Code(CodeChord::JoinLines)),
 	// Code views take ⌘L for selecting lines; elsewhere it focuses the
-	// location field. (PCs: the editor's Ctrl+L, the field's Ctrl+Shift+L.)
+	// location field (or fetches in a git block). (PCs: the editor's Ctrl+L,
+	// git block's Ctrl+L, the field's Ctrl+Shift+L.)
 	("apple:cmd+l", Action::Code(CodeChord::SelectLine)),
+	("pc:ctrl+l", Action::Code(CodeChord::SelectLine)),
 	("cmd+l", Action::Run(Command::FocusAddress)),
 	("pc:ctrl+shift+enter", Action::Run(Command::SplitRight)),
 	("cmd+d", Action::Code(CodeChord::AddNext)),
 	("cmd+d", Action::Markdown(MarkdownChord::Duplicate)),
+	("apple:cmd+d", Action::Git(GitKey::ExternalDiff)),
+	("pc:ctrl+d", Action::Git(GitKey::ExternalDiff)),
 	("cmd+d", Action::Run(Command::SplitRight)),
 	("pc:ctrl+shift+o", Action::Run(Command::SplitDown)),
 	("apple:shift+cmd+d", Action::Run(Command::SplitDown)),
@@ -851,6 +879,13 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("f12", Action::Run(Command::Devtools)),
 	("apple:cmd+,", Action::Run(Command::Preferences)),
 	("pc:ctrl+,", Action::Run(Command::Preferences)),
+	// Code views keep ⌘/ (PCs: Ctrl+/) to toggle comments; elsewhere ⌘/
+	// opens the keyboard shortcuts cheatsheet (PCs: Ctrl+Alt+/, leaving
+	// plain Ctrl+/ to terminal programs as 0x1f undo).
+	("apple:cmd+/", Action::Code(CodeChord::Comment)),
+	("pc:ctrl+/", Action::Code(CodeChord::Comment)),
+	("apple:cmd+/", Action::Run(Command::KeyboardShortcuts)),
+	("pc:ctrl+alt+/", Action::Run(Command::KeyboardShortcuts)),
 	("pc:ctrl+shift+f2", Action::Run(Command::OpenConfig)),
 	("pc:ctrl+shift+f5", Action::Run(Command::ReloadConfig)),
 	("apple:cmd+q", Action::Run(Command::Quit)),
@@ -867,6 +902,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// chord there): Ctrl+Alt+Shift+F searches the project.
 	("apple:shift+cmd+f", Action::Run(Command::SearchProject)),
 	("pc:ctrl+alt+shift+f", Action::Run(Command::SearchProject)),
+	("apple:shift+cmd+h", Action::Git(GitKey::FileHistory)),
 	("apple:shift+cmd+h", Action::Run(Command::ReplaceInProject)),
 	("pc:ctrl+alt+shift+h", Action::Run(Command::ReplaceInProject)),
 	("alt+shift+f", Action::Run(Command::FormatDocument)),
@@ -950,10 +986,24 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("down", Action::Git(GitKey::NextCommit)),
 	("k", Action::Git(GitKey::PrevCommit)),
 	("up", Action::Git(GitKey::PrevCommit)),
+	("shift+down", Action::Git(GitKey::FirstParent)),
+	("shift+j", Action::Git(GitKey::FirstParent)),
+	("shift+up", Action::Git(GitKey::FirstChild)),
+	("shift+k", Action::Git(GitKey::FirstChild)),
+	("h", Action::Git(GitKey::JumpHead)),
+	("shift+h", Action::Git(GitKey::JumpUpstream)),
+	("apple:cmd+home", Action::Git(GitKey::FirstCommit)),
+	("pc:ctrl+home", Action::Git(GitKey::FirstCommit)),
+	("apple:cmd+end", Action::Git(GitKey::LastCommit)),
+	("pc:ctrl+end", Action::Git(GitKey::LastCommit)),
+	("apple:cmd+l", Action::Git(GitKey::Fetch)),
+	("pc:ctrl+l", Action::Git(GitKey::Fetch)),
 	("space", Action::Git(GitKey::Peek)),
 	("w", Action::Git(GitKey::Wrap)),
+	("alt+z", Action::Git(GitKey::Wrap)),
 	("w", Action::Git(GitKey::SelectWip)),
 	("c", Action::Git(GitKey::Composer)),
+	("apple:shift+cmd+m", Action::Git(GitKey::Composer)),
 	("r", Action::Git(GitKey::Refresh)),
 	("/", Action::Git(GitKey::FilterRefs)),
 	("j", Action::Git(GitKey::NextLine)),
@@ -977,6 +1027,8 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("v", Action::Git(GitKey::MarkReviewed)),
 	("delete", Action::Git(GitKey::DiscardFile)),
 	("backspace", Action::Git(GitKey::DiscardFile)),
+	("apple:cmd+s", Action::Git(GitKey::SaveMerge)),
+	("pc:ctrl+s", Action::Git(GitKey::SaveMerge)),
 ];
 
 /// Bindings in display order: keys (one chord, or a sequence) with their
@@ -2526,9 +2578,13 @@ mod tests {
 			assert!(errors.is_empty(), "{errors:?}");
 			let ctrl = |key| pc(&map, key, false, true, false, false);
 			let ctrl_shift = |key| pc(&map, key, true, true, false, false);
-			for c in ['c', 'd', 'w', 'k', 'l', 't', 'f', 'z'] {
+			for c in ['c', 'd', 'w', 'k', 'l', 't', 'f', 'z', '/'] {
 				assert_eq!(ctrl(Key::Char(c)), None, "Ctrl+{c} on {keyboard:?}");
 			}
+			assert_eq!(
+				pc(&map, Key::Char('/'), false, true, true, false),
+				run(Command::KeyboardShortcuts)
+			);
 			assert_eq!(ctrl_shift(Key::Char('T')), run(Command::NewTab));
 			assert_eq!(ctrl_shift(Key::Char('W')), run(Command::ClosePane));
 			assert_eq!(ctrl_shift(Key::Char('C')), run(Command::Copy));
@@ -2641,13 +2697,15 @@ mod tests {
 			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
+			Action::Git(GitKey::ExternalDiff),
 			Action::Run(Command::SplitRight),
 		]);
 		// Code views select lines; elsewhere ⌘L focuses the location field
-		// (a SQLite block's log).
+		// (or fetches in a git block, or opens a SQLite block's log).
 		assert_eq!(map.get(&keys("cmd+l")), [
 			Action::Code(CodeChord::SelectLine),
 			Action::Run(Command::FocusAddress),
+			Action::Git(GitKey::Fetch),
 			Action::Sqlite(SqliteChord::Log),
 		]);
 		// A git block's find first, then Tern's scrollback find; in files
@@ -3025,7 +3083,8 @@ mod tests {
 			Some(&Binding::Many(vec![
 				"canvas.duplicate".to_owned(),
 				"editor.add_next_occurrence".to_owned(),
-				"markdown.duplicate_block".to_owned()
+				"markdown.duplicate_block".to_owned(),
+				"git.external_diff".to_owned(),
 			]))
 		);
 		// Recording takes the keys over and says from what.
@@ -3367,7 +3426,8 @@ mod tests {
 		assert_eq!(get("ctrl+j"), [Action::Code(CodeChord::JoinLines)]);
 		assert_eq!(get("ctrl+l"), [
 			Action::Code(CodeChord::SelectLine),
-			Action::Sqlite(SqliteChord::Log)
+			Action::Git(GitKey::Fetch),
+			Action::Sqlite(SqliteChord::Log),
 		]);
 		// Ctrl+Enter runs a notebook cell (its editor too), leaves an inline
 		// block or opens a line below in other code views, else is the
@@ -3679,6 +3739,7 @@ mod tests {
 			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
+			Action::Git(GitKey::ExternalDiff),
 		]);
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
 		assert!(

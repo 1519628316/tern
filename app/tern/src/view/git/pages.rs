@@ -394,7 +394,7 @@ fn handle_action(app: &mut Tern, id: u64, action: &PagesAction) {
 		PagesAction::EndRange => end_range(app, id),
 		PagesAction::Branch => act(app, id, branch_switcher),
 		PagesAction::Pull => act(app, id, |app, o| {
-			app.session.repos.pull(&o.root, None);
+			super::pull(app, o, None);
 			app.render();
 		}),
 		PagesAction::HoldPull(rect) => hold_pull(app, id, *rect),
@@ -448,11 +448,7 @@ fn handle_action(app: &mut Tern, id: u64, action: &PagesAction) {
 			super::with_repo(app, id, |repo, _| repo.inspect(target));
 			app.render();
 		},
-		PagesAction::HoldStash(index, point) => {
-			let groups = stash_actions(app, id, *index);
-			touch::haptic(app, Haptic::Medium);
-			menu(app, Anchor::Point(*point), None, groups);
-		},
+		PagesAction::HoldStash(index, point) => hold_stash(app, id, *index, *point),
 		PagesAction::Jump(target) => {
 			super::with_repo(app, id, |repo, _| repo.jump(target));
 			app.render();
@@ -766,7 +762,7 @@ fn hold_pull(app: &mut Tern, id: u64, rect: gfx::Rect) {
 				touch::haptic(app, Haptic::Selection);
 				app.session.settings.git.pull_mode = mode;
 				app.session.save_settings();
-				app.session.repos.pull(&o.root, Some(mode));
+				super::pull(app, &o, Some(mode));
 				app.render();
 			})
 		})
@@ -2221,6 +2217,18 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 	]
 }
 
+/// Opens the phone action menu for stash `index` at `point` (used by both the
+/// Refs list and inline stash rows in the graph). Disabled during an external
+/// or unsupported rebase.
+pub(super) fn hold_stash(app: &mut Tern, id: u64, index: usize, point: Vec2) {
+	if super::repo(app, id).is_some_and(|r| r.snap.is_unsupported_rebase()) {
+		return;
+	}
+	let groups = stash_actions(app, id, index);
+	touch::haptic(app, Haptic::Medium);
+	menu(app, Anchor::Point(point), None, groups);
+}
+
 /// The actions on stash `index`.
 fn stash_actions(app: &Tern, id: u64, index: usize) -> Vec<Vec<Act>> {
 	let Some(origin) = Origin::block(app, id) else {
@@ -2370,6 +2378,9 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			})
 		},
 	];
+	if repo.snap.is_unsupported_rebase() {
+		return vec![share];
+	}
 	vec![make, rewrite, share]
 }
 
@@ -2964,10 +2975,17 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 	);
 	let remotes = snap.remotes.len();
 	let dirty = snap.working.files.len();
-	let undo = repo
-		.undo
-		.last()
-		.map(|r| r.undo_label().trim_start_matches("Undid ").to_owned());
+	let can_undo = repo.can_undo();
+	let undo_meta = if can_undo {
+		repo
+			.undo
+			.last()
+			.map(|r| r.undo_label().trim_start_matches("Undid ").to_owned())
+	} else if repo.undo_guard().rebase_in_progress() && !repo.undo.is_empty() {
+		Some(tr!("git.toolbar.undo_blocked_rebase").into_owned())
+	} else {
+		None
+	};
 	let head_oid = snap.head.oid().map(str::to_owned);
 	let origin = origin.clone();
 	phone_sheet::open(
@@ -3018,11 +3036,11 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 			let o = origin.clone();
 			phone_sheet::Tile::new(tr!("git.pages.undo"), Icon::Undo)
 				.meta(
-					undo
+					undo_meta
 						.clone()
 						.unwrap_or_else(|| tr!("git.pages.nothing_to_undo").into_owned()),
 				)
-				.disabled(undo.is_none())
+				.disabled(!can_undo)
 				.on_click(move |doc| {
 					let o = o.clone();
 					crate::view::defer(doc, move |app| {
@@ -3045,9 +3063,10 @@ fn actions_sheet(app: &mut Tern, origin: &Origin) {
 								role="radio" aria-checked={if mode == current { "true" } else { "false" }}
 								title={mode.label()}
 								on:click={mode}>{match mode {
-									PullMode::FetchAll => tr!("git.pages.fetch_only"),
+									PullMode::FetchAll => tr!("git.toolbar.fetch_short"),
 									PullMode::FastForward => tr!("git.pages.fast_fwd"),
 									PullMode::FastForwardOnly => tr!("git.pages.ff_only"),
+									PullMode::Merge => tr!("git.pages.merge"),
 									PullMode::Rebase => tr!("git.pages.rebase"),
 								}}</button>
 						}

@@ -51480,6 +51480,30 @@ vi = "Ảnh đại diện và tên của tác giả mỗi commit."
 zh-Hans = "每次提交的作者头像和姓名。"
 zh-Hant = "每次提交的作者頭像和姓名。"
 
+[prefs.git.custom_date_format]
+en = "Custom format"
+
+[prefs.git.custom_date_format_hint]
+en = "Tokens: YYYY, MM, MMM, DD, HH, mm, ss, A, [literal]."
+
+[prefs.git.date_format]
+en = "Date format"
+
+[prefs.git.date_format_custom]
+en = "Custom"
+
+[prefs.git.date_format_iso]
+en = "ISO"
+
+[prefs.git.date_format_relative]
+en = "Relative"
+
+[prefs.git.date_format_short]
+en = "Short"
+
+[prefs.git.how_commit_dates_display_in_the_graph]
+en = "How commit timestamps display in the graph."
+
 [prefs.git.date]
 en = "Date"
 ar = "التاريخ"
@@ -67202,3 +67226,123 @@ en = "Relayout on close"
 
 [prefs.pages.relayout_on_close_hint]
 en = "Arrange remaining blocks into an even layout when closing, parking or moving one leaves fewer than this many."
+
+[prefs.git.diff_tool]
+en = "Diff tool"
+
+[prefs.git.diff_tool_hint]
+en = "Difftool name (meld, opendiff) or command line; empty uses git difftool."
+
+[prefs.git.external_diff_tool]
+en = "External diff tool"
+
+[prefs.git.utf_16_be]
+en = "UTF-16 BE"
+
+[prefs.git.utf_16_le]
+en = "UTF-16 LE"
+
+[prefs.git.windows_1252]
+en = "Windows-1252"
+
+[prefs.git.graph_density]
+en = "Graph density"
+
+[prefs.git.graph_density_desc]
+en = "Rich shows spacious lanes and avatars on nodes; Compact tightens lanes and nodes."
+
+[prefs.git.graph_density_rich]
+en = "Rich"
+
+[prefs.git.graph_density_compact]
+en = "Compact"
+
+[prefs.git.author_avatar_only]
+en = "Author avatars only"
+
+[prefs.git.author_avatar_only_desc]
+en = "Collapse the Author column to circular avatars with names on hover."
+
+[prefs.git.external_merge_tool]
+en = "External merge tool"
+
+[prefs.git.merge_tool_command]
+en = "Merge tool command"
+
+[prefs.git.merge_tool_command_hint]
+en = "Command with optional $BASE, $LOCAL, $REMOTE and $MERGED placeholders; empty runs git mergetool."
+
+[prefs.git.delete_orig_after_merge]
+en = "Delete .orig files after merge"
+
+[prefs.git.delete_orig_after_merge_hint]
+en = "Remove backup .orig files left behind after resolving a conflict in an external merge tool."
+
+[prefs.git.ai_prompt_commit]
+en = "Commit message prompt"
+
+[prefs.git.ai_prompt_commit_hint]
+en = "Custom instructions appended when generating commit messages with AI."
+
+[prefs.git.ai_prompt_default]
+en = "Use built-in prompt"
+
+[prefs.git.ai_prompt_explain]
+en = "Commit explain prompt"
+
+[prefs.git.ai_prompt_explain_hint]
+en = "Custom instructions appended when explaining commits with AI."
+
+[prefs.git.ai_prompt_stash]
+en = "Stash message prompt"
+
+[prefs.git.ai_prompt_stash_hint]
+en = "Custom instructions appended when generating stash messages with AI."
+
+[prefs.git.detail_panel_dock]
+en = "Detail panel position"
+
+[prefs.git.detail_panel_dock_hint]
+en = "Dock the Git inspector sheet on the right or along the bottom of the graph."
+
+[prefs.git.dock_bottom]
+en = "Bottom"
+
+[prefs.git.dock_right]
+en = "Right"
+
+[prefs.git.file_list_mode]
+en = "File list layout"
+
+[prefs.git.file_list_mode_hint]
+en = "How changed files are listed in the Git inspector."
+
+[prefs.git.merge]
+en = "Merge"
+
+[prefs.git.sort_by_name]
+en = "Sort files by name"
+
+[prefs.git.sort_by_name_hint]
+en = "Sort flat file lists by filename instead of directory path."
+
+[prefs.git.toolbar_labels]
+en = "Show toolbar button labels"
+
+[prefs.git.toolbar_labels_hint]
+en = "Show short text labels beside Git toolbar icons."
+
+[prefs.git.working_tree]
+en = "Working tree"
+
+[prefs.git.auto_stash]
+en = "Auto-stash before Git operations"
+
+[prefs.git.auto_stash_hint]
+en = "Stash and restore uncommitted changes on checkout, pull, merge, rebase, cherry-pick, revert, and patch apply."
+
+[prefs.git.auto_stash_on_rebase]
+en = "Auto-stash on interactive rebase"
+
+[prefs.git.auto_stash_on_rebase_hint]
+en = "Default auto-stash on when opening the interactive rebase composer."

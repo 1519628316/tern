@@ -2928,9 +2928,10 @@ mod tests {
 		}));
 		shared.welcomed(0, wire::GIT_LEVEL, None);
 		let client = Client::from_shared(Arc::clone(&shared));
-		let engine = client
-			.git_link("box")
-			.open(Path::new("/srv/x"), GitConfig::default());
+		let engine =
+			client
+				.git_link("box")
+				.open(Path::new("/srv/x"), GitConfig::default(), Default::default());
 		let open = engine.submit(Job::Open);
 		let op = engine.submit(Job::Op(Op::StageAll));
 		let read = engine.submit(Job::HeadMessage);

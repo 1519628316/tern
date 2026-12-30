@@ -48,6 +48,19 @@ versions (`src/changelog.rs`).
 - **Feedback from a chat**: ask Claude Code or Codex to report a bug or suggest a feature, then edit and send the draft (off by default, Settings › Agents › MCP servers)
 - A question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
 
+#### Git
+
+- Inline git blame in diff, file, and history views, plus File History with commit navigation and graph jump
+- **Commit composer**: GPG signing, skip-hooks, co-author completion, template prefill, and subject-length guidance
+- **Graph navigation & shortcuts**: branch-aware commit stepping, Undo/Redo with reflog previews, and a Keyboard Shortcuts modal
+- **Graph layout**: customizable columns, author and search filters, compact density, inline stashes, minimap, and ref drag-and-drop
+- **Diff & inline editing**: Hunk, Inline, and Split views, one-click line staging, regex find, external diff, and inline file editing
+- **Signatures & repo safety**: GPG/SSH signature badges, commit hover previews, trust and init prompts, auto-stash, and repo maintenance
+- **Visual interactive rebase**: drag-and-drop commit reordering, Pick/Reword/Squash/Drop actions, inline rewording, and cherry-pick
+- **3-way merge conflict resolver**: side-by-side Ours and Theirs panes over a live editable output, with external merge tool support
+- **Refs sidebar & desktop menus**: fuzzy ref filter, branch and stash multi-select, rich context menus, and bottom-docked inspector
+- **Agent & PR bridge**: send pull requests to an agent, view inline diff annotations, and query Git or GitHub from scripts
+
 ### Changed
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere

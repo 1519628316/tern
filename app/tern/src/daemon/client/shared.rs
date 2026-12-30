@@ -1546,6 +1546,23 @@ impl Shared {
 		self.level() >= wire::GIT_REVIEW_LEVEL
 	}
 
+	/// Whether the daemon reads per-commit diffstats for git sessions.
+	pub(in crate::daemon) fn runs_git_commit_stats(&self) -> bool {
+		self.level() >= wire::GIT_COMMIT_STATS_LEVEL
+	}
+
+	/// Whether the daemon plans and runs interactive rebases, interactive
+	/// cherry-picks and historical commit rewords for git sessions.
+	pub(in crate::daemon) fn runs_git_rebase(&self) -> bool {
+		self.level() >= wire::GIT_REBASE_LEVEL
+	}
+
+	/// Whether the daemon reads and resolves 3-way merge conflicts for git
+	/// sessions.
+	pub(in crate::daemon) fn runs_git_merge(&self) -> bool {
+		self.level() >= wire::GIT_MERGE_LEVEL
+	}
+
 	/// Whether the daemon names checkouts' github.com repositories.
 	pub(in crate::daemon) fn names_github_repos(&self) -> bool {
 		self.level() >= wire::GITHUB_REPO_LEVEL
@@ -1554,6 +1571,35 @@ impl Shared {
 	/// Whether the daemon names the remotes of checkouts.
 	pub(in crate::daemon) fn names_remotes(&self) -> bool {
 		self.level() >= wire::GIT_REMOTES_LEVEL
+	}
+
+	/// Whether the daemon runs authenticated git retries (`Job::OpWithAuth`),
+	/// initial commits (`Op::InitialCommit`) and maintenance
+	/// (`Op::Maintenance`).
+	pub(in crate::daemon) fn runs_git_safety_ops(&self) -> bool {
+		self.level() >= wire::GIT_SAFETY_OPS_LEVEL
+	}
+
+	/// Whether the daemon filters the git commit graph and pins branches
+	/// (`stencil_git::worker::Job::SetVisibility`).
+	pub(in crate::daemon) fn runs_git_visibility(&self) -> bool {
+		self.level() >= wire::GIT_VISIBILITY_LEVEL
+	}
+
+	/// Whether the daemon runs the Refs panel git operations (batch stash
+	/// drop, branch push).
+	pub(in crate::daemon) fn runs_git_refs(&self) -> bool {
+		self.level() >= wire::GIT_REFS_LEVEL
+	}
+
+	/// Whether the daemon runs extended git operations and shallow clones.
+	pub(in crate::daemon) fn runs_git_extended_ops(&self) -> bool {
+		self.level() >= wire::GIT_EXTENDED_OPS_LEVEL
+	}
+
+	/// Whether the daemon runs the desktop parity git operations.
+	pub(in crate::daemon) fn runs_git_parity_ops(&self) -> bool {
+		self.level() >= wire::GIT_PARITY_OPS_LEVEL
 	}
 
 	/// Ends the event feed (the connection is gone): git finds fail, but a

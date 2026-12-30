@@ -231,13 +231,108 @@ use super::*;
 /// checkout (`daemon::git::GitRequest::GitHub`, [`GITHUB_REPO_LEVEL`]).
 /// 105: git sessions name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`, [`GIT_REMOTES_LEVEL`]).
+/// 106: git sessions run authenticated retries
+/// (`stencil_git::worker::Job::OpWithAuth`), initial commits
+/// (`stencil_git::ops::Op::InitialCommit`), and repository maintenance
+/// (`stencil_git::ops::Op::Maintenance`, [`GIT_SAFETY_OPS_LEVEL`]).
+/// 107: git sessions filter the commit graph and pin a branch to column 0
+/// (`stencil_git::worker::Job::SetVisibility`,
+/// `daemon::git::GitRequest::Open`'s `visibility`, [`GIT_VISIBILITY_LEVEL`]).
+/// 108: git sessions read per-commit diffstats
+/// (`stencil_git::worker::Job::CommitStats`, [`GIT_COMMIT_STATS_LEVEL`]).
+/// 109: git sessions plan and run interactive rebases, interactive
+/// cherry-picks and historical commit rewords
+/// (`stencil_git::worker::Job::RebasePlan`, `Op::RewordCommit`,
+/// `Op::InteractiveRebase`, `Op::InteractiveCherryPick`,
+/// [`GIT_REBASE_LEVEL`]).
+/// 110: git sessions read and resolve 3-way merge conflicts
+/// (`stencil_git::worker::Job::MergeConflict`, `Op::Skip`,
+/// `Op::SaveConflictResolution`, `Op::TakeConflictSide`,
+/// `Op::MarkAllResolved`, [`GIT_MERGE_LEVEL`]).
+/// 111: git sessions run Refs panel operations (batch stash drop, branch push;
+/// [`GIT_REFS_LEVEL`]).
+/// 112: git sessions support extended operations (`Op::Pull(PullMode::Merge)`,
+/// `Op::StashFiles`, `Op::Deepen`, `Op::Unshallow`, `Op::Submodule*`,
+/// `Op::Worktree*`) and shallow clones (`Create::Clone { depth: Some(_) }`)
+/// ([`GIT_EXTENDED_OPS_LEVEL`]).
+/// 113: git sessions support full desktop parity operations (`FetchRemote`,
+/// `EditRemote`, `SetUpstream`, `DeleteBranchBoth`, `PushTagAll`,
+/// `DeleteTagRemote`, `DeleteTagAllRemotes`, `AnnotateTag`,
+/// `EditStashMessage`, `CreateBranchFromStash`, `DropCommits`,
+/// `SubmoduleDiscard`, `SubmoduleRemove`, `WorktreeRemoveWithBranch`,
+/// `ApplyPatch`, `DeleteFiles`, `IgnoreMany`) ([`GIT_PARITY_OPS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 105;
+pub const VERSION: u32 = 113;
+
+/// The first level whose daemons support the desktop parity git operations.
+///
+/// Covers `FetchRemote`, `EditRemote`, `SetUpstream`, `DeleteBranchBoth`,
+/// `PushTagAll`, `DeleteTagRemote`, `DeleteTagAllRemotes`, `AnnotateTag`,
+/// `EditStashMessage`, `CreateBranchFromStash`, `DropCommits`,
+/// `SubmoduleDiscard`, `SubmoduleRemove`, `WorktreeRemoveWithBranch`,
+/// `ApplyPatch`, `DeleteFiles`, and `IgnoreMany`. An older daemon fails to
+/// deserialize those variants and drops them unanswered, so clients refuse
+/// them locally with a "too old" message.
+pub const GIT_PARITY_OPS_LEVEL: u32 = 113;
+
+/// The first level whose daemons support extended git operations and shallow
+/// clones.
+///
+/// Covers `Op::Pull(PullMode::Merge)`, `Op::StashFiles`, `Op::Deepen`,
+/// `Op::Unshallow`, `Op::Submodule*`, `Op::Worktree*`, and
+/// `Create::Clone { depth: Some(_) }`. An older daemon fails to deserialize
+/// those variants and drops them unanswered, so clients refuse them locally
+/// with a "too old" message.
+pub const GIT_EXTENDED_OPS_LEVEL: u32 = 112;
+
+/// The first level whose daemons run the Refs panel git operations
+/// (`Op::StashDropMany`, `Op::PushBranch`).
+///
+/// An older daemon fails to deserialize these `Op` variants and drops them
+/// unanswered, so windows refuse them locally with a "too old" error.
+pub const GIT_REFS_LEVEL: u32 = 111;
+
+/// The first level whose daemons read and resolve 3-way merge conflicts
+/// (`stencil_git::worker::Job::MergeConflict` and conflict resolution ops).
+///
+/// An older one cannot deserialize them and would drop them unanswered, so
+/// windows answer them "too old" locally.
+pub const GIT_MERGE_LEVEL: u32 = 110;
+
+/// The first level whose daemons plan and run interactive rebases,
+/// interactive cherry-picks, and historical commit rewords for git sessions.
+///
+/// Covers `stencil_git::worker::Job::RebasePlan`, `Op::RewordCommit`,
+/// `Op::InteractiveRebase`, and `Op::InteractiveCherryPick`. An older one
+/// rejects the unknown job or op as malformed and never answers it, so
+/// windows refuse them locally.
+pub const GIT_REBASE_LEVEL: u32 = 109;
+
+/// The first level whose daemons read per-commit diffstats for git sessions
+/// (`stencil_git::worker::Job::CommitStats`); an older one drops the job
+/// unanswered, so windows answer it "too old" here.
+pub const GIT_COMMIT_STATS_LEVEL: u32 = 108;
+
+/// The first level whose daemons filter the git commit graph and pin a
+/// branch to column 0 (`stencil_git::worker::Job::SetVisibility`,
+/// `daemon::git::GitRequest::Open`'s `visibility`).
+///
+/// An older one fails to decode `Job::SetVisibility` and ignores `visibility`
+/// on `Open`, so windows refuse `SetVisibility` locally and omit `visibility`
+/// on `Open` below this level.
+pub const GIT_VISIBILITY_LEVEL: u32 = 107;
+
+/// The first level whose daemons run `stencil_git::worker::Job::OpWithAuth`,
+/// `stencil_git::ops::Op::InitialCommit` and
+/// `stencil_git::ops::Op::Maintenance`.
+///
+/// An older one drops those jobs as malformed requests and never answers them.
+pub const GIT_SAFETY_OPS_LEVEL: u32 = 106;
 
 /// The first level whose daemons name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`).
