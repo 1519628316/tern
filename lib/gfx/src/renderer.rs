@@ -714,26 +714,26 @@ impl EffectState {
 /// [`Pipelines::prepare_drawable`]).
 #[derive(Default)]
 struct Warm {
-	graph:       OnceLock<gpu::Pipeline>,
-	glass:       OnceLock<gpu::Pipeline>,
-	noise:       OnceLock<crate::turbulence_render::TurbulencePipe>,
+	graph:         OnceLock<gpu::Pipeline>,
+	glass:         OnceLock<gpu::Pipeline>,
+	noise:         OnceLock<crate::turbulence_render::TurbulencePipe>,
 	#[cfg(all(windows, feature = "custom-gpu"))]
-	nodes:       OnceLock<crate::node::NodePipelines>,
+	nodes:         OnceLock<crate::node::NodePipelines>,
 	/// Copies of the filter shader ([`copy_pipeline`]), by format, sample
 	/// count and whether they blend over.
-	copies:      Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
+	copies:        Mutex<HashMap<(Format, u32, bool), Built<gpu::Pipeline>>>,
 	/// Pipelines drawing straight into a drawable, by format and sample
 	/// count.
-	rasters:     Mutex<HashMap<(Format, u32), Built<Raster>>>,
+	rasters:       Mutex<HashMap<(Format, u32), Built<Raster>>>,
 	/// Every registered filter pass with a slot, by [`FilterKind::slot`]:
 	/// [`Pipelines::sync_custom`] appends the ones registered since and
 	/// starts building them.
-	filters:     Mutex<Vec<Arc<CustomFilter>>>,
+	filters:       Mutex<Vec<Arc<CustomFilter>>>,
 	/// Single-sample (`center`) Direct3D 11 pipelines of registered paint
 	/// kinds, built lazily in phase 2 ([`Pipelines::warm_rest`]) so their full
 	/// uber-shader FXC compiles do not delay frame 1.
 	#[cfg(windows)]
-	paints:      Mutex<Vec<Arc<CustomPaint>>>,
+	paints:        Mutex<Vec<Arc<CustomPaint>>>,
 	/// True while the phase-2 background warm-up ([`Pipelines::warm_rest`])
 	/// is compiling non-essential pipelines (glass, filter graph, turbulence,
 	/// custom filters; on Direct3D 11 also custom paints, models and MSAA
@@ -743,15 +743,19 @@ struct Warm {
 	/// instead of stalling the UI thread on its compile and redraw as each
 	/// pipeline lands.
 	#[cfg(native)]
-	warming:     std::sync::atomic::AtomicBool,
+	warming:       std::sync::atomic::AtomicBool,
+	/// Number of in-flight [`Pipelines::warm`] jobs warming drawable rare
+	/// blend pipelines after publishing their base `Raster`.
+	#[cfg(native)]
+	drawable_rare: std::sync::atomic::AtomicUsize,
 	/// Bumped whenever a deferred pipeline finishes compiling in the
 	/// background, so windows that skipped it wake and redraw.
 	#[cfg(native)]
-	ready_epoch: std::sync::atomic::AtomicU64,
+	ready_epoch:   std::sync::atomic::AtomicU64,
 	/// Wakes registered by windows on this device to redraw as phase-2
 	/// pipelines land.
 	#[cfg(native)]
-	wakes:       Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
+	wakes:         Mutex<Vec<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for Warm {
@@ -1948,7 +1952,16 @@ impl Pipelines {
 			.chain(&self.msaa)
 			.chain(&self.drawables)
 			.all(|raster| raster.rare.is_ready(kind));
-		if ready || !self.warming() {
+		#[cfg(native)]
+		let warming = self.warming()
+			|| self
+				.warm
+				.drawable_rare
+				.load(std::sync::atomic::Ordering::Acquire)
+				> 0;
+		#[cfg(not(native))]
+		let warming = self.warming();
+		if ready || !warming {
 			EffectState::Ready
 		} else {
 			EffectState::Pending
@@ -2434,13 +2447,36 @@ impl Pipelines {
 				return;
 			}
 			let device = device.clone();
+			let warm = Arc::clone(&self.warm);
 			let (main, blend, filter) =
 				(self.main_layout.clone(), self.blend_layout.clone(), self.filter_layout.clone());
 			let module = self.filter_module.clone();
+			let tracks_rare = !drawables.is_empty();
+			if tracks_rare {
+				warm
+					.drawable_rare
+					.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+			}
 			// Share the user pool with `build_filters` and `warm_rest` so
 			// startup does not spin up the utility rayon pool just for copy
 			// pipelines.
 			stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+				struct DrawableRareGuard {
+					warm:   Arc<Warm>,
+					active: bool,
+				}
+				impl Drop for DrawableRareGuard {
+					fn drop(&mut self) {
+						if self.active {
+							self
+								.warm
+								.drawable_rare
+								.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+							self.warm.notify_ready();
+						}
+					}
+				}
+				let _guard = DrawableRareGuard { warm: Arc::clone(&warm), active: tracks_rare };
 				let _span = tracing::debug_span!(
 					"warm_pipelines",
 					copies = copies.len(),
@@ -2451,11 +2487,13 @@ impl Pipelines {
 					slot.get_or_init(|| copy_pipeline(&device, &filter, &module, format, over, 1));
 				}
 				for (slot, format) in drawables {
-					let _ = slot.get_or_init(|| {
-						let raster = Raster::new(&device, &main, &blend, &filter, &module, format, 1);
-						raster.rare.warm();
-						raster
-					});
+					// Publish the hot drawable Raster immediately so frame-1
+					// `prepare_drawable` never waits on rare blend pipelines;
+					// `comp_state` reports Pending while `rare.warm()` runs.
+					let raster = slot
+						.get_or_init(|| Raster::new(&device, &main, &blend, &filter, &module, format, 1));
+					raster.rare.warm();
+					warm.notify_ready();
 				}
 			});
 		}
@@ -2756,6 +2794,7 @@ impl RareComps {
 
 	#[cfg(native)]
 	fn warm(&self) {
+		self.prefetch();
 		for kind in RareComp::ALL {
 			self.get(kind);
 		}

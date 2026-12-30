@@ -682,19 +682,16 @@ fn reprobe_msl_in(
 	probe: impl FnOnce() -> Option<MTLLanguageVersion>,
 ) -> (MTLLanguageVersion, bool) {
 	let key = dir.map(|_| msl_cache_key(os, device_name, ceiling));
-	match probe() {
-		Some(version) => {
-			if let (Some(dir), Some(key)) = (dir, key) {
-				store_cached_msl(dir, key, version);
-			}
-			(version, true)
-		},
-		None => {
-			if let (Some(dir), Some(key)) = (dir, key) {
-				let _ = std::fs::remove_file(key.path(dir));
-			}
-			(ceiling, false)
-		},
+	if let Some(version) = probe() {
+		if let (Some(dir), Some(key)) = (dir, key) {
+			store_cached_msl(dir, key, version);
+		}
+		(version, true)
+	} else {
+		if let (Some(dir), Some(key)) = (dir, key) {
+			let _ = std::fs::remove_file(key.path(dir));
+		}
+		(ceiling, false)
 	}
 }
 
