@@ -1237,6 +1237,128 @@ fn insert_record(styles: &mut Styles, record: SheetRecord, slot: u32) {
 	styles.sheets.insert(at, record);
 }
 
+/// Shared per-rule registration used by both static compiled and owned parsed
+/// sheet paths so rule construction and indexing stay in one place.
+#[expect(clippy::too_many_arguments, reason = "rule registration context")]
+fn push_sheet_rule(
+	styles: &mut Styles,
+	groups: &mut Groups,
+	record: &mut SheetRecord,
+	component: Option<&'static str>,
+	confined: bool,
+	origin: SheetOrigin,
+	slot: u32,
+	rule: css::StyleRule,
+) {
+	let (selectors, conditions) =
+		groups.compile(styles, rule.conditions, component, &rule.selectors);
+	let (parsed, pending) = match rule.declarations {
+		css::CssList::Static(declarations) => (OnceCell::new(), Some(declarations)),
+		owned => (OnceCell::from(Parsed::new(owned, origin)), None),
+	};
+	let layer = rule
+		.layer
+		.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
+	let compiled = Rc::new(Rule {
+		selectors,
+		source: rule.selectors,
+		parsed,
+		compiled: pending,
+		noted: Cell::new(false),
+		media: rule.media,
+		starting: rule.starting,
+		confined,
+		conditions,
+		origin,
+		layer,
+		// Layered rules get theirs from `order_layers` when the batch
+		// finishes.
+		rank: Cell::new(origin.rank(None)),
+		sheet: slot,
+		line: rule.line,
+		column: rule.column,
+	});
+	if pending.is_none() {
+		note(styles, &compiled);
+	}
+	styles.index.add(&compiled, &mut styles.deps.bloom_values);
+	record.rules.push(compiled);
+}
+
+/// Shared per-keyframes registration used by both static compiled and owned
+/// parsed sheet paths.
+fn push_sheet_keyframes(
+	styles: &mut Styles,
+	record: &mut SheetRecord,
+	mut block: css::Keyframes,
+	confined: bool,
+	declared_owners: &mut u64,
+) {
+	for index in 0..block.frames.len() {
+		if block.frames[index].declarations.needs_binding() {
+			block.frames[index].declarations.bind_extensions();
+		}
+		for declaration in block.frames[index].declarations.as_slice() {
+			note_property(&mut styles.keyframe_properties, declaration.property);
+			*declared_owners |= crate::extension::owning(declaration.property);
+		}
+	}
+	record
+		.keyframes
+		.push(Rc::new(SheetKeyframes { block, confined }));
+}
+
+/// Shared sheet registration entry point used by [`insert_compiled`] and
+/// [`insert_parsed`]: allocates the slot, populates `SheetRecord`, and records
+/// rules, keyframes, and extension ownership.
+#[expect(clippy::too_many_arguments, reason = "sheet registration fields")]
+fn insert_sheet_with(
+	styles: &mut Styles,
+	name: &str,
+	source: Cow<'static, str>,
+	layers: css::CssList<css::Layer>,
+	rules_cap: usize,
+	keyframes_cap: usize,
+	origin: SheetOrigin,
+	slot: Option<u32>,
+	file: Option<PathBuf>,
+	binding: Binding,
+	clean: bool,
+	populate: impl FnOnce(&mut Styles, &mut SheetRecord, Option<&'static str>, bool, u32, &mut u64),
+) -> bool {
+	let slot = slot.unwrap_or_else(|| {
+		styles.sheet_count += 1;
+		styles.sheet_count - 1
+	});
+	let layered = !layers.is_empty();
+	let component = binding.component();
+	let confined = matches!(binding, Binding::Program(_));
+	if let Binding::Component(host, sheet) = &binding {
+		styles.component_sheets.insert((*host, *sheet));
+	}
+	let mut record = SheetRecord {
+		name: name.into(),
+		file,
+		slot,
+		binding,
+		clean,
+		origin,
+		layers,
+		source,
+		rules: Vec::with_capacity(rules_cap),
+		keyframes: Vec::with_capacity(keyframes_cap),
+	};
+	let mut declared_owners = 0u64;
+	populate(styles, &mut record, component, confined, slot, &mut declared_owners);
+	if declared_owners != 0 {
+		styles
+			.declared
+			.update(|declared| declared | declared_owners);
+	}
+	insert_record(styles, record, slot);
+	layered
+}
+
 /// Registers a static compiled sheet into `styles` without cloning its
 /// `Stylesheet`, `StyleRule` or `Keyframes` buffers. Returns whether the sheet
 /// declared any cascade layers; callers finalize a batch with
@@ -1253,94 +1375,36 @@ fn insert_compiled(
 	file: Option<PathBuf>,
 	binding: Binding,
 ) -> bool {
-	let slot = slot.unwrap_or_else(|| {
-		styles.sheet_count += 1;
-		styles.sheet_count - 1
-	});
-	let layered = !sheet.layers.is_empty();
-	let component = binding.component();
-	let confined = matches!(binding, Binding::Program(_));
-	if let Binding::Component(host, sheet) = &binding {
-		styles.component_sheets.insert((*host, *sheet));
-	}
-	let mut record = SheetRecord {
-		name: name.into(),
-		file,
-		slot,
-		binding,
-		clean: true,
+	insert_sheet_with(
+		styles,
+		name,
+		source.into(),
+		sheet.layers.clone(),
+		sheet.rules.len(),
+		sheet.keyframes.len(),
 		origin,
-		layers: sheet.layers.clone(),
-		source: source.into(),
-		rules: Vec::with_capacity(sheet.rules.len()),
-		keyframes: Vec::with_capacity(sheet.keyframes.len()),
-	};
-	for rule in sheet.rules.as_slice() {
-		let (selectors, conditions) =
-			groups.compile(styles, rule.conditions.clone(), component, &rule.selectors);
-		let (parsed, pending) = match &rule.declarations {
-			css::CssList::Static(declarations) => (OnceCell::new(), Some(*declarations)),
-			owned => (OnceCell::from(Parsed::new(owned.clone(), origin)), None),
-		};
-		let layer = rule
-			.layer
-			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
-		let compiled = Rc::new(Rule {
-			selectors,
-			source: rule.selectors.clone(),
-			parsed,
-			compiled: pending,
-			noted: Cell::new(false),
-			media: rule.media,
-			starting: rule.starting,
-			confined,
-			conditions,
-			origin,
-			layer,
-			// Layered rules get theirs from `order_layers` when the batch
-			// finishes.
-			rank: Cell::new(origin.rank(None)),
-			sheet: slot,
-			line: rule.line,
-			column: rule.column,
-		});
-		if pending.is_none() {
-			note(styles, &compiled);
-		}
-		styles.index.add(&compiled, &mut styles.deps.bloom_values);
-		record.rules.push(compiled);
-	}
-	let mut declared_owners = 0u64;
-	for keyframes in sheet.keyframes.as_slice() {
-		let mut block = keyframes.clone();
-		if block
-			.frames
-			.iter()
-			.any(|frame| frame.declarations.needs_binding())
-		{
-			for index in 0..block.frames.len() {
-				if block.frames[index].declarations.needs_binding() {
-					block.frames[index].declarations.bind_extensions();
-				}
+		slot,
+		file,
+		binding,
+		true,
+		|styles, record, component, confined, slot, declared_owners| {
+			for rule in sheet.rules.as_slice() {
+				push_sheet_rule(
+					styles,
+					groups,
+					record,
+					component,
+					confined,
+					origin,
+					slot,
+					rule.clone(),
+				);
 			}
-		}
-		for frame in block.frames.as_slice() {
-			for declaration in frame.declarations.as_slice() {
-				note_property(&mut styles.keyframe_properties, declaration.property);
-				declared_owners |= crate::extension::owning(declaration.property);
+			for keyframes in sheet.keyframes.as_slice() {
+				push_sheet_keyframes(styles, record, keyframes.clone(), confined, declared_owners);
 			}
-		}
-		record
-			.keyframes
-			.push(Rc::new(SheetKeyframes { block, confined }));
-	}
-	if declared_owners != 0 {
-		styles
-			.declared
-			.update(|declared| declared | declared_owners);
-	}
-	insert_record(styles, record, slot);
-	layered
+		},
+	)
 }
 
 /// Registers an owned parsed sheet in cascade slot `slot` (`None`: after every
@@ -1359,86 +1423,27 @@ fn insert_parsed(
 	binding: Binding,
 	clean: bool,
 ) -> bool {
-	let slot = slot.unwrap_or_else(|| {
-		styles.sheet_count += 1;
-		styles.sheet_count - 1
-	});
-	let layered = !sheet.layers.is_empty();
-	let component = binding.component();
-	let confined = matches!(binding, Binding::Program(_));
-	if let Binding::Component(host, sheet) = &binding {
-		styles.component_sheets.insert((*host, *sheet));
-	}
-	let mut record = SheetRecord {
-		name: name.into(),
-		file,
+	insert_sheet_with(
+		styles,
+		name,
+		source,
+		sheet.layers,
+		sheet.rules.len(),
+		sheet.keyframes.len(),
+		origin,
 		slot,
+		file,
 		binding,
 		clean,
-		origin,
-		layers: sheet.layers,
-		source,
-		rules: Vec::with_capacity(sheet.rules.len()),
-		keyframes: Vec::with_capacity(sheet.keyframes.len()),
-	};
-	for rule in sheet.rules {
-		let (selectors, conditions) =
-			groups.compile(styles, rule.conditions, component, &rule.selectors);
-		let (parsed, pending) = match rule.declarations {
-			css::CssList::Static(declarations) => (OnceCell::new(), Some(declarations)),
-			owned => (OnceCell::from(Parsed::new(owned, origin)), None),
-		};
-		let layer = rule
-			.layer
-			.map(|l| u32::try_from(l).expect("fewer than 2^32 layers in a sheet"));
-		let compiled = Rc::new(Rule {
-			selectors,
-			source: rule.selectors,
-			parsed,
-			compiled: pending,
-			noted: Cell::new(false),
-			media: rule.media,
-			starting: rule.starting,
-			confined,
-			conditions,
-			origin,
-			layer,
-			// Layered rules get theirs from `order_layers` when the batch
-			// finishes.
-			rank: Cell::new(origin.rank(None)),
-			sheet: slot,
-			line: rule.line,
-			column: rule.column,
-		});
-		if pending.is_none() {
-			note(styles, &compiled);
-		}
-		styles.index.add(&compiled, &mut styles.deps.bloom_values);
-		record.rules.push(compiled);
-	}
-	let mut declared_owners = 0u64;
-	for mut keyframes in sheet.keyframes {
-		for index in 0..keyframes.frames.len() {
-			if keyframes.frames[index].declarations.needs_binding() {
-				keyframes.frames[index].declarations.bind_extensions();
+		|styles, record, component, confined, slot, declared_owners| {
+			for rule in sheet.rules {
+				push_sheet_rule(styles, groups, record, component, confined, origin, slot, rule);
 			}
-			let frame = &keyframes.frames[index];
-			for declaration in &frame.declarations {
-				note_property(&mut styles.keyframe_properties, declaration.property);
-				declared_owners |= crate::extension::owning(declaration.property);
+			for keyframes in sheet.keyframes {
+				push_sheet_keyframes(styles, record, keyframes, confined, declared_owners);
 			}
-		}
-		record
-			.keyframes
-			.push(Rc::new(SheetKeyframes { block: keyframes, confined }));
-	}
-	if declared_owners != 0 {
-		styles
-			.declared
-			.update(|declared| declared | declared_owners);
-	}
-	insert_record(styles, record, slot);
-	layered
+		},
+	)
 }
 
 /// Registers the tree in cascade slot `slot` (`None`: after every sheet
@@ -1796,36 +1801,23 @@ impl Document {
 		debug_assert!(errors.is_empty(), "stylesheet {} has errors: {errors:?}", sheet.name);
 	}
 
-	/// Appends compiled sheets in cascade order in a single batch, reporting
+	/// Appends compiled sheets in cascade order in a single batch, sharing
+	/// condition interning and deferring scope-cache clearing, cascade-layer
+	/// ordering and style invalidation until the batch finishes, reporting
 	/// errors as [`Self::add_style`] does.
 	///
 	/// # Panics
 	/// In debug builds, on unexpected parse errors.
 	pub fn add_styles(&mut self, sheets: &[Sheet]) {
-		self.add_style_slices(&[sheets]);
-	}
-
-	/// Appends several slices of compiled sheets in cascade order in a single
-	/// batch, sharing condition interning and deferring scope-cache clearing,
-	/// cascade-layer ordering and style invalidation until the batch finishes.
-	///
-	/// # Panics
-	/// In debug builds, on unexpected parse errors.
-	pub fn add_style_slices(&mut self, slices: &[&[Sheet]]) {
-		let total_sheets: usize = slices.iter().map(|s| s.len()).sum();
-		if total_sheets == 0 {
+		if sheets.is_empty() {
 			return;
 		}
-		let total_rules: usize = slices
-			.iter()
-			.flat_map(|s| s.iter())
-			.map(|s| s.compiled.rules.len())
-			.sum();
-		self.styles.sheets.reserve(total_sheets);
+		let total_rules: usize = sheets.iter().map(|s| s.compiled.rules.len()).sum();
+		self.styles.sheets.reserve(sheets.len());
 		self.styles.index.reserve(total_rules);
 		let mut groups = Groups::default();
 		let mut layered = false;
-		for sheet in slices.iter().flat_map(|s| s.iter()) {
+		for sheet in sheets {
 			let (errors, sheet_layered) = self.register_compiled_in(None, sheet, &mut groups);
 			layered |= sheet_layered;
 			if !errors.is_empty() {
@@ -2856,7 +2848,7 @@ mod tests {
 	}
 
 	#[test]
-	fn batched_style_slices_preserve_layers_scopes_and_static_buffers() {
+	fn batched_styles_preserve_layers_scopes_and_static_buffers() {
 		const FIRST: Sheet = crate::css!(
 			"first.css",
 			"@layer base, theme;
@@ -2869,7 +2861,7 @@ mod tests {
 			 @scope (.box) { .item { opacity: 0.5 } }"
 		);
 		let mut doc = Document::new();
-		doc.add_style_slices(&[&[FIRST], &[SECOND]]);
+		doc.add_styles(&[FIRST, SECOND]);
 
 		let body = doc.body();
 		let card = div(&mut doc, body, "card");

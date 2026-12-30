@@ -171,21 +171,9 @@ impl ThemePack {
 				.inspect_err(|e| tracing::warn!(name = face.name, error = %e, "cannot parse a font"))?;
 		}
 		for &(family, to) in self.aliases {
-			fonts.alias(alias_family(family), to);
+			fonts.alias(Family::from_name(family), to);
 		}
 		Ok(())
-	}
-}
-
-/// Resolves canonical lowercase generic CSS family names without allocating
-/// before falling back to [`Family::from_name`].
-fn alias_family(name: &str) -> Family {
-	match name {
-		"-apple-system" | "system-ui" | "blinkmacsystemfont" | "sf pro" | "sf pro text"
-		| "sf pro display" | "ui-sans-serif" => Family::SystemUi,
-		"ui-monospace" => Family::Monospace,
-		"cursive" => Family::Cursive,
-		_ => Family::from_name(name),
 	}
 }
 

@@ -1652,3 +1652,88 @@ fn a_sibling_inserted_before_a_decorated_block_or_its_decoration_lands_before_th
 	d.set_projected_item_prefix(c, b, &[line, head]);
 	assert_eq!(d.children(c), &[a, x, y, line, head, b]);
 }
+
+#[test]
+fn fill_preserves_trailing_after_pseudo_and_interleaved_kept_rebound_order() {
+	let (mut d, s, c) =
+		scroller(".c::after{content:'end';display:block;height:10px}.q{height:20px}");
+	d.add_class(c, "c");
+	d.set_uniform_items(c, ItemSelection::Mount, 200, 20.0);
+	d.set_item_overscan(c, 2);
+	d.set_item_bind_budget(c, 8);
+	d.set_rebinding_items(
+		c,
+		Items {
+			mount:   Box::new(|doc: &mut Document, i| {
+				let el = doc.create(Tag::Div);
+				doc.add_class(el, "q");
+				doc.set_attr(el, "tabindex", "0");
+				let text = doc.create_text(&i.to_string());
+				doc.append(el, text);
+				el
+			}),
+			unmount: Box::new(|doc, _, el| doc.remove(el)),
+		},
+		|doc, i, el| {
+			let text = doc.children(el)[0];
+			doc.set_text(text, &i.to_string());
+			true
+		},
+	);
+	d.update(0.0);
+	d.run_callbacks();
+
+	let assert_order = |d: &Document| {
+		let children = d.children(c);
+		let (&last, rows) = children.split_last().expect("trailing ::after");
+		assert_eq!(
+			d.nodes[last].pseudo,
+			Some(crate::css::PseudoElement::After),
+			"trailing ::after must stay last after fill"
+		);
+		let indices: Vec<usize> = rows
+			.iter()
+			.map(|&el| {
+				assert!(d.nodes[el].pseudo.is_none());
+				let text = d.children(el)[0];
+				d.text_content(text).parse::<usize>().expect("row index")
+			})
+			.collect();
+		assert!(!indices.is_empty());
+		for pair in indices.windows(2) {
+			assert!(pair[0] < pair[1], "children out of order: {indices:?}");
+		}
+		indices
+	};
+
+	let initial = assert_order(&d);
+	assert_eq!(initial[0], 0);
+
+	// Hold an early row via focus so a jump interleaves kept and rebound rows
+	// around it while keeping the trailing ::after pseudo last.
+	let held_el = d.item_element(c, 4).expect("row 4 mounted");
+	d.focus(held_el);
+
+	// Partial overlap jump forward (kept tail + newly rebound rows + held row
+	// 4).
+	d.scroll_to(s, 0.0, 200.0, ScrollBehavior::Instant);
+	d.update(16.0);
+	d.run_callbacks();
+	let mid = assert_order(&d);
+	assert!(mid.contains(&4), "held row 4 stayed mounted: {mid:?}");
+
+	// Full jump far away, then partial jump back so held row 4 interleaves with
+	// newly rebound rows before and after it.
+	d.scroll_to(s, 0.0, 2000.0, ScrollBehavior::Instant);
+	d.update(32.0);
+	d.run_callbacks();
+	let far = assert_order(&d);
+	assert!(far.contains(&4), "held row 4 stayed mounted on far jump: {far:?}");
+
+	d.scroll_to(s, 0.0, 40.0, ScrollBehavior::Instant);
+	d.update(48.0);
+	d.run_callbacks();
+	let back = assert_order(&d);
+	assert!(back.contains(&4), "held row 4 stayed mounted returning: {back:?}");
+	assert!(back.contains(&2) && back.contains(&6), "rows around held row mounted: {back:?}");
+}

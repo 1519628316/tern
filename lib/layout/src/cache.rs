@@ -526,10 +526,19 @@ impl Cache {
 					if let Some(existing) = ov.measures.get_mut(slot) {
 						*existing = entry;
 					} else {
-						if ov.measures.capacity() == 0 {
-							ov.measures.reserve_exact(CACHE_SIZE - 1);
+						let len = ov.measures.len();
+						if len == ov.measures.capacity() {
+							// Keep stepped growth (1 -> 2 -> 4 -> CACHE_SIZE - 1)
+							// so boxes with 2–3 measurements do not reserve all
+							// overflow slots on their first spill.
+							let target = match len {
+								0..=1 => len + 1,
+								2..=3 => 4,
+								_ => CACHE_SIZE - 1,
+							};
+							ov.measures.reserve_exact(target - len);
 						}
-						debug_assert_eq!(ov.measures.len(), slot);
+						debug_assert_eq!(len, slot);
 						ov.measures.push(entry);
 					}
 				}

@@ -36,7 +36,7 @@ use stencil_thread::Wake;
 use crate::{
 	backend::{self, FaceHandle, SizedHandle},
 	registrations::{FontRegistrations, Registration},
-	shape::{AsciiCache, ShapeCache, Shaping, latin},
+	shape::{ShapeCache, Shaping, latin},
 };
 
 /// Index of a loaded face in [`FontSystem::faces`].
@@ -183,6 +183,9 @@ impl Family {
 	/// `cursive` …), else the named family, normalized. Renderers matching
 	/// families themselves (SVG figures) resolve names as the text stack does.
 	pub fn from_name(name: &str) -> Self {
+		if let Some(generic) = generic_family(name) {
+			return generic;
+		}
 		let key = normalize_family(name);
 		generic_family(&key).unwrap_or(Self::Named(key))
 	}
@@ -1255,9 +1258,6 @@ pub struct FontSystem {
 	/// Recently used outline bytes, including failed CoreText table reads.
 	#[cfg(coretext)]
 	outline_faces:            SmallVec<[(FaceId, Option<FaceData>); 4]>,
-	/// Auxiliary ASCII fast-path caches, kept boxed off the hot `ShapeCache` /
-	/// `placed` cache lines.
-	pub(crate) ascii:         Option<Box<AsciiCache>>,
 }
 
 impl Default for FontSystem {
@@ -1315,7 +1315,6 @@ impl FontSystem {
 			derived: HashMap::default(),
 			#[cfg(coretext)]
 			outline_faces: SmallVec::new(),
-			ascii: None,
 		}
 	}
 
@@ -2154,13 +2153,23 @@ impl FontSystem {
 	/// the [`BLANK_FONT`]: text lays out in blank `.notdef` glyphs and
 	/// [`Self::face_for_char`] finds no face, rather than failing.
 	fn first_face(&mut self) -> FaceId {
-		while self.registered_faces.is_empty()
-			&& let Some(key) = self
+		loop {
+			let earliest_loaded = self
+				.registered_faces
+				.first()
+				.map_or(usize::MAX, |&(order, _)| order);
+			let next_pending = self
 				.pending_order
 				.iter()
-				.find(|key| self.pending_families.contains_key(key.as_str()))
-				.cloned()
-		{
+				.filter_map(|key| {
+					let order = self.pending_families.get(key.as_str())?.first()?.order;
+					(order < earliest_loaded).then_some((order, key))
+				})
+				.min_by_key(|&(order, _)| order)
+				.map(|(_, key)| key.clone());
+			let Some(key) = next_pending else {
+				break;
+			};
 			self.materialize_family(&key);
 		}
 		if let Some(&(_, id)) = self.registered_faces.first() {
@@ -3923,5 +3932,39 @@ mod tests {
 		assert_eq!(fonts.registered_faces.first().map(|&(_, id)| id), Some(first));
 		assert!(fonts.pending_families.is_empty());
 		assert!(fonts.pending_order.is_empty());
+	}
+
+	#[test]
+	fn first_face_preserves_registration_order_after_later_family_lookup() {
+		let geist = include_bytes!("../tests/fixtures/GeistVariable.ttf");
+		let excalifont = std::fs::read(font_dir().join("Excalifont-Regular.ttf")).unwrap();
+
+		let mut fresh = FontSystem::new();
+		fresh
+			.add_face_data("Geist", geist.as_slice(), (100.0, 900.0), false)
+			.unwrap();
+		fresh
+			.add_face_data("Excalifont", excalifont.clone(), (400.0, 400.0), false)
+			.unwrap();
+		let fresh_first = fresh.first_face();
+		let fresh_bytes: &[u8] = &fresh.faces[fresh_first as usize].data;
+
+		// Looking up the second registered family first must not change which
+		// face `first_face()` returns.
+		let mut after_lookup = FontSystem::new();
+		after_lookup
+			.add_face_data("Geist", geist.as_slice(), (100.0, 900.0), false)
+			.unwrap();
+		after_lookup
+			.add_face_data("Excalifont", excalifont, (400.0, 400.0), false)
+			.unwrap();
+		let excalifont_style = TextStyle {
+			families: vec![Family::Named("Excalifont".to_owned())],
+			..TextStyle::default()
+		};
+		assert!(after_lookup.resolved_family(&excalifont_style).is_some());
+		let second_first = after_lookup.first_face();
+		let second_bytes: &[u8] = &after_lookup.faces[second_first as usize].data;
+		assert_eq!(second_bytes, fresh_bytes);
 	}
 }
