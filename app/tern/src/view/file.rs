@@ -168,6 +168,7 @@ mod context_menu;
 mod data;
 mod disk;
 pub(in crate::view) mod editor_host;
+mod editorconfig;
 mod events;
 mod fetch;
 mod format;
@@ -421,8 +422,9 @@ pub struct Files {
 	jumps:                nav::JumpHistory,
 	/// Off-thread git blame loader and per-document cache.
 	blame:                blame::BlameManager,
-	/// Per-document `.editorconfig` overrides (cached on first lookup).
-	editorconfigs:        HashMap<u64, Option<crate::settings::EditorConfigOverrides>>,
+	/// `.editorconfig` overrides per document of a file on this machine, read
+	/// once when a block first binds it.
+	editorconfigs:        HashMap<u64, editorconfig::EditorConfig>,
 }
 
 /// Where closing a tab or session stands with the unsaved text of its file

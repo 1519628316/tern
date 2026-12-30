@@ -133,7 +133,10 @@ impl Reaction for FilePane {
 		});
 		let prose =
 			matches!(block.kind, Kind::Markdown | Kind::Markup) || is_prose(Some(&block.file.path));
-		let ec = files.editorconfigs.get(&doc.id).and_then(Option::as_ref);
+		let ec = files
+			.editorconfigs
+			.get(&doc.id)
+			.and_then(editorconfig::EditorConfig::overrides);
 		let resolved = settings
 			.files
 			.resolve_for(lang_name.as_deref(), ext, prose, ec);
@@ -451,13 +454,11 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 				}
 			});
 		}
-		if !files.editorconfigs.contains_key(&doc) {
-			let ec = if crate::session::hosts::on_this_machine(file.host) && !file.is_note() {
-				crate::settings::EditorConfigOverrides::for_path(&file.path)
-			} else {
-				None
-			};
-			files.editorconfigs.insert(doc, ec);
+		if crate::session::hosts::on_this_machine(file.host) && !file.is_note() {
+			let Files { editorconfigs, waker, .. } = &mut *files;
+			editorconfigs
+				.entry(doc)
+				.or_insert_with(|| editorconfig::EditorConfig::read(file.path.clone(), waker.clone()));
 		}
 		files.upsert_block(DocumentBinding { id, epoch, doc });
 	}

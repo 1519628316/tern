@@ -176,7 +176,9 @@ pub struct EditorConfigOverrides {
 
 impl EditorConfigOverrides {
 	/// Walks parent directories of `path` (stopping at `root = true`) and
-	/// collects `.editorconfig` overrides matching `path`.
+	/// collects `.editorconfig` overrides matching `path`. Reads a file per
+	/// directory, which can block for as long as a disk takes to answer: never
+	/// call it on the window thread.
 	#[cfg(native)]
 	#[must_use]
 	pub fn for_path(path: &Path) -> Option<Self> {
@@ -211,13 +213,6 @@ impl EditorConfigOverrides {
 		}
 		(merged.tab_width.is_some() || merged.indent.is_some() || merged.max_line_length.is_some())
 			.then_some(merged)
-	}
-
-	/// On wasm32 there is no local filesystem to walk for `.editorconfig`.
-	#[cfg(not(native))]
-	#[must_use]
-	pub fn for_path(_path: &Path) -> Option<Self> {
-		None
 	}
 }
 
