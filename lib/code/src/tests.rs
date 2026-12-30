@@ -853,6 +853,67 @@ mod pointer {
 	}
 
 	#[test]
+	fn vim_insert_ctrl_c_copies_mouse_selection_on_pc_and_cancels_without_one() {
+		use stencil_ui::{Key, Keymap};
+
+		use crate::VimMode;
+
+		let mut app = mounted("alpha beta gamma\n");
+		app.code.with(&mut app.ui, |ui, view, _| {
+			view.focus(ui);
+			view.set_vim_mode(ui, true);
+		});
+		let key = |app: &mut App, c, mods| {
+			app.ui.handle_input(InputEvent::KeyDown {
+				key: Key::Char(c),
+				mods,
+				repeat: false,
+				physical: Default::default(),
+			});
+		};
+		let mode = |app: &App| app.code.view(&app.ui).unwrap().vim_status().unwrap().mode;
+		let copied = |app: &mut App| {
+			requests(app).into_iter().find_map(|request| match request {
+				HostRequest::Clipboard { text, .. } => Some(text),
+				_ => None,
+			})
+		};
+		let none = Modifiers::default();
+		let pc = Keymap::HOST == Keymap::Pc;
+		let ctrl = Modifiers { primary: pc, secondary: !pc, ..none };
+
+		click(&mut app, (0, 6), 1, none);
+		key(&mut app, 'i', none);
+		assert_eq!(mode(&app), VimMode::Insert);
+		key(&mut app, 'c', ctrl);
+		assert_eq!(mode(&app), VimMode::Normal);
+		assert_eq!(primary(&app), (5, 5), "the caret moves back on leaving Insert");
+		assert_eq!(copied(&mut app), None, "no selection must not copy the line");
+
+		key(&mut app, 'i', none);
+		down(&mut app, (0, 6), PointerButton::Primary, 1, none);
+		drag(&mut app, (0, 16));
+		up(&mut app, (0, 16), PointerButton::Primary, none);
+		assert_eq!(primary(&app), (6, 16));
+		assert_eq!(mode(&app), VimMode::Insert);
+
+		// Use the context menu's command as the baseline.
+		app.code.command(&mut app.ui, EditCommand::Copy);
+		let menu_copy = copied(&mut app);
+		assert_eq!(menu_copy.as_deref(), Some("beta gamma"));
+
+		key(&mut app, 'c', ctrl);
+		if pc {
+			assert_eq!(copied(&mut app), menu_copy, "Ctrl+C should match menu Copy");
+			assert_eq!(mode(&app), VimMode::Insert);
+			assert_eq!(primary(&app), (6, 16), "copy keeps the selection");
+		} else {
+			assert_eq!(copied(&mut app), None, "Apple uses Command+C for copy");
+			assert_eq!(mode(&app), VimMode::Normal);
+		}
+	}
+
+	#[test]
 	fn dragging_the_selection_moves_its_text() {
 		let mut app = mounted("alpha beta gamma\n");
 		let none = Modifiers::default();
