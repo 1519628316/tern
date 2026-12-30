@@ -133,6 +133,16 @@ pub enum Landing {
 	Over,
 }
 
+/// Whether a launched command participates in agent detection.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LaunchRole {
+	/// Commands are agents; shells can become agents later.
+	#[default]
+	Auto,
+	/// Keep the command a terminal even if it reports a chat.
+	Terminal,
+}
+
 /// What a pane the window's plugins open runs (`cx.layout`'s `launch`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Launch {
@@ -140,6 +150,8 @@ pub struct Launch {
 	pub cwd:     Option<PathBuf>,
 	/// The command line its login shell runs (`None`: the shell).
 	pub command: Option<String>,
+	/// Ignored for shells and plugin blocks.
+	pub role:    LaunchRole,
 	/// The plugin block it runs instead (`command` then goes unused).
 	pub block:   Option<PluginBlock>,
 }
@@ -1620,7 +1632,7 @@ impl Session {
 		command: Option<String>,
 		into: Option<usize>,
 	) -> u64 {
-		self.add_pane_on(host, cwd, command, None, into)
+		self.add_pane_on(host, cwd, command, LaunchRole::Auto, None, into)
 	}
 
 	/// Adds a block on host `host` in `cwd` running `command` (`None`: the
@@ -1633,12 +1645,17 @@ impl Session {
 		host: hosts::HostId,
 		cwd: PathBuf,
 		command: Option<String>,
+		role: LaunchRole,
 		plugin: Option<PluginPane>,
 		into: Option<usize>,
 	) -> u64 {
 		let id = self.id_on(host);
 		tracing::debug!(id, host, path = %cwd.display(), "pane created");
-		self.push_pane(Pane { plugin, ..Pane::new(id, cwd, command) });
+		let mut pane = Pane::new(id, cwd, command);
+		pane.agent.no_agent =
+			role == LaunchRole::Terminal && pane.agent.command.is_some() && plugin.is_none();
+		pane.plugin = plugin;
+		self.push_pane(pane);
 		if self.wakes.ready {
 			let limits = into.and_then(|at| self.tab_limits(at));
 			self.start_in(id, limits, false);
@@ -2052,7 +2069,7 @@ impl Session {
 			None => None,
 		};
 		let cwd = launch.cwd.unwrap_or_else(|| self.tab_dir());
-		let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
+		let pane = self.add_pane_on(host, cwd, launch.command, launch.role, plugin, None);
 		self.open_split(None, pane, None);
 		Some(pane)
 	}
@@ -2079,7 +2096,7 @@ impl Session {
 		if let Some(plane) = plane.filter(|_| launch.block.is_none()) {
 			let beside = self.tabs.iter().find_map(|t| t.sheet_of(target));
 			let at = beside.map(layout::sheet::beside);
-			return self.dispatch(plane, at, cwd, launch.command);
+			return self.dispatch_with(plane, at, cwd, launch.command, launch.role);
 		}
 		// A plugin block is no sheet: beside one it splits its Workplane.
 		let target = plane.unwrap_or(target);
@@ -2090,7 +2107,7 @@ impl Session {
 			None => None,
 		};
 		if self.indivisible(target) || plugin.as_ref().is_some_and(|p| p.fullscreen) {
-			let pane = self.add_pane_on(host, cwd, launch.command, plugin, None);
+			let pane = self.add_pane_on(host, cwd, launch.command, launch.role, plugin, None);
 			let (id, space) = (self.id_on(host), self.tabs[at].space);
 			if self.nav.active == at && self.tab().is_some() {
 				self.add_tab(id, space, pane);
@@ -2100,7 +2117,7 @@ impl Session {
 			self.touch();
 			return Some(pane);
 		}
-		let pane = self.add_pane_on(host, cwd, launch.command, plugin, Some(at));
+		let pane = self.add_pane_on(host, cwd, launch.command, launch.role, plugin, Some(at));
 		let split = self.id_on(host);
 		let tab = &mut self.tabs[at];
 		tab.root.insert(target, pane, split, dir);
