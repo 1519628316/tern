@@ -51,7 +51,8 @@ pub mod values;
 /// The CSS tokenizer-parser a [`Syntax::Native`] grammar reads.
 pub use parser::{
 	BasicParseError, CowStr, Delimiter, ParseError as SyntaxError, Parser, ParserState,
-	SourceLocation, SourcePosition, Token,
+	SourceLocation, SourcePosition, Token, parse_important, serialize_identifier, serialize_name,
+	serialize_string, serialize_string_contents,
 };
 // Constructor paths for compiled sheet expressions, including in crates
 // that only depend on the UI facade.

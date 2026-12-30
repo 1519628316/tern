@@ -10,22 +10,22 @@
 
 mod escape;
 mod nth;
-pub(crate) mod token;
+pub mod token;
 
 use std::{cell::Cell, ops::BitOr};
 
 use xutf::{UnitSet, Utf8, Utf16};
 
-pub use self::token::{CowStr, Token};
-pub(crate) use self::{
-	escape::{serialize_identifier, serialize_string},
-	nth::parse_nth,
-};
 use self::token::{
 	STOP_BANG, STOP_COMMA, STOP_CURLY_CLOSE, STOP_CURLY_OPEN, STOP_MASK, STOP_PAREN_CLOSE,
 	STOP_SEMICOLON, STOP_SQUARE_CLOSE, consume_ident, consume_number, consume_string, next_token,
 	scan_decl_value, skip_balanced_block, skip_comments, skip_until_stop, skip_ws,
 	skip_ws_and_comments, starts_ident, starts_number, try_consume_ident_matching,
+};
+pub use self::{
+	escape::{serialize_identifier, serialize_name, serialize_string, serialize_string_contents},
+	nth::parse_nth,
+	token::{CowStr, Token},
 };
 
 /// A byte offset in the parser's source string.
@@ -57,22 +57,22 @@ pub struct Delimiter {
 }
 
 impl Delimiter {
-	/// No stop delimiters.
-	pub const NONE: Self = Self { bits: 0 };
-	/// `{`
-	pub const CURLY_BRACKET_BLOCK: Self = Self { bits: STOP_CURLY_OPEN };
-	/// `;`
-	pub const SEMICOLON: Self = Self { bits: STOP_SEMICOLON };
 	/// `!`
 	pub const BANG: Self = Self { bits: STOP_BANG };
-	/// `,`
-	pub const COMMA: Self = Self { bits: STOP_COMMA };
 	/// `}`
 	pub const CLOSE_CURLY_BRACKET: Self = Self { bits: STOP_CURLY_CLOSE };
-	/// `]`
-	pub const CLOSE_SQUARE_BRACKET: Self = Self { bits: STOP_SQUARE_CLOSE };
 	/// `)`
 	pub const CLOSE_PARENTHESIS: Self = Self { bits: STOP_PAREN_CLOSE };
+	/// `]`
+	pub const CLOSE_SQUARE_BRACKET: Self = Self { bits: STOP_SQUARE_CLOSE };
+	/// `,`
+	pub const COMMA: Self = Self { bits: STOP_COMMA };
+	/// `{`
+	pub const CURLY_BRACKET_BLOCK: Self = Self { bits: STOP_CURLY_OPEN };
+	/// No stop delimiters.
+	pub const NONE: Self = Self { bits: 0 };
+	/// `;`
+	pub const SEMICOLON: Self = Self { bits: STOP_SEMICOLON };
 
 	#[inline]
 	const fn from_block(block: BlockType) -> Self {
@@ -162,7 +162,7 @@ pub enum BasicParseError {
 }
 
 /// Either a built-in syntax error or a grammar-specific custom error `E`.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ParseError<E> {
 	/// A tokenizer / low-level syntax error.
 	#[error(transparent)]
@@ -194,7 +194,7 @@ impl<E> ParseError<E> {
 
 /// Single-pass scanned declaration value returned by
 /// [`Parser::scan_raw_declaration_value`].
-pub(crate) struct RawDeclValue<'i> {
+pub struct RawDeclValue<'i> {
 	pub raw:                 &'i str,
 	pub important:           bool,
 	pub has_curly_block:     bool,
@@ -223,7 +223,11 @@ impl LineCursor {
 	fn locate(&mut self, bytes: &[u8], target: usize) -> SourceLocation {
 		let target = target.min(bytes.len());
 		if self.cr_ff == 0 {
-			self.cr_ff = if CR_FF_SET.find::<Utf8>(bytes).is_some() { 2 } else { 1 };
+			self.cr_ff = if CR_FF_SET.find::<Utf8>(bytes).is_some() {
+				2
+			} else {
+				1
+			};
 		}
 		let rewind = target < self.pos;
 		let (start_i, start_line, mut line_start) = if rewind {
@@ -279,7 +283,7 @@ impl LineCursor {
 	}
 
 	#[cold]
-	fn locate_cr_ff(
+	const fn locate_cr_ff(
 		bytes: &[u8],
 		mut i: usize,
 		target: usize,
@@ -333,22 +337,22 @@ impl<'i> Parser<'i> {
 	}
 
 	#[inline]
-	pub(crate) fn bytes(&self) -> &'i [u8] {
+	pub(crate) const fn bytes(&self) -> &'i [u8] {
 		self.src.as_bytes()
 	}
 
 	#[inline]
-	pub(crate) fn advance_one(&mut self) {
+	pub(crate) const fn advance_one(&mut self) {
 		self.pos += 1;
 	}
 
 	#[inline]
-	pub(crate) fn advance_by(&mut self, n: usize) {
+	pub(crate) const fn advance_by(&mut self, n: usize) {
 		self.pos += n;
 	}
 
 	#[inline]
-	pub(crate) fn open_curly_block(&mut self) {
+	pub(crate) const fn open_curly_block(&mut self) {
 		self.pos += 1;
 		self.at_start_of = Some(BlockType::CurlyBracket);
 	}
@@ -377,6 +381,13 @@ impl<'i> Parser<'i> {
 		self.source_location_at(self.position())
 	}
 
+	/// The source text in `range`.
+	#[inline]
+	#[must_use]
+	pub fn slice(&self, range: std::ops::Range<SourcePosition>) -> &'i str {
+		&self.src[range.start.0..range.end.0]
+	}
+
 	/// The source text from `start` to the current position.
 	#[inline]
 	#[must_use]
@@ -393,7 +404,7 @@ impl<'i> Parser<'i> {
 
 	/// Rewinds the parser to a previously captured [`ParserState`].
 	#[inline]
-	pub fn reset(&mut self, state: &ParserState) {
+	pub const fn reset(&mut self, state: &ParserState) {
 		self.pos = state.pos;
 		self.at_start_of = state.at_start_of;
 	}
@@ -407,7 +418,8 @@ impl<'i> Parser<'i> {
 		}
 	}
 
-	/// Returns the byte at `self.pos` if in scope (caller already skipped ws/comments).
+	/// Returns the byte at `self.pos` if in scope (caller already skipped
+	/// ws/comments).
 	#[inline]
 	pub(crate) fn peek_current_in_scope(&self) -> Option<u8> {
 		let b = *self.src.as_bytes().get(self.pos)?;
@@ -491,8 +503,7 @@ impl<'i> Parser<'i> {
 		} else if b0 != b'-' && b0 != b'\\' && b0 != 0 {
 			return None;
 		}
-		if !starts_ident(bytes, start)
-			|| (b0 == b'-' && bytes.get(start..start + 3) == Some(b"-->"))
+		if !starts_ident(bytes, start) || (b0 == b'-' && bytes.get(start..start + 3) == Some(b"-->"))
 		{
 			return None;
 		}
@@ -512,7 +523,11 @@ impl<'i> Parser<'i> {
 	#[inline]
 	pub(crate) fn skip_to_after_semicolon(&mut self, stop_curly_close: bool) {
 		self.skip_open_block();
-		let extra = if stop_curly_close { STOP_CURLY_CLOSE } else { 0 };
+		let extra = if stop_curly_close {
+			STOP_CURLY_CLOSE
+		} else {
+			0
+		};
 		let stop = skip_until_stop(
 			self.src.as_bytes(),
 			&mut self.pos,
@@ -590,7 +605,8 @@ impl<'i> Parser<'i> {
 		Ok(token)
 	}
 
-	/// Reads the next token by value, preserving whitespace while skipping comments.
+	/// Reads the next token by value, preserving whitespace while skipping
+	/// comments.
 	#[inline]
 	pub(crate) fn next_including_whitespace_owned(&mut self) -> Result<Token<'i>, BasicParseError> {
 		self.skip_open_block();
@@ -609,12 +625,17 @@ impl<'i> Parser<'i> {
 
 	/// Reads the next token, skipping whitespace and comments.
 	#[inline]
+	#[allow(
+		clippy::should_implement_trait,
+		reason = "CSS parser cursor returning borrowed token slices, not Iterator"
+	)]
 	pub fn next(&mut self) -> Result<&Token<'i>, BasicParseError> {
 		let token = self.next_owned()?;
 		Ok(self.last_token.insert(token))
 	}
 
-	/// Reads the next token, preserving whitespace tokens while skipping comments.
+	/// Reads the next token, preserving whitespace tokens while skipping
+	/// comments.
 	#[inline]
 	pub fn next_including_whitespace(&mut self) -> Result<&Token<'i>, BasicParseError> {
 		let token = self.next_including_whitespace_owned()?;
@@ -807,7 +828,10 @@ impl<'i> Parser<'i> {
 
 	/// Parses a non-empty comma-separated list of items.
 	#[inline]
-	pub fn parse_comma_separated<F, T, E>(&mut self, mut parse_one: F) -> Result<Vec<T>, ParseError<E>>
+	pub fn parse_comma_separated<F, T, E>(
+		&mut self,
+		mut parse_one: F,
+	) -> Result<Vec<T>, ParseError<E>>
 	where
 		F: FnMut(&mut Self) -> Result<T, ParseError<E>>,
 	{
@@ -1000,13 +1024,12 @@ impl<'i> Parser<'i> {
 				if expected.eq_ignore_ascii_case("url") {
 					let mut peek = self.pos + 1;
 					skip_ws(bytes, &mut peek);
-					if !matches!(bytes.get(peek), Some(b'"' | b'\'')) {
-						self.pos = saved;
-					} else {
+					if matches!(bytes.get(peek), Some(b'"' | b'\'')) {
 						self.pos += 1;
 						self.at_start_of = Some(BlockType::Parenthesis);
 						return Ok(());
 					}
+					self.pos = saved;
 				} else {
 					self.pos += 1;
 					self.at_start_of = Some(BlockType::Parenthesis);
@@ -1090,7 +1113,8 @@ impl<'i> Parser<'i> {
 		}
 	}
 
-	/// Expects a `<percentage>` token and returns its unit fraction (`50%` → `0.5`).
+	/// Expects a `<percentage>` token and returns its unit fraction (`50%` →
+	/// `0.5`).
 	#[inline]
 	pub fn expect_percentage(&mut self) -> Result<f32, BasicParseError> {
 		self.skip_open_block();
@@ -1132,7 +1156,14 @@ impl<'i> Parser<'i> {
 		self.expect_single_byte(b',')
 	}
 
-	/// Expects `(` and marks a parenthesis block open for [`Self::parse_nested_block`].
+	/// Expects `;`.
+	#[inline]
+	pub fn expect_semicolon(&mut self) -> Result<(), BasicParseError> {
+		self.expect_single_byte(b';')
+	}
+
+	/// Expects `(` and marks a parenthesis block open for
+	/// [`Self::parse_nested_block`].
 	#[inline]
 	pub fn expect_parenthesis_block(&mut self) -> Result<(), BasicParseError> {
 		self.expect_single_byte(b'(')?;
@@ -1206,6 +1237,14 @@ impl<'i> Parser<'i> {
 			None => Err(BasicParseError::EndOfInput),
 		}
 	}
+}
+
+/// Parses `!important` (optional whitespace/comments between `!` and
+/// `important`).
+#[inline]
+pub fn parse_important(input: &mut Parser<'_>) -> Result<(), BasicParseError> {
+	input.expect_delim('!')?;
+	input.expect_ident_matching("important")
 }
 
 #[cfg(test)]

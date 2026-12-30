@@ -915,7 +915,8 @@ impl Property {
 	/// Looks up a property by name (ASCII case-insensitive), including vendor
 	/// aliases and the longhands registered so far
 	/// ([`crate::register_property`]).
-	/// Case-insensitive O(1) lookup among built-in longhands, shorthands, and aliases.
+	/// Case-insensitive O(1) lookup among built-in longhands, shorthands, and
+	/// aliases.
 	#[inline]
 	pub(crate) fn lookup_builtin(name: &str) -> Option<Self> {
 		let bytes = name.as_bytes();
