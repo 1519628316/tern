@@ -191,6 +191,8 @@ fn unknown_window(key: &str, held: bool, panes: bool, clients: &[ClientInfo]) ->
 pub struct Launch {
 	/// A command line the login shell runs (`None`: the shell itself).
 	pub command:        Option<String>,
+	/// Keep the command out of agent lists.
+	pub no_agent:       bool,
 	/// Where it starts (`~` is the daemon user's home; `None`: the block
 	/// it splits, the session's focused block, else home).
 	pub cwd:            Option<String>,
@@ -1135,6 +1137,7 @@ impl Script {
 		SavedPane {
 			id,
 			cwd: PathBuf::from(cwd),
+			no_agent: launch.no_agent && (command.is_some() || !words.is_empty()),
 			command,
 			browser: None,
 			profile: None,
@@ -1959,6 +1962,7 @@ impl Script {
 				id,
 				cwd,
 				command: None,
+				no_agent: false,
 				browser: None,
 				profile: None,
 				private: false,
@@ -2067,6 +2071,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			no_agent: false,
 			browser: None,
 			profile: None,
 			private: false,
@@ -2129,6 +2134,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			no_agent: false,
 			browser: None,
 			profile: None,
 			private: false,
@@ -2191,6 +2197,7 @@ impl Script {
 			id,
 			cwd,
 			command: None,
+			no_agent: false,
 			browser: None,
 			profile: None,
 			private: false,
@@ -3518,6 +3525,7 @@ mod tests {
 			id,
 			cwd: PathBuf::from("/tmp"),
 			command: None,
+			no_agent: false,
 			browser: None,
 			profile: None,
 			private: false,

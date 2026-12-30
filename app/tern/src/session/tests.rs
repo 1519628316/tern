@@ -932,7 +932,8 @@ fn a_block_parked_moved_out_or_floated_relayouts_the_blocks_left_as_one_closed()
 		(s, [p1, p2, p3])
 	};
 	let side_by_side = |s: &Session, p2: u64, p3: u64| {
-		s.tabs[0].root.layout(layout::FULL).0 == [(p2, rect(0.0, 0.0, 0.5, 1.0)), (p3, rect(0.5, 0.0, 0.5, 1.0))]
+		s.tabs[0].root.layout(layout::FULL).0
+			== [(p2, rect(0.0, 0.0, 0.5, 1.0)), (p3, rect(0.5, 0.0, 0.5, 1.0))]
 	};
 
 	let (mut s, [p1, p2, p3]) = fresh();
@@ -952,10 +953,10 @@ fn a_block_parked_moved_out_or_floated_relayouts_the_blocks_left_as_one_closed()
 	let (mut s, [p1, p2, p3]) = fresh();
 	s.settings.relayout_on_close = 0;
 	assert!(s.park_pane(p1));
-	assert_eq!(
-		s.tabs[0].root.layout(layout::FULL).0,
-		[(p2, rect(0.0, 0.0, 1.0, 0.5)), (p3, rect(0.0, 0.5, 1.0, 0.5))]
-	);
+	assert_eq!(s.tabs[0].root.layout(layout::FULL).0, [
+		(p2, rect(0.0, 0.0, 1.0, 0.5)),
+		(p3, rect(0.0, 0.5, 1.0, 0.5))
+	]);
 }
 
 #[test]
@@ -1714,7 +1715,7 @@ fn tab_navigation_stays_inside_the_current_space() {
 	let active_id = |s: &Session| s.tab().map(|t| t.id);
 	// Cycling wraps within the space, never into the other one.
 	for _ in 0..4 {
-		s.cycle_tab(1);
+		step_tab(&mut s, 1);
 		assert!(second_tabs.contains(&active_id(&s).expect("a tab")));
 	}
 	s.select_numbered_tab(0);
@@ -1738,6 +1739,14 @@ fn tab_navigation_stays_inside_the_current_space() {
 	assert_eq!(s.space, first_space);
 }
 
+fn step_tab(s: &mut Session, step: isize) {
+	s.select_tab(s.cycled_tab(step).expect("a tab"));
+}
+
+fn step_across(s: &mut Session, step: isize) {
+	s.select_tab(s.cycled_tab_across(step).expect("a tab"));
+}
+
 #[test]
 fn tab_navigation_across_sessions_runs_on_into_the_next_and_wraps() {
 	let mut s = session();
@@ -1755,16 +1764,16 @@ fn tab_navigation_across_sessions_runs_on_into_the_next_and_wraps() {
 	let active = |s: &Session| (s.space, s.tab().map(|t| t.id));
 	// Forwards: through the first session, on into the second, back round.
 	for step in 1..=4 {
-		s.cycle_tab_across(1);
+		step_across(&mut s, 1);
 		let id = all[step % 4];
 		let space = if a.contains(&id) { first } else { second };
 		assert_eq!(active(&s), (space, Some(id)), "step {step}");
 	}
 	// Backwards from the first tab: the last session's last tab.
-	s.cycle_tab_across(-1);
+	step_across(&mut s, -1);
 	assert_eq!(active(&s), (second, Some(b[1])));
-	s.cycle_tab_across(-1);
-	s.cycle_tab_across(-1);
+	step_across(&mut s, -1);
+	step_across(&mut s, -1);
 	assert_eq!(active(&s), (first, Some(a[1])));
 }
 
@@ -1805,7 +1814,7 @@ fn vertical_tab_navigation_across_sessions_follows_host_grouping_order() {
 	s.select_tab(expected_vertical[0]);
 	let active = |s: &Session| (s.space, s.tab().expect("active tab").id);
 	for step in 1..=expected_v_pairs.len() {
-		s.cycle_tab_across(1);
+		step_across(&mut s, 1);
 		assert_eq!(
 			active(&s),
 			expected_v_pairs[step % expected_v_pairs.len()],
@@ -1813,7 +1822,7 @@ fn vertical_tab_navigation_across_sessions_follows_host_grouping_order() {
 		);
 	}
 	for step in 1..=expected_v_pairs.len() {
-		s.cycle_tab_across(-1);
+		step_across(&mut s, -1);
 		let idx = expected_v_pairs.len() - (step % expected_v_pairs.len());
 		let idx = if idx == expected_v_pairs.len() {
 			0
@@ -1838,7 +1847,7 @@ fn vertical_tab_navigation_across_sessions_follows_host_grouping_order() {
 	assert_ne!(expected_h_pairs, expected_v_pairs);
 	s.select_tab(expected_horizontal[0]);
 	for step in 1..=expected_h_pairs.len() {
-		s.cycle_tab_across(1);
+		step_across(&mut s, 1);
 		assert_eq!(
 			active(&s),
 			expected_h_pairs[step % expected_h_pairs.len()],

@@ -108,7 +108,7 @@
 		.g-sp-cur::part(head) {
 			color: var(--t2);
 		}
-		/* Session color dot in vertical tab group headers (vtabs.rs mount_group). */
+		/* Session color dot in vertical tab group headers (vtabs.rs mount_session). */
 		.nav-group::part(tc) {
 			display: none;
 			flex: none;
@@ -120,6 +120,10 @@
 		}
 		.nav-group[data-sc-g]::part(tc) {
 			display: block;
+		}
+		/* a repository or directory gives up its middle, never its own name */
+		.g-path::part(label) {
+			-stencil-ellipsis-at: path;
 		}
 	}
 	/* what a tab's agent says, else its state (tabrow.rs .act; Settings › Appearance › Show agent
@@ -260,6 +264,13 @@
 			width: 13px;
 			height: 13px;
 			flex: none;
+		}
+		.tn-vt-by {
+			flex: none;
+			width: 22px;
+			height: 22px;
+			margin-right: -6px;
+			border-radius: 6px;
 		}
 		.fld::part(input) {
 			all: unset;

@@ -816,6 +816,52 @@ fn consecutive_thoughts_read_as_one_disclosure() {
 }
 
 #[test]
+fn a_thought_chain_hides_only_the_messages_it_fills_and_keeps_its_label_as_it_grows() {
+	let thought = |id: &str| {
+		json!({"id": id, "k": "section", "p": {"role": "omp.thinking", "head": format!("{id}/head"),
+			"collapsible": true, "collapsed": true, "took": 1000}, "c": [
+			{"id": format!("{id}/head"), "k": "text", "p": {"text": "Thought for 1s"}},
+			{"id": format!("{id}/body"), "k": "md", "p": {"text": "Reasoning."}},
+		]})
+	};
+	let words = |id: &str| json!({"id": id, "k": "md", "p": {"text": "Words."}});
+	let reply = |id: &str, kids: Value| json!({"id": id, "k": "col", "p": {"role": "omp.assistant"}, "c": kids});
+	let mut pane = Pane::new();
+	pane.main(&[
+		reply("a", json!([words("a.t"), thought("a.k0"), thought("a.k1")])),
+		reply("b", json!([thought("b.k0"), thought("b.k1")])),
+		reply("c", json!([thought("c.k0"), words("c.t")])),
+	]);
+	let marked = |pane: &Pane, class: &str| {
+		["a", "b", "c", "d"]
+			.into_iter()
+			.filter(|id| {
+				pane
+					.el(id)
+					.is_some_and(|el| pane.app.ui.has_class(el, class))
+			})
+			.collect::<Vec<_>>()
+	};
+	let lead = pane.el("a.k0").expect("lead drawn");
+	assert_eq!(pane.shown_head(lead), "Thought for 5s");
+	assert_eq!(marked(&pane, "sf-thought-gone"), ["b"], "only a message of followers alone hides");
+	let head = pane.child(lead, "sf-section-head");
+	pane.click(head);
+	pane.sync();
+	assert_eq!(marked(&pane, "sf-thought-tail"), ["b", "c"], "the lead's own message is no tail");
+	assert_eq!(marked(&pane, "sf-thought-gone"), [""; 0], "an open chain hides nothing");
+
+	// The chain grows into another message: its label's element stays.
+	let sum = all(&pane, ".sf-thought-sum");
+	let grown = reply("d", json!([thought("d.k0")]));
+	pane.frame(json!([["del", "c.t"], ["add", "d", "main", null, grown]]));
+	pane.sync();
+	assert_eq!(pane.shown_head(lead), "Thought for 6s");
+	assert_eq!(all(&pane, ".sf-thought-sum"), sum, "a lead kept keeps its label");
+	assert_eq!(marked(&pane, "sf-thought-tail"), ["b", "c", "d"]);
+}
+
+#[test]
 fn a_hovered_thought_copies_its_text_without_its_head() {
 	for expand in [false, true] {
 		let mut pane = Pane::new();
@@ -16701,6 +16747,39 @@ fn a_partial_path_leads_to_the_file_the_history_names() {
 		"it leads there, at its line"
 	);
 	assert!(stats(&mut pane).is_empty(), "the path found was known");
+}
+
+#[test]
+fn a_partial_path_leads_to_the_file_an_edited_node_names() {
+	let old = "file:///work/a/src/view/peek.rs";
+	let new = "file:///work/b/src/view/peek.rs";
+	let read = |href: &str| json!([{"t": "Read "}, {"t": "peek", "s": "path", "href": href}]);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "t", "k": "text", "p": {"spans": read(old)}}),
+		json!({"id": "a", "k": "md", "p": {"text": "In `view/peek.rs`."}}),
+	]);
+	let answer = |pane: &mut Pane| {
+		for (id, path) in stats(pane) {
+			let kind = if path.starts_with("file:") {
+				tern_surface::FileKind::File
+			} else {
+				tern_surface::FileKind::Missing
+			};
+			pane.view.file_stat(id, kind);
+		}
+		pane.sync();
+	};
+	answer(&mut pane);
+	assert_eq!(attr(&pane, link_text(&pane, "view/peek.rs"), "data-href").as_deref(), Some(old));
+	// The same nodes, one naming another file.
+	pane.frame(json!([
+		["set", "t", {"spans": read(new)}],
+		["set", "a", {"text": "Now in `src/view/peek.rs`."}],
+	]));
+	pane.sync();
+	answer(&mut pane);
+	assert_eq!(attr(&pane, link_text(&pane, "src/view/peek.rs"), "data-href").as_deref(), Some(new));
 }
 
 #[test]
