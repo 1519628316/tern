@@ -48,6 +48,10 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 
+#### Carly
+
+- The window could freeze while Carly waited for her heartbeat checklist to load
+
 ## 1.0.7
 
 ### Changed
