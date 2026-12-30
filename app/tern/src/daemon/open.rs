@@ -484,6 +484,9 @@ impl Listener {
 					let Ok(Ok(line)) = tokio::time::timeout(Duration::from_secs(10), read).await else {
 						return;
 					};
+					if line.is_empty() {
+						return;
+					}
 					let (answers, queue) = flume::bounded(MAX_REPLIES);
 					let closed = Arc::new(tokio::sync::Notify::new());
 					let mut reply =
@@ -1032,6 +1035,34 @@ mod tests {
 		let request = Request { activation_token: Some(String::from("kwin-1")), ..request };
 		let json = serde_json::to_string(&request).expect("encoded");
 		assert_eq!(serde_json::from_str::<Request>(&json).expect("decoded"), request);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn an_open_connection_at_eof_is_not_a_malformed_request() {
+		let listener = Listener::start(Wake::Noop).expect("listener");
+		for input in ["", "\n", "{"] {
+			let mut stream = transport::connect(listener.socket()).expect("connect");
+			stream
+				.set_read_timeout(Some(Duration::from_secs(2)))
+				.expect("set read timeout");
+			stream.write_all(input.as_bytes()).expect("write input");
+			stream
+				.shutdown(std::net::Shutdown::Write)
+				.expect("send EOF");
+
+			let reply = BufReader::new(stream)
+				.lines()
+				.next()
+				.transpose()
+				.expect("read reply")
+				.map(|line| serde_json::from_str::<Reply>(&line).expect("decode reply"));
+			if input.is_empty() {
+				assert_eq!(reply, None, "zero-byte connection must close without a reply");
+			} else {
+				assert!(matches!(reply, Some(Reply::Failed { .. })), "{input:?}: {reply:?}");
+			}
+		}
 	}
 
 	#[tokio::test]
