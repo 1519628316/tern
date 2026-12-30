@@ -70,7 +70,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 29] = [
+const EVENTS: [&str; 30] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -87,6 +87,7 @@ const EVENTS: [&str; 29] = [
 	"focus",
 	"pane_created",
 	"pane_closed",
+	"pane_exited",
 	"tab_created",
 	"tab_closed",
 	"command_started",
@@ -1337,6 +1338,10 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 		},
 		Event::PaneCreated { pane } | Event::PaneClosed { pane } | Event::ReviewChanged { pane } => {
 			t.set("pane", lua_id(*pane))?;
+		},
+		Event::PaneExited { pane, status } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("status", *status)?;
 		},
 		Event::TabCreated { tab } | Event::TabClosed { tab } => t.set("tab", lua_id(*tab))?,
 		Event::CommandStarted { pane, line, .. } => {
