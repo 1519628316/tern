@@ -920,7 +920,7 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem> {
 						let p = p.clone();
 						crate::view::defer(doc, move |app| {
 							if let Some(bytes) = p.bytes() {
-								copy_image(app, bytes, file == FileType::Svg);
+								copy_image(app, bytes);
 							}
 						});
 					}),
@@ -960,12 +960,8 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem> {
 
 /// Copy image: the picture on the clipboard (SVG drawn at 2× on the GPU,
 /// as the screen draws it).
-pub(in crate::view) fn copy_image(
-	app: &mut Tern,
-	bytes: impl AsRef<[u8]> + Send + 'static,
-	svg: bool,
-) {
-	if svg {
+pub(in crate::view) fn copy_image(app: &mut Tern, bytes: impl AsRef<[u8]> + Send + 'static) {
+	let Some(format) = stencil_image::Format::sniff(bytes.as_ref()) else {
 		let fonts = SvgFonts::of(&mut app.ui.fonts);
 		let picture = Svg::parse(bytes.as_ref(), Some(&fonts))
 			.map_err(|e| e.to_string())
@@ -1001,10 +997,6 @@ pub(in crate::view) fn copy_image(
 			},
 			Err(e) => copy_failed(app, &e),
 		}
-		return;
-	}
-	let Some(format) = stencil_image::Format::sniff(bytes.as_ref()) else {
-		copy_failed(app, &tr!("blocks.notebook.unknown_image_format"));
 		return;
 	};
 	let decode = move || stencil_image::decode(format, bytes.as_ref(), images::LIMITS);

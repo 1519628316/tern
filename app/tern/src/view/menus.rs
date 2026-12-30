@@ -623,11 +623,7 @@ pub(super) fn copy_image_item(app: &Tern, id: u64, hit: NodeId) -> Option<MenuIt
 			.lead(Icon::Image)
 			.on_click(move |doc: &mut Document| {
 				let bytes = bytes.clone();
-				super::defer(doc, move |app| {
-					let svg = stencil_filetype::FileType::from_xml_root(&bytes)
-						== Some(stencil_filetype::FileType::Svg);
-					output::copy_image(app, bytes, svg);
-				});
+				super::defer(doc, move |app| output::copy_image(app, bytes));
 			}),
 	)
 }
