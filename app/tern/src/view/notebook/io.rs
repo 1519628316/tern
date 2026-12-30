@@ -829,9 +829,8 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 		path.to_path_buf()
 	};
 	if untitled {
-		// Nothing was open: the document is the new file's.
-		let file = FileRef { host: old.host, path: path.clone() };
-		let handle = file::open_document(app, id, &file, true);
+		// Nothing was open, unless a save failed or was cancelled: that one's
+		// document closes first, as opening the same path again would return it.
 		if let Some(f) = app
 			.stage
 			.registered_mut::<crate::view::notebook::NotebookView>(id)
@@ -839,6 +838,8 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 		{
 			file::close_document(app, f.handle);
 		}
+		let file = FileRef { host: old.host, path: path.clone() };
+		let handle = file::open_document(app, id, &file, true);
 		if let Some(view) = app
 			.stage
 			.registered_mut::<crate::view::notebook::NotebookView>(id)
