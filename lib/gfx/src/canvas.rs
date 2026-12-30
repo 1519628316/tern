@@ -131,10 +131,10 @@ mod targets;
 #[cfg(test)]
 mod tests;
 
-#[cfg(native)]
-pub use fragments::Showing;
 use fragments::*;
 pub use fragments::{Encoding, Fragments, Recorded, Rendered, bounds_reach, measured};
+#[cfg(native)]
+pub use fragments::{Readback, Showing};
 
 /// Most fragment levels below a scene that are planned (deeper references
 /// draw nothing).

@@ -34,6 +34,8 @@ use stencil_color::{PremulRgba8, Rgba8};
 use stencil_hash::HashMap;
 use stencil_math::{Rect, Vec2};
 
+#[cfg(native)]
+use crate::canvas::Readback;
 use crate::{
 	DeferredRaster, Gpu, Presented, RenderOptions, Surface,
 	atlas::{Atlas, AtlasGeometry, GlyphPass},
@@ -448,6 +450,47 @@ pub struct ImageEntry {
 	/// content hashes name an image by id and version
 	/// ([`crate::damage::image_hash`]).
 	pub version: u64,
+}
+
+/// An image a renderer is drawing and reading back
+/// ([`Renderer::begin_image`]).
+#[cfg(native)]
+#[derive(Debug)]
+pub struct PendingImage {
+	size:   [u32; 2],
+	texels: flume::Receiver<Option<Vec<u8>>>,
+}
+
+#[cfg(native)]
+impl PendingImage {
+	/// Whether [`Self::finish`] returns at once.
+	pub fn ready(&self) -> bool {
+		// Disconnected: the frame could not be drawn, or the courier panicked.
+		!self.texels.is_empty() || self.texels.is_disconnected()
+	}
+
+	/// The image (straight alpha), once the GPU drew it: waits for that
+	/// unless it is [`Self::ready`]. Transparent when it could not be drawn or
+	/// read.
+	pub fn finish(self) -> crate::Image {
+		straight_image(self.size, self.texels.recv().ok().flatten())
+	}
+}
+
+/// The image of premultiplied `texels`, transparent without them.
+#[cfg(native)]
+fn straight_image([width, height]: [u32; 2], texels: Option<Vec<u8>>) -> crate::Image {
+	let pixels = match texels {
+		Some(texels) => {
+			let mut pixels = Rgba8::vec_from_bytes(texels);
+			for pixel in &mut pixels {
+				*pixel = PremulRgba8(pixel.0).unpremultiply();
+			}
+			pixels
+		},
+		None => vec![Rgba8::TRANSPARENT; (width * height) as usize],
+	};
+	crate::Image { width, height, pixels }
 }
 
 /// Premultiplied GPU pixels and their sampling binding, not yet registered with
@@ -946,8 +989,8 @@ pub(crate) enum Held {
 	/// frame.
 	Window(web_time::Instant),
 	/// A side render into the scratch canvas of this size
-	/// ([`Renderer::render_to_texture`]): it and the fragment canvases it
-	/// planned end theirs.
+	/// ([`Renderer::render_to_texture`], [`Renderer::begin_image`]): it and
+	/// the fragment canvases it planned end theirs.
 	Side([u32; 2]),
 }
 
@@ -5239,16 +5282,23 @@ impl Renderer {
 		#[cfg(any(windows, target_os = "linux"))]
 		if !cfg!(target_os = "linux") || gpu.api() == gpu::Api::Vulkan {
 			self.fragments.submit_ahead(&gpu.device, rendered, commands);
-			self.count_side_render(i);
-			if self.fragments.handed_off() {
-				self.held = Some(Held::Side(self.scratch[i].px));
-			} else {
-				// Submitted here: a window setting up, or no courier thread.
-				self.end_side_render(Some(i));
-			}
+			self.sent_side_render(i);
 			return;
 		}
 		self.submit_side_render(gpu, commands, i, rendered);
+	}
+
+	/// Counts the side render into the scratch canvas `i` given to the
+	/// courier, and leaves ending its frame to [`Self::finish_shown`].
+	#[cfg(any(windows, target_os = "linux"))]
+	fn sent_side_render(&mut self, i: usize) {
+		self.count_side_render(i);
+		if self.fragments.handed_off() {
+			self.held = Some(Held::Side(self.scratch[i].px));
+		} else {
+			// Submitted here: a window setting up, or no courier thread.
+			self.end_side_render(Some(i));
+		}
 	}
 
 	/// Counts a side render into the scratch canvas `i` in the timings.
@@ -5436,19 +5486,54 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> crate::Image {
-		let w = width_px.clamp(1, self.sh.max_dim);
-		let h = height_px.clamp(1, self.sh.max_dim);
-		let pixels = match self.read_scene_rgba(gpu, scene, glyphs, [w, h], scale, clear) {
-			Some(texels) => {
-				let mut pixels = Rgba8::vec_from_bytes(texels);
-				for pixel in &mut pixels {
-					*pixel = PremulRgba8(pixel.0).unpremultiply();
-				}
-				pixels
-			},
-			None => vec![Rgba8::TRANSPARENT; (w * h) as usize],
+		let size = [width_px, height_px].map(|side| side.clamp(1, self.sh.max_dim));
+		straight_image(size, self.read_scene_rgba(gpu, scene, glyphs, size, scale, clear))
+	}
+
+	/// [`Self::render_to_image`] for a window's own thread: where frames go
+	/// through the courier thread (Linux Vulkan, Windows) it submits this
+	/// one, waits for the GPU and reads the pixels back, so the caller waits
+	/// for neither. A software GPU can take seconds, and its driver also
+	/// holds whoever makes or frees a texture until then, so the canvases
+	/// end their frame only once the image is read. [`Self::submitting`]
+	/// holds until then, and [`Self::when_landed`] tells. Elsewhere the image
+	/// is ready on return.
+	#[cfg(native)]
+	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
+	pub fn begin_image(
+		&mut self,
+		gpu: &Gpu,
+		scene: &Scene,
+		glyphs: &mut dyn GlyphSource,
+		width_px: u32,
+		height_px: u32,
+		scale: f32,
+		clear: Rgba,
+	) -> PendingImage {
+		let size = [width_px, height_px].map(|side| side.clamp(1, self.sh.max_dim));
+		let _span = tracing::trace_span!("begin_image", width = size[0], height = size[1]).entered();
+		let (into, texels) = flume::bounded(1);
+		let pending = PendingImage { size, texels };
+		let Some((commands, i, rendered)) = self.side_render(gpu, scene, glyphs, size, scale, clear)
+		else {
+			return pending;
 		};
-		crate::Image { width: w, height: h, pixels }
+		let Some(texture) = self.scratch[i].canvas.frame_texture().cloned() else {
+			self.submit_side_render(gpu, commands, i, rendered);
+			return pending;
+		};
+		let read = Readback { texture, size, into };
+		#[cfg(any(windows, target_os = "linux"))]
+		if !cfg!(target_os = "linux") || gpu.api() == gpu::Api::Vulkan {
+			self
+				.fragments
+				.read_ahead(&gpu.device, rendered, commands, read);
+			self.sent_side_render(i);
+			return pending;
+		}
+		self.submit_side_render(gpu, commands, i, rendered);
+		read.run(&gpu.device);
+		pending
 	}
 
 	/// Hands the offscreen canvases side renders keep for reuse to the
