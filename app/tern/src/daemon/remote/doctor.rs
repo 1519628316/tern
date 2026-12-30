@@ -992,7 +992,7 @@ mod host {
 	#[cfg(windows)]
 	use crate::daemon::remote::control::{self, Found};
 	use crate::daemon::remote::{
-		DEFAULT_PORT, HOST_KEYS, access, install, relay::default_infra, serve,
+		DEFAULT_PORT, HOST_KEYS, access, install, relay::default_infra, serve, user_keys::UserKeys,
 	};
 	#[cfg(unix)]
 	use crate::daemon::remote::{
@@ -1091,13 +1091,13 @@ mod host {
 	struct Layout {
 		/// The `--user` service (else the system one).
 		#[cfg(unix)]
-		user:       bool,
+		user:  bool,
 		/// The user running this.
-		me:         Account,
+		me:    Account,
 		/// The host key's directory.
-		state:      Option<PathBuf>,
-		/// The user service's `authorized_keys`.
-		authorized: PathBuf,
+		state: Option<PathBuf>,
+		/// The keys that log in to the user service.
+		keys:  UserKeys,
 	}
 
 	/// `tern remote doctor --host …`.
@@ -1149,16 +1149,14 @@ mod host {
 			.state_dir
 			.clone()
 			.or_else(|| install::installed(user).and_then(|s| s.state_dir));
-		let authorized = args
-			.authorized_keys
-			.clone()
-			.unwrap_or_else(|| me.home.join(".ssh/authorized_keys"));
+		let state = serve::state_dir(user, state.as_deref());
+		let keys = UserKeys::new(args.authorized_keys.as_deref(), &me.home, state.as_deref());
 		let layout = Layout {
 			#[cfg(unix)]
 			user,
-			state: serve::state_dir(user, state.as_deref()),
+			state,
 			me,
-			authorized,
+			keys,
 		};
 		let mut report = Report::printing();
 		#[cfg(unix)]
@@ -1184,6 +1182,9 @@ mod host {
 		report.add(check);
 		if let Some(policy) = &policy {
 			report.add(key_check(policy, &layout, args.key.as_deref(), args.target.as_deref()));
+		}
+		if user && let Some(check) = paired_check(&layout.keys) {
+			report.add(check);
 		}
 		report.add(match &layout.state {
 			Some(dir) => host_key_check(dir),
@@ -1325,7 +1326,7 @@ mod host {
 				stencil_i18n::tr!("daemon.remote_doctor.pass_key_sha256_follow_one_key",),
 			);
 		};
-		user_key_check(policy, &layout.me, &layout.authorized, key, target)
+		user_key_check(policy, &layout.me, &layout.keys, key, target)
 	}
 
 	/// Whether `key` (a fingerprint or public key) may act as `target` (the
@@ -1344,7 +1345,7 @@ mod host {
 			);
 		};
 		if layout.user {
-			return user_key_check(policy, &layout.me, &layout.authorized, key, target);
+			return user_key_check(policy, &layout.me, &layout.keys, key, target);
 		}
 		let Some(check) = serve::check_keys(policy, target, &[key.to_owned()])
 			.into_iter()
@@ -1405,11 +1406,37 @@ mod host {
 		}
 	}
 
+	/// What is wrong with the paired devices' `keys`, if anything: their file
+	/// does not count, or an older Tern left some where SSH takes them too.
+	fn paired_check(keys: &UserKeys) -> Option<Check> {
+		if let Err(error) = keys.paired() {
+			return Some(
+				Check::fail("paired", format!("the paired devices' keys do not count: {error}"))
+					.fix("make it a regular file of yours that nobody else can write"),
+			);
+		}
+		let over_ssh = keys.over_ssh();
+		let authorized = keys.authorized.display();
+		(over_ssh > 0).then(|| {
+			Check::warn(
+				"paired",
+				format!(
+					"an SSH server here also takes the keys of devices paired by an older Tern: \
+					 {over_ssh} in {authorized}"
+				),
+			)
+			.fix(format!(
+				"pair each device again (tern remote pair), then delete the lines ending in \
+				 `tern-paired` and a date from {authorized}"
+			))
+		})
+	}
+
 	/// [`key_check`] for the user service: it serves `me` only.
 	fn user_key_check(
 		policy: &Policy,
 		me: &Account,
-		authorized: &Path,
+		keys: &UserKeys,
 		key: &str,
 		target: Option<&str>,
 	) -> Check {
@@ -1436,7 +1463,9 @@ mod host {
 		let privilege = Privilege::User;
 		let fingerprint = stencil_sshkey::PublicKey::from_openssh(key)
 			.map_or_else(|_| key.to_owned(), |k| proof::ssh::fingerprint(&k));
-		let listed = proof::ssh::authorized_keys(authorized)
+		let authorized = &keys.authorized;
+		let listed = keys
+			.entries()
 			.iter()
 			.any(|entry| proof::ssh::fingerprint(&entry.key) == fingerprint);
 		if !policy.allows(Method::SshKey, &fingerprint, &me.name, privilege) {
@@ -2109,6 +2138,7 @@ mod host {
 		use stencil_net::relay::RelayError;
 
 		use super::*;
+		use crate::daemon::remote::user_keys::PAIRED;
 
 		#[test]
 		fn a_policy_without_rules_fails_with_the_rule_to_add() {
@@ -2156,14 +2186,19 @@ mod host {
 			let (check, policy) = policy_check(Some(&path), "alice");
 			assert_eq!(check.status, super::super::Status::Ok, "{check}");
 			let policy = policy.expect("parsed");
-			let authorized = home.path().join(".ssh/authorized_keys");
+			let keys = UserKeys::new(None, home.path(), Some(home.path()));
+			let paired = stencil_sshkey::PrivateKey::ed25519("").expect("key");
+			assert!(keys.pair(paired.public(), "2026-10-12").expect("pairs"));
+			let paired = proof::ssh::fingerprint(paired.public());
 			let layout = Layout {
 				#[cfg(unix)]
 				user: true,
 				me,
 				state: None,
-				authorized,
+				keys,
 			};
+			let own = key_check(&Policy::own_keys("alice"), &layout, Some(&paired), None);
+			assert_eq!(own.status, super::super::Status::Ok, "a paired device: {own}");
 			for key in [FINGERPRINT, KEY] {
 				let check = key_check(&policy, &layout, Some(key), None);
 				assert_eq!(check.status, super::super::Status::Ok, "{check}");
@@ -2173,6 +2208,27 @@ mod host {
 			assert!(other.fix.is_some_and(|f| f.contains("[[allow]]")));
 			let elsewhere = key_check(&policy, &layout, Some(FINGERPRINT), Some("bob"));
 			assert_eq!(elsewhere.status, super::super::Status::Fail, "the user service serves alice");
+		}
+
+		#[test]
+		fn devices_an_older_tern_paired_are_a_warning_until_they_leave_authorized_keys() {
+			let home = tempfile::tempdir().expect("tmp");
+			let keys = UserKeys::new(None, home.path(), Some(home.path()));
+			let key = |comment: &str| {
+				let key = stencil_sshkey::PrivateKey::ed25519(comment).expect("key");
+				key.public().to_openssh() + "\n"
+			};
+			let own = key("me@laptop");
+			std::fs::create_dir(home.path().join(".ssh")).expect("mkdir");
+			std::fs::write(&keys.authorized, own.clone() + &key("tern-paired 2026-09-01"))
+				.expect("keys");
+			let check = paired_check(&keys).expect("a check");
+			assert_eq!(check.status, super::super::Status::Warn, "{check}");
+			std::fs::write(&keys.authorized, own).expect("keys");
+			assert!(paired_check(&keys).is_none());
+			std::fs::create_dir(home.path().join(PAIRED)).expect("mkdir");
+			let check = paired_check(&keys).expect("a check");
+			assert_eq!(check.status, super::super::Status::Fail, "{check}");
 		}
 
 		#[test]
