@@ -66,6 +66,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- On macOS, WebM and other ffmpeg-decoded videos could fail to open when Tern was launched from the Dock or Finder, even with ffmpeg installed
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
