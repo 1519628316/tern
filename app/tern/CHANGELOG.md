@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Moving blocks with attached decorations during a view update could freeze the window
+- The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
 - Refreshing tab icons could freeze the window while a remote pane was processing output
