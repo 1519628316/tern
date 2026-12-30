@@ -37,6 +37,13 @@ shot side-tab-groups-directory
 tabs group status
 wait 900
 shot side-tab-groups-status
+tabs group session
+tabs sort status
+wait 900
+shot side-tab-groups-sort-status
+tabs sort name
+wait 900
+shot side-tab-groups-sort-name
 click .tn-vt-by
 wait 400
 shot side-tab-groups-menu

@@ -238,6 +238,45 @@ impl TabGrouping {
 	}
 }
 
+/// What the tabs of each side tab group are sorted by. A view, as
+/// [`TabGrouping`] is. Automation names it by its word (`tabs sort name`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+pub enum TabSorting {
+	/// The order the user gives them.
+	#[default]
+	#[op("manual")]
+	Manual,
+	/// What their programs report doing, most urgent first.
+	#[op("status")]
+	Status,
+	/// Their titles.
+	#[op("name")]
+	Name,
+}
+
+impl TabSorting {
+	/// Every choice, in the menu's and Settings' order.
+	pub const ALL: [Self; 3] = [Self::Manual, Self::Status, Self::Name];
+
+	/// Its word (`Display`), for the state automation reads.
+	pub const fn key(self) -> &'static str {
+		match self {
+			Self::Manual => "manual",
+			Self::Status => "status",
+			Self::Name => "name",
+		}
+	}
+
+	/// The display text in the active locale.
+	pub fn localized_label(self) -> std::borrow::Cow<'static, str> {
+		match self {
+			Self::Manual => stencil_i18n::tr!("core.tab_sorting.manual"),
+			Self::Status => stencil_i18n::tr!("core.tab_grouping.status"),
+			Self::Name => stencil_i18n::tr!("core.tab_sorting.name"),
+		}
+	}
+}
+
 /// How a program's settings page (omp's `/settings`) opens over its chat.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramSettings {

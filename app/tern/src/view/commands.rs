@@ -24,7 +24,7 @@ use crate::{
 	session::{Pane, Scroll},
 	settings::{
 		self, BlockKind, FocusEdge, Headings, Layout, MarkdownColors, PaneHeaders, TabGrouping,
-		TabOrientation, ThemePref, prompt::Part as PromptPart,
+		TabOrientation, TabSorting, ThemePref, prompt::Part as PromptPart,
 	},
 	widgets::Look,
 };
@@ -1111,6 +1111,26 @@ pub enum Command {
 		icon = Icon::ListTree,
 	)]
 	GroupTabs(TabGrouping),
+	/// Sort each group of the vertical tab list ([`vtabs::sort_by`]).
+	#[key(
+		of = TabSorting::Manual,
+		id = "sort_tabs:manual",
+		label = "core.commands.sort_tabs_manual",
+		icon = Icon::ListOrdered,
+	)]
+	#[key(
+		of = TabSorting::Status,
+		id = "sort_tabs:status",
+		label = "core.commands.sort_tabs_status",
+		icon = Icon::ListOrdered,
+	)]
+	#[key(
+		of = TabSorting::Name,
+		id = "sort_tabs:name",
+		label = "core.commands.sort_tabs_name",
+		icon = Icon::ListOrdered,
+	)]
+	SortTabs(TabSorting),
 	/// Hide the vertical tab column to a strip at the window's edge, or show
 	/// it again ([`super::sidebar::toggle`]).
 	#[key(id = "toggle_sidebar", label = "core.commands.toggle_sidebar", icon = Icon::TabsV)]
@@ -1851,7 +1871,7 @@ impl Command {
 						.iter()
 						.any(|key| app.session.group_folded(key))
 			},
-			Self::GroupTabs(_) => vtabs::vertical(app),
+			Self::GroupTabs(_) | Self::SortTabs(_) => vtabs::vertical(app),
 			// A desktop window, signed out or in.
 			Self::SignIn => super::account::signed_out(app),
 			// A terminal whose daemon records panes (Stop recording on one
@@ -2063,6 +2083,7 @@ impl Command {
 			Self::PipStashAll => s.pips_hidden(),
 			Self::Tabs(tabs) => s.settings.tabs == tabs,
 			Self::GroupTabs(by) => s.settings.tab_grouping == by,
+			Self::SortTabs(by) => s.settings.tab_sorting == by,
 			Self::PaneHeaders(heads) => s.settings.pane_headers == heads,
 			Self::WidgetLook(look) => s.settings.widget_look == look,
 			Self::Clawdi => s.settings.clawdi,
@@ -2652,6 +2673,11 @@ impl Command {
 			Self::GroupTabs(by) => {
 				palette::close(app);
 				vtabs::group_by(app, by);
+				return;
+			},
+			Self::SortTabs(by) => {
+				palette::close(app);
+				vtabs::sort_by(app, by);
 				return;
 			},
 			Self::Sidebar => {

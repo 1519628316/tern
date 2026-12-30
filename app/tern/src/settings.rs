@@ -23,8 +23,8 @@ pub use files::{
 };
 pub use keybinds::{Binding, DEFAULT_PREFIX, KeymapPreset, OptionKey, QuickStyle};
 pub use layout::{
-	Gaps, Layout, PaneHeaders, ProgramSettings, TabGrouping, TabOrientation, WelcomeIntro,
-	random_intro,
+	Gaps, Layout, PaneHeaders, ProgramSettings, TabGrouping, TabOrientation, TabSorting,
+	WelcomeIntro, random_intro,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
@@ -716,6 +716,9 @@ pub struct Settings {
 	/// What the side tabs are grouped by (Settings › Appearance › Group side
 	/// tabs by): `view::vtabs`.
 	pub tab_grouping:            TabGrouping,
+	/// What each group's tabs are sorted by (Settings › Appearance › Sort side
+	/// tabs): `view::vtabs`.
+	pub tab_sorting:             TabSorting,
 	/// The status groups folded in the side tabs
 	/// ([`TabStatus::key`](crate::session::grouping::TabStatus::key)).
 	pub tab_statuses_folded:     Vec<String>,
