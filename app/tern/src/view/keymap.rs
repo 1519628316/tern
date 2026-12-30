@@ -279,9 +279,7 @@ pub enum GitKey {
 	MarkReviewed,
 }
 
-/// What a browser key does, where focus is in a browser block: its page
-/// moves through its history, as a browser's toolbar buttons do, and in a
-/// block with tabs its tabs open, close and take turns, as Chrome's do.
+/// Page and tab shortcuts in the focused browser block.
 #[keymap(no_keys)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrowserKey {
@@ -297,7 +295,7 @@ pub enum BrowserKey {
 	/// Find on the page (PCs: Ctrl+F; everywhere also `find`).
 	#[key(text = "Browser find on page")]
 	Find,
-	/// A new tab, in a block with tabs.
+	/// Open a new tab in this browser block.
 	#[key(text = "Browser new tab")]
 	NewTab,
 	/// Close the tab shown, in a block with tabs.
@@ -313,11 +311,9 @@ pub enum BrowserKey {
 }
 
 impl BrowserKey {
-	/// Whether it acts on a browser block's tabs, which only a block with
-	/// tabs takes: elsewhere its keys keep what else they do (a new Tern
-	/// tab, closing the block, showing the previous Tern tab).
-	pub const fn on_tabs(self) -> bool {
-		matches!(self, Self::NewTab | Self::CloseTab | Self::NextTab | Self::PrevTab)
+	/// With one page, closing and switching tabs remain Tern's shortcuts.
+	pub const fn requires_multiple_tabs(self) -> bool {
+		matches!(self, Self::CloseTab | Self::NextTab | Self::PrevTab)
 	}
 }
 
@@ -546,10 +542,9 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// help key lists the commands there.
 	("apple:shift+cmd+p", Action::Run(Command::ShowCommands)),
 	("pc:ctrl+shift+f1", Action::Run(Command::ShowCommands)),
-	// A browser block with tabs takes Chrome's tab keys, ahead of Tern's on
-	// the same chords; one without keeps them Tern's (a new tab, closing
-	// the block, the previous tab). ⌃Tab stays the program's elsewhere:
-	// recording it for Next tab keeps the browser's ahead ([`bind`]).
+	// A focused browser opens its own tabs, and takes close and cycle
+	// shortcuts once it has more than one. Recording ⌃Tab for Next tab
+	// keeps the browser's binding ahead of Tern's ([`bind`]).
 	("apple:cmd+t", Action::Browser(BrowserKey::NewTab)),
 	("pc:ctrl+t", Action::Browser(BrowserKey::NewTab)),
 	("apple:cmd+t", Action::Run(Command::WorkspaceSymbols)),
@@ -2411,7 +2406,7 @@ mod tests {
 		let cmd = Modifiers { primary: true, ..Modifiers::default() };
 		assert_eq!(first_of(&press('&', cmd, Code::Digit1, '&')), Some(Action::Tab(0)));
 		// Russian: the letters read as their US keys, ⌘ on the key typing `е`
-		// (US T) opens a tab (a browser block's own first, where it has tabs),
+		// (US T) opens a tab (a browser block's own when focused),
 		// `л` (US K) the palette, Ctrl+Shift+Е on PCs too.
 		assert_eq!(
 			first_of(&press('е', cmd, Code::KeyT, 'е')),

@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
+- With one browser page focused, ⌘T now opens a browser tab instead of a Tern tab on Mac; Ctrl+T opens a browser tab on Windows and Linux
 
 ### Fixed
 
