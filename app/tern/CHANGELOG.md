@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
 - Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
 - On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds on a machine without a GPU driver
+- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine or a slow disk
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
