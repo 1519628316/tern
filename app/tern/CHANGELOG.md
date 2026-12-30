@@ -53,6 +53,7 @@ versions (`src/changelog.rs`).
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+- Pairing a phone no longer lets it log in over SSH too; for phones you paired before, `tern remote doctor --host` says what to do
 - The tab bar's Find button opens the focused block's own find, such as the editor's, and pressing it again closes it
 - Find in the editor, notebooks and diffs shares the scrollback bar’s capsule shape, with centered controls
 
