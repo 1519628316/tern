@@ -4513,8 +4513,8 @@ impl Renderer {
 	/// window's first frames, which are submitted and presented on the
 	/// caller's thread, inside its setup's error scopes
 	/// ([`Fragments::end_setup`]), nor one `surface` presents inside its Core
-	/// Animation transaction. On Linux only Vulkan needs the courier (OpenGL
-	/// submits and swaps on its own worker thread).
+	/// Animation transaction. On Linux only Vulkan needs the courier for them
+	/// (OpenGL submits and swaps on its own worker thread).
 	#[cfg(native)]
 	#[cfg_attr(
 		not(any(target_os = "macos", target_os = "ios", target_os = "linux")),
@@ -5490,14 +5490,16 @@ impl Renderer {
 		straight_image(size, self.read_scene_rgba(gpu, scene, glyphs, size, scale, clear))
 	}
 
-	/// [`Self::render_to_image`] for a window's own thread: where frames go
-	/// through the courier thread (Linux Vulkan, Windows) it submits this
-	/// one, waits for the GPU and reads the pixels back, so the caller waits
-	/// for neither. A software GPU can take seconds, and its driver also
-	/// holds whoever makes or frees a texture until then, so the canvases
-	/// end their frame only once the image is read. [`Self::submitting`]
-	/// holds until then, and [`Self::when_landed`] tells. Elsewhere the image
-	/// is ready on return.
+	/// [`Self::render_to_image`] for a window's own thread: on Linux and
+	/// Windows the courier thread submits this frame, waits for the GPU and
+	/// reads the pixels back, so the caller waits for neither. That goes for
+	/// OpenGL too, whose own worker thread takes window frames without the
+	/// courier but answers a read only after everything queued before it. A
+	/// software GPU can take seconds, and a Vulkan one also holds whoever
+	/// makes or frees a texture until then, so the canvases end their frame
+	/// only once the image is read. [`Self::submitting`] holds until then,
+	/// and [`Self::when_landed`] tells. Elsewhere the image is ready on
+	/// return.
 	#[cfg(native)]
 	#[expect(clippy::too_many_arguments, reason = "one frame's full inputs")]
 	pub fn begin_image(
@@ -5524,15 +5526,17 @@ impl Renderer {
 		};
 		let read = Readback { texture, size, into };
 		#[cfg(any(windows, target_os = "linux"))]
-		if !cfg!(target_os = "linux") || gpu.api() == gpu::Api::Vulkan {
+		{
 			self
 				.fragments
 				.read_ahead(&gpu.device, rendered, commands, read);
 			self.sent_side_render(i);
-			return pending;
 		}
-		self.submit_side_render(gpu, commands, i, rendered);
-		read.run(&gpu.device);
+		#[cfg(not(any(windows, target_os = "linux")))]
+		{
+			self.submit_side_render(gpu, commands, i, rendered);
+			read.run(&gpu.device);
+		}
 		pending
 	}
 
