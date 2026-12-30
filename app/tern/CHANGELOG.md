@@ -109,7 +109,7 @@ versions (`src/changelog.rs`).
 - `tern shot` and `tern plugin test` no longer warn about malformed open requests when a connection closes without sending one
 - File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
 - Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
-- The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, and no longer runs past the bottom of the window
+- The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, no longer runs past the bottom of the window, and no longer closes as it opens
 - DevTools panel tabs have one underline and Sources file tabs have none; Elements menu shortcuts align on the right, with a symbol for Backspace
 - File block menu items no longer flash back into view after you choose an action
 - Undoing edits back to the saved text no longer leaves the unsaved dot or asks you to save when closing the file
