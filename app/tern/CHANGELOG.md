@@ -48,6 +48,10 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 
+#### Plugins & SDK
+
+- Rust SDK apps could crash when building or releasing deeply nested views; views over the depth limit now report an error
+
 ## 1.0.7
 
 ### Changed
