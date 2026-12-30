@@ -487,7 +487,8 @@ mod tests {
 	fn a_newer_job_does_not_take_the_front_from_a_program_that_holds_it() {
 		// Shell 10 ran 20, which started 40, and then the job 30.
 		let tree = [(10, 1), (20, 10), (30, 10), (40, 20)];
-		let front = |holder| path_to_front(&tree, 10, |pid| Some(u64::from(pid)), |pid| pid == holder);
+		let front =
+			|holder| path_to_front(&tree, 10, |pid| Some(u64::from(pid)), |pid| pid == holder);
 		assert_eq!(front(20), [10, 20, 40]);
 		assert_eq!(front(99), [10, 30]);
 	}
