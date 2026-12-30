@@ -166,13 +166,11 @@ Each layer is usable without the ones above it.
   root itself (Tern ignores a region root's own kind and props, so make it a
   container such as `<col>`); a list given for a region is wrapped in a `col`.
 
-Reuse the same `Node` object at the same id across renders to skip unchanged
-subtrees. Moving a node to another parent or using it at two ids rebuilds it
-with the correct child and slot ids.
-
-Treat nodes as immutable, including any props, children and slots passed to
-`new Node`. The SDK does not freeze them. In-place edits can go unnoticed.
-Build a new node for a change and replace its ancestors up to the region root.
+Keep a node from TSX, `ui`, `html` or `node()` and pass it again to skip its
+unchanged subtree; for a change, build a new node. A node keeps only its last
+placement, so moving it or using it at two ids rebuilds it with the right
+ids. A node made with `new Node`, and any node that contains one, is read
+again on every render.
 
 A child's id is `<parent id>.<key>`, its `key` prop or else its index; two
 siblings with one id reject the whole view with a `ViewError` before

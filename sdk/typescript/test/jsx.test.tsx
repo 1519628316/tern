@@ -405,11 +405,12 @@ describe('TSX', () => {
    });
 
    test('unchanged roots and children keep their trees across renders', () => {
-      const history = (
-         <col key="history">
+      const History = () => (
+         <col>
             <text>Done</text>
          </col>
       );
+      const history = <History key="history" />;
       const main = <col>{history}</col>;
       const first = View.from({ main });
       expect(View.from({ main }).find('main')).toBe(first.find('main'));
@@ -431,8 +432,10 @@ describe('TSX', () => {
 
    test('diff skips unchanged props while a sibling appends text', () => {
       const reads = { count: 0 };
-      const settled = new Node('text', {
-         get text() {
+      const settled = ui.text('Done');
+      Object.defineProperty(settled.props, 'text', {
+         enumerable: true,
+         get() {
             reads.count++;
             return 'Done';
          },
@@ -443,6 +446,28 @@ describe('TSX', () => {
       const before = reads.count;
       expect(first.ops(next, 's1')).toEqual([['text', 'main.live', 'append', 'b']]);
       expect(reads.count).toBe(before);
+   });
+
+   test('an array edited after new Node is diffed, alone and inside TSX', () => {
+      const rows = [ui.text({ key: 'a' }, 'A')];
+      const raw = new Node('col', {}, rows);
+      const Rows = () => raw;
+      const parents = [
+         <col key="list">{raw}</col>,
+         <card key="jobs" head={raw} />,
+         <Rows key="keyed" />,
+      ];
+      const views = [raw, ...parents].map(kept => () => View.from([kept]));
+      const before = views.map(render => render());
+      rows.push(ui.text({ key: 'b' }, 'B'));
+      expect(views.map((render, i) => before[i]?.ops(render(), 's1').map(op => op[1]))).toEqual([
+         ['main.0.b'],
+         ['main.list.0.b'],
+         ['main.jobs.head.b'],
+         ['main.keyed.b'],
+      ]);
+      rows.push(ui.text({ key: 'b' }, 'again'));
+      for (const render of views) expect(render).toThrow(ViewError);
    });
 
    test('text kinds refuse node children', () => {

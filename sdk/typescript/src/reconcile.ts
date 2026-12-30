@@ -2,7 +2,7 @@
  * The reconcile layer: views diffed into frame ops with derived ids, matching
  * tern-sdk's reconciler used by Tern's plugin worker and pinned by the shared corpus.
  */
-import { flatten, FragmentNode, Node, Span, type Children } from './nodes.js';
+import { flatten, FragmentNode, isBuilt, Node, Span, type Children } from './nodes.js';
 import { isTextKind, type Json, type JsonObject, type Op, type WireNode } from './wire.js';
 
 /** The regions of a surface, in the order they are added. */
@@ -78,9 +78,12 @@ export class Tree {
    }
 }
 
+/** The last tree of each node the builders made. */
 const trees = new WeakMap<Node, Tree>();
 
+/** `node`'s tree at `id`: its last one when it can't have changed since, else a new one. */
 function treeFor(id: string, node: Node): Tree {
+   if (!isBuilt(node)) return new Tree(id, node);
    const cached = trees.get(node);
    if (cached?.id === id) return cached;
    const tree = new Tree(id, node);
