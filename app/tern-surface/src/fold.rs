@@ -16,8 +16,8 @@
 //! chain [`crate::thoughts`] draws as one thought), and a single-job wait
 //! on the job the call right before it launched: its line would read the
 //! call's intent again, so it shows only when the step is opened
-//! ([`Step::take_wait`]). The calls omp packs in one column ([`COMPACT`])
-//! are a step each. Pictures from tool
+//! ([`Step::take_wait`]). The calls omp packs in columns ([`COMPACT`],
+//! [`READS`]) are a step each. Pictures from tool
 //! results and read galleries show together under the head ([`Shots`]).
 //! A toast shows over the view,
 //! not in it (omp's status lines, such as a service tier change): the fold
@@ -185,6 +185,10 @@ use crate::{
 /// The role of the column omp packs the calls it draws as one row each in
 /// (`display.toolActivity: concise`).
 const COMPACT: &str = "omp.compact";
+
+/// The role of the column omp draws a group of reads in once some of them are
+/// one row each: in `main`, or in a [`COMPACT`] column with other calls.
+const READS: &str = "omp.tool.read";
 
 /// Steps a run shows above its last before the head holds the rest.
 const RECENT: usize = 4;
@@ -1764,10 +1768,11 @@ pub fn sync(cx: &mut Cx<'_>, region: NodeId, changed: &[String], unfolded: bool)
 					}
 				}
 			}
-			let packed = doc.get(id).and_then(|n| packed(doc, n));
-			for block in packed.into_iter().flatten() {
-				if let Some(key) = transcript.fold_index.by_block.get(&**block) {
-					include(key);
+			if let Some(calls) = doc.get(id).and_then(|n| packed(doc, n)) {
+				for block in calls {
+					if let Some(key) = transcript.fold_index.by_block.get(&**block) {
+						include(key);
+					}
 				}
 			}
 		}
@@ -2924,11 +2929,15 @@ fn place(ui: &mut UiDocument, st: &mut State, key: &str, region: NodeId) {
 }
 
 /// The element step block `el` sits in, where its decorations go before it:
-/// `region`, or a reply in it whose closing thoughts open a run
-/// ([`Thoughts::closing`]); `None` while `el` isn't mounted there.
+/// `region`, a reply in it whose closing thoughts open a run
+/// ([`Thoughts::closing`]), or a column of calls ([`packed`]), in `region` or
+/// in another such column; `None` while `el` isn't mounted there.
 fn slot(ui: &UiDocument, el: NodeId, region: NodeId) -> Option<NodeId> {
 	let parent = ui.parent(el)?;
-	(parent == region || ui.parent(parent) == Some(region)).then_some(parent)
+	std::iter::successors(Some(parent), |&at| ui.parent(at))
+		.take(3)
+		.any(|at| at == region)
+		.then_some(parent)
 }
 
 /// The runs whose closings the engine finished, by key, for the view's next
@@ -3186,11 +3195,11 @@ fn runs(
 		}
 		from += 1;
 	}
-	let blocks = ids.iter().enumerate().skip(from).flat_map(|(i, id)| {
-		let packed = doc.get(id).and_then(|n| packed(doc, n));
-		let blocks = packed.unwrap_or_else(|| std::slice::from_ref(id));
-		blocks.iter().map(move |id| (i, id))
-	});
+	let blocks = ids
+		.iter()
+		.enumerate()
+		.skip(from)
+		.flat_map(|(i, id)| unpacked(doc, id).map(move |id| (i, id)));
 	for (i, id) in blocks {
 		let node = doc.get(id);
 		// A toast shows over the transcript, not in the run.
@@ -3299,17 +3308,51 @@ fn runs(
 	(out, state.waiting)
 }
 
-/// The blocks omp packed in one gapless column ([`COMPACT`]), if `node` is
-/// one and holds nothing but calls and what they carry: each is a block of
-/// the run as if it sat in `main`. No run ends in such a column, so no scan
-/// resumes inside one.
-fn packed<'d>(doc: &Document, node: &'d Node) -> Option<&'d [Arc<str>]> {
-	let work =
+/// Block `id`, or the calls in it when omp packed them ([`packed`]).
+fn unpacked<'d>(doc: &'d Document, id: &'d Arc<str>) -> impl Iterator<Item = &'d Arc<str>> {
+	let calls = doc.get(id).and_then(|n| packed(doc, n));
+	let own = calls.is_none().then_some(id);
+	own.into_iter().chain(calls.into_iter().flatten())
+}
+
+/// The calls omp packed in `node`, if it is a column of them ([`COMPACT`],
+/// whose read groups are unpacked too, or [`READS`]) holding nothing but
+/// calls and what they carry: each is a block of the run as if it sat in
+/// `main`. No run ends in such a column, so no scan resumes inside one. A
+/// hidden column is a hidden block, not its calls.
+fn packed<'d>(
+	doc: &'d Document,
+	node: &'d Node,
+) -> Option<impl Iterator<Item = &'d Arc<str>> + use<'d>> {
+	let compact = node.role() == Some(COMPACT);
+	if !(compact || reads(node)) || node.is_hidden() || node.children().is_empty() {
+		return None;
+	}
+	let call =
 		|n: &Node| n.kind() == Kind::Tool || n.kind() == Kind::Card && part::omp_tool(n).is_some();
-	(node.role() == Some(COMPACT)
-		&& !node.children().is_empty()
-		&& doc.children(node).all(|n| work(n) || carried(doc, n)))
-	.then(|| node.children())
+	// Only a compact column holds groups; one holding what is no call stands
+	// as it is, and so does the column around it.
+	let group = move |n: &Node| compact && reads(n) && !n.is_hidden();
+	let holds = |n: &Node| call(n) || carried(doc, n);
+	doc.children(node)
+		.all(|n| {
+			if group(n) {
+				doc.children(n).all(holds)
+			} else {
+				holds(n)
+			}
+		})
+		.then(|| {
+			node.children().iter().flat_map(move |id| {
+				let calls = doc.get(id).filter(|n| group(n)).map(Node::children);
+				calls.unwrap_or_else(|| std::slice::from_ref(id))
+			})
+		})
+}
+
+/// Whether `node` is the column of a read group ([`READS`]), not a read.
+fn reads(node: &Node) -> bool {
+	node.kind() == Kind::Col && node.role() == Some(READS)
 }
 
 /// Whether `node` answers: a reply holding more than thoughts and what its

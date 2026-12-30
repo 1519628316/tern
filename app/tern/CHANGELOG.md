@@ -116,6 +116,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - The window could freeze while Carly waited for her heartbeat checklist to load
+- With omp's Tool Activity on Concise, calls made together with a file read split Fold work's run and stayed outside it
 
 ## 1.0.7
 
