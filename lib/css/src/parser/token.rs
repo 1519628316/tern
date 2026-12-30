@@ -133,7 +133,8 @@ pub enum Token<'i> {
 		has_sign:  bool,
 		/// Value as `f32`.
 		value:     f32,
-		/// Clamped `i32` value when the token was an integer (no `.` or exponent).
+		/// Clamped `i32` value when the token was an integer (no `.` or
+		/// exponent).
 		int_value: Option<i32>,
 	},
 	/// A percentage (`50%` → `unit_value = 0.5`).
@@ -201,6 +202,91 @@ pub enum Token<'i> {
 }
 
 impl Token<'_> {
+	/// Serializes this token to CSS syntax.
+	pub fn to_css(&self, dest: &mut impl fmt::Write) -> fmt::Result {
+		use super::escape::{serialize_identifier, serialize_name, serialize_string};
+		match self {
+			Self::Ident(s) => serialize_identifier(s, dest),
+			Self::AtKeyword(s) => {
+				dest.write_str("@")?;
+				serialize_identifier(s, dest)
+			},
+			Self::Hash(s) => {
+				dest.write_str("#")?;
+				serialize_name(s, dest)
+			},
+			Self::IDHash(s) => {
+				dest.write_str("#")?;
+				serialize_identifier(s, dest)
+			},
+			Self::QuotedString(s) => serialize_string(s, dest),
+			Self::UnquotedUrl(s) => {
+				dest.write_str("url(")?;
+				serialize_string(s, dest)?;
+				dest.write_str(")")
+			},
+			Self::Delim(c) => dest.write_char(*c),
+			Self::Number { value, int_value, .. } => match int_value {
+				Some(iv) => write!(dest, "{iv}"),
+				None => write!(dest, "{value}"),
+			},
+			Self::Percentage { unit_value, int_value, .. } => match int_value {
+				Some(iv) => write!(dest, "{iv}%"),
+				None => write!(dest, "{}%", f64::from(*unit_value) * 100.0),
+			},
+			Self::Dimension { value, int_value, unit, .. } => {
+				match int_value {
+					Some(iv) => write!(dest, "{iv}")?,
+					None => write!(dest, "{value}")?,
+				}
+				// Disambiguate scientific notation when unit starts with `e`/`E` +
+				// digit or `-digit`.
+				if unit.starts_with(['e', 'E'])
+					&& (matches!(unit.as_bytes().get(1), Some(b'0'..=b'9'))
+						|| (unit.as_bytes().get(1) == Some(&b'-')
+							&& unit.as_bytes().get(2).is_some_and(u8::is_ascii_digit)))
+				{
+					dest.write_str("\\65 ")?;
+					serialize_name(&unit[1..], dest)
+				} else {
+					serialize_identifier(unit, dest)
+				}
+			},
+			Self::WhiteSpace(s) => dest.write_str(s),
+			Self::Comment(s) => write!(dest, "/*{s}*/"),
+			Self::Colon => dest.write_str(":"),
+			Self::Semicolon => dest.write_str(";"),
+			Self::Comma => dest.write_str(","),
+			Self::IncludeMatch => dest.write_str("~="),
+			Self::DashMatch => dest.write_str("|="),
+			Self::PrefixMatch => dest.write_str("^="),
+			Self::SuffixMatch => dest.write_str("$="),
+			Self::SubstringMatch => dest.write_str("*="),
+			Self::CDO => dest.write_str("<!--"),
+			Self::CDC => dest.write_str("-->"),
+			Self::Function(s) => {
+				serialize_identifier(s, dest)?;
+				dest.write_str("(")
+			},
+			Self::ParenthesisBlock => dest.write_str("("),
+			Self::SquareBracketBlock => dest.write_str("["),
+			Self::CurlyBracketBlock => dest.write_str("{"),
+			Self::BadUrl(s) => write!(dest, "url({s})"),
+			Self::BadString(s) => writeln!(dest, "\"{s}"),
+			Self::CloseParenthesis => dest.write_str(")"),
+			Self::CloseSquareBracket => dest.write_str("]"),
+			Self::CloseCurlyBracket => dest.write_str("}"),
+		}
+	}
+
+	/// Serializes this token to an owned CSS string.
+	#[must_use]
+	pub fn to_css_string(&self) -> String {
+		let mut out = String::new();
+		let _ = self.to_css(&mut out);
+		out
+	}
+
 	/// Static token-kind label for allocation-free `BasicParseError`.
 	#[inline]
 	#[must_use]
@@ -275,7 +361,7 @@ const CHAR_CLASS: [u8; 256] = const {
 };
 
 /// `xutf::UnitSet` for CSS whitespace (` `, `\t`, `\n`, `\r`, `\x0c`).
-pub(crate) const CSS_WS: UnitSet = UnitSet::new(b" \t\n\r\x0c");
+pub const CSS_WS: UnitSet = UnitSet::new(b" \t\n\r\x0c");
 /// `xutf::UnitSet` for double-quoted string stop bytes.
 const DQ_STOP: UnitSet = UnitSet::new(b"\"\\\n\r\x0c\0");
 /// `xutf::UnitSet` for single-quoted string stop bytes.
@@ -319,7 +405,9 @@ fn find_scan_special(bytes: &[u8], start: usize) -> Option<usize> {
 	if i >= len {
 		return None;
 	}
-	SCAN_SPECIAL_SET.find::<Utf8>(&bytes[i..]).map(|rel| i + rel)
+	SCAN_SPECIAL_SET
+		.find::<Utf8>(&bytes[i..])
+		.map(|rel| i + rel)
 }
 
 /// Hybrid string-stop scanner: checks the first 16 bytes inline, then uses
@@ -344,27 +432,27 @@ fn find_string_stop(bytes: &[u8], start: usize, quote: u8) -> Option<usize> {
 }
 
 #[inline(always)]
-pub(crate) const fn is_ws(b: u8) -> bool {
+pub const fn is_ws(b: u8) -> bool {
 	(CHAR_CLASS[b as usize] & CC_WS) != 0
 }
 
 #[inline(always)]
-pub(crate) const fn is_newline(b: u8) -> bool {
+pub const fn is_newline(b: u8) -> bool {
 	(CHAR_CLASS[b as usize] & CC_NEWLINE) != 0
 }
 
 #[inline(always)]
-pub(crate) const fn is_digit(b: u8) -> bool {
+pub const fn is_digit(b: u8) -> bool {
 	(CHAR_CLASS[b as usize] & CC_DIGIT) != 0
 }
 
 #[inline(always)]
-pub(crate) const fn is_ident_start(b: u8) -> bool {
+pub const fn is_ident_start(b: u8) -> bool {
 	(CHAR_CLASS[b as usize] & CC_IDENT_START) != 0
 }
 
 #[inline(always)]
-pub(crate) const fn is_ident_cont(b: u8) -> bool {
+pub const fn is_ident_cont(b: u8) -> bool {
 	(CHAR_CLASS[b as usize] & CC_IDENT_CONT) != 0
 }
 
@@ -380,7 +468,7 @@ const fn hex_val(b: u8) -> Option<u32> {
 
 /// Skips CSS whitespace bytes starting at `*pos`.
 #[inline]
-pub(crate) fn skip_ws(bytes: &[u8], pos: &mut usize) {
+pub const fn skip_ws(bytes: &[u8], pos: &mut usize) {
 	let mut i = *pos;
 	let len = bytes.len();
 	while i < len && is_ws(bytes[i]) {
@@ -389,9 +477,10 @@ pub(crate) fn skip_ws(bytes: &[u8], pos: &mut usize) {
 	*pos = i;
 }
 
-/// Skips CSS comments (`/* … */`) starting at `*pos` without skipping whitespace.
+/// Skips CSS comments (`/* … */`) starting at `*pos` without skipping
+/// whitespace.
 #[inline]
-pub(crate) fn skip_comments(bytes: &[u8], pos: &mut usize) {
+pub fn skip_comments(bytes: &[u8], pos: &mut usize) {
 	let mut i = *pos;
 	let len = bytes.len();
 	while i + 1 < len && bytes[i] == b'/' && bytes[i + 1] == b'*' {
@@ -402,7 +491,7 @@ pub(crate) fn skip_comments(bytes: &[u8], pos: &mut usize) {
 
 /// Skips CSS whitespace and `/* … */` comments starting at `*pos`.
 #[inline]
-pub(crate) fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) {
+pub fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) {
 	let mut i = *pos;
 	let len = bytes.len();
 	loop {
@@ -421,7 +510,7 @@ pub(crate) fn skip_ws_and_comments(bytes: &[u8], pos: &mut usize) {
 /// Given `i` right after `/*`, returns the byte index right after `*/` (or EOF)
 /// using `xutf::find`'s SIMD matcher.
 #[inline]
-pub(crate) fn skip_comment_body(bytes: &[u8], i: usize) -> usize {
+pub fn skip_comment_body(bytes: &[u8], i: usize) -> usize {
 	match xutf::find::<Utf8>(&bytes[i..], b"*/") {
 		Some(rel) => i + rel + 2,
 		None => bytes.len(),
@@ -430,7 +519,7 @@ pub(crate) fn skip_comment_body(bytes: &[u8], i: usize) -> usize {
 
 /// CSS Syntax Level 3 §4.3.8: whether `bytes[pos..]` starts a valid escape.
 #[inline]
-pub(crate) fn is_valid_escape(bytes: &[u8], pos: usize) -> bool {
+pub fn is_valid_escape(bytes: &[u8], pos: usize) -> bool {
 	if bytes.get(pos) != Some(&b'\\') {
 		return false;
 	}
@@ -440,9 +529,10 @@ pub(crate) fn is_valid_escape(bytes: &[u8], pos: usize) -> bool {
 	}
 }
 
-/// CSS Syntax Level 3 §4.3.9: whether `bytes[pos..]` starts an identifier sequence.
+/// CSS Syntax Level 3 §4.3.9: whether `bytes[pos..]` starts an identifier
+/// sequence.
 #[inline]
-pub(crate) fn starts_ident(bytes: &[u8], pos: usize) -> bool {
+pub fn starts_ident(bytes: &[u8], pos: usize) -> bool {
 	let Some(&b0) = bytes.get(pos) else {
 		return false;
 	};
@@ -451,7 +541,9 @@ pub(crate) fn starts_ident(bytes: &[u8], pos: usize) -> bool {
 	}
 	match b0 {
 		b'-' => match bytes.get(pos + 1) {
-			Some(&b1) => is_ident_start(b1) || b1 == b'-' || b1 == 0 || is_valid_escape(bytes, pos + 1),
+			Some(&b1) => {
+				is_ident_start(b1) || b1 == b'-' || b1 == 0 || is_valid_escape(bytes, pos + 1)
+			},
 			None => false,
 		},
 		b'\\' => is_valid_escape(bytes, pos),
@@ -461,7 +553,7 @@ pub(crate) fn starts_ident(bytes: &[u8], pos: usize) -> bool {
 
 /// CSS Syntax Level 3 §4.3.10: whether `bytes[pos..]` starts a number.
 #[inline]
-pub(crate) fn starts_number(bytes: &[u8], pos: usize) -> bool {
+pub fn starts_number(bytes: &[u8], pos: usize) -> bool {
 	let Some(&b0) = bytes.get(pos) else {
 		return false;
 	};
@@ -479,8 +571,9 @@ pub(crate) fn starts_number(bytes: &[u8], pos: usize) -> bool {
 	}
 }
 
-/// Consumes an escape sequence after the leading `\` (CSS Syntax Level 3 §4.3.7).
-pub(crate) fn consume_escape(src: &str, bytes: &[u8], pos: &mut usize) -> char {
+/// Consumes an escape sequence after the leading `\` (CSS Syntax Level 3
+/// §4.3.7).
+pub fn consume_escape(src: &str, bytes: &[u8], pos: &mut usize) -> char {
 	let mut i = *pos;
 	let Some(&first) = bytes.get(i) else {
 		return '\u{FFFD}';
@@ -504,7 +597,7 @@ pub(crate) fn consume_escape(src: &str, bytes: &[u8], pos: &mut usize) -> char {
 			}
 		}
 		*pos = i;
-		if val == 0 || (0xD800..=0xDFFF).contains(&val) || val > 0x10_FFFF {
+		if val == 0 || (0xd800..=0xdfff).contains(&val) || val > 0x10_ffff {
 			'\u{FFFD}'
 		} else {
 			char::from_u32(val).unwrap_or('\u{FFFD}')
@@ -524,7 +617,7 @@ pub(crate) fn consume_escape(src: &str, bytes: &[u8], pos: &mut usize) -> char {
 
 /// Consumes a CSS identifier sequence (CSS Syntax Level 3 §4.3.12).
 #[inline]
-pub(crate) fn consume_ident<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> CowStr<'i> {
+pub fn consume_ident<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> CowStr<'i> {
 	let start = *pos;
 	let mut i = start;
 	let len = bytes.len();
@@ -575,10 +668,10 @@ fn consume_ident_escaped<'i>(
 	CowStr::owned(out)
 }
 
-/// Fast-path identifier scan when caller only needs to compare against `expected`
-/// ASCII case-insensitively. Advances `*pos` only on match.
+/// Fast-path identifier scan when caller only needs to compare against
+/// `expected` ASCII case-insensitively. Advances `*pos` only on match.
 #[inline]
-pub(crate) fn try_consume_ident_matching(
+pub fn try_consume_ident_matching(
 	src: &str,
 	bytes: &[u8],
 	pos: &mut usize,
@@ -609,14 +702,10 @@ pub(crate) fn try_consume_ident_matching(
 	false
 }
 
-/// Consumes a quoted string token starting right AFTER the opening `quote` (`"` or `'`).
+/// Consumes a quoted string token starting right AFTER the opening `quote` (`"`
+/// or `'`).
 #[inline]
-pub(crate) fn consume_string<'i>(
-	src: &'i str,
-	bytes: &'i [u8],
-	pos: &mut usize,
-	quote: u8,
-) -> Token<'i> {
+pub fn consume_string<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize, quote: u8) -> Token<'i> {
 	let start = *pos;
 	if let Some(i) = find_string_stop(bytes, start, quote) {
 		let b = bytes[i];
@@ -698,16 +787,17 @@ const POW10_F64: [f64; 23] = [
 ];
 
 /// Parsed CSS number components.
-pub(crate) struct ParsedNumber {
+pub struct ParsedNumber {
 	pub has_sign:  bool,
 	pub value_f32: f32,
 	pub value_f64: f64,
 	pub int_value: Option<i32>,
 }
 
-/// Consumes a CSS number (CSS Syntax Level 3 §4.3.3). Assumes `starts_number(bytes, *pos)`.
+/// Consumes a CSS number (CSS Syntax Level 3 §4.3.3). Assumes
+/// `starts_number(bytes, *pos)`.
 #[inline]
-pub(crate) fn consume_number(src: &str, bytes: &[u8], pos: &mut usize) -> ParsedNumber {
+pub fn consume_number(src: &str, bytes: &[u8], pos: &mut usize) -> ParsedNumber {
 	let start = *pos;
 	let len = bytes.len();
 	let mut i = start;
@@ -831,11 +921,7 @@ pub(crate) fn consume_number(src: &str, bytes: &[u8], pos: &mut usize) -> Parsed
 
 /// Consumes an unquoted `url(…)` token starting after `url(` and its leading
 /// whitespace (CSS Syntax Level 3 §4.3.6).
-pub(crate) fn consume_unquoted_url<'i>(
-	src: &'i str,
-	bytes: &'i [u8],
-	pos: &mut usize,
-) -> Token<'i> {
+pub fn consume_unquoted_url<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Token<'i> {
 	let start = *pos;
 	let mut i = start;
 	let len = bytes.len();
@@ -943,7 +1029,7 @@ fn consume_unquoted_url_escaped<'i>(
 }
 
 /// CSS Syntax Level 3 §4.3.14: consumes through the closing `)` of a bad URL.
-pub(crate) fn consume_bad_url_remnants(bytes: &[u8], pos: &mut usize) {
+pub fn consume_bad_url_remnants(bytes: &[u8], pos: &mut usize) {
 	let mut i = *pos;
 	let len = bytes.len();
 	while i < len {
@@ -961,7 +1047,8 @@ pub(crate) fn consume_bad_url_remnants(bytes: &[u8], pos: &mut usize) {
 	*pos = len;
 }
 
-/// Consumes an ident-like token: `Ident`, `Function`, `UnquotedUrl`, or `BadUrl`.
+/// Consumes an ident-like token: `Ident`, `Function`, `UnquotedUrl`, or
+/// `BadUrl`.
 #[inline]
 fn consume_ident_like<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Token<'i> {
 	let name = consume_ident(src, bytes, pos);
@@ -987,12 +1074,7 @@ fn consume_numeric<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Token<
 	let n = consume_number(src, bytes, pos);
 	if starts_ident(bytes, *pos) {
 		let unit = consume_ident(src, bytes, pos);
-		Token::Dimension {
-			has_sign: n.has_sign,
-			value: n.value_f32,
-			int_value: n.int_value,
-			unit,
-		}
+		Token::Dimension { has_sign: n.has_sign, value: n.value_f32, int_value: n.int_value, unit }
 	} else if bytes.get(*pos) == Some(&b'%') {
 		*pos += 1;
 		Token::Percentage {
@@ -1005,9 +1087,10 @@ fn consume_numeric<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Token<
 	}
 }
 
-/// Reads the next CSS Syntax Level 3 token at `*pos`, including whitespace and comments.
+/// Reads the next CSS Syntax Level 3 token at `*pos`, including whitespace and
+/// comments.
 #[inline]
-pub(crate) fn next_token<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Option<Token<'i>> {
+pub fn next_token<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> Option<Token<'i>> {
 	let i = *pos;
 	if i >= bytes.len() {
 		return None;
@@ -1025,14 +1108,12 @@ pub(crate) fn next_token<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> 
 		b'/' if bytes.get(i + 1) == Some(&b'*') => {
 			let body_start = i + 2;
 			let after = skip_comment_body(bytes, body_start);
-			let body_end = if after >= body_start + 2
-				&& bytes[after - 2] == b'*'
-				&& bytes[after - 1] == b'/'
-			{
-				after - 2
-			} else {
-				after
-			};
+			let body_end =
+				if after >= body_start + 2 && bytes[after - 2] == b'*' && bytes[after - 1] == b'/' {
+					after - 2
+				} else {
+					after
+				};
 			*pos = after;
 			Token::Comment(&src[body_start..body_end])
 		},
@@ -1083,17 +1164,20 @@ pub(crate) fn next_token<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> 
 			{
 				let is_id = starts_ident(bytes, *pos);
 				let name = consume_ident(src, bytes, pos);
-				if is_id { Token::IDHash(name) } else { Token::Hash(name) }
+				if is_id {
+					Token::IDHash(name)
+				} else {
+					Token::Hash(name)
+				}
 			} else {
 				Token::Delim('#')
 			}
 		},
 		b'@' => {
-			if starts_ident(bytes, i + 1) {
-				*pos = i + 1;
+			*pos = i + 1;
+			if starts_ident(bytes, *pos) {
 				Token::AtKeyword(consume_ident(src, bytes, pos))
 			} else {
-				*pos = i + 1;
 				Token::Delim('@')
 			}
 		},
@@ -1177,15 +1261,15 @@ pub(crate) fn next_token<'i>(src: &'i str, bytes: &'i [u8], pos: &mut usize) -> 
 // Fast SIMD-assisted balanced byte scanners (zero allocation up to 64 deep)
 // ---------------------------------------------------------------------------
 
-pub(crate) const STOP_CURLY_OPEN: u8 = 1 << 0;
-pub(crate) const STOP_SEMICOLON: u8 = 1 << 1;
-pub(crate) const STOP_BANG: u8 = 1 << 2;
-pub(crate) const STOP_COMMA: u8 = 1 << 3;
-pub(crate) const STOP_CURLY_CLOSE: u8 = 1 << 4;
-pub(crate) const STOP_SQUARE_CLOSE: u8 = 1 << 5;
-pub(crate) const STOP_PAREN_CLOSE: u8 = 1 << 6;
+pub const STOP_CURLY_OPEN: u8 = 1 << 0;
+pub const STOP_SEMICOLON: u8 = 1 << 1;
+pub const STOP_BANG: u8 = 1 << 2;
+pub const STOP_COMMA: u8 = 1 << 3;
+pub const STOP_CURLY_CLOSE: u8 = 1 << 4;
+pub const STOP_SQUARE_CLOSE: u8 = 1 << 5;
+pub const STOP_PAREN_CLOSE: u8 = 1 << 6;
 
-pub(crate) const STOP_MASK: [u8; 256] = const {
+pub const STOP_MASK: [u8; 256] = const {
 	let mut t = [0u8; 256];
 	t[b'{' as usize] = STOP_CURLY_OPEN;
 	t[b';' as usize] = STOP_SEMICOLON;
@@ -1207,14 +1291,14 @@ struct BracketStack {
 
 impl BracketStack {
 	#[inline]
-	fn new(first: u8) -> Self {
+	const fn new(first: u8) -> Self {
 		let mut inline = [0u8; 64];
 		inline[0] = first;
 		Self { inline, depth: 1, overflow: Vec::new() }
 	}
 
 	#[inline]
-	fn is_empty(&self) -> bool {
+	const fn is_empty(&self) -> bool {
 		self.depth == 0
 	}
 
@@ -1279,7 +1363,8 @@ fn skip_string_bytes(bytes: &[u8], mut i: usize, quote: u8) -> usize {
 	len
 }
 
-/// Checks whether an unquoted `url(` starts at `open_paren` and skips through `)`.
+/// Checks whether an unquoted `url(` starts at `open_paren` and skips through
+/// `)`.
 #[inline]
 fn try_skip_unquoted_url(bytes: &[u8], open_paren: usize) -> Option<usize> {
 	if open_paren < 3 {
@@ -1312,7 +1397,7 @@ fn try_skip_unquoted_url(bytes: &[u8], open_paren: usize) -> Option<usize> {
 
 /// Advances `*pos` past the matching `close_byte` (`)`, `]`, or `}`) of an
 /// already-opened block.
-pub(crate) fn skip_balanced_block(bytes: &[u8], pos: &mut usize, close_byte: u8) {
+pub fn skip_balanced_block(bytes: &[u8], pos: &mut usize, close_byte: u8) {
 	let mut stack = BracketStack::new(close_byte);
 	let mut i = *pos;
 	let len = bytes.len();
@@ -1356,7 +1441,7 @@ pub(crate) fn skip_balanced_block(bytes: &[u8], pos: &mut usize, close_byte: u8)
 /// Advances `*pos` until a depth-0 byte matching `stop_mask` (or EOF), without
 /// consuming the stopping byte.
 #[inline]
-pub(crate) fn skip_until_stop(bytes: &[u8], pos: &mut usize, stop_mask: u8) -> Option<u8> {
+pub fn skip_until_stop(bytes: &[u8], pos: &mut usize, stop_mask: u8) -> Option<u8> {
 	let mut i = *pos;
 	let len = bytes.len();
 	while let Some(hit) = find_scan_special(bytes, i) {
@@ -1441,7 +1526,7 @@ fn skip_until_stop_nested(
 }
 
 /// Result of single-pass scanning a declaration value up to its terminator.
-pub(crate) struct ScannedDeclValue {
+pub struct ScannedDeclValue {
 	pub value_end:           usize,
 	pub end_pos:             usize,
 	pub important:           bool,
@@ -1462,7 +1547,7 @@ fn bytes_may_contain_deferred_fn(slice: &[u8]) -> bool {
 /// Scans a declaration value in a single byte pass up to any depth-0 byte
 /// matching `stop_mask`.
 #[inline]
-pub(crate) fn scan_decl_value(
+pub fn scan_decl_value(
 	src: &str,
 	bytes: &[u8],
 	start: usize,
@@ -1606,7 +1691,10 @@ fn finish_decl_bang(
 	}
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+	clippy::too_many_arguments,
+	reason = "internal scanner continuation sharing state from depth-0 fast path"
+)]
 fn scan_decl_value_nested(
 	src: &str,
 	bytes: &[u8],
@@ -1713,10 +1801,38 @@ mod tests {
 	#[test]
 	fn fast_number_matches_std_parse_bit_for_bit() {
 		let samples = [
-			"0", "-0", "+0", "0.0", "-0.0", "1", "-1", "+42", "1234567", "16777215", "16777216",
-			"0.5", ".5", "-.5", "+.5", "0.1", "0.12", "0.125", "0.3", "0.3333333", "0.85", "1.4",
-			"14.5", "99.99", "0.0000001", "12345.6789", "1e3", "1e-3", "1.5e+2", "3.1415926535",
-			"99999999999999999999", "-99999999999999999999",
+			"0",
+			"-0",
+			"+0",
+			"0.0",
+			"-0.0",
+			"1",
+			"-1",
+			"+42",
+			"1234567",
+			"16777215",
+			"16777216",
+			"0.5",
+			".5",
+			"-.5",
+			"+.5",
+			"0.1",
+			"0.12",
+			"0.125",
+			"0.3",
+			"0.3333333",
+			"0.85",
+			"1.4",
+			"14.5",
+			"99.99",
+			"0.0000001",
+			"12345.6789",
+			"1e3",
+			"1e-3",
+			"1.5e+2",
+			"3.1415926535",
+			"99999999999999999999",
+			"-99999999999999999999",
 		];
 		for s in samples {
 			let mut pos = 0;

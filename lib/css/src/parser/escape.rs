@@ -8,9 +8,9 @@ use xutf::{UnitSet, Utf8};
 const STRING_SPECIAL: UnitSet =
 	UnitSet::from_ranges(&[0x00..=0x1f, b'"'..=b'"', b'\\'..=b'\\', 0x7f..=0x7f]);
 
-/// Writes `value` as a double-quoted, escaped CSS string literal.
-pub(crate) fn serialize_string(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
-	dest.write_str("\"")?;
+/// Escapes the inner contents of a double-quoted CSS string without the outer
+/// quotes.
+pub fn serialize_string_contents(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
 	let bytes = value.as_bytes();
 	let mut i = 0;
 	while let Some(rel) = STRING_SPECIAL.find::<Utf8>(&bytes[i..]) {
@@ -29,37 +29,22 @@ pub(crate) fn serialize_string(value: &str, dest: &mut impl fmt::Write) -> fmt::
 	if i < bytes.len() {
 		dest.write_str(&value[i..])?;
 	}
+	Ok(())
+}
+
+/// Writes `value` as a double-quoted, escaped CSS string literal.
+pub fn serialize_string(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
+	dest.write_str("\"")?;
+	serialize_string_contents(value, dest)?;
 	dest.write_str("\"")
 }
 
-/// Writes `value` as a CSS identifier, escaping characters per CSSOM §2.1.
-pub(crate) fn serialize_identifier(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
-	if value.is_empty() {
-		return Ok(());
-	}
-	if value == "-" {
-		return dest.write_str(r"\-");
-	}
+/// Writes `value` as a CSS name (identifier payload without leading-digit
+/// escaping, used for `#hash` tokens and identifier suffixes).
+pub fn serialize_name(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
 	let bytes = value.as_bytes();
+	let mut start = 0;
 	let mut i = 0;
-	if bytes[0] == b'-' {
-		if bytes.get(1) == Some(&b'-') {
-			dest.write_str("--")?;
-			i = 2;
-		} else if bytes.get(1).is_some_and(u8::is_ascii_digit) {
-			dest.write_str("-")?;
-			write_hex_escape(bytes[1], dest)?;
-			i = 2;
-		} else {
-			dest.write_str("-")?;
-			i = 1;
-		}
-	} else if bytes[0].is_ascii_digit() {
-		write_hex_escape(bytes[0], dest)?;
-		i = 1;
-	}
-
-	let mut start = i;
 	while i < bytes.len() {
 		let b = bytes[i];
 		if b >= 0x80 || b.is_ascii_alphanumeric() || b == b'-' || b == b'_' {
@@ -84,6 +69,36 @@ pub(crate) fn serialize_identifier(value: &str, dest: &mut impl fmt::Write) -> f
 		dest.write_str(&value[start..])?;
 	}
 	Ok(())
+}
+
+/// Writes `value` as a CSS identifier, escaping characters per CSSOM §2.1.
+pub fn serialize_identifier(value: &str, dest: &mut impl fmt::Write) -> fmt::Result {
+	if value.is_empty() {
+		return Ok(());
+	}
+	if value == "-" {
+		return dest.write_str(r"\-");
+	}
+	let bytes = value.as_bytes();
+	let i = if bytes[0] == b'-' {
+		if bytes.get(1) == Some(&b'-') {
+			dest.write_str("--")?;
+			2
+		} else if bytes.get(1).is_some_and(u8::is_ascii_digit) {
+			dest.write_str("-")?;
+			write_hex_escape(bytes[1], dest)?;
+			2
+		} else {
+			dest.write_str("-")?;
+			1
+		}
+	} else if bytes[0].is_ascii_digit() {
+		write_hex_escape(bytes[0], dest)?;
+		1
+	} else {
+		0
+	};
+	serialize_name(&value[i..], dest)
 }
 
 /// Writes `\<lowercase hex> ` for an ASCII byte (`0x01..=0x7f`).

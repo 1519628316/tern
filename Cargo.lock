@@ -1435,23 +1435,10 @@ version = "0.36.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae61cf9c0abb83bd659dab65b7e4e38d8236824c85f0f804f173567bda257d2"
 dependencies = [
- "cssparser-macros 0.6.1",
+ "cssparser-macros",
  "dtoa-short",
  "itoa",
- "phf 0.13.1",
- "smallvec",
-]
-
-[[package]]
-name = "cssparser"
-version = "0.38.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59"
-dependencies = [
- "cssparser-macros 0.7.1",
- "dtoa-short",
- "itoa",
- "phf 0.14.0",
+ "phf",
  "smallvec",
 ]
 
@@ -1463,16 +1450,6 @@ checksum = "13b588ba4ac1a99f7f2964d24b3d896ddc6bf847ee3855dbd4366f058cfcd331"
 dependencies = [
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "cssparser-macros"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
-dependencies = [
- "quote",
- "syn 3.0.9",
 ]
 
 [[package]]
@@ -3487,7 +3464,7 @@ checksum = "2e815d50d9e411ba2690d730e6ec139c08260dddb756df315dbd16d01a587226"
 dependencies = [
  "memchr",
  "pastey",
- "phf 0.13.1",
+ "phf",
  "phf_codegen",
  "serde_json",
 ]
@@ -4080,6 +4057,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kem"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01737161ba802849cfd486b5bd209d38ba4943494c249a8126005170c7621edd"
+dependencies = [
+ "crypto-common 0.2.2",
+ "rand_core 0.10.1",
+]
+
+[[package]]
 name = "khronos-egl"
 version = "6.0.0"
 dependencies = [
@@ -4245,7 +4232,7 @@ checksum = "691b898297b684292c8808d0285769fc05fb721a36ee5b62c75c8da83e60d350"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
- "cssparser 0.36.0",
+ "cssparser",
  "encoding_rs",
  "foldhash 0.2.0",
  "hashbrown 0.17.1",
@@ -4403,10 +4390,7 @@ dependencies = [
 [[package]]
 name = "merman-core"
 version = "0.9.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1d2afe2084c0223b772756489a5da51ad0ecbd195aef90268f3037648738796"
 dependencies = [
- "cssparser 0.38.0",
  "euclid",
  "granit-parser",
  "htmlize",
@@ -4418,6 +4402,7 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+ "stencil-css",
  "thiserror 2.0.21",
  "unicode-general-category",
  "unicode-segmentation",
@@ -4441,7 +4426,6 @@ name = "merman-render"
 version = "0.9.2"
 dependencies = [
  "base64 0.23.1",
- "cssparser 0.38.0",
  "dugong",
  "indexmap 2.14.2",
  "kurbo",
@@ -4455,6 +4439,8 @@ dependencies = [
  "ryu-js",
  "serde",
  "serde_json",
+ "stencil-color",
+ "stencil-css",
  "stencil-encoding",
  "stencil-xml",
  "svgtypes",
@@ -4567,6 +4553,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-kem"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16c845dc1e952bf98a67f27a046bdeff42b5d99bd6594ea21dbe5b6d927bc305"
+dependencies = [
+ "hybrid-array",
+ "kem",
+ "module-lattice",
+ "pkcs8 0.11.0",
+ "rand_core 0.10.1",
+ "sha3",
+ "shake",
+ "zeroize",
+]
+
+[[package]]
 name = "mlua"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4606,6 +4608,7 @@ dependencies = [
  "ctutils",
  "hybrid-array",
  "num-traits",
+ "zeroize",
 ]
 
 [[package]]
@@ -5652,19 +5655,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
 dependencies = [
- "phf_macros 0.13.1",
- "phf_shared 0.13.1",
- "serde",
-]
-
-[[package]]
-name = "phf"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6"
-dependencies = [
- "phf_macros 0.14.0",
- "phf_shared 0.14.0",
+ "phf_macros",
+ "phf_shared",
  "serde",
 ]
 
@@ -5674,8 +5666,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1"
 dependencies = [
- "phf_generator 0.13.1",
- "phf_shared 0.13.1",
+ "phf_generator",
+ "phf_shared",
 ]
 
 [[package]]
@@ -5685,17 +5677,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
 dependencies = [
  "fastrand",
- "phf_shared 0.13.1",
-]
-
-[[package]]
-name = "phf_generator"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100"
-dependencies = [
- "fastrand",
- "phf_shared 0.14.0",
+ "phf_shared",
 ]
 
 [[package]]
@@ -5704,21 +5686,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
 dependencies = [
- "phf_generator 0.13.1",
- "phf_shared 0.13.1",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "phf_macros"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085"
-dependencies = [
- "phf_generator 0.14.0",
- "phf_shared 0.14.0",
+ "phf_generator",
+ "phf_shared",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -5729,15 +5698,6 @@ name = "phf_shared"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89"
 dependencies = [
  "siphasher",
 ]
@@ -7057,11 +7017,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cfaaa6035167f0e604e42723c7650d59ee269ef220d7bbe0565602c8a0173b9"
 dependencies = [
  "bitflags 2.13.2",
- "cssparser 0.36.0",
+ "cssparser",
  "derive_more",
  "log",
  "new_debug_unreachable",
- "phf 0.13.1",
+ "phf",
  "phf_codegen",
  "precomputed-hash",
  "rustc-hash 2.1.3",
@@ -7289,6 +7249,17 @@ dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
  "digest 0.11.3",
+]
+
+[[package]]
+name = "sha3"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759"
+dependencies = [
+ "digest 0.11.3",
+ "keccak",
+ "sponge-cursor",
 ]
 
 [[package]]
@@ -7658,7 +7629,7 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "parking_lot",
- "phf 0.13.1",
+ "phf",
  "ruzstd",
  "serde",
  "sha2 0.11.1",
@@ -7689,7 +7660,6 @@ dependencies = [
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-yaml",
- "ureq",
  "wasmtime",
  "web-time",
 ]
@@ -7885,7 +7855,6 @@ dependencies = [
  "stencil-thread",
  "thiserror 2.0.21",
  "tracing",
- "ureq",
 ]
 
 [[package]]
@@ -7987,7 +7956,7 @@ version = "0.1.0"
 dependencies = [
  "merman",
  "parking_lot",
- "phf_shared 0.13.1",
+ "phf_shared",
  "serde_json",
  "skrifa",
  "stencil-checkout",
@@ -8368,8 +8337,7 @@ dependencies = [
  "crc32fast",
  "flume",
  "parking_lot",
- "phf 0.13.1",
- "phf_shared 0.14.0",
+ "phf",
  "serde",
  "serde_json",
  "simd-adler32",
@@ -8720,6 +8688,7 @@ dependencies = [
  "stencil-os",
  "stencil-sshkey",
  "stencil-thread",
+ "stencil-tls",
  "stencil-xml",
  "strum 0.28.0",
  "tempfile",
@@ -9268,7 +9237,10 @@ dependencies = [
  "libc",
  "parking_lot",
  "rayon",
+ "rcgen",
+ "rustls",
  "stencil-cfg",
+ "stencil-tls",
  "tracing",
  "ureq",
  "windows-sys 0.61.2",
@@ -9294,6 +9266,17 @@ dependencies = [
  "objc2-foundation",
  "stencil-i18n",
  "web-time",
+]
+
+[[package]]
+name = "stencil-tls"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "ml-kem",
+ "rcgen",
+ "rustls",
+ "zeroize",
 ]
 
 [[package]]
@@ -10196,6 +10179,7 @@ name = "tern-player"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "js-sys",
  "serde_json",
  "stencil-cfg",
  "stencil-checkout",
@@ -10287,7 +10271,7 @@ dependencies = [
 
 [[package]]
 name = "tern-sdk"
-version = "1.0.6"
+version = "1.0.7"
 dependencies = [
  "base64 0.23.1",
  "libc",

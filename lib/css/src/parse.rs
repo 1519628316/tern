@@ -79,7 +79,7 @@ impl Ctx<'_> {
 
 /// Parses a comma-separated list into a stack-backed `SmallVec`, avoiding a
 /// heap allocation for short lists.
-pub(crate) fn parse_comma_small<'i, T, const N: usize>(
+pub fn parse_comma_small<'i, T, const N: usize>(
 	input: &mut Parser<'i>,
 	mut parse: impl FnMut(&mut Parser<'i>) -> ResultAt<'i, T>,
 ) -> ResultAt<'i, SmallVec<[T; N]>> {
@@ -307,16 +307,10 @@ impl Run for CssList<Declaration> {
 	) -> ResultAt<'i, ()> {
 		let out = self.to_mut();
 		match link {
-			Some(providers) => {
-				validation::linked_into(providers, name, val.raw, val.important, out)
+			Some(providers) => validation::linked_into(providers, name, val.raw, val.important, out),
+			None => {
+				declarations_into_hinted(name, val.raw, val.important, val.has_paren_or_escape, out)
 			},
-			None => declarations_into_hinted(
-				name,
-				val.raw,
-				val.important,
-				val.has_paren_or_escape,
-				out,
-			),
 		}
 	}
 
@@ -472,7 +466,12 @@ fn parse_sheet_iterative<D: Run>(
 	sheet: &mut Stylesheet<D>,
 ) {
 	let mut stack: SmallVec<[Frame<D>; 8]> = SmallVec::new();
-	stack.push(Frame::Top { media: None, layer: None, apply: None, close_at_curly: false });
+	stack.push(Frame::Top {
+		media:          None,
+		layer:          None,
+		apply:          None,
+		close_at_curly: false,
+	});
 
 	while let Some(frame) = stack.last_mut() {
 		let (in_style, close_at_curly) = match frame {
@@ -488,7 +487,8 @@ fn parse_sheet_iterative<D: Run>(
 					Some(b';') => input.advance_one(),
 					Some(b'}') => {
 						input.advance_one();
-						if let Some(Frame::Style { selectors, media, layer, run, at, apply }) = stack.pop()
+						if let Some(Frame::Style { selectors, media, layer, run, at, apply }) =
+							stack.pop()
 						{
 							emit_rule(sheet, selectors, media, layer, run, at);
 							if let Some((first, prelude)) = apply {
@@ -499,7 +499,8 @@ fn parse_sheet_iterative<D: Run>(
 					},
 					Some(b) => break Some(b),
 					None => {
-						if let Some(Frame::Style { selectors, media, layer, run, at, apply }) = stack.pop()
+						if let Some(Frame::Style { selectors, media, layer, run, at, apply }) =
+							stack.pop()
 						{
 							emit_rule(sheet, selectors, media, layer, run, at);
 							if let Some((first, prelude)) = apply {
@@ -577,8 +578,10 @@ fn parse_sheet_iterative<D: Run>(
 					},
 					Ok(AtPrelude::Keyframes(kf_name)) => {
 						input.open_curly_block();
-						let res = input
-							.parse_nested_block(|sub| parse_keyframes_block(sub, kf_name, ctx, sheet));
+						let res = input.parse_nested_block(|sub| {
+							parse_keyframes_block(sub, kf_name, ctx, sheet);
+							Ok::<(), CssError<Cause<'_>>>(())
+						});
 						if let Err(err) = res {
 							let loc = input.source_location_at(start_pos);
 							ctx.error(loc, &err, input.slice_from(start_pos));
@@ -624,7 +627,8 @@ fn parse_sheet_iterative<D: Run>(
 						}
 						input.advance_one(); // enter `{`
 						if in_style {
-							let Some(Frame::Style { selectors, media, layer, run, at, .. }) = stack.last_mut()
+							let Some(Frame::Style { selectors, media, layer, run, at, .. }) =
+								stack.last_mut()
 							else {
 								unreachable!()
 							};
@@ -646,10 +650,10 @@ fn parse_sheet_iterative<D: Run>(
 							}
 							stack.push(Frame::Style {
 								selectors: child_selectors,
-								media:     new_media,
-								layer:     new_layer,
-								run:       D::default(),
-								at:        None,
+								media: new_media,
+								layer: new_layer,
+								run: D::default(),
+								at: None,
 								apply,
 							});
 						} else {
@@ -699,7 +703,8 @@ fn parse_sheet_iterative<D: Run>(
 			let abort_on_bare_curly = name.as_bytes().first() != Some(&b'-')
 				|| (!name.starts_with("--")
 					&& !crate::eq_ignore_ascii_case_in(&name, IGNORED_PROPERTIES));
-			match input.scan_raw_declaration_value(STOP_SEMICOLON | STOP_CURLY_CLOSE, abort_on_bare_curly)
+			match input
+				.scan_raw_declaration_value(STOP_SEMICOLON | STOP_CURLY_CLOSE, abort_on_bare_curly)
 			{
 				Ok(val) if val.aborted_at_curly => {
 					input.reset(&start);
@@ -751,13 +756,14 @@ fn parse_sheet_iterative<D: Run>(
 		}
 
 		// 4. Qualified rule (`selector { … }`).
-		let prelude = input.parse_until_before(
-			Delimiter::CURLY_BRACKET_BLOCK | close_delim,
-			|sub| match stack.last().unwrap() {
+		let prelude =
+			input.parse_until_before(Delimiter::CURLY_BRACKET_BLOCK | close_delim, |sub| match stack
+				.last()
+				.unwrap()
+			{
 				Frame::Top { .. } => selectors::selector_list(sub),
 				Frame::Style { selectors, .. } => selectors::nested_selector_list(sub, selectors),
-			},
-		);
+			});
 		if input.bytes().get(input.position().byte_index()) == Some(&b'{') {
 			match prelude {
 				Err(err) => {
@@ -1042,7 +1048,6 @@ fn layer_names<'i>(input: &mut Parser<'i>) -> ResultAt<'i, Vec<Vec<String>>> {
 	})
 }
 
-
 /// Parses an `@media` prelude.
 fn media_query<'i>(input: &mut Parser<'i>) -> ResultAt<'i, MediaQuery> {
 	let mut query = MediaQuery::default();
@@ -1167,12 +1172,12 @@ fn skip_invalid_at_rule(input: &mut Parser<'_>) {
 }
 
 /// Parses a `@keyframes` block body iteratively.
-fn parse_keyframes_block<'i, D>(
-	input: &mut Parser<'i>,
+fn parse_keyframes_block<D>(
+	input: &mut Parser<'_>,
 	name: String,
 	ctx: &mut Ctx<'_>,
 	sheet: &mut Stylesheet<D>,
-) -> ResultAt<'i, ()> {
+) {
 	let mut frames = Vec::new();
 	while let Some(first) = next_body_byte(input) {
 		let start_pos = input.position();
@@ -1223,7 +1228,6 @@ fn parse_keyframes_block<'i, D>(
 	sheet
 		.keyframes
 		.push(Keyframes { name: name.into(), frames: frames.into() });
-	Ok(())
 }
 
 /// Consumes the rest of a value.
@@ -1329,7 +1333,8 @@ fn parse_font_face_block<'i, D>(
 	Ok(())
 }
 
-/// Parses a `{ ... }` declaration list iteratively, reporting invalid declarations.
+/// Parses a `{ ... }` declaration list iteratively, reporting invalid
+/// declarations.
 fn declaration_block(input: &mut Parser<'_>, ctx: &mut Ctx<'_>) -> Vec<Declaration> {
 	let mut out = Vec::new();
 	while let Some(first) = next_body_byte(input) {
@@ -1489,7 +1494,9 @@ pub fn contains_var(raw: &str) -> bool {
 	if !has_function_bytes(raw, b"var(") {
 		return false;
 	}
-	if !bytes.iter().any(|&b| matches!(b, b'"' | b'\'' | b'/' | b'\\'))
+	if !bytes
+		.iter()
+		.any(|&b| matches!(b, b'"' | b'\'' | b'/' | b'\\'))
 		&& !has_function_bytes(raw, b"url(")
 		&& (0..=bytes.len() - 4).any(|i| function_at(bytes, i, b"var("))
 	{
@@ -1509,7 +1516,9 @@ pub fn contains_light_dark(raw: &str) -> bool {
 	if !has_function_bytes(raw, b"light-dark(") && !bytes.contains(&b'\\') {
 		return false;
 	}
-	if !bytes.iter().any(|&b| matches!(b, b'"' | b'\'' | b'/' | b'\\'))
+	if !bytes
+		.iter()
+		.any(|&b| matches!(b, b'"' | b'\'' | b'/' | b'\\'))
 		&& !has_function_bytes(raw, b"url(")
 		&& bytes.len() >= 11
 		&& (0..=bytes.len() - 11).any(|i| function_at(bytes, i, b"light-dark("))
@@ -1532,7 +1541,8 @@ fn contains_deferred_function(raw: &str) -> bool {
 		|| raw.as_bytes().contains(&b'\\') && contains_function(raw, "var")
 }
 
-/// Whether a value calls function `name` at any nesting depth (flat iterative scan).
+/// Whether a value calls function `name` at any nesting depth (flat iterative
+/// scan).
 fn contains_function(raw: &str, name: &str) -> bool {
 	let mut input = Parser::new(raw);
 	while let Some(token) = input.next_raw_token() {
@@ -1545,7 +1555,8 @@ fn contains_function(raw: &str, name: &str) -> bool {
 	false
 }
 
-/// Token walk for `container_query`'s deferred `var()` check inside a nested block.
+/// Token walk for `container_query`'s deferred `var()` check inside a nested
+/// block.
 fn tokens_contain(input: &mut Parser<'_>, name: &str) -> bool {
 	let start = input.position();
 	while input.next_including_whitespace_and_comments().is_ok() {}
