@@ -956,16 +956,74 @@ pub(super) struct Finder {
 	/// Whether the elements tested so far stand below the node: its subjects
 	/// name the same few over and over, and every open pane has its own.
 	below:     HashMap<NodeId, bool>,
+	/// The node, then what stands below it as far as it was counted
+	/// ([`Self::holds`]), breadth first.
+	subtree:   Vec<NodeId>,
+	/// How many of `subtree` have their children in it.
+	expanded:  usize,
 }
 
 impl Finder {
-	/// Starts over for lookups below another node.
-	pub fn begin(&mut self) {
+	/// Starts over for lookups below `node`.
+	pub fn begin(&mut self, node: NodeId) {
 		self.below.clear();
+		self.subtree.clear();
+		self.subtree.push(node);
+		self.expanded = 0;
+	}
+
+	/// Whether at least `count` nodes stand below the node. Counts no further
+	/// than that, and goes on from there the next time.
+	fn holds(&mut self, doc: &Document, count: usize) -> bool {
+		while self.subtree.len() <= count {
+			let Some(&next) = self.subtree.get(self.expanded) else {
+				return false;
+			};
+			let children = &doc.nodes[next].children;
+			// A long child list answers by its length.
+			if self.subtree.len() + children.len() > count {
+				return true;
+			}
+			self.subtree.extend_from_slice(children);
+			self.expanded += 1;
+		}
+		true
+	}
+
+	/// Finds the elements below `node` among which are all those `compound`
+	/// matches there. False, finding none, when it names too little
+	/// ([`CompiledCompound::carriers`]) or more elements than stand below
+	/// `node`: testing those instead costs less, and where every row of a
+	/// list changes, each would go through the carriers in all the others.
+	fn carriers(
+		&mut self,
+		doc: &Document,
+		node: NodeId,
+		compound: &CompiledCompound,
+		most: usize,
+	) -> bool {
+		self.found.clear();
+		let counted = self.expanded == self.subtree.len();
+		let most = if counted {
+			most.min(self.subtree.len() - 1)
+		} else {
+			most
+		};
+		if !compound.carriers(&doc.styles.elements, most, &mut self.found) {
+			return false;
+		}
+		if !self.holds(doc, self.found.len()) {
+			self.found.clear();
+			return false;
+		}
+		self.retain_below(doc, node);
+		true
 	}
 
 	/// Keeps the live elements found that stand below `node`.
 	fn retain_below(&mut self, doc: &Document, node: NodeId) {
+		#[cfg(test)]
+		CARRIERS_TESTED.update(|tested| tested + self.found.len());
 		let below = &mut self.below;
 		self.found.retain(|&e| {
 			*below.entry(e).or_insert_with(|| {
@@ -1009,9 +1067,10 @@ fn is_live_element(doc: &Document, node: NodeId) -> bool {
 
 impl ActiveSubject {
 	/// Finds the elements below `node` the subject matches, `node` being its
-	/// root or below it, by the features its compounds name
-	/// ([`ElementIndex`]). False when they name too little: the walk then
-	/// tests every element ([`matches_any`]).
+	/// root or below it and the one `finder` began with, by the features its
+	/// compounds name ([`ElementIndex`]). False when they name too little for
+	/// what stands below `node`: the walk then tests every element there
+	/// ([`matches_any`]).
 	pub(super) fn find(&self, doc: &Document, node: NodeId, finder: &mut Finder) -> bool {
 		if !self.gather(doc, node, finder) {
 			return false;
@@ -1030,12 +1089,9 @@ impl ActiveSubject {
 	/// are many). By `>` steps alone it stands a fixed number of levels below
 	/// its root.
 	fn gather(&self, doc: &Document, node: NodeId, finder: &mut Finder) -> bool {
-		let index = &doc.styles.elements;
 		let last = self.parts.len() - 1;
 		let own = &self.parts[last].1;
-		finder.found.clear();
-		if own.carriers(index, FEW_CARRIERS, &mut finder.found) {
-			finder.retain_below(doc, node);
+		if finder.carriers(doc, node, own, FEW_CARRIERS) {
 			return true;
 		}
 		// Below a root above `node`, an ancestor compound's elements may stand
@@ -1046,11 +1102,7 @@ impl ActiveSubject {
 				if link != Combinator::Child && link != Combinator::Descendant {
 					break;
 				}
-				if self.parts[at]
-					.1
-					.carriers(index, FEW_CARRIERS, &mut finder.found)
-				{
-					finder.retain_below(doc, node);
+				if finder.carriers(doc, node, &self.parts[at].1, FEW_CARRIERS) {
 					let tied = self.parts[at + 1..]
 						.iter()
 						.all(|(link, _)| *link == Combinator::Child);
@@ -1070,12 +1122,7 @@ impl ActiveSubject {
 				return finder.descend(doc, Some(self.parts.len()));
 			}
 		}
-		finder.found.clear();
-		if own.carriers(index, MANY_CARRIERS, &mut finder.found) {
-			finder.retain_below(doc, node);
-			return true;
-		}
-		false
+		finder.carriers(doc, node, own, MANY_CARRIERS)
 	}
 }
 
@@ -4104,6 +4151,8 @@ pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>,
 thread_local! {
 	/// Active subjects [`push_subject`] searched for a repeat on this thread.
 	pub(super) static SUBJECTS_SEARCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+	/// Elements [`Finder::retain_below`] tested on this thread.
+	pub(super) static CARRIERS_TESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Moves the subjects one element's changes collected in `own` to `active`,

@@ -3648,7 +3648,7 @@ fn reach_subjects(doc: &mut Document, node: NodeId, subjects: usize, walk: &mut 
 		return;
 	}
 	let mut finder = std::mem::take(&mut walk.finder);
-	finder.begin();
+	finder.begin(node);
 	let mut kept = subjects;
 	for at in subjects..walk.subjects.len() {
 		if !walk.subjects[at].find(doc, node, &mut finder) {
