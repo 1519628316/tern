@@ -20,8 +20,12 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Archive viewer**: use the arrow keys to browse entries and Return to open a file; closing its tab returns you to the archive
+- **Find and Replace**: click the chevron in a file or note’s Find box to replace text; on Mac, ⌥⌘F opens Replace instead of a Files block while editing
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser, or have every click do it in Settings › Hosts › Port forwarding, which lists the forwarded ports (macOS, Windows and Linux)
+- **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
+- **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file
+- **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
 - Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`
@@ -37,19 +41,12 @@ versions (`src/changelog.rs`).
 - Window plugins can hear when a preference changes with `tern.on("settings_changed", …)`
 - Window plugins can hear when a pane's program exits with `tern.on("pane_exited", …)`, even if the pane stays open
 - Window plugins can hear when a pane gains or loses its unread alert with `tern.on("pane_alert_changed", …)`
-- **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
-- **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file.
-
-#### omp & agent chats
-
-- **Feedback from a chat**: ask Claude Code or Codex to report a bug or suggest a feature, then edit and send the draft (off by default, Settings › Agents › MCP servers)
-- **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
 - Plugins can ship widget styles that follow the widget's renderer, so different versions on attached hosts don't mix those styles
 
 #### omp & agent chats
 
+- **Feedback from a chat**: ask Claude Code or Codex to report a bug or suggest a feature, then edit and send the draft (off by default, Settings › Agents › MCP servers)
 - A question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
-- **Find and Replace**: click the chevron in a file or note’s Find box to replace text; on Mac, ⌥⌘F opens Replace instead of a Files block while editing
 
 ### Changed
 
@@ -127,11 +124,11 @@ versions (`src/changelog.rs`).
 - Long chats could stutter when a large checklist in them updated
 - A message with thousands of links, code spans or bold words in one paragraph could freeze the window
 - Window plugins listing agents could stall Tern when a chat had a long rewound reply
+- With omp's Tool Activity on Concise, calls made together with a file read split Fold work's run and stayed outside it
 
 #### Carly
 
 - The window could freeze while Carly waited for her heartbeat checklist to load
-- With omp's Tool Activity on Concise, calls made together with a file read split Fold work's run and stayed outside it
 
 #### Tabs
 
