@@ -51,6 +51,8 @@ versions (`src/changelog.rs`).
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
+- The tab bar's Find button opens the focused block's own find, such as the editor's, and pressing it again closes it
+- Find in the editor, notebooks and diffs shares the scrollback bar’s capsule shape, with centered controls
 
 #### Carly
 
@@ -64,6 +66,10 @@ versions (`src/changelog.rs`).
 
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
+- Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
+- Typing in a find box moved its buttons as the clear button appeared
+- Find in selection keeps the text it searches highlighted, and opening Replace no longer narrows it to the current match
+- Find in scrollback showed match case, whole word, regular expression and in-selection buttons that did nothing
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
 - Refreshing tab icons could freeze the window while a remote pane was processing output
