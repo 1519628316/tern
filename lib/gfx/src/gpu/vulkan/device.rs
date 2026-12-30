@@ -338,6 +338,9 @@ struct TestFaults {
 	submits:            VecDeque<(bool, Result<(), vk::Result>)>,
 	/// When `true`, every `vkGetFenceStatus` call reports `VK_NOT_READY`.
 	hold_polls:         bool,
+	/// While `true`, the GPU finishes nothing: no fence polls as signaled and
+	/// every `vkWaitForFences` call times out.
+	stalled:            bool,
 	/// Scripted `vkGetFenceStatus` overrides consumed in FIFO order.
 	fence_status:       VecDeque<Result<bool, vk::Result>>,
 	/// Next `vkWaitForFences` overrides: `(wait_real_first, result)`.
@@ -495,7 +498,7 @@ impl Core {
 	}
 
 	/// The serial of the last submission the GPU ran, all before it
-	/// included, as of the last [`Self::poll`].
+	/// included, as of the last [`Self::finished`].
 	pub fn completed(&self) -> u64 {
 		self.completed.load(Ordering::Acquire)
 	}
@@ -752,7 +755,7 @@ impl Core {
 			if let Some(result) = faults.fence_status.pop_front() {
 				return result;
 			}
-			if faults.hold_polls {
+			if faults.hold_polls || faults.stalled {
 				return Ok(false);
 			}
 		}
@@ -769,11 +772,15 @@ impl Core {
 	unsafe fn wait_fences(&self, fences: &[vk::Fence], timeout: u64) -> Result<(), vk::Result> {
 		#[cfg(test)]
 		{
-			let scripted = {
+			let (stalled, scripted) = {
 				let mut faults = self.test_faults.lock();
 				faults.wait_calls.push(fences.to_vec());
-				faults.waits.pop_front()
+				(faults.stalled, faults.waits.pop_front())
 			};
+			if stalled {
+				std::thread::sleep(std::time::Duration::from_millis(1));
+				return Err(vk::Result::TIMEOUT);
+			}
 			if let Some((wait_real, result)) = scripted {
 				if wait_real {
 					// SAFETY: caller keeps every fence in `fences` live.
@@ -853,43 +860,39 @@ impl Core {
 		self.land(done);
 	}
 
-	/// Polls the fences of submissions in flight and frees what those that
-	/// ran held. Never blocks on the GPU, and device loss alone retires
-	/// nothing: only a signaled fence does.
+	/// Frees what the submissions the GPU ran held. Never blocks on the GPU,
+	/// and device loss alone retires nothing: only a signaled fence does.
 	pub fn poll(&self) {
-		let mut done = Vec::new();
-		{
-			let mut flights = self.flights.lock();
-			while let Some(flight) = flights.queue.front() {
-				// SAFETY: the fence is the device's and was submitted.
-				let ran = match unsafe { self.fence_status(*flight.fence) } {
-					Ok(signaled) => signaled,
-					Err(e) => {
-						let _ = self.error("polling a fence", e);
-						false
-					},
-				};
-				if !ran {
-					break;
-				}
-				let Some(flight) = flights.queue.pop_front() else {
-					break;
-				};
-				if self.lost() {
-					self.failures.fetch_add(1, Ordering::Relaxed);
-				}
-				flights.fences.push(Arc::clone(&flight.fence));
-				done.push(flight);
-			}
-			if let Some(last) = done.last() {
-				self.completed.fetch_max(last.serial, Ordering::AcqRel);
-			}
-		}
-		self.land(done);
+		self.land_through(self.finished());
 	}
 
-	/// Frees the flights through `serial` whose fences a wait has retired;
-	/// no lock is held while they are dropped.
+	/// The serial of the last submission the GPU ran, all before it included,
+	/// from the fences of those in flight. Never blocks on the GPU, and frees
+	/// nothing ([`Self::poll`] does), which could sit in the driver.
+	pub fn finished(&self) -> u64 {
+		let flights = self.flights.lock();
+		let mut finished = self.completed();
+		for flight in &flights.queue {
+			if flight.serial <= finished {
+				continue;
+			}
+			// SAFETY: the fence is the device's and was submitted; it is reset
+			// only once its flight left the queue, which is locked.
+			match unsafe { self.fence_status(*flight.fence) } {
+				Ok(true) => finished = flight.serial,
+				Ok(false) => break,
+				Err(e) => {
+					let _ = self.error("polling a fence", e);
+					break;
+				},
+			}
+		}
+		self.completed.fetch_max(finished, Ordering::AcqRel);
+		finished
+	}
+
+	/// Frees the flights through `serial`, whose fences signaled or a wait
+	/// retired; no lock is held while they are dropped.
 	fn land_through(&self, serial: u64) {
 		let mut done = Vec::new();
 		{
@@ -1895,6 +1898,12 @@ impl Device {
 		&self.core
 	}
 
+	/// Has the GPU finish nothing more, or go on.
+	#[cfg(all(test, target_os = "linux"))]
+	pub(crate) fn stall(&self, stalled: bool) {
+		self.core.test_faults.lock().stalled = stalled;
+	}
+
 	/// Opens `adapter`'s device.
 	pub fn open(adapter: &Adapter, faults: Arc<Faults>) -> Result<Self, Error> {
 		let instance = &adapter.instance;
@@ -2234,6 +2243,14 @@ impl backend::Device<Vulkan> for Device {
 
 	fn retire_completed(&self) {
 		self.core.poll();
+	}
+
+	fn committed(&self) -> u64 {
+		self.core.submitted()
+	}
+
+	fn completed(&self) -> u64 {
+		self.core.finished()
 	}
 
 	fn wait(&self) {

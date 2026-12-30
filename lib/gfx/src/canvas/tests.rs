@@ -1197,6 +1197,69 @@ fn a_frame_shown_ahead_ends_before_the_next_render() {
 	}
 }
 
+/// A GPU that finishes nothing for a while holds up no window: its renderer
+/// says the GPU is behind before a frame's streams would wait for it, on this
+/// thread or on the planning threads this one waits for, and lets the window
+/// draw again once the GPU goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stalled_gpu_holds_up_no_window() {
+	let gpu = Gpu::new().unwrap();
+	if !gpu.device.stall(false) {
+		return; // OpenGL's streams never wait on this side of its worker.
+	}
+	let mut renderer = Renderer::new(&gpu);
+	let ids = [FragmentId::next(), FragmentId::next()];
+	let mut version = 0;
+	// Every frame changes two panes heavy enough to hand one to a planner.
+	let mut turn = |renderer: &mut Renderer| {
+		if renderer.gpu_behind(&gpu) {
+			return false;
+		}
+		version += 1;
+		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+		for (id, x) in ids.into_iter().zip([0.0, 32.0]) {
+			let mut pane = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			fill(&mut pane, Rect::new(0.0, 0.0, 8.0 + version as f32, 8.0), Rgba::WHITE);
+			let size = Size::new(32.0, 32.0);
+			let pane = Fragment { id, version, size, origin: Vec2::ZERO, scene: pane };
+			scene.fragment(Rect::new(x, 0.0, 32.0, 32.0), &Arc::new(pane));
+			if let Some(canvas) = renderer.fragments.map.get_mut(&id) {
+				canvas.cost = [Some(100.0); 2];
+			}
+		}
+		frame(renderer, &gpu, &scene);
+		true
+	};
+	for _ in 0..8 {
+		assert!(turn(&mut renderer), "a GPU that keeps up paces nothing");
+		gpu.device.wait();
+	}
+	assert!(renderer.fragments.planners.threads.is_some(), "a planner took a pane");
+
+	gpu.device.stall(true);
+	let (done, turns) = flume::unbounded();
+	// More frames than a stream has regions to grow through.
+	let drew = std::thread::scope(|scope| {
+		stencil_thread::Builder::new("window", Qos::Interactive)
+			.spawn_scoped(scope, || {
+				for _ in 0..64 {
+					let _ = done.send(turn(&mut renderer));
+				}
+			})
+			.unwrap();
+		let drew: Vec<bool> = (0..64)
+			.map_while(|_| turns.recv_timeout(Duration::from_secs(10)).ok())
+			.collect();
+		gpu.device.stall(false);
+		drew
+	});
+	assert_eq!(drew.len(), 64, "the window waited for the GPU");
+	assert!(drew[0] && !drew[63], "it draws ahead of the GPU, up to a limit");
+	gpu.device.wait();
+	assert!(turn(&mut renderer), "the GPU caught up");
+}
+
 /// A window's renderer past its setup (Linux Vulkan, Windows) leaves a
 /// capture's submission to the courier, where a submit that sits in the
 /// driver holds nobody up: while the courier is still on it, trimming
