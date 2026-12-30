@@ -1,18 +1,12 @@
 //! A new notebook whose first save did not go through is saved again, in a
 //! headless window with its own file hub.
 
-use std::{
-	path::{Path, PathBuf},
-	time::{Duration, Instant},
-};
+use std::path::{Path, PathBuf};
 
 use stencil_harness::{Session, Viewport};
 use stencil_platform::DialogResult;
 use stencil_window::{Json, system::answer_dialog};
-use tern::view::Tern;
-
-/// How long a save may take before it counts as stuck.
-const PATIENCE: Duration = Duration::from_secs(10);
+use tern::view::{Tern, commands::Command};
 
 /// The overwrite question's buttons.
 const OVERWRITE: usize = 0;
@@ -54,7 +48,8 @@ impl Desk {
 
 	/// Opens a new notebook with something typed in it.
 	fn new_notebook(&mut self) {
-		self.run("notebook new");
+		Command::NewNotebook.run(self.session.app());
+		self.run("notebook wait");
 		self.run("notebook type kept = 1");
 		assert_eq!(self.notebook()["dirty"], true);
 	}
@@ -79,34 +74,26 @@ impl Desk {
 		assert_eq!(self.notebook()["dirty"], false, "the save started");
 	}
 
-	/// Runs the window until `done`.
-	#[track_caller]
-	fn until(&mut self, what: &str, done: impl Fn(&mut Self) -> bool) {
-		let start = Instant::now();
-		while !done(self) {
-			assert!(start.elapsed() < PATIENCE, "{what} never came: {}", self.notebook());
-			std::thread::sleep(Duration::from_millis(10));
-			self.run("wait 20");
-		}
-	}
-
 	/// The save fails: the notebook has unsaved changes again.
 	#[track_caller]
 	fn fails(&mut self) {
-		self.until("the failure", |desk| desk.notebook()["dirty"] == true);
+		self.run("notebook wait");
+		assert_eq!(self.notebook()["dirty"], true);
 	}
 
 	#[track_caller]
 	fn asks_overwrite(&mut self) {
-		self.until("the overwrite question", |desk| desk.session.app().system.dialogs().count() == 1);
+		self.run("notebook wait");
+		assert_eq!(self.session.app().system.dialogs().count(), 1);
 	}
 
 	/// The save lands: the block goes on at `path`, which has its text.
 	#[track_caller]
 	fn lands(&mut self, path: &Path) {
-		let shown = path.to_string_lossy().into_owned();
-		self.until("the save", |desk| desk.notebook()["path"] == shown.as_str());
-		assert_eq!(self.notebook()["dirty"], false);
+		self.run("notebook wait");
+		let notebook = self.notebook();
+		assert_eq!(notebook["path"], path.to_string_lossy().as_ref());
+		assert_eq!(notebook["dirty"], false);
 		let text = std::fs::read_to_string(path).expect("the saved notebook");
 		assert!(text.contains("kept = 1"), "{text}");
 	}
