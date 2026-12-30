@@ -542,6 +542,66 @@ fn ancestor_change_before_scope_pseudo_invalidates_scoped_subjects() {
 }
 
 #[test]
+fn an_ancestor_change_re_matches_scope_roots_not_what_is_below() {
+	let mut doc = doc_with(
+		"@scope (.edge) {
+			html.inactive :scope { margin-left: 4px }
+		}
+		@scope (.side .card, #pinned) to (.stop) {
+			html.inactive :scope { margin-left: 6px }
+			html.inactive :scope > .item { margin-top: 7px }
+		}",
+	);
+	let html = doc.root();
+	let body = doc.body();
+	let edge = el(&mut doc, body, Tag::Div, "edge");
+	let nested = el(&mut doc, edge, Tag::Div, "edge");
+	let side = el(&mut doc, body, Tag::Div, "side");
+	let card = el(&mut doc, side, Tag::Div, "card");
+	let item = el(&mut doc, card, Tag::Div, "item");
+	let pinned = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(pinned, "id", "pinned");
+	let plain = el(&mut doc, body, Tag::Div, "log");
+	for _ in 0..20 {
+		el(&mut doc, plain, Tag::Span, "line");
+	}
+	let margins = |doc: &mut Document| {
+		[
+			px(&style(doc, edge), Property::MarginLeft),
+			px(&style(doc, nested), Property::MarginLeft),
+			px(&style(doc, card), Property::MarginLeft),
+			px(&style(doc, item), Property::MarginTop),
+			px(&style(doc, pinned), Property::MarginLeft),
+		]
+	};
+	assert_eq!(margins(&mut doc), [0.0; 5]);
+
+	let mut want = vec![html, edge, nested, card, item, pinned];
+	want.sort();
+	for on in [true, false] {
+		let mut restyled = restyled_by(&mut doc, |doc| {
+			doc.toggle_class(html, "inactive", on);
+		});
+		restyled.sort();
+		assert_eq!(restyled, want, "only the roots and the items below them re-match");
+		let values = if on {
+			[4.0, 4.0, 6.0, 7.0, 6.0]
+		} else {
+			[0.0; 5]
+		};
+		assert_eq!(margins(&mut doc), values);
+	}
+
+	// An element that becomes a root while the class is on takes the rule,
+	// and loses it with its class.
+	doc.add_class(html, "inactive");
+	doc.add_class(plain, "edge");
+	assert_eq!(px(&style(&mut doc, plain), Property::MarginLeft), 4.0);
+	doc.remove_class(plain, "edge");
+	assert_eq!(px(&style(&mut doc, plain), Property::MarginLeft), 0.0);
+}
+
+#[test]
 fn saturated_descendant_keys_keep_scope_matching_and_other_keys_precise() {
 	let mut doc = doc_with(
 		".gate *, [data-mode] *, #panel * { padding-right:1px }
@@ -2308,6 +2368,21 @@ fn has_matches_relative_to_its_anchor() {
 	assert!(has(&doc, wrap, ":has(:is(.a img))"));
 	assert!(!has(&doc, body, ":has(.card + .x .a)") && has(&doc, body, ":has(.card + .x .b)"));
 	assert!(has(&doc, inner, ":not(:has(*))"));
+	// Below the sibling its leading steps end at, not below one they skip.
+	let last = el(&mut doc, body, Tag::Div, "y");
+	let deep = el(&mut doc, last, Tag::Div, "c");
+	el(&mut doc, deep, Tag::Span, "d");
+	assert!(has(&doc, card, ":has(~ .x ~ .y .d)") && has(&doc, card, ":has(~ .x + .y > .c > .d)"));
+	assert!(!has(&doc, card, ":has(~ .x ~ .y .b)") && !has(&doc, card, ":has(~ .x ~ .y > .d)"));
+	assert!(!has(&doc, card, ":has(~ .y ~ .x)") && !has(&doc, card, ":has(~ .y .y)"));
+	// A part belongs to the nearest host above it, here the sibling itself.
+	doc.set_attr(last, "data-component", "y");
+	doc.set_attr(deep, "part", "label");
+	assert!(has(&doc, card, ":has(~ .y:is(body *)::part(label))"));
+	doc.set_attr(deep, "data-component", "c");
+	let nested = el(&mut doc, deep, Tag::Span, "");
+	doc.set_attr(nested, "part", "inner");
+	assert!(!has(&doc, card, ":has(~ .y:is(body *)::part(inner))"));
 }
 
 #[test]
@@ -5549,6 +5624,52 @@ fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
 	assert_matches_full(&mut shift_doc, &shift_rows, "mid and end removed");
 }
 
+/// Removing large checklist sections must not invalidate earlier rows for
+/// selectors that can only see the sections themselves, not their contents.
+#[test]
+fn sibling_has_ignores_removed_checklist_contents() {
+	let mut doc = doc_with(
+		".row:has(~ [data-role='slider']) { margin-left: 7px }
+		 .hover-row:has(~ :hover) { margin-top: 5px }",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<_> = (0..96)
+		.map(|i| el(&mut doc, list, Tag::Div, if i % 2 == 0 { "row" } else { "hover-row" }))
+		.collect();
+	el(&mut doc, list, Tag::Div, "");
+	let checklist = el(&mut doc, list, Tag::Div, "checklist");
+	let item = el(&mut doc, checklist, Tag::Div, "item");
+	doc.set_attr(item, "data-role", "slider");
+	doc.node_mut(item)
+		.element_state
+		.set(ElementState::HOVER, true);
+	for _ in 0..72 {
+		el(&mut doc, checklist, Tag::Div, "item");
+	}
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 0.0);
+
+	doc.detach(checklist);
+	let dirty = rows
+		.iter()
+		.filter(|&&row| doc.node(row).dirty.contains(Dirty::STYLE))
+		.count();
+	assert_eq!(dirty, 0, "removing the checklist invalidated unrelated earlier rows");
+
+	doc.set_attr(checklist, "data-role", "slider");
+	doc.node_mut(checklist)
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.append(list, checklist);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 7.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 5.0);
+	doc.remove(checklist);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 0.0);
+}
+
 /// Separate sheets carrying the same `@scope (roots) to (limits)` share their
 /// bounded scope cache key without colliding with other limits on the same
 /// root.
@@ -6083,4 +6204,227 @@ fn scoped_bucket_partition_matches_and_removes_cleanly() {
 	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginLeft), 1.0);
 	assert_eq!(px(&doc.nodes[sa_item].style.computed, Property::MarginTop), 0.0);
 	assert_eq!(px(&doc.nodes[sb_item].style.computed, Property::MarginTop), 0.0);
+}
+
+/// Installing and dropping a program's sheets finds the scope's roots without
+/// walking the document: a surface may bring many sheets, and all of them
+/// come and go at once when its view remounts.
+#[test]
+fn scoped_sheets_come_and_go_without_walking_the_document() {
+	let mut doc = Document::new();
+	let (_, inside, outside, other) = scoped_tree(&mut doc);
+	restyle(&mut doc);
+	let walks = || crate::tree::NODE_WALKS.with(std::cell::Cell::take);
+	let names: Vec<String> = (0..20).map(|i| format!("p{i}")).collect();
+
+	walks();
+	for (i, name) in names.iter().enumerate() {
+		let css = format!(".x{{color:rgb({},0,0)}}", i + 1);
+		assert!(doc.replace_scoped_sheet(name, &css, "s1").is_empty());
+	}
+	assert_eq!(walks(), 0, "installing scoped sheets walked every node");
+	assert_eq!([inside, outside, other].map(|n| red(&mut doc, n)), [20, 0, 0]);
+
+	walks();
+	for name in &names {
+		assert_eq!(doc.remove_sheet(name), 1);
+	}
+	assert_eq!(walks(), 0, "removing scoped sheets walked every node");
+	assert_eq!([inside, outside, other].map(|n| red(&mut doc, n)), [0, 0, 0]);
+}
+
+/// A scoped sheet's change reaches the roots carrying its scope at that
+/// moment, attached or not, and none that left it.
+#[test]
+fn a_scoped_sheets_change_follows_its_roots() {
+	let mut doc = Document::new();
+	let (root, inside, _, other) = scoped_tree(&mut doc);
+	let other_root = doc.parent(other).expect("a scope root");
+	let sheet = |doc: &mut Document, red: u8, scope: &str| {
+		let css = format!(".x{{color:rgb({red},0,0)}}");
+		assert!(doc.replace_scoped_sheet("p", &css, scope).is_empty());
+	};
+	sheet(&mut doc, 1, "s1");
+	assert_eq!([inside, other].map(|n| red(&mut doc, n)), [1, 0]);
+
+	// A second root joins the scope, then the first leaves it.
+	doc.set_attr(other_root, crate::SCOPE_ATTR, "s1");
+	restyle(&mut doc);
+	sheet(&mut doc, 2, "s1");
+	assert_eq!([inside, other].map(|n| red(&mut doc, n)), [2, 2]);
+	doc.remove_attr(root, crate::SCOPE_ATTR);
+	restyle(&mut doc);
+	let restyled = restyled_by(&mut doc, |doc| sheet(doc, 3, "s1"));
+	assert!(!restyled.contains(&inside), "a former root's content restyled");
+	assert_eq!([inside, other].map(|n| red(&mut doc, n)), [0, 3]);
+
+	// A root out of the document takes the change once it is back.
+	let body = doc.body();
+	doc.detach(other_root);
+	sheet(&mut doc, 4, "s1");
+	restyle(&mut doc);
+	doc.append(body, other_root);
+	assert_eq!(red(&mut doc, other), 4);
+
+	// Freed roots are forgotten; an empty scope is one like any other.
+	doc.remove(other_root);
+	doc.set_attr(root, crate::SCOPE_ATTR, "");
+	restyle(&mut doc);
+	sheet(&mut doc, 5, "");
+	assert_eq!(red(&mut doc, inside), 5);
+	assert_eq!(doc.remove_sheet("p"), 1);
+	assert_eq!(red(&mut doc, inside), 0);
+}
+
+/// Every element whose `:has()` flips activates the selectors below it at a
+/// cost of its own: the subjects its ancestors activated are not searched
+/// again for each one.
+#[test]
+fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
+	use std::fmt::Write as _;
+	const ROWS: usize = 1100;
+	const RULES: usize = 40;
+	// More `.leaf`s than an index lookup takes: the walk keeps the subjects.
+	let mut css = String::new();
+	for i in 0..RULES {
+		write!(
+			css,
+			".on .leaf:not(.x{i}){{margin-left:{i}px}}
+			 .row:has(> .flag) .leaf:not(.y{i}){{margin-top:{i}px}}
+			 .row.lit .leaf:not(.y{i}){{margin-right:{i}px}}"
+		)
+		.unwrap();
+	}
+	let mut doc = doc_with(&css);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<(NodeId, NodeId)> = (0..ROWS)
+		.map(|_| {
+			let row = el(&mut doc, list, Tag::Div, "row");
+			(row, el(&mut doc, row, Tag::Div, "leaf"))
+		})
+		.collect();
+	restyle(&mut doc);
+
+	// The rows after the first half keep their `:has()` as it is.
+	let (flipped, kept) = rows.split_at(ROWS / 2);
+	doc.add_class(list, "on");
+	for &(row, _) in flipped {
+		el(&mut doc, row, Tag::Div, "flag");
+		doc.add_class(row, "lit");
+	}
+	let searched = || super::matching::SUBJECTS_SEARCHED.take();
+	searched();
+	restyle(&mut doc);
+	let searched = searched();
+	assert!(
+		searched <= ROWS * RULES,
+		"{} flipped rows searched {searched} active subjects",
+		flipped.len()
+	);
+
+	let last = (RULES - 1) as f32;
+	let margins = |leaf: NodeId| {
+		let style = &doc.nodes[leaf].style.computed;
+		[Property::MarginLeft, Property::MarginTop, Property::MarginRight].map(|p| px(style, p))
+	};
+	for &(_, leaf) in flipped {
+		assert_eq!(margins(leaf), [last; 3]);
+	}
+	for &(_, leaf) in kept {
+		assert_eq!(margins(leaf), [last, 0.0, 0.0]);
+	}
+}
+
+/// A sheet may bring the first `:has()` after the tree was built: the first
+/// change of a sibling that was hovered already ends the match it made.
+#[test]
+fn a_state_older_than_the_first_has_rule_still_clears_it() {
+	let mut doc = doc_with(".row{color:rgb(1,0,0)}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "row");
+	let hot = el(&mut doc, body, Tag::Div, "");
+	el(&mut doc, hot, Tag::Div, "");
+	let hover = |doc: &mut Document, on| {
+		doc.node_mut(hot).element_state.set(ElementState::HOVER, on);
+		doc.mark_style(hot);
+	};
+	hover(&mut doc, true);
+	restyle(&mut doc);
+	doc.add_sheet("late.css", ".row:has(~ :hover){color:rgb(2,0,0)}");
+	restyle(&mut doc);
+	assert_eq!(red(&mut doc, row), 2);
+	hover(&mut doc, false);
+	restyle(&mut doc);
+	assert_eq!(red(&mut doc, row), 1);
+}
+
+/// `+ *` is tested on every element, so finding the sibling before one must
+/// not read the child list again for each: a paragraph of many inline runs
+/// restyles in time linear in them.
+#[test]
+fn finding_the_previous_sibling_does_not_scan_a_long_child_list() {
+	const COUNT: usize = 400;
+	let mut doc = doc_with(
+		".mark + * { margin-left: 3px }
+		.i:has(+ .mark) { margin-top: 4px }",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let mut items: Vec<NodeId> = (0..COUNT)
+		.map(|i| el(&mut doc, list, Tag::Span, if i % 7 == 0 { "i mark" } else { "i" }))
+		.collect();
+	let scanned = || super::matching::SIBLINGS_SCANNED.with(std::cell::Cell::take);
+	let check = |doc: &mut Document, items: &[NodeId]| {
+		let marked = |i: usize| items.get(i).is_some_and(|&n| doc.has_class(n, "mark"));
+		let want: Vec<_> = (0..items.len())
+			.map(|i| {
+				let after = i > 0 && marked(i - 1);
+				[if after { 3.0 } else { 0.0 }, if marked(i + 1) { 4.0 } else { 0.0 }]
+			})
+			.collect();
+		let got: Vec<_> = items
+			.iter()
+			.map(|&n| {
+				[Property::MarginLeft, Property::MarginTop].map(|p| px(&doc.nodes[n].style.computed, p))
+			})
+			.collect();
+		assert_eq!(got, want);
+	};
+
+	scanned();
+	restyle(&mut doc);
+	let first = scanned();
+	assert!(first <= 4 * COUNT, "{COUNT} siblings: compared {first} entries on the first style");
+	check(&mut doc, &items);
+
+	doc.styles.invalidate_all();
+	doc.mark_style(body);
+	restyle(&mut doc);
+	let again = scanned();
+	assert!(again <= 4 * COUNT, "{COUNT} siblings: compared {again} entries on a full restyle");
+	check(&mut doc, &items);
+
+	// Every index an earlier walk saw is off after changes at the front, in
+	// the middle and across lists.
+	let front = el(&mut doc, body, Tag::Span, "i mark");
+	doc.insert_before(list, front, Some(items[0]));
+	items.insert(0, front);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let gone = items.remove(COUNT / 2);
+	doc.remove(gone);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let moved = items.remove(8);
+	doc.insert_before(list, moved, Some(items[1]));
+	items.insert(1, moved);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let other = el(&mut doc, body, Tag::Div, "");
+	let left = items.remove(3);
+	doc.append(other, left);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	check(&mut doc, &[left]);
 }
