@@ -98,6 +98,7 @@ versions (`src/changelog.rs`).
 - `tern shot` and `tern plugin test` no longer warn about malformed open requests when a connection closes without sending one
 - File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
 - Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
+- The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, and no longer runs past the bottom of the window
 
 #### omp & agent chats
 
