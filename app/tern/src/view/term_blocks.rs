@@ -27,7 +27,7 @@ use super::{
 /// The phone's command block stylesheet (`styles/term-blocks.css`): the
 /// grid's own bar, lens and pills (`.sf-block*`), drawn in every terminal
 /// pane; the phone shell (`html.tn-phone`) gates it. Installed in
-/// [`super::BOOT_SHEETS`].
+/// [`super::POST_PLUGIN_SHEETS`].
 pub(in crate::view) const SHEET: stencil_ui::Sheet =
 	stencil_ui::sheet!("../../styles/term-blocks.css");
 

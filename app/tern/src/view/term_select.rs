@@ -31,7 +31,7 @@ use super::{
 
 /// The phone edit menu's stylesheet (`styles/term-select.css`): the glass
 /// pill over a terminal's touch selection (`.ts-menu`) on `html.tn-touch`.
-/// Installed in [`super::BOOT_SHEETS`].
+/// Installed in [`super::POST_PLUGIN_SHEETS`].
 pub(in crate::view) const SHEET: stencil_ui::Sheet =
 	stencil_ui::sheet!("../../styles/term-select.css");
 

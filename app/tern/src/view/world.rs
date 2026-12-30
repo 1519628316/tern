@@ -1837,11 +1837,10 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 	inspectable:      true,
 };
 
-/// Cleans up startup state (`BOOT_INSTALLED` and any background `secrets-init`
-/// thread) if [`boot`] exits early before constructing [`Tern`].
+/// Joins any background `secrets-init` thread if [`boot`] exits early before
+/// constructing [`Tern`].
 struct BootCleanup {
-	secrets_init:     Option<std::thread::JoinHandle<()>>,
-	clear_boot_cache: bool,
+	secrets_init: Option<std::thread::JoinHandle<()>>,
 }
 
 impl BootCleanup {
@@ -1856,9 +1855,6 @@ impl BootCleanup {
 
 impl Drop for BootCleanup {
 	fn drop(&mut self) {
-		if self.clear_boot_cache {
-			crate::plugins::clear_boot_installed();
-		}
 		if let Some(handle) = self.secrets_init.take() {
 			let _ = handle.join();
 		}
@@ -1896,7 +1892,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		stencil_secrets::boot(mode);
 		None
 	};
-	let mut cleanup = BootCleanup { secrets_init, clear_boot_cache: false };
+	let mut cleanup = BootCleanup { secrets_init };
 	// Listing the installed font families is a round trip to the font
 	// server: beside the boot, before the first text layout needs it.
 	#[cfg(target_os = "macos")]
@@ -1926,10 +1922,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// Headless runs (shots, goldens) highlight with the built-in grammars
 	// only, whatever the machine has in its syntax folder and plugins.
 	#[cfg(native)]
-	if !headless {
-		crate::syntaxes::install(&settings);
-		cleanup.clear_boot_cache = true;
-	}
+	let boot_installed = if headless {
+		None
+	} else {
+		crate::syntaxes::install(&settings)
+	};
 	// Grammar regexes compile off the UI thread while the window comes up,
 	// not on the first code block shown (omp's /copy picker).
 	#[cfg(native)]
@@ -2005,9 +2002,8 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut app = if headless {
 		Tern::new(session)
 	} else {
-		Tern::new_for_window(session)
+		Tern::new_for_window(session, boot_installed)
 	};
-	cleanup.clear_boot_cache = false;
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");
 	// Offscreen frames have no desktop behind them to show through (nor do
@@ -2037,9 +2033,9 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		app.launch.check_changelog = true;
 	}
 	// Desktop housekeeping (account sign-in, updater, crash/report senders,
-	// managed tool managers, desktop integration and login-shell PATH warmup)
-	// starts once the launch reaches `interactive` so it does not compete
-	// with window creation or frame-1 paint.
+	// managed tool managers and desktop integration) starts once the launch
+	// reaches `interactive` so it does not compete with window creation or
+	// frame-1 paint.
 	#[cfg(desktop)]
 	if !headless {
 		app.launch.start_services = true;
@@ -2050,10 +2046,6 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if integrate {
 		app.launch.integrate = true;
-	}
-	#[cfg(any(target_os = "macos", target_os = "linux"))]
-	if !headless {
-		app.launch.warm_login_env = true;
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if recovery {

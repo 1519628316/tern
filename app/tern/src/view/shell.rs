@@ -16,8 +16,8 @@ use super::{
 use crate::settings::{Layout, PaneHeaders};
 
 /// Window-spanning layout and chrome sheets installed in
-/// [`super::BOOT_SHEETS`]: from the layout classes on `<html>` to independently
-/// mounted panes, chrome and top layers.
+/// [`super::POST_PLUGIN_SHEETS`]: from the layout classes on `<html>` to
+/// independently mounted panes, chrome and top layers.
 pub(in crate::view) const SHEETS: &[Sheet] = &[
 	sheet!("../../styles/overlays.css"),
 	sheet!("../../styles/layouts.css"),

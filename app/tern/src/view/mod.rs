@@ -305,10 +305,10 @@ pub(crate) fn editor_block(index: u64) -> Option<u64> {
 const SHELL: Sheet = sheet!("tern-shell.css", "../../styles/shell.css");
 const THEMES: Sheet = sheet!("../../styles/themes.css");
 
-/// Full static stylesheet cascade for a Tern window, assembled once per
-/// process in cascade order so [`Tern::new`] installs every built-in sheet in
-/// a single batched pass without per-window slice allocation.
-static BOOT_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new(|| {
+/// Static stylesheets installed before plugin load so every built-in base,
+/// theme, kit and view sheet installs in one batched pass without per-window
+/// slice allocation.
+static PRE_PLUGIN_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new(|| {
 	let packs = [&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT];
 	let cap = packs
 		.iter()
@@ -320,9 +320,7 @@ static BOOT_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new
 		+ 1
 		+ tern_surface::SHEETS.len()
 		+ 2
-		+ stencil_editor::SHEETS.len()
-		+ shell::SHEETS.len()
-		+ 7;
+		+ stencil_editor::SHEETS.len();
 	let mut all = Vec::with_capacity(cap);
 	for pack in packs {
 		all.extend_from_slice(pack.tokens);
@@ -338,6 +336,14 @@ static BOOT_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new
 	all.push(SHELL);
 	all.push(THEMES);
 	all.extend_from_slice(stencil_editor::SHEETS);
+	all.into_boxed_slice()
+});
+
+/// Window-spanning layout and chrome sheets installed in a single batch right
+/// after `plugins::load`, preserving exact cascade precedence over plugin
+/// author stylesheets.
+static POST_PLUGIN_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new(|| {
+	let mut all = Vec::with_capacity(shell::SHEETS.len() + 7);
 	all.extend_from_slice(shell::SHEETS);
 	all.push(phone::LAYOUT);
 	all.push(phone::TOUCH);
@@ -888,20 +894,36 @@ impl Tern {
 	/// Boots the document over `session`: design system, stylesheets, the
 	/// shell and every view, then the first render.
 	pub fn new(session: Session) -> Self {
-		Self::build(session, true)
+		Self::build(
+			session,
+			true,
+			#[cfg(native)]
+			None,
+		)
 	}
 
 	/// Like [`Self::new`], for a real window about to attach: skips the
 	/// pre-window render so the first
 	/// [`Doc::preferences`](stencil_window::Doc::preferences) call renders once
-	/// with the host's actual dark/light appearance and reduced-motion state.
+	/// with the host's actual dark/light appearance and reduced-motion state,
+	/// and reuses any `boot_installed` plugin manifest loaded by this boot.
 	#[cfg(native)]
-	pub(super) fn new_for_window(session: Session) -> Self {
-		Self::build(session, false)
+	pub(super) fn new_for_window(
+		session: Session,
+		boot_installed: Option<(std::path::PathBuf, tern_plugins::manifest::Installed)>,
+	) -> Self {
+		Self::build(session, false, boot_installed)
 	}
 
 	/// Shared constructor for [`Self::new`] and [`Self::new_for_window`].
-	fn build(mut session: Session, initial_render: bool) -> Self {
+	fn build(
+		mut session: Session,
+		initial_render: bool,
+		#[cfg(native)] boot_installed: Option<(
+			std::path::PathBuf,
+			tern_plugins::manifest::Installed,
+		)>,
+	) -> Self {
 		if session.ephemeral() {
 			crate::i18n::init();
 		} else {
@@ -918,7 +940,7 @@ impl Tern {
 		stencil_kit::install_with(
 			&mut ui,
 			&[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT],
-			&BOOT_SHEETS,
+			&PRE_PLUGIN_SHEETS,
 		);
 		stencil_termview::add_symbols(&mut ui.fonts);
 		// Standalone figure exports can precede the first mounted diagram.
@@ -1084,7 +1106,14 @@ impl Tern {
 		reactive::init(&mut app);
 		services::install(&mut app);
 		// Load plugin binds before the keymap is first applied.
+		#[cfg(native)]
+		crate::plugins::load_with(&mut app, boot_installed);
+		#[cfg(wasm)]
 		crate::plugins::load(&mut app);
+		// Install window-spanning layout and chrome sheets after plugin load
+		// so built-in cascade precedence over plugin author sheets matches the
+		// installer order while keeping one batched stylesheet pass.
+		stencil_kit::add_sheets(&mut app.ui, &POST_PLUGIN_SHEETS);
 		shell::mount(&mut app);
 		services::mount(&mut app);
 		picker::mount(&mut app);
