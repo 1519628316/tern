@@ -650,6 +650,8 @@ pub struct ScreenSummary<S> {
 	pub app:             Option<S>,
 	/// Some open surface's program listens for host events.
 	pub listening:       bool,
+	/// A listening surface or a visible cursor past column 0 on a drawn row.
+	pub at_prompt:       bool,
 	/// The active buffer has a live surface.
 	pub live:            bool,
 	/// That live surface is a chat (not just one kept in history).
@@ -700,9 +702,11 @@ impl<'a> ScreenSummary<&'a str> {
 		let records = screen.status();
 		let current = records.current();
 		let status_reported = records.reported();
+		let listening = surfaces.listening();
 		Self {
 			app: surfaces.app(),
-			listening: surfaces.listening(),
+			listening,
+			at_prompt: listening || screen.cursor_on_content(),
 			live: live.is_some(),
 			live_chat: live.is_some_and(crate::Surface::chat),
 			live_id,
@@ -736,6 +740,7 @@ impl<S> ScreenSummary<S> {
 		ScreenSummary {
 			app,
 			listening: self.listening,
+			at_prompt: self.at_prompt,
 			live: self.live,
 			live_chat: self.live_chat,
 			live_id: self.live_id,
