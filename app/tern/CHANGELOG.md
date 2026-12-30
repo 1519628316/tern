@@ -38,6 +38,10 @@ versions (`src/changelog.rs`).
 - **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
 - **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file.
 
+#### omp & agent chats
+
+- **Feedback from a chat**: ask Claude Code or Codex to report a bug or suggest a feature, then edit and send the draft (off by default, Settings › Agents › MCP servers)
+
 ### Changed
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere

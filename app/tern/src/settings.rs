@@ -1848,23 +1848,17 @@ impl Settings {
 		saved::<Saved>().tray_icon
 	}
 
-	/// Reads a pane's first-run ACP answer without waiting for queued window
+	/// Reads a pane's first-run answers without waiting for queued window
 	/// saves.
 	#[cfg(desktop)]
-	pub(crate) fn saved_auto_acp() -> Option<bool> {
+	pub(crate) fn saved_acp_answers() -> AcpAnswers {
 		#[derive(Default, Deserialize)]
 		#[serde(default)]
 		struct Saved {
-			agents: Agents,
+			agents: AcpAnswers,
 		}
 
-		#[derive(Default, Deserialize)]
-		#[serde(default)]
-		struct Agents {
-			auto_acp: Option<bool>,
-		}
-
-		saved::<Saved>().agents.auto_acp
+		saved::<Saved>().agents
 	}
 
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
@@ -2265,8 +2259,9 @@ const RETIRED: &[&str] = &[
 
 /// Preferences a process answers once and every other keeps: a save that has
 /// not answered the first-run agent-CLI question leaves the file's answer
-/// alone, whichever window or pane wrote it (`agents.auto_acp`).
-const ANSWERED_ELSEWHERE: &[&str] = &["agents.auto_acp"];
+/// alone, whichever window or pane wrote it (`agents.auto_acp`, and
+/// `agents.feedback_mcp`, which the same alert offers).
+const ANSWERED_ELSEWHERE: &[&str] = &["agents.auto_acp", "agents.feedback_mcp"];
 
 /// `changes` ([`Settings::changes`]) with what the file's previous `old`
 /// text holds that the settings did not read ([`keep_unread`]).
@@ -2455,6 +2450,18 @@ mod writer;
 #[cfg(wasm)]
 fn local_storage() -> Option<web_sys::Storage> {
 	web_sys::window()?.local_storage().ok().flatten()
+}
+
+/// A pane's first-run answers as saved ([`Settings::saved_acp_answers`]):
+/// the settings sheet shows them while its window has not answered itself.
+#[cfg(desktop)]
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct AcpAnswers {
+	/// [`AgentSettings::auto_acp`](agents::AgentSettings::auto_acp).
+	pub auto_acp:     Option<bool>,
+	/// [`AgentSettings::feedback_mcp`](agents::AgentSettings::feedback_mcp).
+	pub feedback_mcp: Option<bool>,
 }
 
 /// The fields `T` reads of the saved `settings.json`, or `T`'s defaults

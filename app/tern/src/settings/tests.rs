@@ -601,19 +601,25 @@ fn the_shell_setting_starts_from_home_after_a_tilde() {
 fn a_first_run_answer_survives_a_save_that_has_not_answered() {
 	let dir = std::env::temp_dir().join(format!("tern-settings-answer-{}", std::process::id()));
 	std::fs::create_dir_all(&dir).expect("dir");
-	std::fs::write(dir.join(FILE), br#"{"agents": {"auto_acp": true}, "font_size": 15}"#)
-		.expect("write");
+	std::fs::write(
+		dir.join(FILE),
+		br#"{"agents": {"auto_acp": true, "feedback_mcp": true}, "font_size": 15}"#,
+	)
+	.expect("write");
 	let mut loaded = Settings::load_from(&dir);
 	assert_eq!(loaded.agents.auto_acp, Some(true));
+	assert!(loaded.agents.drafts_feedback());
 	// A window that loaded before the answer, editing its own font: it has
 	// no answer of its own to save.
 	loaded.agents.auto_acp = None;
+	loaded.agents.feedback_mcp = None;
 	loaded.font_size = 16;
 	write(&dir, loaded.changes().expect("json")).expect("save");
 	let saved: Value =
 		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(saved["agents"]["auto_acp"], serde_json::json!(true));
+	assert_eq!(saved["agents"]["feedback_mcp"], serde_json::json!(true));
 	assert_eq!(saved["font_size"], serde_json::json!(16));
 }
 
