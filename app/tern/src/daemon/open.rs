@@ -59,7 +59,10 @@
 use std::{
 	io::{self, BufRead as _, BufReader, Write as _},
 	path::{Path, PathBuf},
-	sync::Arc,
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 	thread,
 	time::{Duration, Instant, SystemTime},
 };
@@ -458,6 +461,9 @@ impl Replier {
 	}
 }
 
+/// Distinguishes listeners started in the same nanosecond by one process.
+static LISTENERS: AtomicU64 = AtomicU64::new(0);
+
 impl Listener {
 	/// Listens on a socket of this process's own, in a private directory
 	/// under the temporary directory; `wake` wakes the window per request.
@@ -468,7 +474,8 @@ impl Listener {
 		let nonce = SystemTime::now()
 			.duration_since(SystemTime::UNIX_EPOCH)
 			.map_or_default(|d| d.subsec_nanos());
-		let dir = std::env::temp_dir().join(format!("tern-{}-{nonce:08x}", std::process::id()));
+		let seq = LISTENERS.fetch_add(1, Ordering::Relaxed);
+		let dir = std::env::temp_dir().join(format!("tern-{}-{nonce:08x}-{seq}", std::process::id()));
 		// Pipes live apart from the filesystem on Windows.
 		let socket = if cfg!(windows) {
 			super::private_socket(&dir)
