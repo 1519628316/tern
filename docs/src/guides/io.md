@@ -40,7 +40,7 @@ not be a regular file.
 | Function | Does |
 | --- | --- |
 | `tern.fs.read(path) -> string` | The file's bytes as a Lua string. |
-| `tern.fs.write(path, text)` | Writes `text`, replacing the file (not atomically). |
+| `tern.fs.write(path, text) -> Awaitable<nil>` | Writes `text` off-thread, replacing the file (not atomically). |
 | `tern.fs.list(path) -> {string}` | Entry names of a directory, sorted. |
 | `tern.fs.exists(path) -> boolean` | Whether the path exists. Never raises. |
 | `tern.fs.mkdir(path)` | Creates a directory and its parents. |
@@ -50,9 +50,10 @@ Relative paths resolve against the plugin's directory (`tern.plugin.dir`), so
 `tern.fs.read("templates/row.txt")` reads a file shipped with the plugin.
 Absolute paths go anywhere the user can. Failures raise with the verb and
 path: `tern.fs.read /etc/nope: No such file or directory (os error 2)`.
-Wrap synchronous calls that may fail in `pcall`. For `tern.fs.remove`, use
-`:next(function(_, err, cx) … end)` to handle filesystem errors and run
-work that depends on deletion. In Carly Lua, use `await`.
+Wrap synchronous calls that may fail in `pcall`. For `tern.fs.write` and
+`tern.fs.remove`, handle the error in `:next(function(_, err, cx) … end)`, and
+do any work that depends on them there. In Carly's Lua, use `await`, as in
+`await(tern.fs.write(path, text))`.
 
 Don't write into the plugin directory. Tern watches it and reloads the
 plugin on every change there, and `tern plugin install --force` replaces it.

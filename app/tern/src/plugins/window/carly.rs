@@ -712,8 +712,11 @@ mod tests {
 			r#"
 			tern.carly.export("write", {sig="(path: string) -> string", doc="Write a file."},
 				function(path, cx, call)
-					tern.fs.write(path, "plugin wrote this")
-					return tern.getenv("PATH") or ""
+					tern.fs.write(path, "plugin wrote this"):next(function(_, err)
+						if err then call:fail(err)
+						else call:reply(tern.getenv("PATH") or "") end
+					end)
+					return call:wait(10000)
 				end)
 		"#,
 		);
@@ -727,10 +730,16 @@ mod tests {
 				.unwrap(),
 		)]);
 		let value = invoke(&mut h, "write", args);
-		assert_eq!(
-			result(&h, &value),
-			Some(Ok(Json::from(std::env::var("PATH").unwrap_or_default())))
-		);
+		let deadline = Instant::now() + Duration::from_secs(5);
+		loop {
+			super::super::poll(&mut h.app);
+			if let Some(result) = result(&h, &value) {
+				assert_eq!(result, Ok(Json::from(std::env::var("PATH").unwrap_or_default())));
+				break;
+			}
+			assert!(Instant::now() < deadline, "plugin export never replied");
+			std::thread::sleep(Duration::from_millis(5));
+		}
 		assert_eq!(std::fs::read_to_string(file).unwrap(), "plugin wrote this");
 	}
 

@@ -1005,6 +1005,21 @@ fn remove_result(vm: &Vm, path: &str) -> Result<Value, String> {
 		thread::sleep(Duration::from_millis(5));
 	}
 }
+fn write_result(vm: &Vm, path: &str, bytes: &str) -> Result<(), String> {
+	let fs: Table = vm.api().get("fs").unwrap();
+	let write: Function = fs.get("write").unwrap();
+	let value: AnyUserData = write.call((path, bytes)).unwrap();
+	let id = value.borrow::<Awaitable>().unwrap().id;
+	let deadline = Instant::now() + Duration::from_secs(5);
+	loop {
+		let _ = vm.ready();
+		if let Some(result) = vm.outcome(id) {
+			return result.map(|value| assert!(value.is_nil()));
+		}
+		assert!(Instant::now() < deadline, "file write never settled");
+		thread::sleep(Duration::from_millis(5));
+	}
+}
 
 #[test]
 fn kv_and_fs() {
@@ -1019,7 +1034,15 @@ fn kv_and_fs() {
 		assert(tern.kv.get("count") == 3)
 		assert(tern.kv.get("missing") == nil)
 		tern.fs.mkdir("out/deep")
-		tern.fs.write("out/deep/a.txt", "hello")
+		"#,
+	)
+	.unwrap();
+	write_result(&f.vm, "out/deep/a.txt", "longer contents").unwrap();
+	write_result(&f.vm, "out/deep/a.txt", "hello").unwrap();
+	assert!(write_result(&f.vm, "out/missing/a.txt", "bad").is_err());
+	run(
+		&f,
+		r#"
 		assert(tern.fs.read("out/deep/a.txt") == "hello")
 		assert(tern.fs.exists("out/deep/a.txt"))
 		assert(tern.fs.list("out")[1] == "deep")
@@ -1200,11 +1223,11 @@ fn write_root_blocks_traversal_and_allows_new_descendants() {
 	fs::create_dir(&root).unwrap();
 	fs::write(f.dir.join("snippet"), "keep").unwrap();
 	f.vm.set_write_root(Some(root));
-	eval::<()>(&f.vm, "tern.fs.mkdir('workspace/a'); tern.fs.write('workspace/a/file', 'ok')")
-		.unwrap();
-	for code in ["tern.fs.write('outside', 'bad')", "tern.fs.mkdir('workspace/../outside')"] {
-		assert!(eval::<()>(&f.vm, code).is_err(), "{code}");
-	}
+	eval::<()>(&f.vm, "tern.fs.mkdir('workspace/a')").unwrap();
+	write_result(&f.vm, "workspace/a/file", "ok").unwrap();
+	assert!(write_result(&f.vm, "outside", "bad").is_err());
+	assert!(!f.dir.join("outside").exists());
+	assert!(eval::<()>(&f.vm, "tern.fs.mkdir('workspace/../outside')").is_err());
 	assert!(remove_result(&f.vm, "workspace/../snippet").is_err());
 	assert_eq!(fs::read_to_string(f.dir.join("snippet")).unwrap(), "keep");
 	assert_eq!(fs::read_to_string(f.dir.join("workspace/a/file")).unwrap(), "ok");
@@ -1220,7 +1243,8 @@ fn carly_writes_refuse_symlink_escapes_while_modules_resolve_anywhere() {
 	fs::write(outside.join("module.luau"), "return 99").unwrap();
 	symlink(&outside, f.dir.join("escape")).unwrap();
 	f.vm.set_write_root(Some(f.dir.clone()));
-	assert!(eval::<()>(&f.vm, "tern.fs.write('escape/file', 'bad')").is_err());
+	assert!(write_result(&f.vm, "escape/file", "bad").is_err());
+	assert!(!outside.join("file").exists());
 	assert!(eval::<()>(&f.vm, "tern.fs.mkdir('escape/new')").is_err());
 	assert!(remove_result(&f.vm, "escape/module.luau").is_err());
 	assert_eq!(eval::<i64>(&f.vm, "return require('./escape/module')").unwrap(), 99);

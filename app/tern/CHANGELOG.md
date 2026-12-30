@@ -93,6 +93,10 @@ versions (`src/changelog.rs`).
 - Reduced stalls when a large checklist updates in a long chat
 - Window plugins listing agents could stall Tern when a chat had a long rewound reply
 
+### Breaking Changes
+
+- `tern.fs.write` returns an awaitable so slow writes no longer freeze the window; handle errors and dependent work in `:next`
+
 ## 1.0.7
 
 ### Changed

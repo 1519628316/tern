@@ -1,6 +1,6 @@
 //! Files on the context's machine. Relative paths resolve against the plugin
-//! directory. `remove` completes through an awaitable; the other calls run
-//! inline.
+//! directory. `write` and `remove` complete through an awaitable; the other
+//! calls run inline.
 
 use std::{
 	fs,
@@ -142,9 +142,23 @@ pub(super) fn install(lua: &Lua, tern: &Table, state: &Rc<State>) -> mlua::Resul
 	let writer = Rc::clone(state);
 	t.set(
 		"write",
-		lua.create_function(move |_, (p, text): (String, mlua::LuaString)| {
-			let p = writer.write_path(&p)?.checked()?;
-			fs::write(&p, text.as_bytes()).map_err(|e| fail("write")(&p, e))
+		lua.create_function(move |lua, (p, text): (String, mlua::LuaString)| {
+			let p = writer.write_path(&p)?;
+			let bytes = text.as_bytes().to_vec();
+			let locale = active_locale();
+			super::awaitable::run(
+				lua,
+				&writer,
+				"fs.write",
+				|job| blocking::run(Qos::User, job),
+				move || {
+					with_locale(locale, || {
+						let p = p.checked().map_err(|e| e.to_string())?;
+						fs::write(&p, bytes).map_err(|e| io_error("write", &p, e))?;
+						Ok(None)
+					})
+				},
+			)
 		})?,
 	)?;
 	let at = path(state);
@@ -260,6 +274,77 @@ mod tests {
 				.recv_timeout(deadline.saturating_duration_since(Instant::now()))
 				.expect("file removal callback did not run");
 		}
+	}
+
+	#[cfg(target_os = "linux")]
+	#[test]
+	fn window_write_returns_before_the_destination_opens() {
+		use std::{
+			ffi::CString,
+			os::unix::{ffi::OsStrExt, fs::OpenOptionsExt},
+			time::{Duration, Instant},
+		};
+
+		use stencil_thread::{Builder, Qos, Wake};
+
+		use crate::vm::{Awaitable, Context, Owner, Profile, Setup, Vm};
+
+		let tmp = tempfile::tempdir().unwrap();
+		let fifo = tmp.path().join("blocked");
+		let name = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+		// SAFETY: `name` is a live NUL-terminated path.
+		assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+		let (wake, ready) = flume::bounded(1);
+		let vm = Vm::new(Setup {
+			context: Context::Window,
+			owner:   Owner { dir: tmp.path().to_owned(), ..Owner::default() },
+			profile: Profile::Plugin,
+			data:    tmp.path().join("data"),
+			wake:    Wake::Channel(wake),
+			clock:   crate::clock::Clock::default(),
+		})
+		.unwrap();
+		let api: Table = vm.api().get("fs").unwrap();
+		let write: mlua::Function = api.get("write").unwrap();
+
+		let bound = Duration::from_secs(2);
+		let (returned, release) = flume::bounded(1);
+		let reader = Builder::new("fs-test-reader", Qos::User)
+			.spawn(move || {
+				let returned_before_open = release.recv_timeout(bound).is_ok();
+				// Open even on timeout so the synchronous implementation can exit.
+				let reader = fs::OpenOptions::new()
+					.read(true)
+					.write(true)
+					.custom_flags(libc::O_NONBLOCK)
+					.open(fifo)
+					.unwrap();
+				(returned_before_open, reader)
+			})
+			.unwrap();
+
+		let result = write.call::<mlua::AnyUserData>(("blocked", "a\0b"));
+		let _ = returned.send(());
+		let (returned_before_open, mut reader) = reader.join().unwrap();
+		assert!(returned_before_open, "tern.fs.write waited for the destination to open");
+
+		let value = result.unwrap();
+		let id = value.borrow::<Awaitable>().unwrap().id;
+		let deadline = Instant::now() + bound;
+		loop {
+			let _ = vm.ready();
+			if let Some(result) = vm.outcome(id) {
+				assert!(matches!(result, Ok(mlua::Value::Nil)), "{result:?}");
+				break;
+			}
+			ready
+				.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+				.unwrap();
+		}
+		let mut bytes = [0; 3];
+		reader.read_exact(&mut bytes).unwrap();
+		assert_eq!(&bytes, b"a\0b");
 	}
 
 	#[test]
