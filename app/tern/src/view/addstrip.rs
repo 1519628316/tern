@@ -15,6 +15,8 @@
 //! (when hovering opened it) the pointer leaving folds it back. The morph
 //! itself is CSS (`styles/layouts.css`, `.tb-add.open`, `.tb-blocks.open`).
 
+use std::borrow::Cow;
+
 use stencil_i18n::tr;
 use stencil_icons::IconHandle;
 use stencil_math::Vec2;
@@ -125,14 +127,10 @@ pub struct AddStrip {
 pub fn mount(ui: &mut Document, button: NodeId, icon: IconHandle, strip: NodeId) -> AddStrip {
 	for (i, (key, block)) in icons().enumerate() {
 		let (name, tip, glyph) = match block {
-			Block::Omp => (
-				std::borrow::Cow::Borrowed(key),
-				tr!("core.palette.new_name_block", name = key),
-				tern_icons::Icon::AppOmp,
-			),
+			Block::Omp => (Cow::Borrowed(key), Cow::Borrowed(key), tern_icons::Icon::AppOmp),
 			Block::Command(command) => {
 				let name = tr!(key);
-				let tip = title(&name, command);
+				let tip = Cow::Owned(title(&name, command));
 				(name, tip, command.icon())
 			},
 		};
@@ -313,6 +311,9 @@ fn open(app: &mut Tern, hovered: bool) {
 	for (&child, (_, block)) in children.iter().zip(icons()) {
 		let available = match block {
 			Block::Command(command) => command.available(app),
+			#[cfg(desktop)]
+			Block::Omp => app.session.agents.omp(),
+			#[cfg(not(desktop))]
 			Block::Omp => true,
 		};
 		app.ui.toggle_class(child, "off", !available);

@@ -1,6 +1,6 @@
 # The New tab button's block strip: a right-click on + stretches the
 # blocks a new tab can hold out of it as icons;
-# resting on omp shows its tooltip; choosing Browser opens a browser
+# resting on Database shows its tooltip; choosing Browser opens a browser
 # block in a tab of its own, the strip folded back into +. Terminal dragged
 # onto that browser's left edge shows the half it takes, and dropped there
 # splits the browser's tab instead of opening one. In every layout that
@@ -9,7 +9,7 @@ ready
 layout tiles
 click ".tb-add" right
 wait 500
-hover ".tb-blk[aria-label=omp]"
+hover ".tb-blk[aria-label=Database]"
 wait 700
 shot tab-add-strip
 click ".tb-blk[aria-label=Browser]"

@@ -40,9 +40,9 @@ Settings › General › Tabs and splits sets what new tabs and splits start
 current directory or in your start folder. Splits always start in the
 directory of the block they split.
 
-Hold or right-click **+** to pick a block for a new tab. The **omp** icon
-next to Terminal opens omp even if another agent is your default. Drag the
-icon onto a pane to open omp in a split instead.
+Hold or right-click **+** to pick a block for a new tab. On desktop, **omp**
+appears next to Terminal when Tern detects it. Click the icon to open omp
+even if another agent is your default, or drag it onto a pane to open a split.
 
 With **Ask every time**, a new tab or split opens a block chooser where the
 block will stand: the terminal, the agent, the browser, note, database,
