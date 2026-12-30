@@ -275,10 +275,7 @@
 		}
 		&.on {
 			color: var(--t1);
-			/* the label's own, as the column's width is in the header's ch */
-			.bl {
-				font-weight: 500;
-			}
+			font-weight: 500;
 			.ico {
 				opacity: 1;
 			}
@@ -320,6 +317,24 @@
 			outline: none;
 			box-shadow: none;
 		}
+	}
+	/* the labels as the sorted column draws them, never seen: mod.rs `watch_labels` measures each into `--pr-w-*` */
+	.pr-probe {
+		position: absolute;
+		left: 0;
+		top: 0;
+		display: flex;
+		align-items: flex-start;
+		visibility: hidden;
+		white-space: nowrap;
+		font-size: 11.5px;
+		font-weight: 500;
+		pointer-events: none;
+		user-select: none;
+		-webkit-user-select: none;
+	}
+	.pr-w {
+		flex: none;
 	}
 	/* the indent is the chevron's margin (`--depth` levels, per row), not kit's `--d` padding: at 0 that padding and the
    plate's inset add up to the headers' 10px. The hover plate and the selection (the tint and bar on .on::before) are
@@ -403,6 +418,7 @@
 		color: var(--t2);
 		&.user {
 			text-align: left;
+			font: 12px var(--sans);
 			color: var(--t3);
 		}
 		&.pid,
@@ -410,47 +426,47 @@
 			color: var(--t3);
 		}
 	}
-	/* a column fits its values (--min) and its header's label (--ch, from
-   ui.luau) beside the sort chevron and gap (13px), up to a share of the row
-   that leaves the names room; `ch` needs headers and cells in one font */
+	/* a column fits its values (--min) and its header's label (--w, as
+   measured) beside the sort chevron and gap (13px), up to a share of the row
+   that leaves the names room */
 	.pr-c,
 	.pr-h:not(.name) {
-		width: max(var(--min), min(var(--ch) * 1ch + 13px, 12%));
+		width: max(var(--min), min(var(--w, 0px) + 13px, 12%));
 	}
 	.pr-c.pid,
 	.pr-h.pid {
 		--min: 60px;
-		--ch: var(--ch-pid);
+		--w: var(--pr-w-pid);
 	}
 	.pr-c.user,
 	.pr-h.user {
 		--min: 80px;
-		--ch: var(--ch-user);
+		--w: var(--pr-w-user);
 	}
 	.pr-c.cpu,
 	.pr-h.cpu {
 		--min: 62px;
-		--ch: var(--ch-cpu);
+		--w: var(--pr-w-cpu);
 	}
 	.pr-c.memory,
 	.pr-h.memory {
 		--min: 72px;
-		--ch: var(--ch-memory);
+		--w: var(--pr-w-memory);
 	}
 	.pr-c.gpu,
 	.pr-h.gpu {
 		--min: 56px;
-		--ch: var(--ch-gpu);
+		--w: var(--pr-w-gpu);
 	}
 	.pr-c.threads,
 	.pr-h.threads {
 		--min: 56px;
-		--ch: var(--ch-threads);
+		--w: var(--pr-w-threads);
 	}
 	.pr-c.disk,
 	.pr-h.disk {
 		--min: 80px;
-		--ch: var(--ch-disk);
+		--w: var(--pr-w-disk);
 	}
 	/* CPU and memory carry a bar of their share behind the number */
 	.pr-c {

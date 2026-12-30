@@ -45,9 +45,6 @@ local quitKeys: { string } = DEFAULT_QUIT_KEYS
 local forceKeys: { string } = DEFAULT_FORCE_KEYS
 local columns: { any } = {}
 local colByCode: { [string]: any } = {}
--- Each column's header label in `ch`, as the root's `--ch-*` properties: the
--- sheet sizes the headers and the cells under them by it.
-local labelWidths: { [string]: string } = {}
 local handle: any = nil
 local snap: any = nil
 local frame: any = {}
@@ -1704,6 +1701,14 @@ local function headers(top, f)
 			},
 		}, "chev", c.label)
 	end
+	-- Each label at its natural width, never seen: the window sizes the
+	-- columns by them (`watch_labels` in mod.rs).
+	local probe = kit.el(head, "probe", "div", { class = "pr-probe", ["aria-hidden"] = "true" })
+	for _, c in columns do
+		if c.code ~= "name" then
+			kit.el(probe, c.code, "span", { class = "pr-w " .. c.code, text = c.label })
+		end
+	end
 end
 
 local function tableOf(root, top, f, filtering: boolean)
@@ -1907,29 +1912,16 @@ local function pageView(top, p)
 	kit.el(scroll, "cmd", "div", { class = "pr-pcmd", text = p.line })
 end
 
--- The `ch` a label takes: two for a wide (CJK, kana, Hangul) character.
-local function labelCh(label: string): number
-	local n = 0
-	for _, code in utf8.codes(label) do
-		n += if code >= 0x2E80 or (code >= 0x1100 and code <= 0x115F) then 2 else 1
-	end
-	return n
-end
-
 local function draw(root, f)
 	kit.style(root, LOOK)
 	local phone = f.phone == true
 	local filtering = (f.query or "") ~= ""
-	local attrs: { [string]: any } = {
+	local top = kit.el(root, "root", "div", {
 		class = "tn-procs" .. (if f.tree then "" else " flat") .. (if phone then " ph" else "") .. (if f.note then " noted" else ""),
 		role = "region",
 		["aria-label"] = labels.processes,
 		on = { contextmenu = context },
-	}
-	for name, ch in labelWidths do
-		attrs[name] = ch
-	end
-	local top = kit.el(root, "root", "div", attrs)
+	})
 	bar(top, f)
 	chips(top, f, filtering)
 	headers(top, f)
@@ -2075,7 +2067,6 @@ local function mount(ui, data)
 	columns = data.columns
 	for _, c in columns do
 		colByCode[c.code] = c
-		labelWidths["--ch-" .. c.code] = tostring(labelCh(c.label))
 	end
 	modes = table.freeze({
 		table.freeze({ id = "list", label = labels.list }),
