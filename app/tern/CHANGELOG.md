@@ -75,6 +75,7 @@ versions (`src/changelog.rs`).
 - Typing in a find box moved its buttons as the clear button appeared
 - Find in selection keeps the text it searches highlighted, and opening Replace no longer narrows it to the current match
 - Find in scrollback showed match case, whole word, regular expression and in-selection buttons that did nothing
+- On macOS, process lists showed the ovnfs that Tern installs as a bare version number; it goes by its name after its next update and `ovnfs restart`
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
 - Refreshing tab icons could freeze the window while a remote pane was processing output
