@@ -40,6 +40,8 @@ versions (`src/changelog.rs`).
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+- File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
+- Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
 
 #### omp & agent chats
 
