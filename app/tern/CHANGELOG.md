@@ -72,6 +72,10 @@ versions (`src/changelog.rs`).
 - `tern.fs.remove` returns an awaitable so slow deletes no longer freeze the window; handle errors and dependent work in `:next`
 - Chats whose subagents made thousands of tool calls no longer stutter with every update
 
+#### Carly
+
+- The window could freeze while Carly waited for her heartbeat checklist to load
+
 ## 1.0.7
 
 ### Changed
