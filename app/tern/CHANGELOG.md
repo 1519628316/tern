@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 - Long chats whose replies name many files that are not there could freeze the window
+- Clicking a path with shell-escaped spaces in a chat now opens the matching file or folder
 
 ## 1.0.7
 
