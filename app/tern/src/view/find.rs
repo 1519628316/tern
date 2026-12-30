@@ -366,7 +366,8 @@ pub fn mount(app: &mut Tern) {
 		FindAction::Toggle(_)
 		| FindAction::Replace(_)
 		| FindAction::SubmitGoto
-		| FindAction::OpenReplace => false,
+		| FindAction::OpenReplace
+		| FindAction::ToggleReplace => false,
 	});
 	#[cfg(native)]
 	ui.on_action::<AsyncSearchAction>(nodes.root, |doc, act| {

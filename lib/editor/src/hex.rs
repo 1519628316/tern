@@ -1525,7 +1525,7 @@ fn on_find_action(ui: &mut Document, root: NodeId, action: &FindAction) -> bool 
 				}
 				true
 			},
-			FindAction::Replace(_) | FindAction::OpenReplace => false,
+			FindAction::Replace(_) | FindAction::OpenReplace | FindAction::ToggleReplace => false,
 		})
 		.unwrap_or(false)
 }

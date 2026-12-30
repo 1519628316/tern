@@ -49,6 +49,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - A question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
+- **Find and Replace**: click the chevron in a file or note’s Find box to replace text; on Mac, ⌥⌘F opens Replace instead of a Files block while editing
 
 ### Changed
 
@@ -134,6 +135,10 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Holding a modifier to show tab numbers no longer shifts the tabs or their titles
+
+#### iOS & Android
+
+- Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
 
 ## 1.0.7
 
