@@ -292,6 +292,61 @@ impl Program {
 		named
 	}
 
+	/// Whether Copy must stay local: these programs can bind Super+C to
+	/// something else (Neovim deletes its selection), or hide the real
+	/// foreground program behind a remote login or multiplexer.
+	pub(crate) fn blocks_copy_forwarding(pane: &Pane) -> bool {
+		let blocked = |program| {
+			matches!(
+				program,
+				Self::Vim
+					| Self::Helix
+					| Self::Emacs
+					| Self::Editor
+					| Self::Btop
+					| Self::Htop
+					| Self::Top
+					| Self::Monitor
+					| Self::Git
+					| Self::Lazygit
+					| Self::Pager
+					| Self::Ssh
+					| Self::Tmux
+			)
+		};
+		let program = Self::of(pane);
+		program == Self::Shell
+			|| blocked(program)
+			|| pane.commands.running.as_ref().is_some_and(|run| {
+				// Look through launchers, but not at arguments to a known agent.
+				words(&run.line)
+					.into_iter()
+					.map(|mut word| {
+						word.make_ascii_lowercase();
+						Self::named(base(&word))
+					})
+					.take_while(|program| !program.is_agent_cli())
+					.any(blocked)
+			})
+	}
+
+	/// Whether this catalog entry names an agent executable.
+	const fn is_agent_cli(self) -> bool {
+		matches!(
+			self,
+			Self::Claude
+				| Self::Codex
+				| Self::Omp
+				| Self::Hermes
+				| Self::Gemini
+				| Self::Copilot
+				| Self::CursorAgent
+				| Self::Opencode
+				| Self::Antigravity
+				| Self::Agent
+		)
+	}
+
 	/// An agent whose surface speaks omp's chat vocabulary, so Tern can read
 	/// its transcript and prompt it (`cx.agents`): omp and Hermes.
 	pub const fn is_chat_agent(self) -> bool {
