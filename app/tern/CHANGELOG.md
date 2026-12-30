@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Send to Agent… in the Files pane now accepts folders and multiple files or folders together
+
 ## 1.0.8
 
 ### Breaking Changes
