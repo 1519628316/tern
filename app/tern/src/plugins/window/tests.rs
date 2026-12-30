@@ -1,3 +1,5 @@
+use tern_plugins::manifest;
+
 use super::*;
 use crate::{
 	session::Session,
@@ -50,7 +52,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
 		&package,
-		"window.luau",
+		Sources::read(&package, "window.luau", &paths).expect("the entry reads"),
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
@@ -184,7 +186,7 @@ fn the_tab_title_formatter_titles_the_vertical_sidebar() {
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
 		&package,
-		"window.luau",
+		Sources::read(&package, "window.luau", &paths).expect("the entry reads"),
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
@@ -233,7 +235,7 @@ fn start(dir: &std::path::Path, id: &str, entry: &str) -> WindowPlugin {
 	let paths = Paths { plugins: dir.to_path_buf(), data: root.join("data") };
 	WindowPlugin::start(
 		&package,
-		"window.luau",
+		Sources::read(&package, "window.luau", &paths).expect("the entry reads"),
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
@@ -721,7 +723,7 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
 		&package,
-		"window.luau",
+		Sources::read(&package, "window.luau", &paths).expect("the entry reads"),
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
@@ -1091,7 +1093,7 @@ fn editor_hover_reports_the_word_and_takes_one_reply_until_the_text_changes() {
 	let paths = Paths { plugins: dir.path().to_path_buf(), data: dir.path().join("data") };
 	let plugin = WindowPlugin::start(
 		&package,
-		"window.luau",
+		Sources::read(&package, "window.luau", &paths).expect("the entry reads"),
 		&paths,
 		"test",
 		stencil_thread::Wake::Noop,
@@ -1199,9 +1201,8 @@ fn ui_entry_styles_install_with_the_package_sheet() {
 		&mut app,
 		&mut window,
 		&package,
+		Some(Half::read(&package, &paths)),
 		&paths,
-		&manifest::Switches::default(),
-		&stencil_thread::Wake::Noop,
 		&mut toasts,
 	);
 	let sheets = app.ui.sheets();

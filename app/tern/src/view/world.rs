@@ -1402,7 +1402,7 @@ fn surface_expected(app: &Tern) -> bool {
 /// script's rather than on whichever frame real time let them.
 #[cfg(desktop)]
 fn plugins_loaded(app: &Tern) -> bool {
-	app.session.plugins_quiet()
+	!app.plugins.reading() && app.session.plugins_quiet()
 }
 
 /// Whether the plugins `plugins fixtures` loaded have nothing under way:
