@@ -1883,6 +1883,50 @@ fn closing_a_tab_writes_each_unsaved_file_before_it_closes() {
 	}
 }
 
+#[test]
+fn closing_after_undo_to_disk_does_not_ask_to_save() {
+	use stencil_ui::{EditCommand, InputEvent};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let (mut app, _) = window_on(&hub, dir.path());
+	app.session.settings.confirm_close = crate::settings::ConfirmClose::Never;
+	let file = file_in(dir.path(), "sample.txt", "original\n");
+	let block = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a file block");
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the load", |app| loaded(app, h) && views::code_handle(app, block).is_some());
+	let root = views::file_handle(&app, block).expect("editor").root();
+	let dirty_dot = |app: &Tern| {
+		!app
+			.ui
+			.query_all_in(root, ".ed-dirty.on")
+			.expect("selector")
+			.is_empty()
+	};
+
+	let code = views::code_handle(&app, block).expect("a code view");
+	code.focus(&mut app.ui);
+	app.ui
+		.handle_input(InputEvent::Text(String::from("edited")));
+	app.drain_deferred();
+	assert!(dirty_dot(&app), "different text needs saving");
+	let command = |app: &mut Tern, command| {
+		app.ui.handle_input(InputEvent::Command(command));
+		app.drain_deferred();
+	};
+	command(&mut app, EditCommand::Undo);
+	let state = document(&app, h).expect("open");
+	assert!(state.text.is_some_and(|text| text == "original\n"));
+	assert!(state.clean, "the replica is clean before the hub replies");
+	assert!(!dirty_dot(&app), "Undo to disk clears the dirty marker");
+	command(&mut app, EditCommand::Redo);
+	assert!(dirty_dot(&app), "Redo restores unsaved text");
+	command(&mut app, EditCommand::Undo);
+	assert_eq!(guard::close(&mut app, guard::Target::Pane(block)), guard::Closing::Closed);
+	assert!(app.session.pane(block).is_none());
+	assert!(app.system.dialogs().next().is_none());
+}
+
 /// Closing an unsaved block again while it asks opens no second question;
 /// another block has its own, though its file has the same name. Once
 /// cancelled, closing asks again, and closing the tab instead takes over

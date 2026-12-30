@@ -101,6 +101,7 @@ versions (`src/changelog.rs`).
 - The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, and no longer runs past the bottom of the window
 - DevTools panel tabs have one underline and Sources file tabs have none; Elements menu shortcuts align on the right, with a symbol for Backspace
 - File block menu items no longer flash back into view after you choose an action
+- Undoing edits back to the saved text no longer leaves the unsaved dot or asks you to save when closing the file
 
 #### omp & agent chats
 
