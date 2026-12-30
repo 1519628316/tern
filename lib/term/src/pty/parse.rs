@@ -324,14 +324,10 @@ impl Lease {
 			&& self.held.get().is_none()
 		{
 			if !job.summary_changed.load(Ordering::Acquire) {
-				return read(
-					self
-						.known
-						.with_strings(self.known.app.as_deref(), self.known.live_title.as_deref()),
-				);
+				return read(self.known.borrowed());
 			}
 			let summary = job.summary.lock().clone();
-			return read(summary.with_strings(summary.app.as_deref(), summary.live_title.as_deref()));
+			return read(summary.borrowed());
 		}
 		read(ScreenSummary::of(self.screen()))
 	}
@@ -800,20 +796,21 @@ impl Job {
 	fn publish(&self, state: &mut Parsed) {
 		let summary = ScreenSummary::of(&state.screen);
 		let previous = &state.published;
-		if summary == previous.with_strings(previous.app.as_deref(), previous.live_title.as_deref()) {
+		if summary == previous.borrowed() {
 			return;
 		}
-		let app = if summary.app == previous.app.as_deref() {
-			previous.app.clone()
-		} else {
-			summary.app.map(Arc::from)
-		};
-		let live_title = if summary.live_title == previous.live_title.as_deref() {
-			previous.live_title.clone()
-		} else {
-			summary.live_title.map(Arc::from)
-		};
-		state.published = summary.with_strings(app, live_title);
+		fn shared(value: Option<&str>, previous: &Option<Arc<str>>) -> Option<Arc<str>> {
+			if value == previous.as_deref() {
+				previous.clone()
+			} else {
+				value.map(Arc::from)
+			}
+		}
+		state.published = summary.with_strings(
+			shared(summary.app, &previous.app),
+			shared(summary.live_title, &previous.live_title),
+			shared(summary.status_app, &previous.status_app),
+		);
 		self.summary.lock().clone_from(&state.published);
 		self.summary_changed.store(true, Ordering::Release);
 	}

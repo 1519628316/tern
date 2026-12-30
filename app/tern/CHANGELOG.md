@@ -31,6 +31,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
+- Refreshing tab icons could freeze the window while a remote pane was processing output
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
 - With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
