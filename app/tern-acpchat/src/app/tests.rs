@@ -2161,17 +2161,28 @@ fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 
 #[test]
 fn the_model_a_chat_opened_on_can_be_named_again_after_a_change() {
+	let neon =
+		|level| vec![agy_models("gemini-4-neon"), agy_levels(level, &["low", "high", "xhigh"])];
+	let pick = |chat: &mut Chat, model| assert!(chat.app.local(&mut chat.ui, "model", model));
 	// agy opened the chat on Neon (High), and its `models` list still says so
 	// once its options tell another level or model.
-	let extra = vec![agy_models("gemini-4-neon"), agy_levels("xhigh", &["low", "high", "xhigh"])];
-	for options in [extra, vec![agy_models("orchestrator-neon")]] {
+	for options in [neon("xhigh"), vec![agy_models("orchestrator-neon")]] {
 		let mut chat = agy_choosing(&options);
-		assert!(chat.app.local(&mut chat.ui, "model", "Gemini Neon (High)"));
+		pick(&mut chat, "Gemini Neon (High)");
 		assert_eq!(chat.app.requests.ids(|_| true).len(), 1, "a model change");
 		let sent = &chat.wire(1)[0];
 		assert_eq!(sent["method"], "session/set_model");
 		assert_eq!(sent["params"]["modelId"], "gemini-4-neon-high");
 	}
+	// Nothing changes where the chat is still on it.
+	let mut chat = agy_choosing(&neon("high"));
+	pick(&mut chat, "Gemini Neon (High)");
+	assert!(!chat.app.settling());
+	// agy answers a change before its options tell it.
+	pick(&mut chat, "Gemini Neon (XHigh)");
+	chat.reply(|p| matches!(p, Pending::SetLegacyModel { .. }), Ok(json!({})));
+	pick(&mut chat, "Gemini Neon (High)");
+	assert!(chat.app.settling());
 }
 
 #[test]

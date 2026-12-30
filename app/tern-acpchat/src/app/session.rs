@@ -150,26 +150,37 @@ pub(super) fn saved_model(
 	legacy: Option<&legacy::Models>,
 	saved: &str,
 ) -> Option<(overlay::ModelChoice, Option<acp::SessionConfigValueId>)> {
-	use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+	use acp::SessionConfigOptionCategory::Model;
 	if let Some((id, value, current)) = config_pick(config, &Model, saved) {
 		return (!current).then_some((overlay::ModelChoice::Config(id, value), None));
 	}
 	let old =
 		legacy.and_then(|models| legacy_find(models, saved).or_else(|| spelled(models, saved)));
 	let label = old.map_or(saved, |m| m.name.as_str());
-	if let Some((name, level)) = label
-		.strip_suffix(')')
-		.and_then(|s| s.rsplit_once(" ("))
-		.or_else(|| saved.rsplit_once('-'))
-		&& let Some((id, value, current)) = config_pick(config, &Model, name)
-		&& let Some((_, effort, same)) =
-			config_pick(config, &ThoughtLevel, &level.to_ascii_lowercase())
+	if let Some(named) = split_level(label).or_else(|| saved.rsplit_once('-'))
+		&& let Some((id, value, effort, current)) = leveled_pick(config, named)
 	{
-		return (!(current && same))
-			.then_some((overlay::ModelChoice::Config(id, value), Some(effort)));
+		return (!current).then_some((overlay::ModelChoice::Config(id, value), Some(effort)));
 	}
 	let old = old?;
 	(old.id != legacy?.current).then(|| (overlay::ModelChoice::Legacy(old.id.clone()), None))
+}
+
+/// `Gemini Neon (High)` as its model and its thinking level.
+fn split_level(label: &str) -> Option<(&str, &str)> {
+	label.strip_suffix(')')?.rsplit_once(" (")
+}
+
+/// What a model named with its thinking level sets in `config`: the model
+/// option, its value and the level's, and whether the session is on both.
+fn leveled_pick(
+	config: &[acp::SessionConfigOption],
+	(model, level): (&str, &str),
+) -> Option<(acp::SessionConfigId, acp::SessionConfigValueId, acp::SessionConfigValueId, bool)> {
+	use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+	let (id, model, on_model) = config_pick(config, &Model, model)?;
+	let (_, level, on_level) = config_pick(config, &ThoughtLevel, &level.to_ascii_lowercase())?;
+	Some((id, model, level, on_model && on_level))
 }
 
 /// The legacy model matching `model` by id, else by name
@@ -729,8 +740,14 @@ impl App {
 		let config = &self.transcript.session.config;
 		let agy = self.agy();
 		// agy tells changes in its options: the list's current model stays the
-		// one the session opened on.
+		// one the session opened on. Just after `session/set_model` the options
+		// are the ones behind, so both have to agree.
 		let told = agy && select_of(config, &acp::SessionConfigOptionCategory::Model).is_some();
+		let on = |name: &str| {
+			split_level(name)
+				.and_then(|named| leveled_pick(config, named))
+				.is_some_and(|(.., current)| current)
+		};
 		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
 			Some((_, _, true)) => {},
 			Some((id, value, false)) => {
@@ -741,7 +758,7 @@ impl App {
 			None => match self.session.legacy.as_ref().and_then(|m| {
 				legacy_find(m, model)
 					.or_else(|| if agy { spelled(m, model) } else { None })
-					.map(|hit| (hit.id.clone(), !told && hit.id == m.current))
+					.map(|hit| (hit.id.clone(), hit.id == m.current && (!told || on(&hit.name))))
 			}) {
 				Some((_, true)) => {},
 				Some((id, false)) => self.set_legacy_model(id, None),
