@@ -76,6 +76,11 @@ when it is free and on another one otherwise, and opens the page there.
 Picking the same port again reuses the forward, which lasts until you
 disconnect the host.
 
+To have a click do the same, turn on Settings › General › Links › **Forward
+localhost links from remote panes**. Then ⌥-click (Alt-click) opens such a link in
+a browser block instead. Tern forwards a port only when you open a link to it,
+never because a server started.
+
 Only your computer can reach the forwarded port, and only the browser Tern
 opened gets through: another browser, or `curl`, gets `403 Forbidden`. After
 restarting the browser, open the link from Tern again. `https://` links

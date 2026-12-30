@@ -1258,13 +1258,20 @@ pub(super) fn link_items(
 		// The default browser cannot reach the host's `localhost` by itself.
 		#[cfg(desktop)]
 		if app.session.forwards_page(host, &url) {
-			items.push(open_item(
+			let forwarded = open_item(
 				stencil_i18n::tr!("core.menus.forward_port_and_open"),
 				Icon::Forward,
 				&url,
 				hyperlink,
 				move |app, url| browser::open_forwarded(app, host, &url),
-			));
+			);
+			// First when a click does it, as `target`'s is.
+			let at = if app.session.settings.forward_localhost_links {
+				0
+			} else {
+				items.len()
+			};
+			items.insert(at, forwarded);
 		}
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
 	} else {

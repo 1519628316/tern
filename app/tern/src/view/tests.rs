@@ -806,11 +806,10 @@ fn lens_bar_selected_option_stays_legible_when_backdrop_flips() {
 	);
 }
 
-/// Only a link to the `localhost` of a remote host that forwards
-/// connections offers its page to the default browser through a port here.
+/// A window attached to a remote host whose service forwards connections
+/// for this login when `forward`; no link carries them.
 #[cfg(desktop)]
-#[test]
-fn a_remote_localhost_link_offers_to_forward_its_port() {
+fn remote_window(forward: bool) -> (super::Tern, crate::session::hosts::HostId) {
 	use crate::{
 		daemon::{
 			client::{self, Welcome},
@@ -818,11 +817,8 @@ fn a_remote_localhost_link_offers_to_forward_its_port() {
 			remote::Service,
 			wire,
 		},
-		session::{
-			Session,
-			hosts::{LOCAL, tagged},
-		},
-		settings::{LinkTarget, Settings},
+		session::Session,
+		settings::Settings,
 	};
 
 	let mut app = super::Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
@@ -841,21 +837,80 @@ fn a_remote_localhost_link_offers_to_forward_its_port() {
 		.session
 		.attach_client("box", client, welcome)
 		.expect("a host");
+	app.session
+		.set_host_service(host, Service { forward, ..Service::default() });
+	(app, host)
+}
+
+/// Only a link to the `localhost` of a remote host that forwards
+/// connections offers its page to the default browser through a port here,
+/// first when a click does that too.
+#[cfg(desktop)]
+#[test]
+fn a_remote_localhost_link_offers_to_forward_its_port() {
+	use crate::{
+		session::hosts::{LOCAL, tagged},
+		settings::LinkTarget,
+	};
+
 	let offered = |app: &super::Tern, host, url: &str| {
-		let id = tagged(host, 1);
-		super::menus::link_items(app, id, url.to_owned(), false, LinkTarget::Tern)
+		super::menus::link_items(app, tagged(host, 1), url.to_owned(), false, LinkTarget::Tern)
 			.iter()
-			.any(|item| item.label == "Forward port and open in default browser")
+			.position(|item| item.label == "Forward port and open in default browser")
 	};
 	let page = "http://localhost:5173/app?x=1";
-	let service = |forward| Service { forward, ..Service::default() };
-	app.session.set_host_service(host, service(false));
-	assert!(!offered(&app, host, page), "the host forwards nothing for this login");
-	app.session.set_host_service(host, service(true));
+	let (app, host) = remote_window(false);
+	assert_eq!(offered(&app, host, page), None, "the host forwards nothing for this login");
+	let (mut app, host) = remote_window(true);
 	for url in [page, "http://127.0.0.1:5173", "http://[::1]:5173/"] {
-		assert!(offered(&app, host, url), "{url}");
-		assert!(!offered(&app, LOCAL, url), "{url} is this machine's");
+		assert!(offered(&app, host, url).is_some_and(|at| at > 0), "{url}");
+		assert_eq!(offered(&app, LOCAL, url), None, "{url} is this machine's");
 	}
-	assert!(!offered(&app, host, "http://example.com:5173/"));
-	assert!(!offered(&app, host, "https://localhost:5173/"));
+	assert_eq!(offered(&app, host, "http://example.com:5173/"), None);
+	assert_eq!(offered(&app, host, "https://localhost:5173/"), None);
+	app.session.settings.forward_localhost_links = true;
+	assert_eq!(offered(&app, host, page), Some(0));
+}
+
+/// With the setting on, a click on a remote host's `localhost` link goes to
+/// the forward (which here has no link to run over, and says so) and an ⌥
+/// one to a browser block; every other click opens a browser block as before.
+#[cfg(desktop)]
+#[test]
+fn clicks_forward_remote_localhost_links_only_with_the_setting_on() {
+	use stencil_ui::Modifiers;
+
+	use crate::session::hosts::{HostId, LOCAL, tagged};
+
+	#[derive(Debug, PartialEq, Eq)]
+	enum Went {
+		Block,
+		Forward,
+	}
+	fn click(app: &mut super::Tern, host: HostId, url: &str, alt: bool) -> Went {
+		let toasts = |app: &super::Tern| app.ui.query_all(".toast").expect("a selector").len();
+		let before = toasts(app);
+		let mods = Modifiers { alt, ..Modifiers::default() };
+		super::follow_link(app, tagged(host, 1), url, mods, true);
+		let forwarded = toasts(app) > before;
+		assert_ne!(app.session.browser_showing(url).is_some(), forwarded, "{url}: one place");
+		if forwarded {
+			Went::Forward
+		} else {
+			Went::Block
+		}
+	}
+
+	let (mut app, host) = remote_window(true);
+	assert!(!app.session.settings.forward_localhost_links, "off until asked for");
+	assert_eq!(click(&mut app, host, "http://localhost:1/", false), Went::Block);
+	app.session.settings.forward_localhost_links = true;
+	assert_eq!(click(&mut app, host, "http://localhost:2/", false), Went::Forward);
+	assert_eq!(click(&mut app, host, "http://localhost:3/", true), Went::Block);
+	assert_eq!(click(&mut app, LOCAL, "http://localhost:4/", false), Went::Block);
+	assert_eq!(click(&mut app, host, "https://example.com/", false), Went::Block);
+
+	let (mut app, host) = remote_window(false);
+	app.session.settings.forward_localhost_links = true;
+	assert_eq!(click(&mut app, host, "http://localhost:5/", false), Went::Block);
 }

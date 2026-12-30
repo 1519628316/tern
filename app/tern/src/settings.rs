@@ -555,6 +555,11 @@ pub struct Settings {
 	/// Whether github.com pull requests, issues and Actions runs open in a
 	/// GitHub block rather than as web pages (Settings › General › Links).
 	pub github_links:            bool = true,
+	/// Whether a click on a link to a remote pane's `localhost` forwards its
+	/// port and opens it in the default browser, wherever other web links
+	/// open (Settings › General › Links). The link's menu offers it either
+	/// way.
+	pub forward_localhost_links: bool,
 	/// Which website data store new browser blocks start in (macOS and
 	/// Linux; other builds keep every page in the shared one).
 	pub browser_data:            BrowserData,
