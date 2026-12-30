@@ -30,6 +30,7 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Moving blocks with attached decorations during a view update could freeze the window
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
