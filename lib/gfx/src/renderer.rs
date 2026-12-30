@@ -1269,8 +1269,20 @@ impl WindowMsaa {
 				&& resolves(&gpu, samples)
 			{
 				if format != TARGET_FORMAT {
+					let _ = slot(&pipes.warm.rasters, (format, samples)).get_or_init(|| {
+						let raster = Raster::new(
+							device,
+							&pipes.main_layout,
+							&pipes.blend_layout,
+							&pipes.filter_layout,
+							&pipes.filter_module,
+							format,
+							samples,
+						);
+						raster.rare.warm();
+						raster
+					});
 					pipes.prepare_drawable(device, format, samples);
-					pipes.drawable(format, samples).rare.warm();
 				}
 				pipes.blit_over(device, format, samples);
 			}
@@ -1924,6 +1936,25 @@ impl Pipelines {
 		EffectState::Ready
 	}
 
+	/// Readiness of a composite blend pipeline. `BlendMode::Normal` is always
+	/// eager (`EffectState::Ready`). Rare blend modes compile synchronously on
+	/// offscreen / non-warming paths, while warming windows observe
+	/// `EffectState::Pending` without blocking on background compilation.
+	pub(crate) fn comp_state(&self, mode: BlendMode) -> EffectState {
+		let Some(kind) = RareComp::from_blend(mode) else {
+			return EffectState::Ready;
+		};
+		let ready = std::iter::once(&self.base)
+			.chain(&self.msaa)
+			.chain(&self.drawables)
+			.all(|raster| raster.rare.is_ready(kind));
+		if ready || !self.warming() {
+			EffectState::Ready
+		} else {
+			EffectState::Pending
+		}
+	}
+
 	/// Epoch bumped whenever a phase-2 pipeline finishes compiling in the
 	/// background.
 	#[cfg(native)]
@@ -2257,6 +2288,7 @@ impl Pipelines {
 				for drawable in &pipes.drawables {
 					drawable.rare.get(kind);
 				}
+				pipes.warm.notify_ready();
 			},
 			#[cfg(all(windows, feature = "custom-gpu"))]
 			Task::Nodes => {
@@ -2419,9 +2451,11 @@ impl Pipelines {
 					slot.get_or_init(|| copy_pipeline(&device, &filter, &module, format, over, 1));
 				}
 				for (slot, format) in drawables {
-					let raster = slot
-						.get_or_init(|| Raster::new(&device, &main, &blend, &filter, &module, format, 1));
-					raster.rare.warm();
+					let _ = slot.get_or_init(|| {
+						let raster = Raster::new(&device, &main, &blend, &filter, &module, format, 1);
+						raster.rare.warm();
+						raster
+					});
 				}
 			});
 		}
@@ -2568,6 +2602,20 @@ impl RareComp {
 		Self::Mask,
 		Self::Plus,
 	];
+
+	const fn from_blend(mode: BlendMode) -> Option<Self> {
+		match mode {
+			BlendMode::Normal => None,
+			BlendMode::SourceOut => Some(Self::SourceOut),
+			BlendMode::Screen => Some(Self::Screen),
+			BlendMode::Exclusion => Some(Self::Exclusion),
+			BlendMode::Xor => Some(Self::Xor),
+			BlendMode::DestinationOut => Some(Self::Knockout),
+			BlendMode::DestinationIn => Some(Self::Mask),
+			BlendMode::Plus => Some(Self::Plus),
+			_ => Some(Self::Blend),
+		}
+	}
 }
 
 /// Lazy composite pipelines for rare blend modes, shared across clones of a
@@ -2681,6 +2729,10 @@ impl RareComps {
 			// Plus: Cs + Cd (the unorm target clamps).
 			RareComp::Plus => comp_both("stencil comp plus", [Factor::One, Factor::One]),
 		}
+	}
+
+	fn is_ready(&self, kind: RareComp) -> bool {
+		self.slots[kind as usize].get().is_some()
 	}
 
 	fn get(&self, kind: RareComp) -> &gpu::Pipeline {
@@ -6852,5 +6904,62 @@ mod tests {
 				);
 			}
 		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn rare_blend_window_readiness_is_nonblocking_while_gated_and_wakes_on_ready() {
+		let gpu = Gpu::new().unwrap();
+		// Fresh Pipelines instance so RareComps slots start cold.
+		let pipes = Arc::new(Pipelines::new(&gpu.device));
+		// Offscreen path (not warming) compiles synchronously and reports Ready.
+		assert_eq!(pipes.comp_state(BlendMode::Normal), EffectState::Ready);
+		assert_eq!(pipes.comp_state(BlendMode::Screen), EffectState::Ready);
+
+		// Warming window path must report Pending without blocking while a
+		// background worker holds the rare blend's OnceLock at a gate.
+		pipes.begin_warming();
+		let (wake_tx, wake_rx) = flume::unbounded();
+		pipes.on_pipeline_ready(move || {
+			let _ = wake_tx.send(());
+		});
+
+		let (entered_tx, entered_rx) = flume::bounded(1);
+		let (release_tx, release_rx) = flume::bounded(1);
+		let worker_pipes = Arc::clone(&pipes);
+		let worker = stencil_thread::Builder::new("rare-blend-gate", stencil_thread::Qos::Utility)
+			.spawn(move || {
+				let slot = &worker_pipes.base.rare.slots[RareComp::Blend as usize];
+				let _ = slot.get_or_init(|| {
+					let _ = entered_tx.send(());
+					let _ = release_rx.recv();
+					worker_pipes
+						.base
+						.rare
+						.device
+						.pipeline(&worker_pipes.base.rare.spec(RareComp::Blend).desc())
+				});
+				worker_pipes.warm.notify_ready();
+			})
+			.expect("spawn rare blend gate worker");
+
+		entered_rx
+			.recv_timeout(std::time::Duration::from_secs(10))
+			.expect("worker entered rare blend OnceLock");
+
+		// Frame thread queries readiness while the OnceLock is held at the gate:
+		// must return Pending immediately without deadlocking on the gate!
+		assert_eq!(pipes.comp_state(BlendMode::Multiply), EffectState::Pending);
+		assert_eq!(pipes.comp_state(BlendMode::Exclusion), EffectState::Pending);
+		assert_eq!(pipes.comp_state(BlendMode::Normal), EffectState::Ready);
+
+		// Release the gate: worker finishes, wakes the window, and Multiply is
+		// Ready.
+		release_tx.send(()).unwrap();
+		worker.join().unwrap();
+		wake_rx
+			.recv_timeout(std::time::Duration::from_secs(10))
+			.expect("rare blend completion wakes window");
+		assert_eq!(pipes.comp_state(BlendMode::Multiply), EffectState::Ready);
 	}
 }

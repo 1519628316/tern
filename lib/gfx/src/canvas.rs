@@ -1635,6 +1635,7 @@ impl Canvas {
 		for (_, a) in self.caches.backdrop_atlases.drain() {
 			Self::give_back_to(&mut self.targets.pool, a.target, frame);
 		}
+		self.replay.invalidate();
 		self.damage.full_redraw = true;
 	}
 
@@ -1652,12 +1653,14 @@ impl Canvas {
 				a.release_entry(e.ext);
 			}
 		}
+		let mut evicted_atlas = false;
 		let mut evicted_live = false;
 		for (_, a) in self
 			.caches
 			.layer_atlases
 			.extract_if(|_, a| a.used < frame || a.live == 0 || a.is_fragmented())
 		{
+			evicted_atlas = true;
 			evicted_live |= a.live > 0;
 			Self::give_back_to(&mut self.targets.pool, a.target, frame);
 		}
@@ -1666,6 +1669,13 @@ impl Canvas {
 				.caches
 				.layer_entries
 				.retain(|_, e| self.caches.layer_atlases.contains_key(&e.atlas));
+		}
+		if evicted_atlas {
+			// A replay plan may reference `Tex::Cache(atlas_id)` for a
+			// surviving layer whose fragmented atlas was just compacted.
+			// Invalidate replay so the next frame re-plans and re-renders it
+			// instead of sampling the dummy texture.
+			self.replay.invalidate();
 		}
 		if self.caches.layer_atlas_order.len() != self.caches.layer_atlases.len() {
 			self

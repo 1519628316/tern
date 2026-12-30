@@ -38,13 +38,10 @@ static IN_FLIGHT: Mutex<u64> = Mutex::new(0);
 /// Notified as [`IN_FLIGHT`] drops to none.
 static SETTLED: Condvar = Condvar::new();
 
-/// Longest a process's exit waits for its GPU work: past it, the work is
-/// hung and the exit goes ahead.
+/// Longest a process's exit waits for its GPU work and any in-flight Metal
+/// binary archive write: past it, the work is hung and the exit cleans up and
+/// goes ahead.
 const EXIT_WAIT: Duration = Duration::from_secs(2);
-
-/// Longest a process's exit waits for an in-flight Metal binary archive write:
-/// past it, the exit cleans up the archive's crash mark and goes ahead.
-const ARCHIVE_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// Registers [`settle_at_exit`] with `atexit` once per process.
 pub(super) fn ensure_exit_hook() {
@@ -87,7 +84,7 @@ extern "C" fn settle_at_exit() {
 	let mut in_flight = IN_FLIGHT.lock();
 	while *in_flight > 0 && !SETTLED.wait_until(&mut in_flight, deadline).timed_out() {}
 	drop(in_flight);
-	super::archive::settle_at_exit(Instant::now() + ARCHIVE_EXIT_WAIT);
+	super::archive::settle_at_exit(deadline);
 }
 
 /// What a committed command buffer settles once it completed.

@@ -3802,3 +3802,265 @@ fn path_atlas_promotion_preserves_coverage() {
 		&diffs[..diffs.len().min(20)]
 	);
 }
+
+#[test]
+fn layer_atlas_compaction_followed_by_slot_update_matches_fresh_render() {
+	let gpu = Gpu::new().expect("GPU device");
+	let slot = stencil_gfx::SlotId::next();
+	let frag_id = FragmentId::next();
+	let size = stencil_math::Size::new(240.0, 120.0);
+
+	let make_frag = |version: u64, with_transients: bool| {
+		let mut s = Scene::new(Rgba8::TRANSPARENT);
+		// Surviving slotted layer packed into the LayerAtlas.
+		let mut survivor = Layer::new(Rect::new(10.0, 10.0, 60.0, 40.0));
+		survivor.opacity = 0.8;
+		survivor.slot = Some(slot);
+		s.push_layer(survivor);
+		s.fill(
+			Rect::new(10.0, 10.0, 60.0, 40.0),
+			Radii::all(6.0),
+			&Paint::Solid(Rgba::new(0.9, 0.1, 0.1, 1.0)),
+		);
+		s.pop_layer();
+		if with_transients {
+			// Three larger transient sibling layers share the same LayerAtlas
+			// on frame 1 and expire on frame 2, triggering atlas compaction
+			// (`dead_area >= live_area`) in frame 2's `end_frame()`.
+			for (i, color) in [
+				Rgba::new(0.1, 0.7, 0.2, 1.0),
+				Rgba::new(0.1, 0.3, 0.9, 1.0),
+				Rgba::new(0.9, 0.7, 0.1, 1.0),
+			]
+			.into_iter()
+			.enumerate()
+			{
+				let x = 10.0 + i as f32 * 75.0;
+				let mut transient = Layer::new(Rect::new(x, 60.0, 70.0, 48.0));
+				transient.opacity = 0.7;
+				s.push_layer(transient);
+				s.fill(Rect::new(x, 60.0, 70.0, 48.0), Radii::all(4.0), &Paint::Solid(color));
+				s.pop_layer();
+			}
+		}
+		Arc::new(Fragment { id: frag_id, version, size, origin: Vec2::ZERO, scene: s })
+	};
+
+	let make_root = |frag: &Arc<Fragment>| {
+		let mut root = Scene::new(Rgba8::TRANSPARENT);
+		root.fill(Rect::new(0.0, 0.0, 240.0, 120.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		root.fragment(Rect::from_origin_size(Vec2::ZERO, size), frag);
+		root
+	};
+
+	let mut renderer = Renderer::new(&gpu);
+	renderer.set_slot(slot, stencil_gfx::SlotValue { opacity: Some(0.8), transform: None });
+
+	// Frame 1: pack survivor + 3 transient layers into the same LayerAtlas.
+	let f1 = make_frag(1, true);
+	let _ = renderer.render_to_image(&gpu, &make_root(&f1), &mut Blocks, 240, 120, 1.0, Rgba::WHITE);
+
+	// Frame 2: transients disappear; survivor hits the atlas during plan, then
+	// `end_frame()` compacts/evicts the fragmented atlas.
+	let f2 = make_frag(2, false);
+	let _ = renderer.render_to_image(&gpu, &make_root(&f2), &mut Blocks, 240, 120, 1.0, Rgba::WHITE);
+
+	// Frame 3: same fragment version, slot-only opacity change. Replay must
+	// have been invalidated by compaction so the surviving layer re-renders
+	// instead of sampling the dummy texture and disappearing.
+	renderer.set_slot(slot, stencil_gfx::SlotValue { opacity: Some(0.35), transform: None });
+	let got =
+		renderer.render_to_image(&gpu, &make_root(&f2), &mut Blocks, 240, 120, 1.0, Rgba::WHITE);
+
+	let mut fresh = Renderer::new(&gpu);
+	fresh.set_slot(slot, stencil_gfx::SlotValue { opacity: Some(0.35), transform: None });
+	let want = fresh.render_to_image(&gpu, &make_root(&f2), &mut Blocks, 240, 120, 1.0, Rgba::WHITE);
+
+	let diff = max_diff_in(&got, &want, Rect::new(0.0, 0.0, 240.0, 120.0));
+	assert_eq!(diff, 0, "compacted atlas + slot update differed from fresh render by {diff}");
+	// Sanity: the surviving layer is actually visible (not white background).
+	assert_ne!(got.pixel(35, 30), Rgba8([255, 255, 255, 255]));
+}
+
+#[test]
+fn registered_paint_in_nonzero_layer_atlas_tile_matches_standalone() {
+	let gpu = Gpu::new().expect("GPU device");
+	let paint_desc = || stencil_gfx::PaintDesc {
+		label:  "test fp coords paint",
+		wgsl:   "
+fn paint_main(pr: Prim, p: vec2f, fp: vec2f) -> vec4f {
+	return vec4f(clamp(fp.x / 64.0, 0.0, 1.0), clamp(fp.y / 64.0, 0.0, 1.0), 0.25, 1.0);
+}
+"
+		.into(),
+		encode: None,
+	};
+
+	// Packed render: a preceding sibling layer occupies tile origin `[0, 0]` so
+	// the painted layer lands at a nonzero `[ox, oy]` inside the LayerAtlas.
+	let mut packed_renderer = Renderer::new(&gpu);
+	let packed_kind = packed_renderer.register_paint(&gpu, paint_desc());
+	let mut packed_scene = Scene::new(Rgba8::TRANSPARENT);
+	packed_scene.fill(Rect::new(0.0, 0.0, 220.0, 120.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let mut first = Layer::new(Rect::new(8.0, 8.0, 96.0, 80.0));
+	first.opacity = 0.8;
+	packed_scene.push_layer(first);
+	packed_scene.fill(Rect::new(8.0, 8.0, 96.0, 80.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
+	packed_scene.pop_layer();
+
+	let target_rect = Rect::new(128.0, 32.0, 64.0, 64.0);
+	let mut second = Layer::new(target_rect);
+	second.opacity = 0.85;
+	packed_scene.push_layer(second);
+	packed_scene.fill(target_rect, Radii::ZERO, &Paint::Custom {
+		kind:   packed_kind,
+		data:   Vec::new().into(),
+		tile:   None,
+		offset: Vec2::ZERO,
+	});
+	packed_scene.pop_layer();
+	let packed =
+		packed_renderer.render_to_image(&gpu, &packed_scene, &mut Blocks, 220, 120, 1.0, Rgba::WHITE);
+
+	// Standalone render: same layer rendered at origin `[0, 0]` of its own
+	// raster (`filter` forces a standalone non-atlas raster, or rendered alone
+	// at `[0, 0]`).
+	let mut solo_renderer = Renderer::new(&gpu);
+	let solo_kind = solo_renderer.register_paint(&gpu, paint_desc());
+	let mut solo_scene = Scene::new(Rgba8::TRANSPARENT);
+	solo_scene.fill(Rect::new(0.0, 0.0, 220.0, 120.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+	let mut solo_layer = Layer::new(target_rect);
+	solo_layer.opacity = 0.85;
+	// A no-op color matrix keeps this layer on a standalone target instead of
+	// packing it into a LayerAtlas.
+	solo_layer.filters = vec![Filter::ColorMatrix([
+		[1.0, 0.0, 0.0, 0.0, 0.0],
+		[0.0, 1.0, 0.0, 0.0, 0.0],
+		[0.0, 0.0, 1.0, 0.0, 0.0],
+		[0.0, 0.0, 0.0, 1.0, 0.0],
+	])];
+	solo_scene.push_layer(solo_layer);
+	solo_scene.fill(target_rect, Radii::ZERO, &Paint::Custom {
+		kind:   solo_kind,
+		data:   Vec::new().into(),
+		tile:   None,
+		offset: Vec2::ZERO,
+	});
+	solo_scene.pop_layer();
+	let solo =
+		solo_renderer.render_to_image(&gpu, &solo_scene, &mut Blocks, 220, 120, 1.0, Rgba::WHITE);
+
+	let diff = max_diff_in(&packed, &solo, target_rect);
+	assert!(
+		diff <= 1,
+		"position-dependent registered paint in nonzero LayerAtlas tile differed from standalone by \
+		 {diff} levels (left={:?} vs {:?}, right={:?} vs {:?})",
+		packed.pixel(132, 64),
+		solo.pixel(132, 64),
+		packed.pixel(188, 64),
+		solo.pixel(188, 64),
+	);
+	// Confirm the paint actually varied across `fp.x` rather than saturating.
+	assert!(
+		packed.pixel(188, 64).0[0] > packed.pixel(132, 64).0[0] + 100,
+		"expected red channel gradient across tile: left={:?}, right={:?}",
+		packed.pixel(132, 64),
+		packed.pixel(188, 64),
+	);
+}
+
+#[test]
+fn partial_clear_and_narrowed_then_full_scissor_draws_match_pixels() {
+	let gpu = Gpu::new().expect("GPU device");
+	let mut renderer = Renderer::new(&gpu);
+
+	// 1. Partial clear on transparent canvas: Frame 1 fills a red outer border
+	// and a blue inner square; Frame 2 removes the blue square so only the
+	// damaged interior tile is cleared back to transparent (`Load::Load` +
+	// `PassDesc::area` + `clear_params` fill) while outer pixels stay intact.
+	let make_border_scene = |with_inner: bool| {
+		let mut s = Scene::new(Rgba8::TRANSPARENT);
+		s.fill(
+			Rect::new(0.0, 0.0, 128.0, 20.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		);
+		s.fill(
+			Rect::new(0.0, 108.0, 128.0, 20.0),
+			Radii::ZERO,
+			&Paint::Solid(Rgba::new(1.0, 0.0, 0.0, 1.0)),
+		);
+		if with_inner {
+			s.fill(
+				Rect::new(40.0, 40.0, 32.0, 32.0),
+				Radii::ZERO,
+				&Paint::Solid(Rgba::new(0.0, 0.0, 1.0, 1.0)),
+			);
+		}
+		s
+	};
+	let b1 = make_border_scene(true);
+	let img_b1 = renderer.render_to_image(&gpu, &b1, &mut Blocks, 128, 128, 1.0, Rgba::TRANSPARENT);
+	assert_eq!(img_b1.pixel(56, 56), Rgba8([0, 0, 255, 255]));
+	assert_eq!(img_b1.pixel(10, 10), Rgba8([255, 0, 0, 255]));
+
+	let b2 = make_border_scene(false);
+	let img_b2 = renderer.render_to_image(&gpu, &b2, &mut Blocks, 128, 128, 1.0, Rgba::TRANSPARENT);
+	assert!(!renderer.frame_timings().full_redraw, "removing inner square takes partial clear pass");
+	let fresh_b2 =
+		Renderer::new(&gpu).render_to_image(&gpu, &b2, &mut Blocks, 128, 128, 1.0, Rgba::TRANSPARENT);
+	assert_eq!(max_diff_in(&img_b2, &fresh_b2, Rect::new(0.0, 0.0, 128.0, 128.0)), 0);
+	assert_eq!(
+		img_b2.pixel(56, 56),
+		Rgba8([0, 0, 0, 0]),
+		"partial clear cleared interior to transparent"
+	);
+	assert_eq!(
+		img_b2.pixel(10, 10),
+		Rgba8([255, 0, 0, 255]),
+		"pixels outside partial clear stayed red"
+	);
+
+	// 2. Narrowed-scissor draw followed by a full-scissor draw on the same
+	// target, plus single-rect partial damage followed by full redraw.
+	let mut renderer = Renderer::new(&gpu);
+	let make_scene = |badge_color: Rgba, overlay_color: Rgba| {
+		let mut s = Scene::new(Rgba8::TRANSPARENT);
+		s.fill(Rect::new(0.0, 0.0, 128.0, 128.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
+		// Narrowed clip draw in `[16..48, 16..48]`.
+		s.push_clip(Rect::new(16.0, 16.0, 32.0, 32.0), Radii::ZERO);
+		s.fill(Rect::new(0.0, 0.0, 128.0, 128.0), Radii::ZERO, &Paint::Solid(badge_color));
+		s.pop_clip();
+		// Unclipped full-target draw right after the narrowed clip draw.
+		s.fill(Rect::new(0.0, 0.0, 128.0, 128.0), Radii::ZERO, &Paint::Solid(overlay_color));
+		s
+	};
+
+	let s1 = make_scene(Rgba::new(1.0, 0.0, 0.0, 1.0), Rgba::new(0.0, 0.0, 1.0, 0.5));
+	let img1 = renderer.render_to_image(&gpu, &s1, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	let fresh1 =
+		Renderer::new(&gpu).render_to_image(&gpu, &s1, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	assert_eq!(max_diff_in(&img1, &fresh1, Rect::new(0.0, 0.0, 128.0, 128.0)), 0);
+	// Outside the narrowed clip, white blended with 0.5 blue -> ~(128, 128,
+	// 255, 255).
+	assert!(img1.pixel(100, 100).0[2] > 240 && img1.pixel(100, 100).0[0] < 140);
+	// Inside the narrowed clip, red blended with 0.5 blue -> ~(128, 0, 128,
+	// 255).
+	assert!(img1.pixel(32, 32).0[0] > 110 && img1.pixel(32, 32).0[1] < 10);
+
+	// Frame 2: mutate only inside the narrowed clip -> single-rect partial
+	// pass.
+	let s2 = make_scene(Rgba::new(0.0, 1.0, 0.0, 1.0), Rgba::new(0.0, 0.0, 1.0, 0.5));
+	let img2 = renderer.render_to_image(&gpu, &s2, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	assert!(!renderer.frame_timings().full_redraw, "narrowed clip edit stays partial");
+	let fresh2 =
+		Renderer::new(&gpu).render_to_image(&gpu, &s2, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	assert_eq!(max_diff_in(&img2, &fresh2, Rect::new(0.0, 0.0, 128.0, 128.0)), 0);
+
+	// Frame 3: mutate the full-target overlay -> full-scissor redraw.
+	let s3 = make_scene(Rgba::new(0.0, 1.0, 0.0, 1.0), Rgba::new(1.0, 1.0, 0.0, 0.5));
+	let img3 = renderer.render_to_image(&gpu, &s3, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	let fresh3 =
+		Renderer::new(&gpu).render_to_image(&gpu, &s3, &mut Blocks, 128, 128, 1.0, Rgba::WHITE);
+	assert_eq!(max_diff_in(&img3, &fresh3, Rect::new(0.0, 0.0, 128.0, 128.0)), 0);
+}

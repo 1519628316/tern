@@ -167,6 +167,12 @@ pub struct Replay {
 }
 
 impl Replay {
+	/// Invalidates any stored replay so the next frame plans fresh (e.g. after
+	/// evicting a cached layer atlas referenced by the last plan).
+	pub(crate) const fn invalidate(&mut self) {
+		self.ok = false;
+	}
+
 	/// Starts recording a plan.
 	pub(super) fn reset(&mut self) {
 		self.ok = true;
