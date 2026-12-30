@@ -893,7 +893,7 @@ fn the_explorer_inspector_reads_a_text_named_picture_beyond_the_text_limit() {
 #[test]
 fn the_explorer_inspectors_menu_selects_the_text_it_shows() {
 	use stencil_math::Vec2;
-	use stencil_ui::{InputEvent, Pointer, PointerButton};
+	use stencil_ui::{InputEvent, Pointer, PointerButton, css::Property};
 
 	use crate::view::explorer;
 
@@ -938,9 +938,12 @@ fn the_explorer_inspectors_menu_selects_the_text_it_shows() {
 	};
 	menu(&mut app, id, 400.0, 300.0, &at);
 	app.ui.update(2000.0);
+	app.ui.update(2300.0);
 	let rows = app.ui.query_all(".pop .mi").expect("selector");
+	assert!(rows.len() > 1, "there are unchosen rows to observe");
 	let row = rows
-		.into_iter()
+		.iter()
+		.copied()
 		.find(|&row| app.ui.text_content(row).contains("Select All"))
 		.expect("Select All");
 	let Vec2 { x, y } = app.ui.rect(row).raw().center();
@@ -955,6 +958,18 @@ fn the_explorer_inspectors_menu_selects_the_text_it_shows() {
 		}] {
 		app.ui.handle_input(ev);
 		app.drain_deferred();
+	}
+	for time in [2300.0, 2316.0, 2348.0] {
+		app.ui.update(time);
+		for &other in rows.iter().filter(|&&other| other != row) {
+			let opacity = app
+				.ui
+				.node(other)
+				.style()
+				.computed
+				.number(Property::Opacity);
+			assert_eq!(opacity.unwrap_or(1.0), 1.0, "rows stay visible as the menu closes");
+		}
 	}
 	let selected = preview.with(&mut app.ui, |ui, view, doc| {
 		let code = view.code().expect("a code view");

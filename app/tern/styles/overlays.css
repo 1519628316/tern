@@ -1582,7 +1582,8 @@
 		background: var(--pop-fill);
 		backdrop-filter: var(--pop-filter);
 		animation-name: tnGlassIn;
-		> * {
+		/* Only a menu that animates in fades in its rows. On exit it fades as one card. */
+		&:not(.ctx, .mi-subpop, .closing) > * {
 			animation: tnFaceIn 0.16s var(--out) 0.04s backwards;
 		}
 		&,
@@ -1603,9 +1604,7 @@
 	   submenu the pointer or an arrow key opens; a button's menu keeps the kit's growth from its
 	   control */
 		&.ctx,
-		&.mi-subpop,
-		&.ctx > *,
-		&.mi-subpop > * {
+		&.mi-subpop {
 			animation: none;
 		}
 		/* a menu opened over its control (menus.rs `toggle_above`: the phone composer's +) grows up
