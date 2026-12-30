@@ -136,18 +136,10 @@ impl App {
 						if let Some(place) = renewal {
 							self.renewed(&r.session_id, place);
 						}
-						let agent = &self.launch.agent;
-						let default = if agent.id == "agy"
-							&& agent.source == Source::BuiltIn
-							&& (self.session.started || self.launch.model.is_none())
-						{
-							std::env::home_dir()
-								.filter(|home| home.is_absolute())
-								.and_then(|home| crate::agy::default_model(&home))
-						} else {
-							None
-						};
-						self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
+						// `--model` decides for the session it launched.
+						let preset =
+							(self.session.started || self.launch.model.is_none()).then(|| self.preset());
+						self.adopt(ui, r.session_id, r.modes, r.config_options, preset);
 					},
 					Err(err) => self.malformed("session/new", &err),
 				}
@@ -220,13 +212,11 @@ impl App {
 			},
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { effort } => {
+			Pending::SetConfig { effort, picked } => {
 				if let Ok(r) = serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					self.transcript.session.config = r.config_options;
 				}
-				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
-				}
+				self.agreed(picked, effort);
 				self.drain_queue(ui);
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
@@ -248,13 +238,11 @@ impl App {
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
 				);
 			},
-			Pending::SetLegacyModel { model, effort } => {
+			Pending::SetLegacyModel { model, effort, picked } => {
 				if let Some(models) = &mut self.session.legacy {
 					models.current = model;
 				}
-				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
-				}
+				self.agreed(picked, effort);
 				self.drain_queue(ui);
 			},
 		}

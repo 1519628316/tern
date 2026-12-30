@@ -21,9 +21,32 @@ use crate::{
 	osc,
 	overlay::{self, Feed},
 	overlays::picker::{self, Picker},
+	picks::{Pick, Picks},
 	transcript::ForkPoint,
 	view::dock::{Delivery, Queued},
 };
+
+/// Who sets a model or thinking level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+	/// The user, in the chat: new chats start on it too ([`Picks`]).
+	User,
+	/// A launch flag: it stays with its session.
+	Flag,
+	/// The chat, as a new session opens ([`Preset`]): nobody asked just now,
+	/// so one the agent doesn't have is no warning.
+	Preset,
+}
+
+/// What a new session starts on where no launch flag says.
+#[derive(Debug, Default)]
+pub(super) struct Preset {
+	/// What the user last picked in a chat with the agent.
+	pub(super) picks:      Picks,
+	/// The model the agent's own settings name, for a chat without a picked
+	/// one the agent still has.
+	pub(super) configured: Option<String>,
+}
 
 /// The MCP servers whose transport the agent takes (stdio always; HTTP and
 /// SSE when `mcpCapabilities` says so), and the names of those left out.
@@ -140,6 +163,25 @@ pub(super) fn config_pick(
 		.find(|v| &*v.value.0 == wanted)
 		.or_else(|| values.iter().find(|v| v.name.eq_ignore_ascii_case(wanted)))?;
 	Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
+}
+
+/// The pick setting option `id` of `config` to `value` makes: its model or
+/// thinking level.
+fn pick_of(
+	config: &[acp::SessionConfigOption],
+	id: &acp::SessionConfigId,
+	value: &acp::SessionConfigOptionValue,
+) -> Option<Pick> {
+	use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+	let acp::SessionConfigOptionValue::ValueId { value } = value else {
+		return None;
+	};
+	let value = value.0.to_string();
+	match config.iter().find(|o| o.id == *id)?.category {
+		Some(Model) => Some(Pick::Model(value)),
+		Some(ThoughtLevel) => Some(Pick::Effort(value)),
+		_ => None,
+	}
 }
 
 /// Resolve an Antigravity selection against this session, not a hardcoded
@@ -638,7 +680,7 @@ impl App {
 		id: acp::SessionId,
 		modes: Option<acp::SessionModeState>,
 		config: Option<Vec<acp::SessionConfigOption>>,
-		default_model: Option<&str>,
+		preset: Option<Preset>,
 	) {
 		ui.raw(&osc::session(&self.launch.agent.id, &id.0));
 		// A load already reset the transcript before its replay. A new
@@ -691,21 +733,16 @@ impl App {
 		self.sign_in.signed_out = false;
 		self.index_session(None);
 		self.ask_quota();
-		if let Some(saved) = default_model
-			&& let Some((model, effort)) =
-				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), saved)
-		{
-			// A launch override has precedence over the CLI's stored level.
-			let effort = effort.filter(|_| self.session.started || self.launch.effort.is_none());
-			self.switch_model(model, effort);
+		if let Some(preset) = preset {
+			self.apply_preset(preset);
 		}
 		if !self.session.started {
 			self.session.started = true;
 			if let Some(model) = self.launch.model.clone() {
-				self.apply_model(&model);
+				self.apply_model(&model, By::Flag);
 			}
 			if let Some(effort) = self.launch.effort.clone() {
-				self.apply_effort(&effort);
+				self.apply_effort(&effort, By::Flag);
 			}
 			if let Some(mode) = self.launch.mode.clone() {
 				self.apply_mode(&mode);
@@ -722,48 +759,150 @@ impl App {
 		self.drain_queue(ui);
 	}
 
-	/// `--model`: the model option's value matching `model` by id, else by
-	/// name (case-insensitively), else the legacy model list's (for
-	/// Antigravity, also the one whose id the name spells).
-	pub(super) fn apply_model(&mut self, model: &str) {
+	/// What a session opening now starts on, read afresh: another chat may
+	/// have picked since.
+	pub(super) fn preset(&self) -> Preset {
+		let configured = if self.agy() {
+			std::env::home_dir()
+				.filter(|home| home.is_absolute())
+				.and_then(|home| crate::agy::default_model(&home))
+		} else {
+			None
+		};
+		Preset { picks: Picks::load(&self.launch.state_dir, &self.launch.agent.id), configured }
+	}
+
+	/// Sets the picked model when the agent still has it, else the configured
+	/// one, then the picked thinking level, else the configured model's. The
+	/// launch's `--effort` goes before either level.
+	fn apply_preset(&mut self, Preset { picks, configured }: Preset) {
+		let leveled = self.session.started || self.launch.effort.is_none();
+		let effort = picks
+			.effort
+			.filter(|_| leveled)
+			.map(acp::SessionConfigValueId::new);
+		let switch = match picks.model.and_then(|model| self.find_model(&model)) {
+			Some((model, current)) => (!current).then_some((model, None)),
+			None => configured.and_then(|saved| {
+				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), &saved)
+			}),
+		};
+		if let Some((model, own)) = switch {
+			self.switch_model(model, effort.or_else(|| own.filter(|_| leveled)), By::Preset);
+		} else if let Some(effort) = effort {
+			self.apply_effort(&effort.0, By::Preset);
+		}
+	}
+
+	/// The agent agreed to a change: what the user `picked` with it is kept
+	/// for new chats, and thought level `effort` goes next.
+	pub(super) fn agreed(
+		&mut self,
+		picked: Option<Pick>,
+		effort: Option<acp::SessionConfigValueId>,
+	) {
+		let by = if picked.is_some() {
+			By::User
+		} else {
+			By::Preset
+		};
+		if let Some(pick) = picked {
+			self.keep_pick(pick);
+		}
+		if let Some(effort) = effort {
+			self.apply_effort(&effort.0, by);
+		}
+	}
+
+	/// Keeps `pick` for the agent's new chats.
+	fn keep_pick(&self, pick: Pick) {
 		let config = &self.transcript.session.config;
-		let agy = self.agy();
-		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
-			Some((_, _, true)) => {},
-			Some((id, value, false)) => {
-				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+		let effort = select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
+			.map(|(_, level)| level.current_value.0.to_string());
+		let (dir, agent) = (&self.launch.state_dir, &self.launch.agent.id);
+		let mut picks = Picks::load(dir, agent);
+		picks.take(pick, effort);
+		if let Err(error) = picks.save(dir, agent) {
+			tracing::warn!(%error, "the picked model was not saved");
+		}
+	}
+
+	/// The pick that setting the legacy list's `model` makes. An agent with a
+	/// model option as well (Antigravity) lists each model's thinking levels
+	/// there as models of their own.
+	fn legacy_pick(&self, model: String) -> Pick {
+		let config = &self.transcript.session.config;
+		if select_of(config, &acp::SessionConfigOptionCategory::Model).is_some() {
+			Pick::Leveled(model)
+		} else {
+			Pick::Model(model)
+		}
+	}
+
+	/// The model option's value matching `model` by id, else by name
+	/// (case-insensitively), else the legacy model list's (for Antigravity,
+	/// also the one whose id the name spells), and whether the session is on
+	/// it.
+	fn find_model(&self, model: &str) -> Option<(overlay::ModelChoice, bool)> {
+		let config = &self.transcript.session.config;
+		if let Some((id, value, current)) =
+			config_pick(config, &acp::SessionConfigOptionCategory::Model, model)
+		{
+			return Some((overlay::ModelChoice::Config(id, value), current));
+		}
+		let models = self.session.legacy.as_ref()?;
+		let hit = legacy_find(models, model).or_else(|| {
+			if self.agy() {
+				spelled(models, model)
+			} else {
+				None
+			}
+		})?;
+		Some((overlay::ModelChoice::Legacy(hit.id.clone()), hit.id == models.current))
+	}
+
+	/// `--model` and `/model`: the model [`Self::find_model`] finds, with a
+	/// warning when there is none.
+	pub(super) fn apply_model(&mut self, model: &str, by: By) {
+		match self.find_model(model) {
+			Some((choice, false)) => self.switch_model(choice, None, by),
+			Some((choice, true)) => {
+				if by == By::User {
+					self.keep_pick(match choice {
+						overlay::ModelChoice::Config(_, value) => Pick::Model(value.0.to_string()),
+						overlay::ModelChoice::Legacy(model) => self.legacy_pick(model),
+					});
+				}
 			},
-			// A model only the legacy list has: Antigravity lists each model's
-			// thinking levels there as models of their own.
-			None => match self.session.legacy.as_ref().and_then(|m| {
-				legacy_find(m, model)
-					.or_else(|| if agy { spelled(m, model) } else { None })
-					.map(|hit| (hit.id.clone(), hit.id == m.current))
-			}) {
-				Some((_, true)) => {},
-				Some((id, false)) => self.set_legacy_model(id, None),
-				None => {
-					self.transcript.notice(
-						Tone::Warning,
-						stencil_i18n::tr!(
-							"app_session.has_no_model_named",
-							agent = self.name(),
-							model = model
-						),
-					);
-				},
+			None => {
+				self.transcript.notice(
+					Tone::Warning,
+					stencil_i18n::tr!(
+						"app_session.has_no_model_named",
+						agent = self.name(),
+						model = model
+					),
+				);
 			},
 		}
 	}
 
-	/// `--effort`: the thought-level option's value matching `effort` by id,
-	/// else by name (case-insensitively).
-	pub(super) fn apply_effort(&mut self, effort: &str) {
+	/// `--effort`, or the level that goes with a model: the thought-level
+	/// option's value matching `effort` by id, else by name
+	/// (case-insensitively).
+	pub(super) fn apply_effort(&mut self, effort: &str, by: By) {
 		let config = &self.transcript.session.config;
 		match config_pick(config, &acp::SessionConfigOptionCategory::ThoughtLevel, effort) {
-			Some((_, _, true)) => {},
+			Some((_, value, true)) => {
+				if by == By::User {
+					self.keep_pick(Pick::Effort(value.0.to_string()));
+				}
+			},
 			Some((id, value, false)) => {
-				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value), by);
+			},
+			None if by == By::Preset => {
+				tracing::debug!(effort, "the session's model lacks the saved thinking level");
 			},
 			None => {
 				self.transcript.notice(
@@ -785,24 +924,31 @@ impl App {
 		&mut self,
 		model: overlay::ModelChoice,
 		effort: Option<acp::SessionConfigValueId>,
+		by: By,
 	) {
 		match model {
 			overlay::ModelChoice::Config(id, value) => {
-				self.change_config(id, acp::SessionConfigOptionValue::value_id(value), effort);
+				self.change_config(id, acp::SessionConfigOptionValue::value_id(value), effort, by);
 			},
-			overlay::ModelChoice::Legacy(model) => self.set_legacy_model(model, effort),
+			overlay::ModelChoice::Legacy(model) => self.set_legacy_model(model, effort, by),
 		}
 	}
 
 	/// The legacy `session/set_model`, then thought level `effort`; the chip
 	/// follows once the agent agrees.
-	fn set_legacy_model(&mut self, model: String, effort: Option<acp::SessionConfigValueId>) {
+	fn set_legacy_model(
+		&mut self,
+		model: String,
+		effort: Option<acp::SessionConfigValueId>,
+		by: By,
+	) {
 		let Some(session) = &self.session.id else {
 			return;
 		};
 		let body = legacy::set_model_params(session, &model);
+		let picked = (by == By::User).then(|| self.legacy_pick(model.clone()));
 		self.send(Request {
-			what:   Pending::SetLegacyModel { model, effort },
+			what:   Pending::SetLegacyModel { model, effort, picked },
 			method: legacy::SET_MODEL,
 			params: body,
 		});
@@ -827,7 +973,7 @@ impl App {
 		let config = &self.transcript.session.config;
 		match config_pick(config, &acp::SessionConfigOptionCategory::Mode, mode) {
 			Some((id, value, _)) => {
-				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value), By::User);
 			},
 			None => {
 				self.transcript.notice(
@@ -854,8 +1000,9 @@ impl App {
 		&mut self,
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
+		by: By,
 	) {
-		self.change_config(id, value, None);
+		self.change_config(id, value, None, by);
 	}
 
 	/// `session/set_config_option`, then thought level `effort` once it is
@@ -865,9 +1012,15 @@ impl App {
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
 		effort: Option<acp::SessionConfigValueId>,
+		by: By,
 	) {
 		let Some(session) = self.session.id.clone() else {
 			return;
+		};
+		let picked = if by == By::User {
+			pick_of(&self.transcript.session.config, &id, &value)
+		} else {
+			None
 		};
 		// Shown at once; the answer carries the whole set.
 		for option in &mut self.transcript.session.config {
@@ -894,7 +1047,7 @@ impl App {
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_set_config_option,
 			&request,
-			Pending::SetConfig { effort },
+			Pending::SetConfig { effort, picked },
 		);
 	}
 }

@@ -30,6 +30,7 @@ mod overlays {
 	pub mod traffic;
 }
 mod paste;
+mod picks;
 mod prompt;
 pub mod quota;
 mod search;
@@ -105,7 +106,7 @@ pub struct Launch {
 	/// (`clientCapabilities.fs` and `terminal`); off, the agent uses its own.
 	pub host_tools:    bool,
 	/// Where the chat keeps its own state (session index, exported logs, the
-	/// agents' last seen versions);
+	/// agents' last seen versions, the models last picked);
 	/// created when first written.
 	pub state_dir:     PathBuf,
 	/// What the agent gets beyond what ACP sets, as typed with its CLI.

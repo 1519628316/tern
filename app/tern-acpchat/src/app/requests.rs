@@ -7,7 +7,7 @@ use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
 use super::{params, session::Place};
-use crate::{osc, overlay::Stack};
+use crate::{osc, overlay::Stack, picks::Pick};
 
 /// What an outstanding request was for.
 #[derive(Clone, Debug)]
@@ -42,6 +42,9 @@ pub(super) enum Pending {
 	SetConfig {
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
+		/// The model or thought level the user picked with it, which new
+		/// chats start on once the agent agrees.
+		picked: Option<Pick>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
@@ -60,6 +63,9 @@ pub(super) enum Pending {
 		model:  String,
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
+		/// The model again when the user picked it, as in
+		/// [`Self::SetConfig`].
+		picked: Option<Pick>,
 	},
 }
 

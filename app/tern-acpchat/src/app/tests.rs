@@ -26,8 +26,8 @@ use super::{
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
-		config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
-		usable_dirs,
+		By, Preset, config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of,
+		saved_model, usable_dirs,
 	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod news;
+mod picks;
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
@@ -1868,9 +1869,11 @@ fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
 	chat.app.launch.prompt = Some("hi".to_owned());
 	chat.app.session.legacy = legacy::Models::from_response(&session);
 	let id = acp::SessionId::new("s1");
+	let preset =
+		Preset { configured: Some("Gemini 4 Neon (XHigh)".to_owned()), ..Preset::default() };
 	chat
 		.app
-		.adopt(&mut chat.ui, id, None, Some(config), Some("Gemini 4 Neon (XHigh)"));
+		.adopt(&mut chat.ui, id, None, Some(config), Some(preset));
 	// The model goes first, and the prompt waits for it and for the thinking
 	// level, which only goes once the model is set.
 	assert_eq!(chat.sent(1), ["session/set_config_option"]);
@@ -2143,7 +2146,7 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	let mut agy = Chat::agy();
 	agy.app.session.legacy = legacy::Models::from_response(&agy_session());
-	agy.app.apply_model("Gemini 4 Neon (XHigh)");
+	agy.app.apply_model("Gemini 4 Neon (XHigh)", By::User);
 	assert_eq!(agy.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
 	// Grok lists `grok-4` as `Grok 4`: `grok/4` names neither.
 	let mut grok = Chat::agy();
@@ -2151,7 +2154,7 @@ fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	grok.app.session.legacy = legacy::Models::from_response(&json!({"sessionId": "s1", "models": {
 		"currentModelId": "grok-3", "availableModels": [
 			{"modelId": "grok-3", "name": "Grok 3"}, {"modelId": "grok-4", "name": "Grok 4"}]}}));
-	grok.app.apply_model("grok/4");
+	grok.app.apply_model("grok/4", By::User);
 	assert!(grok.app.requests.ids(|_| true).is_empty(), "no model change");
 	let warned = grok.app.transcript.items().iter().any(|item| {
 		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("grok/4"))

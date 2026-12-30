@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use stencil_acp::{acp, traffic};
 use tern_sdk::wire;
 
-use super::{App, CLAUDE, LogView, Ui};
+use super::{App, CLAUDE, LogView, Ui, session::By};
 use crate::{
 	Exit,
 	config::{choices, select_of},
@@ -110,7 +110,7 @@ impl App {
 		match name {
 			"agent" => self.overlays.open(Picker::agents(&self.launch)),
 			"model" if arg.is_empty() => self.open_model(),
-			"model" => self.apply_model(arg),
+			"model" => self.apply_model(arg, By::User),
 			"mode" if arg.is_empty() => self.open_mode(),
 			"mode" => self.apply_mode(arg),
 			"config" => {
@@ -439,7 +439,7 @@ impl App {
 	/// Steps the select option of `category` to its next value.
 	fn cycle_option(&mut self, category: &acp::SessionConfigOptionCategory) {
 		if let Some((id, value)) = next_value(&self.transcript.session.config, category) {
-			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value), By::User);
 		}
 	}
 }
