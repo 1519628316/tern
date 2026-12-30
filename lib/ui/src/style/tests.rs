@@ -6428,3 +6428,123 @@ fn finding_the_previous_sibling_does_not_scan_a_long_child_list() {
 	check(&mut doc, &items);
 	check(&mut doc, &[left]);
 }
+
+/// `count` rows with a child each and one live component `row`: a page a
+/// component of another type then mounts in.
+fn lived_in(doc: &mut Document, count: usize) -> (NodeId, NodeId) {
+	const ROW: crate::Sheet = crate::css! { "row.css" => .x { margin-top: 3px } };
+	let body = doc.body();
+	fillers(doc, body, count);
+	let row = el(doc, body, Tag::Div, "");
+	let inside = el(doc, row, Tag::Span, "x");
+	doc.attach_component_sheets(row, "row", &[ROW]);
+	restyle(doc);
+	(row, inside)
+}
+
+/// A component type's first mount registers its sheets, which select nothing
+/// outside its hosts: the page around it keeps its styles without
+/// re-matching.
+#[test]
+fn a_component_types_first_mount_restyles_nothing_around_it() {
+	const CHIP: crate::Sheet = crate::css! { "chip.css" =>
+		:host { margin-top: 5px }
+		.x { margin-top: 7px }
+	};
+	const SKIN: crate::Sheet = crate::css! { "chip-skin.css" => .x { margin-top: 9px } };
+	let mut doc = doc_with(".x:first-child{margin-left:1px} .x:nth-child(9){margin-left:2px}");
+	let (row, inside) = lived_in(&mut doc, 50);
+	let body = doc.body();
+	let mut mounted = None;
+	let restyled = restyled_by(&mut doc, |doc| {
+		let host = el(doc, body, Tag::Div, "");
+		let x = el(doc, host, Tag::Span, "x");
+		doc.attach_component_sheets(host, "chip", &[CHIP]);
+		mounted = Some((host, x));
+	});
+	let (host, x) = mounted.expect("mounted");
+	let top = |doc: &Document, n: NodeId| px(&doc.nodes[n].style.computed, Property::MarginTop);
+	assert_eq!([host, x, inside].map(|n| top(&doc, n)), [5.0, 7.0, 3.0]);
+	assert!(
+		restyled.iter().all(|&n| n == host || n == x),
+		"{} elements outside the component restyled",
+		restyled.iter().filter(|&&n| n != host && n != x).count()
+	);
+
+	// A skin registered later reaches the hosts that stand, and them alone.
+	let detached = el(&mut doc, body, Tag::Div, "");
+	let away = el(&mut doc, detached, Tag::Span, "x");
+	doc.attach_component_sheets(detached, "chip", &[CHIP]);
+	restyle(&mut doc);
+	doc.detach(detached);
+	let restyled = restyled_by(&mut doc, |doc| {
+		crate::tree::NODE_WALKS.take();
+		assert!(doc.add_component_sheet("chip", &SKIN).is_empty());
+		assert_eq!(crate::tree::NODE_WALKS.take(), 0, "finding the hosts walked every node");
+	});
+	assert_eq!([host, x, inside].map(|n| top(&doc, n)), [5.0, 9.0, 3.0]);
+	assert!(!restyled.contains(&inside) && !restyled.contains(&row));
+	doc.append(body, detached);
+	restyle(&mut doc);
+	assert_eq!(top(&doc, away), 9.0, "a host out of the document takes the skin once back");
+}
+
+/// Where no sheet counted siblings before, a component's that does still
+/// follows changes beside its host: the page has recorded no places yet.
+#[test]
+fn a_component_sheet_first_to_test_places_follows_its_hosts_siblings() {
+	const LAST: crate::Sheet = crate::css! { "last.css" =>
+		:host { margin-top: 1px }
+		:host(:last-child) { margin-top: 5px }
+		:host(:nth-last-child(2)) { margin-top: 7px }
+	};
+	let mut doc = Document::new();
+	doc.remove_sheet("ua.css");
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let host = el(&mut doc, list, Tag::Div, "");
+	restyle(&mut doc);
+	doc.attach_component_sheets(host, "last", &[LAST]);
+	restyle(&mut doc);
+	let top = |doc: &Document| px(&doc.nodes[host].style.computed, Property::MarginTop);
+	assert_eq!(top(&doc), 5.0);
+	el(&mut doc, list, Tag::Div, "");
+	restyle(&mut doc);
+	assert_eq!(top(&doc), 7.0);
+	el(&mut doc, list, Tag::Div, "");
+	restyle(&mut doc);
+	assert_eq!(top(&doc), 1.0);
+}
+
+/// Layers a component's sheet is the first to declare rank after the ones
+/// the document knows, also beside an SVG `<style>` that stays last.
+#[test]
+fn a_component_sheets_layers_keep_the_pages_order() {
+	const LAYERS: crate::Sheet = crate::css! { "layers.css" =>
+		@layer b, a, c;
+		@layer c { .x { margin-top: 5px } }
+		@layer a { .x { margin-top: 7px } }
+	};
+	let rules = "@layer a, b; @layer b{.x{margin-top:1px}} @layer a{.x{margin-top:2px}}";
+	let top = |doc: &Document, n: NodeId| px(&doc.nodes[n].style.computed, Property::MarginTop);
+	let page = |doc: &mut Document| {
+		let body = doc.body();
+		let outside = el(doc, body, Tag::Div, "x");
+		let host = el(doc, body, Tag::Div, "");
+		let inside = el(doc, host, Tag::Div, "x");
+		restyle(doc);
+		assert_eq!(top(doc, outside), 1.0);
+		doc.attach_component_sheets(host, "layers", &[LAYERS]);
+		restyle(doc);
+		(outside, inside)
+	};
+	let mut doc = doc_with(rules);
+	let (outside, inside) = page(&mut doc);
+	assert_eq!([outside, inside].map(|n| top(&doc, n)), [1.0, 5.0]);
+
+	let mut doc = Document::new();
+	let root = doc.root();
+	doc.set_svg_sheets([(root, rules.to_owned())]);
+	let (outside, _) = page(&mut doc);
+	assert_eq!(top(&doc, outside), 2.0, "the component's order of a and b comes first now");
+}
