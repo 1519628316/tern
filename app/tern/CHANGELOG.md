@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 - **Archive viewer**: use the arrow keys to browse entries and Return to open a file; closing its tab returns you to the archive
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
+- **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser, or have every click do it in Settings › Hosts › Port forwarding, which lists the forwarded ports (macOS, Windows and Linux)
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
 - Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`

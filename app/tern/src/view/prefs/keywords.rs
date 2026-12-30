@@ -26,6 +26,11 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"background slideshow transition fade dissolve",
 		),
 		(stencil_i18n::tr!("prefs.appearance.markdown_colors"), "colorful heading code colors"),
+		#[cfg(desktop)]
+		(
+			stencil_i18n::tr!("prefs.hosts.forward_remote_localhost_links"),
+			"automatic port forwarding tunnel dev server default browser",
+		),
 		(
 			stencil_i18n::tr!("prefs.appearance.show_agent_activity_in_tabs"),
 			"status working task current step omp claude osc 7501",

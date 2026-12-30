@@ -1920,7 +1920,9 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 /// ([`open_url`]): an in-page `#fragment` the pane's Markdown
 /// heading it names ([`reveal_heading`]), a file in a file block
 /// (`routes`: through the plugins' `tern.route.open` handlers first), a
-/// folder in the Files pane, a web link in a browser block or the browser,
+/// folder in the Files pane, a web link in a browser block or the browser
+/// (a remote host's `localhost` through a forwarded port, when
+/// [`crate::settings::Settings::forward_localhost_links`] says so),
 /// anything else but a [`plugin_scheme`] through the system. A file or
 /// folder on this machine opens once its disk answered ([`file::look_up`]).
 pub(crate) fn follow_link(
@@ -1983,6 +1985,16 @@ pub(crate) fn follow_link(
 	let github_page =
 		app.session.settings.github_links && crate::github::Target::parse(url).is_some();
 	if !mods.alt && github::route(app, id, url) {
+		return;
+	}
+	#[cfg(desktop)]
+	if app.session.settings.forward_localhost_links && app.session.forwards_page(host, url) {
+		if mods.alt {
+			app.session.focus(id);
+			browser::open(app, url);
+		} else {
+			browser::open_forwarded(app, host, url);
+		}
 		return;
 	}
 	let in_tern = app.session.settings.link_target == LinkTarget::Tern;

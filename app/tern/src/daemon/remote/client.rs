@@ -1025,6 +1025,33 @@ impl Transport for Remote {
 		Some(super::origin::Origins::route(&self.tunnels, forward, wake))
 	}
 
+	#[cfg(desktop)]
+	fn forward_page(
+		&self,
+		url: &str,
+		wake: &dyn Fn() -> stencil_thread::Wake,
+	) -> io::Result<super::LocalPage> {
+		// The server started here is the one pages ask for files through.
+		let _ = self.tunnels.origins().wake.get_or_init(wake);
+		self.tunnels.origin()?.forward_page(url)
+	}
+
+	#[cfg(desktop)]
+	fn forwarded_ports(&self) -> Vec<super::ForwardedPort> {
+		self
+			.tunnels
+			.origins()
+			.started()
+			.map_or_default(|origin| origin.forwarded())
+	}
+
+	#[cfg(desktop)]
+	fn stop_forward(&self, port: &super::ForwardedPort) {
+		if let Some(origin) = self.tunnels.origins().started() {
+			origin.stop_forward(port);
+		}
+	}
+
 	fn page_asks(&self) -> Vec<super::FileAsk> {
 		self.tunnels.origins().asks()
 	}
