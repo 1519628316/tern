@@ -18,6 +18,10 @@ versions (`src/changelog.rs`).
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
+#### omp & agent chats
+
+- A question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
+
 ### Changed
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere

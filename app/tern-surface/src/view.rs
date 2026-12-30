@@ -147,6 +147,7 @@ mod acts;
 mod blocks;
 mod composer;
 mod cx;
+mod dialog;
 mod editing;
 mod fit;
 mod isolate;
@@ -1992,6 +1993,8 @@ pub(crate) struct Composer {
 	bar_chips:      (Option<EpochId>, BarChips),
 	/// Their copy in an open ask ([`sync_ask_bar`]), while drawn.
 	ask_bar:        Option<AskBar>,
+	/// The question docked over the composer ([`dialog::sync_ask`]).
+	ask:            dialog::DockedAsk,
 	/// What gave way in the composer bar at its last fit ([`crate::bar`]).
 	pub(crate) bar: crate::bar::Bar,
 	/// The composer folding and unfolding with focus ([`ComposerFold`]).
