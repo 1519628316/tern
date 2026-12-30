@@ -394,6 +394,72 @@ fn new_entries_from_blank_space_go_in_the_root() {
 	assert!(tree.join("keyboard").is_dir());
 }
 
+/// Opening the menu can auto-reveal the file opened with Enter. It must
+/// not redirect creation or paste into that file's parent.
+#[test]
+fn the_blank_menu_ignores_an_auto_revealed_file() {
+	let mut folder = Folder::open("files-new-reveal");
+	let tree = folder.show(&[]);
+	folder.run("files touch parent/inside.txt");
+	folder.run("files wait");
+	folder.run("files expand parent");
+	folder.run("files wait");
+	folder.run("files cursor parent/inside.txt");
+	folder.press("cmd+c");
+	folder.press("Enter");
+	folder.run("click .ft-body right");
+	folder.run("wait 300");
+	folder.run("click .tn-mi-btn:last-child");
+	folder.run("type two");
+	folder.press("Enter");
+	assert!(tree.join("two").is_dir());
+
+	folder.run("files cursor parent/inside.txt");
+	folder.press("Enter");
+	folder.run("click .ft-body right");
+	folder.run("wait 300");
+	let ui = &mut folder.session.app().ui;
+	let paste = ui
+		.query_all(".pop .mi")
+		.unwrap()
+		.into_iter()
+		.find(|&node| ui.text_content(node).contains("Paste"))
+		.expect("Paste in the blank-space menu");
+	let at = ui.rect_now(paste).raw().center();
+	folder.run(&format!("click {} {}", at.x, at.y));
+
+	// The headless session has no window sync to complete the clipboard
+	// read. Move the cursor before delivering it, as a late reply can do.
+	folder.run("files cursor parent");
+	let app = folder.session.app();
+	let dest = app
+		.tree
+		.ops
+		.paste_pending
+		.take()
+		.expect("the menu asked to paste");
+	tern::view::files::ops::paste_clipboard(app, dest, stencil_window::ClipboardData::default());
+	folder.run("files wait");
+	assert!(tree.join("inside.txt").is_file());
+}
+
+/// Right-clicking commits the first name and selects its new folder.
+#[test]
+fn the_blank_menu_ignores_a_finishing_create() {
+	let mut folder = Folder::open("files-new-pending");
+	let tree = folder.show(&[]);
+	folder.run("files focus");
+	folder.press("cmd+shift+n");
+	folder.run("type one");
+	folder.run("click .ft-body right");
+	folder.run("wait 300");
+	folder.run("click .tn-mi-btn:first-child");
+	folder.run("type two.txt");
+	folder.press("Enter");
+	assert!(tree.join("one").is_dir());
+	assert!(tree.join("two.txt").is_file());
+}
+
 /// ⇧⌘N makes a folder while a row of Files has the focus, though it starts a
 /// session elsewhere. PCs start one with a key Files has no use for.
 #[test]

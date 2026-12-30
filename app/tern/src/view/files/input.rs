@@ -874,7 +874,7 @@ fn cmd_char(app: &mut Tern, c: char, shift: bool, alt: bool, ctrl: bool) -> bool
 			true
 		},
 		'v' => {
-			super::ops::paste(app);
+			super::ops::paste(app, super::ops::Destination::Cursor);
 			true
 		},
 		'z' => {
@@ -882,7 +882,7 @@ fn cmd_char(app: &mut Tern, c: char, shift: bool, alt: bool, ctrl: bool) -> bool
 			true
 		},
 		'n' if !alt => {
-			super::ops::new_entry(app, shift);
+			super::ops::new_entry(app, shift, super::ops::Destination::Cursor);
 			true
 		},
 		't' if !shift => {

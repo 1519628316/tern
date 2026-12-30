@@ -943,7 +943,7 @@ enum Landing {
 #[derive(Default)]
 struct Asked {
 	/// A file browser's paste ([`super::files::ops::paste_clipboard`]).
-	files:  bool,
+	files:  Option<super::file::FileRef>,
 	/// Where the paste goes ([`Tern::paste`]).
 	to:     Option<super::Paste>,
 	/// The canvas and where it pastes ([`super::canvas::ask_paste`]).
@@ -954,7 +954,7 @@ impl Asked {
 	/// The asked paste's state, taken from `app`.
 	fn take(app: &mut Tern) -> Self {
 		Self {
-			files:  std::mem::take(&mut app.tree.ops.paste_pending),
+			files:  app.tree.ops.paste_pending.take(),
 			to:     app.input.paste.take(),
 			canvas: app.canvases.paste_at.take(),
 		}
@@ -969,7 +969,7 @@ impl Asked {
 
 	/// Whether nothing was asked.
 	const fn is_empty(&self) -> bool {
-		!self.files && self.to.is_none() && self.canvas.is_none()
+		self.files.is_none() && self.to.is_none() && self.canvas.is_none()
 	}
 }
 
@@ -1327,8 +1327,8 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 		}
 		return;
 	}
-	if std::mem::take(&mut app.tree.ops.paste_pending) {
-		super::files::ops::paste_clipboard(app, clipboard.data());
+	if let Some(dest) = app.tree.ops.paste_pending.take() {
+		super::files::ops::paste_clipboard(app, dest, clipboard.data());
 	}
 	// Carly's field reads every flavor: files, an image or a long text
 	// become her attachments.
@@ -1376,7 +1376,7 @@ fn paste_asked(app: &mut Tern, clipboard: &dyn stencil_window::Clipboard) {
 fn ask_paste(app: &mut Tern) {
 	app.input.paste_held = Some(super::HeldPaste {
 		to:    app.input.paste.take(),
-		files: std::mem::take(&mut app.tree.ops.paste_pending),
+		files: app.tree.ops.paste_pending.take(),
 	});
 	let view = app.ui.viewport;
 	let at = app
@@ -2230,7 +2230,7 @@ impl Tern {
 			// A paste one of Tern's own controls asked for (a menu's row, the
 			// palette, a tile): read now, or where the clipboard is the host's
 			// to hand over, once its own Paste is chosen.
-			if self.input.paste.is_some() || self.tree.ops.paste_pending {
+			if self.input.paste.is_some() || self.tree.ops.paste_pending.is_some() {
 				if self.ui.host_config().caps.guarded_clipboard {
 					ask_paste(self);
 				} else {

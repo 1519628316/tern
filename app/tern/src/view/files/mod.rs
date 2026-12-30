@@ -691,7 +691,7 @@ fn on_tree_action(app: &mut Tern, action: &TreeAction) -> bool {
 			let files = plugin_input(app);
 			crate::plugins::files_button(app, plugin, id, &files);
 		},
-		TreeAction::NewFile => ops::new_entry(app, false),
+		TreeAction::NewFile => ops::new_entry(app, false, ops::Destination::Cursor),
 		TreeAction::OpenFolder => open_folder(app),
 		TreeAction::GripDown { current, x } => grip_down(app, *current, *x),
 		TreeAction::GripMove(x) => grip_move(app, *x),
