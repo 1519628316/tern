@@ -3,7 +3,7 @@
 //! sharing only Tern's state directory.
 
 use super::*;
-use crate::Start;
+use crate::{Start, transcript::ForkPoint};
 
 fn neon(level: &str) -> Value {
 	let mut reply = agy_session();
@@ -14,7 +14,7 @@ fn neon(level: &str) -> Value {
 fn chat_in(state: &Path, load: bool) -> Chat {
 	let mut chat = Chat::with(json!({
 		"protocolVersion": 1,
-		"agentCapabilities": {"loadSession": load, "sessionCapabilities": {"resume": {}}}
+		"agentCapabilities": {"loadSession": load, "sessionCapabilities": {"resume": {}, "fork": {}}}
 	}));
 	chat.app.launch.state_dir = state.to_owned();
 	chat.app.transcript.session.config =
@@ -233,4 +233,188 @@ fn an_effort_answer_cannot_cross_a_session_switch() {
 	let mut again = chat_in(state.path(), true);
 	reopen(&mut again, "s1", neon("high"));
 	assert_eq!(again.wire(2)[1]["params"]["value"], "xhigh");
+}
+
+/// Chat `s1` in `state`, whose level the user set to Extra.
+fn extra(state: &Path) -> Chat {
+	let mut chat = chat_in(state, true);
+	cycle(&mut chat);
+	chat.reply(setting, Ok(neon("xhigh")));
+	chat
+}
+
+/// The session and value of the last setting `chat` sent, its `count`th
+/// message.
+fn set(chat: &Chat, count: usize) -> (Value, Value) {
+	let mut sent = chat.wire(count).pop().expect("a message");
+	assert_eq!(sent["method"], "session/set_config_option");
+	(sent["params"]["sessionId"].take(), sent["params"]["value"].take())
+}
+
+#[test]
+fn a_fork_opens_on_the_level_of_the_chat_it_copies() {
+	let state = tempfile::tempdir().unwrap();
+	drop(extra(state.path()));
+	// `/fork` opens the copy in a pane of its own, so with another agy, which
+	// knows nothing of the level.
+	let mut chat = chat_in(state.path(), true);
+	chat.app.session.id = None;
+	chat.app.launch.start = Start::Fork("s1".to_owned());
+	chat.app.open_start();
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": "s2"})));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+	assert_eq!(set(&chat, 3), (json!("s2"), json!("xhigh")));
+}
+
+#[test]
+fn a_rewound_chat_keeps_its_level() {
+	let state = tempfile::tempdir().unwrap();
+	// The agy that cuts a chat keeps its level; the one that reopens the cut
+	// chat later doesn't.
+	let mut chat = extra(state.path());
+	chat.app.fork_session(acp::SessionId::new("s1"), None);
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": "s2"})));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("xhigh")));
+	assert!(!chat.app.settling());
+	let mut woken = chat_in(state.path(), true);
+	reopen(&mut woken, "s2", neon("high"));
+	assert_eq!(set(&woken, 2), (json!("s2"), json!("xhigh")));
+
+	// Before the first prompt there is nothing to cut at: the chat goes on in
+	// a new session.
+	let mut chat = extra(state.path());
+	chat.submit("first", Delivery::Interrupt);
+	chat.answer(Some("first"), Ok(json!({"stopReason": "end_turn"})));
+	let first = (0..chat.app.transcript.items().len())
+		.find(|&i| chat.app.transcript.user_text(i) == Some("first"))
+		.expect("the prompt");
+	chat.app.rewind(first);
+	let new = |id: &str| {
+		let mut reply = neon("high");
+		reply["sessionId"] = json!(id);
+		Ok(reply)
+	};
+	chat.reply(|p| matches!(p, Pending::New(..)), new("s3"));
+	assert_eq!(set(&chat, 4), (json!("s3"), json!("xhigh")));
+	chat.reply(setting, Ok(neon("xhigh")));
+
+	// `/new` is another chat, not this one going on.
+	chat.app.new_session();
+	chat.reply(|p| matches!(p, Pending::New(..)), new("s4"));
+	assert!(!chat.app.settling());
+}
+
+#[test]
+fn a_rewind_goes_on_from_what_its_own_chat_is_on() {
+	let state = tempfile::tempdir().unwrap();
+	drop(extra(state.path()));
+	// Launched on High, which leaves the saved Extra alone.
+	let mut chat = chat_in(state.path(), true);
+	chat.app.launch.effort = Some("high".to_owned());
+	reopen(&mut chat, "s1", neon("high"));
+	chat.app.fork_session(acp::SessionId::new("s1"), None);
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Ok(json!({"sessionId": "s2"})));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+	assert!(!chat.app.settling());
+
+	// The user opens another chat before agy refuses to cut this one.
+	let mut chat = extra(state.path());
+	let cut = ForkPoint { message_id: "step-2".to_owned(), fingerprint: None, occurrence: None };
+	chat
+		.app
+		.fork_session(acp::SessionId::new("s1"), Some((&cut, 0)));
+	chat.app.reopen(acp::SessionId::new("s4"));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Err(RpcError::new(-32603, "refused")));
+	let mut new = neon("high");
+	new["sessionId"] = json!("s5");
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(new));
+	assert_eq!(set(&chat, 5), (json!("s5"), json!("xhigh")));
+}
+
+/// agy tells `session` it is on `options`.
+fn tell(chat: &mut Chat, session: &str, mut options: Value) {
+	let options = options["configOptions"].take();
+	chat.update_in(
+		session,
+		json!({"sessionUpdate": "config_option_update", "configOptions": options}),
+	);
+}
+
+#[test]
+fn a_model_named_with_its_level_is_remembered() {
+	let state = tempfile::tempdir().unwrap();
+	let mut chat = chat_in(state.path(), true);
+	chat.app.session.legacy = legacy::Models::from_response(&agy_session());
+	assert!(chat.app.local(&mut chat.ui, "model", "Gemini Neon (XHigh)"));
+	chat.reply(|p| matches!(p, Pending::SetLegacyModel { .. }), Ok(json!({})));
+	tell(&mut chat, "s1", neon("xhigh"));
+	let mut again = chat_in(state.path(), true);
+	reopen(&mut again, "s1", neon("high"));
+	assert_eq!(set(&again, 2), (json!("s1"), json!("xhigh")));
+}
+
+#[test]
+fn a_restore_cut_short_keeps_the_saved_level() {
+	let state = tempfile::tempdir().unwrap();
+	let options = |model, level| json!({"configOptions": [agy_models(model), agy_levels(level, &["low", "high"])]});
+	let reopened = || {
+		let mut chat = chat_in(state.path(), true);
+		reopen(&mut chat, "s1", options("gemini-4-neon", "high"));
+		chat
+	};
+	let mut chat = reopened();
+	chat.app.apply_model("Gemini Carbon", None);
+	chat.reply(setting, Ok(options("gemini-4-carbon", "low")));
+	// agy tells the model it is on before the level is back, and the chat
+	// closes there.
+	let mut chat = reopened();
+	chat.reply(setting, Ok(options("gemini-4-carbon", "high")));
+	tell(&mut chat, "s1", options("gemini-4-carbon", "high"));
+	drop(chat);
+	let mut chat = reopened();
+	chat.reply(setting, Ok(options("gemini-4-carbon", "high")));
+	assert_eq!(set(&chat, 3), (json!("s1"), json!("low")));
+}
+
+#[test]
+fn a_launch_model_antigravity_lacks_leaves_the_saved_choice() {
+	let state = tempfile::tempdir().unwrap();
+	drop(extra(state.path()));
+	let mut chat = chat_in(state.path(), true);
+	chat.app.launch.model = Some("Retired".to_owned());
+	reopen(&mut chat, "s1", neon("high"));
+	assert!(!chat.app.settling());
+	let mut again = chat_in(state.path(), true);
+	reopen(&mut again, "s1", neon("high"));
+	assert_eq!(set(&again, 2), (json!("s1"), json!("xhigh")));
+}
+
+#[test]
+fn a_chat_with_no_saved_level_reopens_on_the_configured_one() {
+	let state = tempfile::tempdir().unwrap();
+	let folder = state.path().join(".gemini/antigravity-cli");
+	std::fs::create_dir_all(&folder).unwrap();
+	std::fs::write(folder.join("settings.json"), r#"{"model": "Gemini Neon (XHigh)"}"#).unwrap();
+	let configured = |load| {
+		let mut chat = chat_in(state.path(), load);
+		chat.app.home = Some(state.path().to_owned());
+		chat
+	};
+	// One started in agy's own terminal UI, say.
+	for (id, load) in [("s1", true), ("s2", false)] {
+		let mut chat = configured(load);
+		reopen(&mut chat, id, neon("high"));
+		chat.reply(setting, Ok(neon("high")));
+		assert_eq!(set(&chat, 3), (json!(id), json!("xhigh")));
+	}
+	// A chat launched on the model agy opens with needs no request, and is
+	// still on it the next time.
+	let mut chat = configured(true);
+	chat.app.launch.model = Some("Gemini Neon".to_owned());
+	reopen(&mut chat, "s3", neon("high"));
+	assert!(!chat.app.settling());
+	let mut again = configured(true);
+	reopen(&mut again, "s3", neon("high"));
+	assert!(!again.app.settling());
 }

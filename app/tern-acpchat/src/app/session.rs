@@ -12,7 +12,7 @@ use stencil_acp::{
 
 use super::{
 	App, CLAUDE, Ui,
-	requests::{ConfigPick, Pending, Request},
+	requests::{ConfigPick, Copied, Pending, Request},
 };
 use crate::{
 	Start,
@@ -277,29 +277,46 @@ impl App {
 			let fork = ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence);
 			meta = Some(merge_meta(meta, fork));
 		}
+		// The open chat can be on another choice than the saved one.
+		let selection = if self.session.id.as_ref() == Some(&id) {
+			self.selection()
+		} else {
+			self.saved_selection(&id)
+		};
 		let request = acp::ForkSessionRequest::new(id, self.launch.cwd.clone())
 			.mcp_servers(servers)
 			.additional_directories(dirs)
 			.meta(meta);
 		let keep = cut.map(|(_, keep)| keep);
-		self.request(acp::AGENT_METHOD_NAMES.session_fork, &request, Pending::Fork(keep));
+		let copied = Copied { selection, keep };
+		self.request(acp::AGENT_METHOD_NAMES.session_fork, &request, Pending::Fork(copied));
 	}
 
 	/// `session/new`.
 	pub(super) fn new_session(&mut self) {
-		self.new_session_with_prefix(0);
+		self.new_session_from(0, None);
+	}
+
+	/// `session/new` for a rewind of the open chat that keeps its first `keep`
+	/// transcript entries.
+	pub(super) fn new_session_with_prefix(&mut self, keep: usize) {
+		self.new_session_from(keep, self.selection());
 	}
 
 	/// Keep the cut on the request, so a failed switch leaves the old
 	/// transcript intact and a retried request uses the same boundary.
-	pub(super) fn new_session_with_prefix(&mut self, keep: usize) {
+	pub(super) fn new_session_from(&mut self, keep: usize, selection: Option<Selection>) {
 		let dirs = self.launch.add_dirs.clone();
 		let (servers, dirs) = self.extras(&dirs);
 		let request = acp::NewSessionRequest::new(self.launch.cwd.clone())
 			.mcp_servers(servers)
 			.additional_directories(dirs)
 			.meta(self.session_meta());
-		self.request(acp::AGENT_METHOD_NAMES.session_new, &request, Pending::New(keep, None));
+		self.request(
+			acp::AGENT_METHOD_NAMES.session_new,
+			&request,
+			Pending::New(keep, None, selection),
+		);
 	}
 
 	/// `session/new` in `place`, standing in for a session the agent can't
@@ -311,7 +328,11 @@ impl App {
 			.mcp_servers(servers)
 			.additional_directories(dirs)
 			.meta(self.session_meta());
-		self.request(acp::AGENT_METHOD_NAMES.session_new, &request, Pending::New(0, Some(place)));
+		self.request(
+			acp::AGENT_METHOD_NAMES.session_new,
+			&request,
+			Pending::New(0, Some(place), None),
+		);
 	}
 
 	/// The session [`Self::renew_in`] asked for opened as `id`: it says why
@@ -646,11 +667,8 @@ impl App {
 		// A load already reset the transcript before its replay. A new
 		// session or a resume keeps the scrollback, not its agent routes.
 		let reopened = self.session.opening.as_ref() == Some(&id);
-		let selection = if reopened && self.agy() && self.launch.model.is_none() {
-			Selection::load(&self.launch.state_dir, &id)
-		} else {
-			None
-		};
+		let selection = self.saved_selection(&id);
+		let unsaved = selection.is_none();
 		let replayed = reopened && self.agent.caps().is_some_and(|c| c.load_session);
 		self.session.opening = None;
 		if self.agy() && self.session.id.is_some() {
@@ -724,6 +742,13 @@ impl App {
 		} else if let Some(effort) = effort {
 			self.apply_effort(&effort.0);
 		}
+		// What needed no change has no answer to save it.
+		if unsaved
+			&& !self.settling()
+			&& let (Some(id), Some(selection)) = (&self.session.id, self.selection())
+		{
+			selection.save(&self.launch.state_dir, id);
+		}
 		if !self.session.started {
 			self.session.started = true;
 			if let Some(mode) = self.launch.mode.clone() {
@@ -739,6 +764,35 @@ impl App {
 			}
 		}
 		self.drain_queue(ui);
+	}
+
+	/// Saves the model and thinking level Antigravity told for `session`: the
+	/// only word of one set with `session/set_model`, whose answer is empty. A
+	/// pick still on its way is saved whole by its own answer.
+	pub(super) fn save_told_selection(&self, session: &acp::SessionId) {
+		let picking = |p: &Pending| matches!(p, Pending::SetConfig { pick: Some(pick), .. } if pick.session == *session);
+		if self.session.id.as_ref() == Some(session)
+			&& !self.requests.in_flight(picking)
+			&& let Some(selection) = self.selection()
+		{
+			selection.save(&self.launch.state_dir, session);
+		}
+	}
+
+	/// The model and thinking level the open Antigravity chat is on.
+	fn selection(&self) -> Option<Selection> {
+		if !self.agy() {
+			return None;
+		}
+		Selection::current(&self.transcript.session.config)
+	}
+
+	/// The model and thinking level saved for Antigravity chat `id`.
+	fn saved_selection(&self, id: &acp::SessionId) -> Option<Selection> {
+		if !self.agy() {
+			return None;
+		}
+		Selection::load(&self.launch.state_dir, id)
 	}
 
 	/// Only restore offered choices. Levels belong to a model: if it

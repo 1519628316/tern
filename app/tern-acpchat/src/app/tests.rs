@@ -1064,6 +1064,8 @@ impl Chat {
 			.expect("the surface");
 		let mut ui = Ui { tern, sf, focus: None };
 		let mut app = App::new(launch, Options::new().record(None), &mut ui);
+		// Not whatever Antigravity settings this machine has.
+		app.home = None;
 		let mut command = Command::new(std::env::current_exe().expect("this test binary"));
 		command
 			.args(["--exact", "app::tests::silent_agent_main", "--nocapture"])

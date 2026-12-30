@@ -10,7 +10,7 @@ use stencil_acp::{
 
 use super::{
 	App, Ui,
-	requests::{Cancel, ConfigPick, Pending, Request},
+	requests::{Cancel, ConfigPick, Copied, Pending, Request},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
@@ -121,7 +121,7 @@ impl App {
 				},
 				Err(err) => self.malformed("initialize", &err),
 			},
-			Pending::New(keep, renewal) => {
+			Pending::New(keep, renewal, selection) => {
 				match serde_json::from_value::<acp::NewSessionResponse>(result) {
 					Ok(r) => {
 						if self.session.id.is_some() {
@@ -145,24 +145,20 @@ impl App {
 						if let Some(place) = renewal {
 							self.renewed(&r.session_id, place);
 						}
-						let agent = &self.launch.agent;
-						let default = if agent.id == "agy"
-							&& agent.source == Source::BuiltIn
-							&& (self.session.started || self.launch.model.is_none())
-						{
-							std::env::home_dir()
-								.filter(|home| home.is_absolute())
-								.and_then(|home| crate::agy::default_model(&home))
-						} else {
-							None
-						};
+						if let Some(selection) = selection {
+							selection.save(&self.launch.state_dir, &r.session_id);
+						}
+						let default = self.configured_model();
 						self.adopt(ui, r.session_id, r.modes, r.config_options, default.as_deref());
 					},
 					Err(err) => self.malformed("session/new", &err),
 				}
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
-				Ok(r) => self.adopt(ui, id, r.modes, r.config_options, None),
+				Ok(r) => {
+					let default = self.configured_model();
+					self.adopt(ui, id, r.modes, r.config_options, default.as_deref());
+				},
 				Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 			},
 			Pending::Resume(id) => {
@@ -176,18 +172,27 @@ impl App {
 								agent = self.name()
 							),
 						);
-						self.adopt(ui, id, r.modes, r.config_options, None);
+						let default = self.configured_model();
+						self.adopt(ui, id, r.modes, r.config_options, default.as_deref());
 					},
 					Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 				}
 			},
-			Pending::Fork(_) => match serde_json::from_value::<acp::ForkSessionResponse>(result) {
-				Ok(r) if self.agent.caps().is_some_and(|c| c.load_session) => self.reopen(r.session_id),
-				Ok(r) => {
-					self.transcript.forget_rewind_context();
-					self.adopt(ui, r.session_id, r.modes, r.config_options, None);
-				},
-				Err(err) => self.malformed("session/fork", &err),
+			Pending::Fork(Copied { selection, .. }) => {
+				match serde_json::from_value::<acp::ForkSessionResponse>(result) {
+					Ok(r) => {
+						if let Some(selection) = selection {
+							selection.save(&self.launch.state_dir, &r.session_id);
+						}
+						if self.agent.caps().is_some_and(|c| c.load_session) {
+							self.reopen(r.session_id);
+						} else {
+							self.transcript.forget_rewind_context();
+							self.adopt(ui, r.session_id, r.modes, r.config_options, None);
+						}
+					},
+					Err(err) => self.malformed("session/fork", &err),
+				}
 			},
 			Pending::Newest => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
 				Ok(r) => match r
@@ -306,6 +311,13 @@ impl App {
 		}
 	}
 
+	/// The model agy's own settings start a chat on. Over ACP it opens each
+	/// one on a model of its own instead.
+	fn configured_model(&self) -> Option<String> {
+		let home = self.home.as_deref().filter(|_| self.agy())?;
+		crate::agy::default_model(home)
+	}
+
 	/// Roll back only the value this request put on screen. An agent
 	/// update or a newer pick may already have replaced it.
 	fn undo_pick(&mut self, pick: &ConfigPick) {
@@ -403,11 +415,11 @@ impl App {
 			},
 			// Antigravity won't fork a session that has run subagents, for one.
 			// The rewind goes on without the agent's own cut.
-			Pending::Fork(Some(keep)) => {
+			Pending::Fork(Copied { selection, keep: Some(keep) }) => {
 				tracing::debug!(code = err.code, message = %err.message, "a cut was refused");
-				self.new_session_with_prefix(keep);
+				self.new_session_from(keep, selection);
 			},
-			Pending::New(..) | Pending::Fork(None) => {
+			Pending::New(..) | Pending::Fork(_) => {
 				self.session_error(err);
 				if self.session.id.is_none() && matches!(request.what, Pending::Fork(_)) {
 					self.new_session();
