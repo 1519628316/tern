@@ -51,6 +51,7 @@ mod settings_width;
 mod sound_in_front;
 mod stale_notifications;
 mod structures;
+mod surface_image;
 mod surface_wait;
 mod tab_faces;
 mod term_links;

@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 
+#### omp & agent chats
+
+- Copy an image from the viewer’s toolbar or choose Copy Image from its context menu in an omp chat, even when the work is folded
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
@@ -25,6 +29,10 @@ versions (`src/changelog.rs`).
 
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
+
+#### omp & agent chats
+
+- On macOS, Control-clicking an image in an omp chat also opened the viewer over the context menu
 
 ## 1.0.8
 

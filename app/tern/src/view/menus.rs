@@ -608,6 +608,30 @@ pub fn grip_menu(app: &mut Tern, id: u64, grip: NodeId) {
 	open_pane_menu(app, id, None, Some(grip), r.x, r.y + r.h + 4.0);
 }
 
+/// Capture the clicked picture now: the transcript can change while the
+/// menu is open. Decode it only if the user chooses Copy Image.
+pub(super) fn copy_image_item(app: &Tern, id: u64, hit: NodeId) -> Option<MenuItem> {
+	use super::notebook::output;
+
+	let bytes = output::images::image_at(&app.ui, hit).or_else(|| {
+		let pane = app.session.pane(id)?;
+		let term = pane.term.as_ref().or(pane.ended.as_ref())?;
+		app.stage.surfaces(id)?.image_at(&app.ui, term, hit)
+	})?;
+	Some(
+		MenuItem::new(stencil_i18n::tr!("core.menus.copy_image"))
+			.lead(Icon::Image)
+			.on_click(move |doc: &mut Document| {
+				let bytes = bytes.clone();
+				super::defer(doc, move |app| {
+					let svg = stencil_filetype::FileType::from_xml_root(&bytes)
+						== Some(stencil_filetype::FileType::Svg);
+					output::copy_image(app, bytes, svg);
+				});
+			}),
+	)
+}
+
 /// Opens pane `id`'s menu at viewport (`x`, `y`), from toggle control
 /// `invoker` when one opened it; `press`, the press on the pane's content,
 /// adds the items about what lies under it.
@@ -635,9 +659,8 @@ fn open_pane_menu(
 	// A press in a text field gets the text field's menu (guesses, Cut, Copy,
 	// Paste, Select All), never the pane's: a native input or textarea the
 	// system way, a program's editor or composer through its own.
-	if let Some(p) = press.as_ref()
-		&& let Some(hit) = app.ui.hit_test(p.x, p.y)
-	{
+	let hit = press.as_ref().and_then(|p| app.ui.hit_test(p.x, p.y));
+	if let (Some(p), Some(hit)) = (&press, hit) {
 		let native = app.ui.inclusive_ancestors(hit).find(|&n| {
 			app.ui
 				.node(n)
@@ -697,6 +720,9 @@ fn open_pane_menu(
 	if page {
 		items.push(item(Command::InspectPage));
 		items.push(MenuItem::separator());
+	}
+	if let Some(copy) = hit.and_then(|hit| copy_image_item(app, id, hit)) {
+		items.push(copy);
 	}
 	let block = press.as_ref().and_then(|p| {
 		app.stage

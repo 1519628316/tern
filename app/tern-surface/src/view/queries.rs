@@ -543,6 +543,17 @@ impl View {
 		self.st.borrow().transcript.aside
 	}
 
+	/// The original image under a context-menu press, not its fitted preview.
+	pub fn image_at(
+		&self,
+		ui: &stencil_ui::Document,
+		surfaces: &Surfaces,
+		hit: NodeId,
+	) -> Option<Arc<[u8]>> {
+		let el = ui.closest(hit, ".sf-image,.sf-img-over")?;
+		kinds::media::image_bytes(ui, &self.st.borrow(), surfaces, el)
+	}
+
 	/// The rendered markdown block (a top-level block of an `md` node) drawn
 	/// under viewport point `at`, with the diagram, table or formula under
 	/// it, for a context menu to copy; `None` over anything else.

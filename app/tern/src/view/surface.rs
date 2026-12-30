@@ -2536,6 +2536,15 @@ impl Views {
 		self.uncovered(key)?.block_native(surface, block)
 	}
 
+	/// The original image under the pointer in one of the pane's surfaces.
+	pub fn image_at(&self, ui: &Document, term: &Terminal, hit: NodeId) -> Option<Arc<[u8]>> {
+		let surfaces = term.screen().surfaces();
+		self
+			.mounted
+			.iter()
+			.find_map(|m| m.view.image_at(ui, surfaces, hit))
+	}
+
 	/// The rendered markdown block under viewport point `at` in any of the
 	/// pane's surfaces ([`View::markdown_at`]).
 	pub fn markdown_at(&self, ui: &Document, at: Vec2) -> Option<tern_surface::MarkdownAt> {
@@ -3557,7 +3566,13 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				} else {
 					Detail::Tooltip
 				};
-				let items = kit_menu(pane, key, &node, item.as_deref(), items, detail);
+				let mut items = kit_menu(pane, key, &node, item.as_deref(), items, detail);
+				if from.is_none()
+					&& let Some(hit) = app.ui.hit_test(x, y)
+					&& let Some(copy) = menus::copy_image_item(app, pane, hit)
+				{
+					items.insert(0, copy);
+				}
 				match from {
 					Some(from) => menus::rise(app, from, x, y, items),
 					None => menus::open_at(app, x, y, items),

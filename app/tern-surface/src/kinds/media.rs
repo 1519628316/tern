@@ -1157,6 +1157,20 @@ fn painted(ui: &mut Document, frames: Rc<FrameSet>, pixels: (u32, u32), radius: 
 	frame
 }
 
+/// The picture `el` shows, excluding builtins and loading or missing blobs.
+pub(crate) fn image_bytes(
+	ui: &Document,
+	st: &State,
+	surfaces: &Surfaces,
+	el: NodeId,
+) -> Option<Arc<[u8]>> {
+	let id = ui.attr(el, "data-id")?.text()?;
+	let m = st.nodes.get(id.as_ref()).filter(|m| m.el == el)?;
+	let image = m.get::<ImageState>().filter(|s| s.blob_drawn())?;
+	let blob = surfaces.blob(&image.shown.as_ref()?.blob)?;
+	Some(zoomed(ui, el, blob))
+}
+
 /// What zooming image blob `blob`, drawn in element `el`, shows
 /// ([`crate::Output::Zoom`]): an SVG drawn in its host's colors as `el`
 /// shows it ([`standalone_svg`] in the palette `el` holds), any other blob as

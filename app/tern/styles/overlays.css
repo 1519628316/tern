@@ -885,6 +885,10 @@
 			height: 13px;
 		}
 	}
+	.tn-lb:not(:has(.ed-img:not(.loading))) .tn-lb-copy {
+		display: none;
+	}
+	.tn-lb-copy,
 	.tn-lb-close {
 		flex: none;
 		width: 30px;
