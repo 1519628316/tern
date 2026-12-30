@@ -87,6 +87,7 @@ fn a_neon_pick_belongs_only_to_the_confirming_chat_and_yields_to_launch_flags() 
 	original.reply(setting, Ok(neon("xhigh")));
 	cycle(&mut original);
 	original.reply(setting, Err(RpcError::new(-32603, "refused")));
+	assert_eq!(original.app.active_effort().unwrap().name, "Extra");
 	for (session, effort, custom) in
 		[("s2", None, false), ("s1", Some("high"), false), ("s1", None, true)]
 	{
@@ -134,11 +135,81 @@ fn a_restored_model_offers_its_levels_only_after_it_is_selected() {
 		assert_eq!(next.app.active_model(), Some("Gemini Carbon"));
 		assert_eq!(&*next.app.active_effort().unwrap().value.0, want);
 	}
+	let mut refused = chat_in(state.path(), true);
+	refused.app.launch.prompt = Some("next".into());
+	reopen(&mut refused, "s1", neon());
+	assert_eq!(refused.app.active_model(), Some("Gemini Carbon"));
+	refused.reply(setting, Err(RpcError::new(-32603, "refused")));
+	assert_eq!(refused.app.active_model(), Some("Gemini Neon"));
+	assert_eq!(refused.ring().unwrap().0, "high");
+	assert_eq!(refused.prompted(1), ["next"]);
+
 	let mut explicit = chat_in(state.path(), true);
 	explicit.app.launch.model = Some("Gemini Neon".into());
 	reopen(&mut explicit, "s1", neon());
 	assert_eq!(explicit.app.active_model(), Some("Gemini Neon"));
 	assert!(!explicit.app.settling());
+}
+
+#[test]
+fn a_cancelled_restore_keeps_the_reported_level_and_releases_the_prompt() {
+	let state = tempfile::tempdir().unwrap();
+	let mut original = chat_in(state.path(), true);
+	cycle(&mut original);
+	original.reply(setting, Ok(json!({})));
+	let mut chat = chat_in(state.path(), true);
+	chat.app.launch.prompt = Some("go".into());
+	reopen(&mut chat, "s1", neon("high"));
+	assert_eq!(chat.app.active_effort().unwrap().name, "Extra");
+	chat.reply(setting, Err(RpcError::new(RpcError::REQUEST_CANCELLED, "cancelled")));
+	assert_eq!(chat.ring().unwrap().0, "high");
+	assert_eq!(chat.prompted(1), ["go"]);
+}
+
+#[test]
+fn a_late_confirmation_is_saved_only_for_its_own_chat() {
+	let state = tempfile::tempdir().unwrap();
+	let mut chat = chat_in(state.path(), true);
+	cycle(&mut chat);
+	chat.app.reopen(acp::SessionId::new("s2"));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+	chat.submit("second chat", Delivery::Interrupt);
+	assert_eq!(chat.prompted(1), ["second chat"]);
+	chat.reply(setting, Ok(neon("xhigh")));
+	assert_eq!(chat.ring().unwrap().0, "high");
+
+	let mut first = chat_in(state.path(), true);
+	reopen(&mut first, "s1", neon("high"));
+	assert_eq!(first.wire(2)[1]["params"]["value"], "xhigh");
+	let mut second = chat_in(state.path(), true);
+	reopen(&mut second, "s2", neon("high"));
+	assert!(!second.app.settling());
+}
+
+#[test]
+fn deleting_a_chat_forgets_its_level_even_if_a_pick_is_still_in_flight() {
+	let state = tempfile::tempdir().unwrap();
+	let mut chat = chat_in(state.path(), true);
+	cycle(&mut chat);
+	chat.reply(setting, Ok(neon("xhigh")));
+	cycle(&mut chat);
+	let late = chat.app.requests.ids(setting)[0];
+	chat.app.reopen(acp::SessionId::new("s2"));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(neon("high")));
+	let id = acp::SessionId::new("s1");
+	chat.app.request(
+		acp::AGENT_METHOD_NAMES.session_delete,
+		&acp::DeleteSessionRequest::new(id.clone()),
+		Pending::Delete(id),
+	);
+	chat.reply(|p| matches!(p, Pending::Delete(_)), Ok(json!({})));
+	chat
+		.app
+		.event(&mut chat.ui, Event::Answer { id: late, result: Ok(neon("xhigh")) });
+	let mut reused = chat_in(state.path(), true);
+	reopen(&mut reused, "s1", neon("high"));
+	assert!(!reused.app.settling());
+	assert_eq!(reused.ring().unwrap().0, "high");
 }
 
 #[test]

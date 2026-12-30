@@ -12,7 +12,7 @@ use stencil_acp::{
 
 use super::{
 	App, CLAUDE, Ui,
-	requests::{Pending, Request},
+	requests::{ConfigPick, Pending, Request},
 };
 use crate::{
 	Start,
@@ -340,11 +340,12 @@ impl App {
 	/// unanswered: a prompt sent now could run without it (the saved model's
 	/// thinking level only goes out once the model is set).
 	pub(super) fn settling(&self) -> bool {
-		self.requests.in_flight(|p| {
-			matches!(
-				p,
-				Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } | Pending::SetMode(_)
-			)
+		self.requests.in_flight(|p| match p {
+			Pending::SetConfig { pick: Some(pick), .. } => {
+				self.session.id.as_ref() == Some(&pick.session)
+			},
+			Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } | Pending::SetMode(_) => true,
+			_ => false,
 		})
 	}
 
@@ -653,8 +654,13 @@ impl App {
 		let replayed = reopened && self.agent.caps().is_some_and(|c| c.load_session);
 		self.session.opening = None;
 		if self.agy() && self.session.id.is_some() {
-			// A late model answer must not set its level on the next chat.
-			self.forget(|p| matches!(p, Pending::SetConfig { .. } | Pending::SetLegacyModel { .. }));
+			// Keep the other chat's outstanding picks for its saved choice.
+			// A fresh load of the same id supersedes its older requests.
+			self.forget(|p| match p {
+				Pending::SetConfig { pick: Some(pick), .. } => pick.session == id,
+				Pending::SetConfig { .. } | Pending::SetLegacyModel { .. } => true,
+				_ => false,
+			});
 		}
 		if replayed {
 			self.session.kept = None;
@@ -916,7 +922,7 @@ impl App {
 			.unwrap_or(&mut self.transcript)
 			.session
 			.config;
-		let mut selected = false;
+		let mut previous = None;
 		// Shown at once; the answer carries the whole set.
 		if let Some(option) = config.iter_mut().find(|option| option.id == id) {
 			match (&mut option.kind, &value) {
@@ -924,9 +930,11 @@ impl App {
 					acp::SessionConfigKind::Select(s),
 					acp::SessionConfigOptionValue::ValueId { value },
 				) => {
-					s.current_value = value.clone();
 					use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
-					selected = agy && matches!(option.category, Some(Model | ThoughtLevel));
+					let old = std::mem::replace(&mut s.current_value, value.clone());
+					if agy && matches!(option.category, Some(Model | ThoughtLevel)) {
+						previous = Some(old);
+					}
 				},
 				(
 					acp::SessionConfigKind::Boolean(b),
@@ -937,11 +945,14 @@ impl App {
 				_ => {},
 			}
 		}
-		let pick = if selected {
-			Selection::current(config)
-		} else {
-			None
-		};
+		let pick = previous.and_then(|previous| {
+			Some(ConfigPick {
+				session: session.clone(),
+				selection: Selection::current(config)?,
+				option: id.clone(),
+				previous,
+			})
+		});
 		let request = acp::SetSessionConfigOptionRequest::new(session, id, value);
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_set_config_option,

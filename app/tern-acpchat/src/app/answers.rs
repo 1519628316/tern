@@ -10,7 +10,7 @@ use stencil_acp::{
 
 use super::{
 	App, Ui,
-	requests::{Cancel, Pending, Request},
+	requests::{Cancel, ConfigPick, Pending, Request},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
@@ -47,7 +47,15 @@ impl App {
 	pub(super) fn answer(&mut self, ui: &mut Ui, request: Request, result: Result<Value, RpcError>) {
 		let result = match result {
 			Ok(value) => value,
-			Err(err) => return self.refused(ui, request, err),
+			Err(err) => {
+				if let Pending::SetConfig { pick: Some(pick), .. } = &request.what {
+					if self.session.id.as_ref() != Some(&pick.session) {
+						return;
+					}
+					self.undo_pick(pick);
+				}
+				return self.refused(ui, request, err);
+			},
 		};
 		// Gemini, Qwen and OpenCode answer with the legacy `models` state.
 		if matches!(
@@ -222,37 +230,51 @@ impl App {
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
 			Pending::SetConfig { effort, pick } => {
+				let current = pick
+					.as_ref()
+					.is_none_or(|p| self.session.id.as_ref() == Some(&p.session));
 				let confirmed = if result.as_object().is_some_and(serde_json::Map::is_empty) {
-					pick.clone()
+					pick.as_ref().map(|p| p.selection.clone())
 				} else if let Ok(r) =
 					serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result)
 				{
 					let confirmed = pick
 						.as_ref()
 						.and_then(|_| Selection::current(&r.config_options));
-					let transcript = self.session.kept.as_mut().unwrap_or(&mut self.transcript);
-					transcript.session.config = r.config_options;
+					if current {
+						let transcript = self.session.kept.as_mut().unwrap_or(&mut self.transcript);
+						transcript.session.config = r.config_options;
+					}
 					confirmed
 				} else {
+					if current && let Some(pick) = &pick {
+						self.undo_pick(pick);
+					}
 					None
 				};
-				// Don't replace a saved level with the intermediate default
-				// while the follow-up request is still outstanding.
-				let switched = pick
-					.as_ref()
-					.is_none_or(|p| confirmed.as_ref().is_some_and(|c| c.model == p.model));
-				let pending = switched && effort.is_some_and(|level| self.apply_effort(&level.0));
-				if !pending
-					&& let Some(selection) = confirmed
-					&& let Some(id) = &self.session.id
-				{
-					selection.save(&self.launch.state_dir, id);
+				// A late answer may update its own saved choice, never the
+				// next chat's level or queue.
+				let switched = pick.as_ref().is_none_or(|p| {
+					confirmed
+						.as_ref()
+						.is_some_and(|c| c.model == p.selection.model)
+				});
+				let pending =
+					current && switched && effort.is_some_and(|level| self.apply_effort(&level.0));
+				if !pending && let (Some(pick), Some(selection)) = (pick, confirmed) {
+					selection.save(&self.launch.state_dir, &pick.session);
 				}
-				self.drain_queue(ui);
+				if current {
+					self.drain_queue(ui);
+				}
 			},
 			Pending::Steer => self.steered(ui, SteerOutcome::parse(&result)),
 			Pending::Delete(id) => {
 				if self.agy() {
+					// A late answer cannot recreate a deleted chat's selection.
+					self.forget(
+						|p| matches!(p, Pending::SetConfig { pick: Some(pick), .. } if pick.session == id),
+					);
 					Selection::remove(&self.launch.state_dir, &id);
 				}
 				if let Some(index) = &mut self.session.index
@@ -281,6 +303,31 @@ impl App {
 				}
 				self.drain_queue(ui);
 			},
+		}
+	}
+
+	/// Roll back only the value this request put on screen. An agent
+	/// update or a newer pick may already have replaced it.
+	fn undo_pick(&mut self, pick: &ConfigPick) {
+		use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+		let transcript = self.session.kept.as_mut().unwrap_or(&mut self.transcript);
+		let Some(option) = transcript
+			.session
+			.config
+			.iter_mut()
+			.find(|o| o.id == pick.option)
+		else {
+			return;
+		};
+		let requested = match option.category {
+			Some(Model) => Some(&pick.selection.model),
+			Some(ThoughtLevel) => pick.selection.effort.as_ref(),
+			_ => None,
+		};
+		if let acp::SessionConfigKind::Select(select) = &mut option.kind
+			&& Some(&select.current_value) == requested
+		{
+			select.current_value.clone_from(&pick.previous);
 		}
 	}
 

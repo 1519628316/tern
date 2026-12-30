@@ -9,6 +9,20 @@ use stencil_acp::{Client, RpcError, acp, ext::cursor};
 use super::{params, session::Place};
 use crate::{osc, overlay::Stack};
 
+/// An optimistic Antigravity pick belongs to the conversation that made
+/// it, even if another chat opens before the answer arrives.
+#[derive(Clone, Debug)]
+pub(super) struct ConfigPick {
+	/// The chat that sent the request.
+	pub(super) session:   acp::SessionId,
+	/// The proposed choice, for an acknowledgement without options.
+	pub(super) selection: crate::agy::Selection,
+	/// The one option changed optimistically.
+	pub(super) option:    acp::SessionConfigId,
+	/// Its value before the request.
+	pub(super) previous:  acp::SessionConfigValueId,
+}
+
 /// What an outstanding request was for.
 #[derive(Clone, Debug)]
 pub(super) enum Pending {
@@ -42,8 +56,8 @@ pub(super) enum Pending {
 	SetConfig {
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
-		/// Antigravity's pick, for an acknowledgement without options.
-		pick:   Option<crate::agy::Selection>,
+		/// The choice to remember on confirmation or undo on refusal.
+		pick:   Option<ConfigPick>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
