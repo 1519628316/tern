@@ -45,7 +45,13 @@ fn wrapping_indent_reflows_open_markdown_source_and_plain_text() {
 		let ui = &session.app().ui;
 		let code = CodeHandle::from_root(ui.query_all(".tn-pane.file .ed-code").unwrap()[0]);
 
-		for (choice, expected) in [(None, [2_u8, 6]), (Some(2), [0, 4]), (Some(1), [0, 0])] {
+		for (choice, expected) in [
+			(None, [2_u8, 6]),
+			(Some(2), [0, 4]),
+			(Some(1), [0, 0]),
+			(Some(3), [2, 6]),
+			(Some(1), [0, 0]),
+		] {
 			if let Some(choice) = choice {
 				let selector =
 					format!(r#".pf-seg[aria-label="Wrapping indent"] button:nth-of-type({choice})"#);
