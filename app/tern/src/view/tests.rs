@@ -99,7 +99,120 @@ fn probe_window(entry: &str) -> (super::Tern, tempfile::TempDir) {
 	plugins::use_dir_here(dir.path().to_owned());
 	app.session.reload_plugins();
 	plugins::reload(&mut app);
+	land_reload(&mut app);
 	(app, dir)
+}
+
+/// Waits until the reload under way has replaced the plugins.
+#[cfg(desktop)]
+fn land_reload(app: &mut super::Tern) {
+	let started = std::time::Instant::now();
+	while app.plugins.reading() {
+		assert!(started.elapsed() < std::time::Duration::from_secs(10), "the reload never landed");
+		std::thread::sleep(std::time::Duration::from_millis(1));
+		app.deliver_services();
+	}
+}
+
+/// A package's `plugin.toml` whose reads block, as on a disk that stopped
+/// answering: a FIFO nobody writes to.
+#[cfg(all(desktop, unix))]
+struct Stall {
+	answer:   flume::Sender<()>,
+	answered: std::thread::JoinHandle<()>,
+}
+
+#[cfg(all(desktop, unix))]
+impl Stall {
+	/// The longest a stall lasts, so a window that waits for it fails its
+	/// test instead of hanging it.
+	const LIMIT: std::time::Duration = std::time::Duration::from_secs(4);
+
+	/// Stalls reads of the manifest `path` until [`Stall::end`], which
+	/// answers them with what it held.
+	fn start(path: &std::path::Path) -> Self {
+		use std::{ffi::CString, io::Write as _, os::unix::ffi::OsStrExt};
+
+		let held = std::fs::read(path).unwrap();
+		let fifo = path.with_extension("fifo");
+		let name = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+		// SAFETY: `name` is a live, NUL-terminated path; mkfifo retains no
+		// pointer.
+		assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+		std::fs::rename(&fifo, path).unwrap();
+		let path = path.to_owned();
+		let (answer, asked) = flume::bounded(1);
+		let answered = stencil_thread::Builder::new("plugin-stall", stencil_thread::Qos::User)
+			.spawn(move || {
+				let _ = asked.recv_timeout(Self::LIMIT);
+				std::fs::rename(&path, &fifo).unwrap();
+				std::fs::write(&path, &held).unwrap();
+				// Read and write: opening a FIFO that way never blocks.
+				let mut pipe = std::fs::OpenOptions::new()
+					.read(true)
+					.write(true)
+					.open(&fifo)
+					.unwrap();
+				pipe.write_all(&held).unwrap();
+				std::fs::remove_file(&fifo).unwrap();
+			})
+			.unwrap();
+		Self { answer, answered }
+	}
+
+	fn end(self) {
+		let _ = self.answer.send(());
+		self.answered.join().unwrap();
+	}
+}
+
+/// Regression: a reload read every package on the UI thread, so a disk slow to
+/// answer froze the window. The plugins it has run on until the new ones are
+/// read.
+#[cfg(all(desktop, unix))]
+#[test]
+fn a_reload_on_a_stalled_disk_leaves_the_window_and_its_plugins_running() {
+	let entry = |id: &str| {
+		format!(
+			r#"
+			local tern = require("tern")
+			tern.command({{id = "{id}", title = "{id}", run = function()
+				tern.command({{id = "{id}_ran", title = "Ran", run = function() end}})
+			end}})
+			"#
+		)
+	};
+	let (mut app, dir) = probe_window(&entry("old"));
+	let has = |app: &super::Tern, id: &str| app.plugins.commands().iter().any(|c| c.action == id);
+	assert!(has(&app, "plugin.probe.old"));
+	let package = dir.path().join("probe");
+	std::fs::write(package.join("window.luau"), entry("new")).unwrap();
+
+	for one in [false, true] {
+		let stall = Stall::start(&package.join("plugin.toml"));
+		let started = std::time::Instant::now();
+		if one {
+			crate::plugins::reload_one(&mut app, "probe");
+		} else {
+			crate::plugins::reload(&mut app);
+		}
+		// Asked again meanwhile, as an edit's watch and the daemon both do.
+		crate::plugins::reload_one(&mut app, "probe");
+		let took = started.elapsed();
+		assert!(took < Stall::LIMIT / 2, "the window waited {took:?} for the disk");
+		let running = if one {
+			"plugin.probe.new"
+		} else {
+			"plugin.probe.old"
+		};
+		assert!(crate::plugins::run_action(&mut app, running), "the loaded plugin still runs");
+		assert!(has(&app, &format!("{running}_ran")));
+
+		stall.end();
+		land_reload(&mut app);
+		assert!(!has(&app, &format!("{running}_ran")), "the plugin started afresh");
+		assert!(has(&app, "plugin.probe.new") && !has(&app, "plugin.probe.old"));
+	}
 }
 
 /// What a headless frame does to the plugins at app time `ms`: moves their
@@ -186,6 +299,7 @@ fn a_window_timer_armed_by_one_plugin_reload_fires_as_time_passes() {
 	let entry = format!("{TICKING_WINDOW}\ntern.timer(100, tick)\n");
 	std::fs::write(dir.path().join("probe").join("window.luau"), entry).unwrap();
 	crate::plugins::reload_one(&mut app, "probe");
+	land_reload(&mut app);
 	assert_eq!(app.plugins.commands().len(), 0, "nothing is due at load");
 	for tick in 1..=3 {
 		plugin_frame(&mut app, 150.0 + f64::from(tick) * 150.0);
