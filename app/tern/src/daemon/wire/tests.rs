@@ -998,7 +998,11 @@ fn files_tree_messages_round_trip_with_their_session_and_are_not_pane_scoped() {
 			opts: Opts { hidden: false, search_ignored: true, metadata: true },
 		},
 		fs::Request::List { dir: b"src/a b".to_vec(), prio: Prio::Prefetch },
-		fs::Request::Filter { generation: 7, query: String::from("mod rs") },
+		fs::Request::Filter {
+			generation: 7,
+			query:      String::from("mod rs"),
+			exclude:    vec!["target/".into(), "*.log".into()],
+		},
 		fs::Request::Op {
 			id:     3,
 			change: Change::Run(Op::Rename {
@@ -1032,6 +1036,19 @@ fn files_tree_messages_round_trip_with_their_session_and_are_not_pane_scoped() {
 			dir:     b"src".to_vec(),
 			added:   listing,
 			removed: vec![(b"old".to_vec(), true)],
+		},
+		fs::Event::Matches {
+			generation:         7,
+			items:              vec![fs::Match {
+				path:  b"src/mod.rs".to_vec(),
+				dir:   false,
+				score: 17,
+			}],
+			total:              1,
+			indexed:            10,
+			done:               true,
+			ms:                 0.25,
+			exclusions_applied: true,
 		},
 		fs::Event::OpDone {
 			id:      3,

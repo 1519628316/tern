@@ -181,6 +181,46 @@ fn files_exclusions_hide_names_and_subtrees_and_update_both_views_live() {
 	}
 	window.run("files filter AGENTS.md");
 	assert!(visible(&mut window).is_empty());
+	let original = window
+		.session
+		.app()
+		.session
+		.settings
+		.file_tree
+		.exclude
+		.clone();
+	let update = |window: &mut Window, patterns: Vec<String>| {
+		let app = window.session.app();
+		app.session.settings.file_tree.exclude = patterns;
+		app.render();
+		window.run("files wait");
+	};
+	update(&mut window, vec![String::from("docs/AGENTS.md")]);
+	assert_eq!(visible(&mut window), [b"AGENTS.md".to_vec()]);
+	let count = |window: &mut Window| {
+		let filter = window
+			.session
+			.app()
+			.session
+			.files
+			.root()
+			.unwrap()
+			.filter
+			.as_ref()
+			.unwrap();
+		assert!(filter.done);
+		assert_eq!(filter.query, "AGENTS.md");
+		filter.visible
+	};
+	assert_eq!(count(&mut window), 1);
+	update(&mut window, Vec::new());
+	let all = visible(&mut window);
+	assert!(all.contains(&b"AGENTS.md".to_vec()));
+	assert!(all.contains(&b"docs/AGENTS.md".to_vec()));
+	assert_eq!(count(&mut window), 2);
+	update(&mut window, original);
+	assert!(visible(&mut window).is_empty());
+	assert_eq!(count(&mut window), 0);
 	window.run("files filter \"\"");
 	window.run("size 390 844 3");
 	window.run("phone");

@@ -448,15 +448,20 @@ impl GlobFilter {
 		self.exclude.iter().any(|p| p.path_wide)
 	}
 
+	/// Whether an entry itself matches an exclusion. When there are no
+	/// path-wide exclusions, its basename suffices.
+	pub(crate) fn excludes_entry(&self, rel: &str) -> bool {
+		let base = rel.rsplit('/').next().unwrap_or(rel);
+		self
+			.exclude
+			.iter()
+			.any(|p| p.regex.is_match(if p.path_wide { rel } else { base }))
+	}
+
 	/// Whether a path or one of its ancestors is excluded from the tree.
 	pub(crate) fn excludes_path(&self, mut rel: &str) -> bool {
 		while !rel.is_empty() {
-			let base = rel.rsplit('/').next().unwrap_or(rel);
-			if self
-				.exclude
-				.iter()
-				.any(|p| p.regex.is_match(if p.path_wide { rel } else { base }))
-			{
+			if self.excludes_entry(rel) {
 				return true;
 			}
 			let Some((parent, _)) = rel.rsplit_once('/') else {
