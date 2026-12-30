@@ -130,6 +130,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - The window could freeze while Carly waited for her heartbeat checklist to load
+- The window could freeze while Carly saved scheduled task history on a slow disk
 
 #### Tabs
 
