@@ -79,7 +79,7 @@ use self::{
 	groups::Values,
 	matching::{
 		ActiveSubject, AncestorDeps, Bloom, Feature, Finder, HasChange, HasReach, Placement, STATES,
-		element_bounds, matches_any, push_subject, reach_below, subject_classes,
+		activate_subjects, element_bounds, matches_any, push_subject, reach_below, subject_classes,
 	},
 	sheet::{Matched, Rule, RuleIndex, SheetRecord},
 };
@@ -1254,6 +1254,9 @@ struct Walk {
 	/// ancestors whose tested features changed: a descendant matching one
 	/// re-matches.
 	subjects:             Vec<ActiveSubject>,
+	/// Reused buffer of the subjects the visited element's own changes
+	/// activate ([`activate_subjects`]).
+	own_subjects:         Vec<ActiveSubject>,
 	/// Union of necessary class bits of the active subjects, or all ones if
 	/// any cannot be filtered by class. Restored on leaving each frame.
 	subject_classes:      u64,
@@ -3186,11 +3189,14 @@ fn enter(doc: &mut Document, node: NodeId, mut pass: Pass, walk: &mut Walk) -> O
 		if !rematch_children
 			&& (!styled
 				|| moved
-				|| (!same && !sig.descendant_subjects(n, &attrs, deps, node, &mut walk.subjects))
-				|| (has_flipped && !MatchSig::has_subjects(n, &attrs, deps, node, &mut walk.subjects)))
+				|| (!same && !sig.descendant_subjects(n, &attrs, deps, node, &mut walk.own_subjects))
+				|| (has_flipped
+					&& !MatchSig::has_subjects(n, &attrs, deps, node, &mut walk.own_subjects)))
 		{
 			rematch_children = true;
+			walk.own_subjects.clear();
 		}
+		activate_subjects(&mut walk.subjects, &mut walk.own_subjects);
 		// A moved element inherits from a new parent.
 		need_cascade |= moved;
 		rules_changed = cache.matched != matched;

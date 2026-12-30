@@ -6214,3 +6214,63 @@ fn a_scoped_sheets_change_follows_its_roots() {
 	assert_eq!(doc.remove_sheet("p"), 1);
 	assert_eq!(red(&mut doc, inside), 0);
 }
+
+/// Every element whose `:has()` flips activates the selectors below it at a
+/// cost of its own: the subjects its ancestors activated are not searched
+/// again for each one.
+#[test]
+fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
+	use std::fmt::Write as _;
+	const ROWS: usize = 1100;
+	const RULES: usize = 40;
+	// More `.leaf`s than an index lookup takes: the walk keeps the subjects.
+	let mut css = String::new();
+	for i in 0..RULES {
+		write!(
+			css,
+			".on .leaf:not(.x{i}){{margin-left:{i}px}}
+			 .row:has(> .flag) .leaf:not(.y{i}){{margin-top:{i}px}}
+			 .row.lit .leaf:not(.y{i}){{margin-right:{i}px}}"
+		)
+		.unwrap();
+	}
+	let mut doc = doc_with(&css);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<(NodeId, NodeId)> = (0..ROWS)
+		.map(|_| {
+			let row = el(&mut doc, list, Tag::Div, "row");
+			(row, el(&mut doc, row, Tag::Div, "leaf"))
+		})
+		.collect();
+	restyle(&mut doc);
+
+	// The rows after the first half keep their `:has()` as it is.
+	let (flipped, kept) = rows.split_at(ROWS / 2);
+	doc.add_class(list, "on");
+	for &(row, _) in flipped {
+		el(&mut doc, row, Tag::Div, "flag");
+		doc.add_class(row, "lit");
+	}
+	let searched = || super::matching::SUBJECTS_SEARCHED.take();
+	searched();
+	restyle(&mut doc);
+	let searched = searched();
+	assert!(
+		searched <= ROWS * RULES,
+		"{} flipped rows searched {searched} active subjects",
+		flipped.len()
+	);
+
+	let last = (RULES - 1) as f32;
+	let margins = |leaf: NodeId| {
+		let style = &doc.nodes[leaf].style.computed;
+		[Property::MarginLeft, Property::MarginTop, Property::MarginRight].map(|p| px(style, p))
+	};
+	for &(_, leaf) in flipped {
+		assert_eq!(margins(leaf), [last; 3]);
+	}
+	for &(_, leaf) in kept {
+		assert_eq!(margins(leaf), [last, 0.0, 0.0]);
+	}
+}

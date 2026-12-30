@@ -1942,11 +1942,10 @@ impl AncestorDeps {
 		state_index(flag).map_or(0, |i| self.has_states.matching(i, node))
 	}
 
-	/// Adds to `out` (once each) the subjects of the descendant
-	/// invalidation entries of `feature` whose filter an element with `tag`
-	/// and `old` or `new` classes and attributes meets (both: a class added
-	/// and another removed at once). False when one has no subject: every
-	/// descendant may match differently.
+	/// Adds to `out` the subjects of the descendant invalidation entries of
+	/// `feature` whose filter an element with `tag` and `old` or `new` classes
+	/// and attributes meets (both: a class added and another removed at once).
+	/// False when one has no subject: every descendant may match differently.
 	pub(super) fn descendant_subjects(
 		&self,
 		feature: Feature,
@@ -1969,7 +1968,7 @@ impl AncestorDeps {
 			let Some(subject) = &entry.subject else {
 				return false;
 			};
-			push_subject(out, ActiveSubject::new(subject, root));
+			out.push(ActiveSubject::new(subject, root));
 		}
 		true
 	}
@@ -4095,8 +4094,27 @@ pub(super) fn element_bounds(doc: &Document, parent: NodeId) -> (Option<NodeId>,
 	(children.iter().find(pick).copied(), children.iter().rev().find(pick).copied())
 }
 
+#[cfg(test)]
+thread_local! {
+	/// Active subjects [`push_subject`] searched for a repeat on this thread.
+	pub(super) static SUBJECTS_SEARCHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Moves the subjects one element's changes collected in `own` to `active`,
+/// each once. They all have that element as root and none active before does,
+/// so those are not searched: where every item of a long list flips a
+/// `:has()`, each would search all its ancestors activated.
+pub(super) fn activate_subjects(active: &mut Vec<ActiveSubject>, own: &mut Vec<ActiveSubject>) {
+	debug_assert!(own.array_windows().all(|[a, b]| a.root == b.root));
+	own.sort_unstable_by_key(|s| Rc::as_ptr(&s.parts).addr());
+	own.dedup_by(|a, b| Rc::ptr_eq(&a.parts, &b.parts));
+	active.append(own);
+}
+
 /// Adds `subject` to `out`, once.
 pub(super) fn push_subject(out: &mut Vec<ActiveSubject>, subject: ActiveSubject) {
+	#[cfg(test)]
+	SUBJECTS_SEARCHED.update(|searched| searched + out.len());
 	if !out
 		.iter()
 		.any(|s| s.root == subject.root && Rc::ptr_eq(&s.parts, &subject.parts))
