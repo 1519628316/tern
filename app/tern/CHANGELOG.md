@@ -95,6 +95,8 @@ versions (`src/changelog.rs`).
 - Space now opens and closes Quick Look for the selected file in a Files block
 - In Vim Insert mode, Ctrl+C now copies selected text like the editor’s Copy menu item; with no selection it still exits Insert mode
 - `tern shot` and `tern plugin test` no longer warn about malformed open requests when a connection closes without sending one
+- File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
+- Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
 
 #### omp & agent chats
 
