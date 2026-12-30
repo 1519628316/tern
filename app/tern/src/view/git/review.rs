@@ -468,6 +468,75 @@ pub fn open(app: &mut Tern, root: &Place, source: Option<ReviewSource>) {
 	}
 }
 
+/// Opens a branch review of `root`'s checkout `tip` against `base` in a new tab
+/// of the session showing `near`, else of the shown tab. An open branch review
+/// of the same branch in a tab is renamed and pointed at `base` instead; with
+/// no `focus`, the shown session, tab and focus stay as they were.
+pub fn open_branch_in_tab(
+	app: &mut Tern,
+	root: Place,
+	tip: String,
+	base: Option<String>,
+	near: Option<u64>,
+	name: Option<&str>,
+	focus: bool,
+) -> u64 {
+	#[cfg(native)]
+	let shown = crate::session::Shown::capture(&app.session);
+	#[cfg(not(native))]
+	let shown = app.session.focus_id();
+	if let Some(near) = near.filter(|&id| app.session.pane(id).is_some()) {
+		app.session.focus(near);
+	}
+	let source = ReviewSource::Branch { tip: tip.clone(), base };
+	let existing = app.session.panes.iter().find_map(|pane| {
+		let block = pane.git()?;
+		if !block.review || block.root != root.root || hosts::host_of(pane.id) != root.host {
+			return None;
+		}
+		if !matches!(&block.source, Some(ReviewSource::Branch { tip: existing, .. }) if *existing == tip)
+		{
+			return None;
+		}
+		let in_tab = app.session.tab_of(pane.id).is_some_and(|at| {
+			!app.session.tabs[at]
+				.glimpse
+				.is_some_and(|glimpse| glimpse.pane == pane.id)
+		});
+		in_tab.then_some(pane.id)
+	});
+	let id = if let Some(id) = existing {
+		app.session.set_review_source(id, Some(source));
+		if let Some(name) = name
+			&& let Some(at) = app.session.tab_of(id)
+		{
+			let tab = app.session.tabs[at].id;
+			app.session.name_tab(tab, Some(name));
+		}
+		id
+	} else {
+		let id = app.session.review_git(root, Some(source));
+		let _ = app.session.move_pane_to_new_tab(id);
+		if let Some(at) = app.session.tab_of(id) {
+			let tab = app.session.tabs[at].id;
+			app.session.name_tab(tab, name);
+		}
+		id
+	};
+	if focus {
+		app.session.focus(id);
+	} else {
+		#[cfg(native)]
+		shown.restore(&mut app.session);
+		#[cfg(not(native))]
+		if let Some(shown) = shown {
+			app.session.focus(shown);
+		}
+	}
+	app.render();
+	id
+}
+
 /// Syncs review `id` with its repository once it was read: picks the side,
 /// asks for its source's files, keeps a file open while the review has
 /// focus ([`follow`]), and rebuilds the sheet when its files changed.

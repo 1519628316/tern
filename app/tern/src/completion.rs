@@ -224,6 +224,17 @@ const COMMANDS: &[Cmd] = &[
 		dashes: Some(Arg::Path),
 		..cmd("open", "show files in file blocks beside this one")
 	},
+	Cmd {
+		flags: &[
+			JSON,
+			WINDOW,
+			valued("--base", "the branch, tag or commit to compare with", Arg::Text),
+			valued("--name", "a name for the review tab", Arg::Text),
+			flag("--focus", "show the review tab and focus it"),
+		],
+		args: &[Arg::Dir],
+		..cmd("review", "open a branch review against a base in a new tab")
+	},
 	Cmd { flags: SCRIPT, ..cmd("ls", "sessions, tabs and blocks") },
 	Cmd { flags: SCRIPT, ..cmd("inspect", "sessions, every pane and every client") },
 	Cmd {

@@ -109,6 +109,10 @@ in a commit's menu in a git block reviews that commit (**Review selected
 commits** with several selected reviews them as one change); **Review** in
 a branch's menu reviews that branch.
 
+From a shell, `tern review --base main` opens the focused checkout's branch
+review against `main` in a background tab; `--name` names it and `--focus`
+shows it. See [Command line review](../scripts/git.md#reviewing-a-branch-from-a-shell).
+
 - **Comments**: pick lines in the gutter (click, ⇧-click or drag) and
   press c, or **Comment** in the bar over the picked lines; or hover a
   line and click its **+**. Write the comment and press ⌘↩ (Ctrl+Enter).

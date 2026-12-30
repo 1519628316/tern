@@ -12,6 +12,9 @@
 //! way and go to [`super::transfer`], which answers once the files are in
 //! place; the files of this machine's own panes are here already.
 
+use std::path::PathBuf;
+
+use stencil_git::repos::{Opening, Place as RepoPlace};
 use stencil_i18n::tr;
 use stencil_ui::NodeId;
 
@@ -21,7 +24,7 @@ use super::{
 	services::Capability,
 };
 use crate::{
-	daemon::open::{Incoming, Place, Replier, Reply, Request, Transfer, Watch},
+	daemon::open::{Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch},
 	plugins::Origin,
 	session::{
 		Pane,
@@ -34,7 +37,9 @@ use crate::{
 #[derive(Default)]
 pub struct Opens {
 	/// Each command's blocks.
-	waits: Vec<Wait>,
+	waits:   Vec<Wait>,
+	/// Each `tern review` waiting for its checkout and branch to load.
+	reviews: Vec<PendingReview>,
 }
 
 /// One `tern open --wait`.
@@ -47,6 +52,20 @@ struct Wait {
 	dirty:     bool,
 	/// One closed with its changes discarded.
 	discarded: bool,
+}
+
+/// One `tern review` waiting for its checkout's repository and branch.
+struct PendingReview {
+	/// Its connection.
+	reply:    Replier,
+	/// What was asked.
+	review:   Review,
+	/// The checkout's place on its host, as `repos.open` resolved it.
+	place:    RepoPlace,
+	/// The pane the command ran in, whose session the tab opens in.
+	near:     Option<u64>,
+	/// The launcher's token when `--focus` asks the window to come forward.
+	activate: Option<String>,
 }
 
 /// The installer the shell calls once, after the mounts and before the
@@ -92,6 +111,10 @@ pub fn poll(app: &mut Tern) {
 fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incoming) {
 	if let Some(transfer) = request.transfer {
 		start_transfer(app, host, transfer, reply);
+		return;
+	}
+	if let Some(review) = &request.review {
+		start_review(app, host, &request, review.clone(), reply);
 		return;
 	}
 	let watches = match open(app, &request, host) {
@@ -152,6 +175,69 @@ fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: R
 		let error = tr!("stage.open.tern_on_a_phone_or_tablet_can").into_owned();
 		reply.send(&Reply::Failed { error });
 	}
+}
+
+/// Starts a `tern review`: once `review`'s checkout is found and read, opens
+/// its branch review in a new tab of the command pane's session and answers
+/// with its block.
+fn start_review(app: &mut Tern, host: HostId, request: &Request, review: Review, reply: Replier) {
+	let place = RepoPlace::new(host, PathBuf::from(&review.path));
+	let near = request
+		.pane
+		.filter(|&pane| app.session.pane(pane).is_some());
+	let activate = request
+		.activation_token
+		.clone()
+		.filter(|_| review.focus && hosts::on_this_machine(host));
+	let mut pending = PendingReview { reply, review, place, near, activate };
+	if !advance_review(app, &mut pending) {
+		app.opens.reviews.push(pending);
+	}
+}
+
+/// Advances `pending` once its checkout and branch are ready, answering its
+/// command then; says whether it is done.
+fn advance_review(app: &mut Tern, pending: &mut PendingReview) -> bool {
+	let place = match app.session.repos.open(&pending.place) {
+		Opening::Failed(error) => {
+			pending.reply.send(&Reply::Failed { error });
+			return true;
+		},
+		Opening::Finding => return false,
+		Opening::Open(root) => root,
+	};
+	pending.place = place;
+	let tip = {
+		let Some(repo) = app
+			.session
+			.repos
+			.get(&pending.place)
+			.filter(|repo| repo.ready)
+		else {
+			return false;
+		};
+		repo.snap.head.branch().map(str::to_owned)
+	};
+	let Some(tip) = tip else {
+		pending
+			.reply
+			.send(&Reply::Failed { error: tr!("stage.open.review_head_is_detached").into_owned() });
+		return true;
+	};
+	let id = super::git::review::open_branch_in_tab(
+		app,
+		pending.place.clone(),
+		tip,
+		pending.review.base.clone(),
+		pending.near,
+		pending.review.name.as_deref(),
+		pending.review.focus,
+	);
+	if let Some(token) = pending.activate.take() {
+		app.system.activate_app_with_token(token);
+	}
+	pending.reply.send(&Reply::Opened { blocks: vec![id] });
+	true
 }
 
 /// Opens `request`'s files on host `host`: the first beside the pane that
@@ -250,6 +336,9 @@ fn open(app: &mut Tern, request: &Request, host: HostId) -> Result<Vec<Watch>, S
 /// or clean, and answers once all closed. A command that went away is
 /// forgotten.
 pub fn sync(app: &mut Tern) {
+	let mut reviews = std::mem::take(&mut app.opens.reviews);
+	reviews.retain_mut(|pending| !advance_review(app, pending));
+	app.opens.reviews = reviews;
 	let Tern { opens, session, .. } = app;
 	opens.waits.retain_mut(|wait| {
 		let discarded = &mut wait.discarded;
@@ -288,9 +377,12 @@ pub fn sync(app: &mut Tern) {
 mod tests {
 	use std::{
 		io,
-		path::PathBuf,
+		path::{Path, PathBuf},
+		process::Command as Process,
 		time::{Duration, Instant},
 	};
+
+	use stencil_git::model::ReviewSource;
 
 	use super::*;
 	use crate::{
@@ -349,6 +441,7 @@ mod tests {
 			database: None,
 			crash: None,
 			transfer: None,
+			review: None,
 			activation_token: None,
 		}
 	}
@@ -444,5 +537,199 @@ mod tests {
 
 		send(&mut app, with_token(request(&[&plain], false))).expect("opens");
 		assert_eq!(activations(&app), [true]);
+	}
+
+	/// Runs `git ARGS…` in `dir` with a pinned identity and no user config.
+	fn review_git(dir: &Path, args: &[&str]) {
+		let output = Process::new("git")
+			.arg("-C")
+			.arg(dir)
+			.args(args)
+			.env("GIT_CONFIG_GLOBAL", "/dev/null")
+			.env("GIT_CONFIG_NOSYSTEM", "1")
+			.env("GIT_AUTHOR_NAME", "Tern Test")
+			.env("GIT_AUTHOR_EMAIL", "tern@example.invalid")
+			.env("GIT_COMMITTER_NAME", "Tern Test")
+			.env("GIT_COMMITTER_EMAIL", "tern@example.invalid")
+			.output()
+			.expect("git runs");
+		assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+	}
+
+	/// A checkout on `feature` with `develop` and `main` as other branches.
+	fn review_repo() -> (tempfile::TempDir, PathBuf) {
+		let dir = tempfile::tempdir().expect("tmp");
+		let root = dir.path().canonicalize().expect("canonical");
+		review_git(&root, &["init", "-q", "-b", "main"]);
+		std::fs::write(root.join("base.txt"), "base\n").expect("write");
+		review_git(&root, &["add", "base.txt"]);
+		review_git(&root, &["commit", "-q", "-m", "base"]);
+		review_git(&root, &["branch", "develop"]);
+		review_git(&root, &["checkout", "-q", "-b", "feature"]);
+		std::fs::write(root.join("feature.txt"), "feature\n").expect("write");
+		review_git(&root, &["add", "feature.txt"]);
+		review_git(&root, &["commit", "-q", "-m", "feature"]);
+		(dir, root)
+	}
+
+	/// A window on a checkout on `feature`.
+	fn review_window() -> (Tern, PathBuf, tempfile::TempDir) {
+		let (dir, root) = review_repo();
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, root.clone(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		(app, root, dir)
+	}
+
+	/// Sends `tern review` for `path` through the window's own socket and
+	/// answers until the command returns.
+	fn review_send(
+		app: &mut Tern,
+		path: &Path,
+		base: Option<&str>,
+		name: Option<&str>,
+		focus: bool,
+		near: Option<u64>,
+	) -> io::Result<Opened> {
+		let request = Request {
+			files:            Vec::new(),
+			place:            Place::Default,
+			pane:             near,
+			wait:             false,
+			database:         None,
+			crash:            None,
+			transfer:         None,
+			review:           Some(Review {
+				path: path.to_string_lossy().into_owned(),
+				base: base.map(str::to_owned),
+				name: name.map(str::to_owned),
+				focus,
+			}),
+			activation_token: None,
+		};
+		let listener = Listener::start(stencil_thread::Wake::Noop).expect("listener");
+		let socket = listener.socket().to_path_buf();
+		let command = stencil_thread::Builder::new("test-tern-review", stencil_thread::Qos::User)
+			.spawn(move || cli::in_window(&socket, &request))
+			.expect("spawn");
+		let deadline = Instant::now() + Duration::from_secs(15);
+		loop {
+			for incoming in listener.take() {
+				answer(app, hosts::LOCAL, incoming);
+			}
+			app.session.poll_git();
+			sync(app);
+			if command.is_finished() {
+				break;
+			}
+			assert!(Instant::now() < deadline, "the review request answers");
+			std::thread::sleep(Duration::from_millis(5));
+		}
+		command.join().expect("the command")
+	}
+
+	/// `tern review` opens a branch review of the checkout root in a named
+	/// background tab, against the chosen base, and leaves the shown tab and
+	/// focus alone.
+	#[test]
+	fn a_review_request_opens_a_named_background_tab_against_the_base() {
+		let (mut app, root, _dir) = review_window();
+		let sub = root.join("sub");
+		std::fs::create_dir(&sub).expect("subdir");
+		let user = app.session.focus_id().expect("a focused pane");
+		let shown = app.session.tab().map(|tab| tab.id);
+		let opened =
+			review_send(&mut app, &sub, Some("develop"), Some("Feature review"), false, Some(user))
+				.expect("the review opens");
+		assert_eq!(opened.blocks.len(), 1);
+		let id = opened.blocks[0];
+		let block = app.session.pane(id).and_then(Pane::git).expect("a review");
+		assert!(block.review);
+		assert_eq!(block.root, root, "the checkout root, not the subdirectory");
+		assert_eq!(
+			block.source.clone(),
+			Some(ReviewSource::Branch {
+				tip:  String::from("feature"),
+				base: Some(String::from("develop")),
+			})
+		);
+		let at = app.session.tab_of(id).expect("a review tab");
+		assert_eq!(app.session.tabs[at].name.as_deref(), Some("Feature review"));
+		assert_ne!(
+			app.session.tabs[at].id,
+			shown.expect("the shown tab"),
+			"the review has a tab of its own"
+		);
+		assert_eq!(app.session.focus_id(), Some(user), "focus stays on the command pane");
+		assert_eq!(app.session.tab().map(|tab| tab.id), shown, "the shown tab stays");
+	}
+
+	/// A second `tern review` for the same branch reuses its tab, changes its
+	/// base and name, and `focus` reveals it; without a name the old one stays.
+	#[test]
+	fn a_review_reuses_the_branch_tab_and_focus_reveals_it() {
+		let (mut app, root, _dir) = review_window();
+		let user = app.session.focus_id().expect("a focused pane");
+		let first = review_send(&mut app, &root, Some("develop"), Some("One"), false, Some(user))
+			.expect("the review opens");
+		let id = first.blocks[0];
+		let tabs = app.session.tabs.len();
+		let second = review_send(&mut app, &root, Some("main"), Some("Two"), false, Some(user))
+			.expect("the review is reused");
+		assert_eq!(second.blocks, first.blocks, "the same review");
+		assert_eq!(app.session.tabs.len(), tabs, "no second tab");
+		assert_eq!(
+			app.session
+				.pane(id)
+				.and_then(Pane::git)
+				.and_then(|block| block.source.clone()),
+			Some(ReviewSource::Branch {
+				tip:  String::from("feature"),
+				base: Some(String::from("main")),
+			})
+		);
+		let at = app.session.tab_of(id).expect("a review tab");
+		assert_eq!(app.session.tabs[at].name.as_deref(), Some("Two"));
+		assert_eq!(app.session.focus_id(), Some(user));
+
+		let focused = review_send(&mut app, &root, Some("develop"), None, true, Some(user))
+			.expect("the review focuses");
+		assert_eq!(focused.blocks, vec![id]);
+		assert_eq!(app.session.focus_id(), Some(id), "the review is focused");
+		let at = app.session.tab_of(id).expect("a review tab");
+		assert_eq!(app.session.tab().map(|tab| tab.id), Some(app.session.tabs[at].id));
+		assert_eq!(app.session.tabs[at].name.as_deref(), Some("Two"), "no name keeps it");
+	}
+
+	/// `tern review` opens in the asking pane's session even while another
+	/// tab is shown, without revealing its new tab.
+	#[test]
+	fn a_review_opens_in_the_asking_panes_session_without_showing_it() {
+		let (mut app, root, _dir) = review_window();
+		let user = app.session.focus_id().expect("a focused pane");
+		let user_space = app.session.pane_space(user).expect("a space");
+		app.session.new_tab();
+		let shown = app.session.tab().map(|tab| tab.id);
+		let shown_focus = app.session.focus_id().expect("the new tab's pane");
+		let opened = review_send(&mut app, &root, Some("develop"), None, false, Some(user))
+			.expect("the review opens");
+		let id = opened.blocks[0];
+		let at = app.session.tab_of(id).expect("a review tab");
+		assert_eq!(app.session.tabs[at].space, user_space);
+		assert_ne!(app.session.tabs[at].id, shown.expect("the shown tab"));
+		assert_eq!(app.session.focus_id(), Some(shown_focus));
+		assert_eq!(app.session.tab().map(|tab| tab.id), shown);
+	}
+
+	/// A detached HEAD cannot be reviewed as a branch; the request names why.
+	#[test]
+	fn a_review_request_on_a_detached_checkout_fails() {
+		let (mut app, root, _dir) = review_window();
+		let user = app.session.focus_id().expect("a focused pane");
+		review_git(&root, &["checkout", "-q", "--detach"]);
+		let error = review_send(&mut app, &root, Some("develop"), None, false, Some(user))
+			.expect_err("detached HEAD fails");
+		assert!(error.to_string().contains("HEAD is detached"), "{error}");
 	}
 }

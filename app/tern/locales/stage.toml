@@ -31769,6 +31769,9 @@ vi = "Đã chờ {minutes} phút"
 zh-Hans = "已等待 {minutes} 分钟"
 zh-Hant = "已等待 {minutes} 分鐘"
 
+[stage.open.review_head_is_detached]
+en = "cannot open a branch review: HEAD is detached"
+
 [stage.open.a_preview_shows_one_file]
 en = "a preview shows one file"
 ar = "تعرض المعاينة ملفًا واحدًا"

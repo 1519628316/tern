@@ -720,6 +720,12 @@ vi = "`tern open` hiển thị từng tệp trong một khối bên cạnh khố
 zh-Hans = "`tern open` 在运行命令的块旁打开文件块（若无该块，则在\n当前聚焦的块旁打开），并将光标移到 LINE 行、COL 列。若文件已打开，\n则聚焦现有文件块，除非用 --split 或 --tab 新建块。--preview\n在标签页的预览块中打开一个文件，不改变焦点。如果\nTern 未运行，则会启动 Tern。--wait 会等到打开的所有块\n都关闭（或最后一个窗口关闭）后返回：所有文件均已保存或无改动时返回 0，\n有未保存的改动被丢弃时返回 1。因此，EDITOR='tern open --wait' 可在 Shell 旁编辑 Git\n提交消息。"
 zh-Hant = "`tern open` 在執行命令的區塊旁開啟檔案區塊（若無該區塊，則在\n目前聚焦的區塊旁開啟），並將游標移到 LINE 行、COL 列。若檔案已開啟，\n則聚焦現有檔案區塊，除非用 --split 或 --tab 新增區塊。--preview\n在分頁的預覽區塊中開啟一個檔案，不改變焦點。如果\nTern 未執行，則會啟動 Tern。--wait 會等到開啟的所有區塊\n都關閉（或最後一個視窗關閉）後返回：所有檔案均已儲存或無變更時返回 0，\n有未儲存的變更被丟棄時返回 1。因此，EDITOR='tern open --wait' 可在 Shell 旁編輯 Git\n提交訊息。"
 
+[daemon.cli.review_details]
+en = "`tern review` opens a branch review of the checkout holding DIR (default the current directory) against REF, in a new tab of the session showing the command. Without --base it uses the branch's default base branch, as the Branch widget does. --name names the tab and --focus shows and focuses it; otherwise the tab stays in the background and the shown session, tab and focus stay as they are. An open review of the same branch in this window is reused: its base and name change instead of opening another tab. DIR must be in a checkout on a branch, not a detached HEAD, and a Tern window must be showing the command."
+
+[daemon.cli.review_takes_a_directory]
+en = "`tern review` takes a directory, not {dir}"
+
 [daemon.cli.db_details]
 en = "`tern db` opens a SQLite database (or a .sqbpro project) in a database\nblock: read-only with --read-only; then each --sql file runs against it\nin order, --table shows that table in Browse, and --import-csv opens\nImport CSV with the files. --split right|down or --tab place it; a block\nalready showing the database the same way takes the request instead."
 ar = "يفتح `tern db` قاعدة بيانات SQLite (أو مشروع .sqbpro) في كتلة\nقاعدة بيانات: للقراءة فقط مع --read-only؛ ثم ينفّذ ملفات --sql عليها\nبالترتيب، ويعرض --table الجدول المحدد في «استعراض»، ويفتح --import-csv\nواجهة «استيراد CSV» بالملفات المحددة. يحدّد --split right|down أو --tab موضع الكتلة؛\nوإذا كانت هناك كتلة تعرض قاعدة البيانات بالطريقة نفسها، تتلقى الطلب بدلًا من فتح كتلة جديدة."
@@ -15164,6 +15170,12 @@ ur = "کوئی Tern ونڈو یہ پین نہیں دکھا رہی"
 vi = "không có cửa sổ Tern nào hiển thị khung này"
 zh-Hans = "没有 Tern 窗口显示此窗格"
 zh-Hant = "沒有 Tern 視窗顯示此窗格"
+
+[daemon.open.no_window_takes_review_requests]
+en = "no Tern window takes review requests"
+
+[daemon.open.window_showing_pane_too_old_review]
+en = "the Tern window showing this pane is too old for reviews; update Tern on its machine"
 
 [daemon.open.window_showing_pane_too_old_transfer]
 en = "the Tern window showing this pane is too old to transfer files; update Tern on its machine"
