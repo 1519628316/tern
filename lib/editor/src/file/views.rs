@@ -977,7 +977,7 @@ impl FileView {
 			},
 			Mode::Archive => {
 				if let Some(archive) = self.views.archive {
-					ui.focus(archive.root());
+					archive.with(ui, |ui, archive| archive.focus(ui));
 				}
 			},
 			Mode::Diagram => {

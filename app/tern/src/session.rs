@@ -2785,13 +2785,21 @@ impl Session {
 		let covering = self.uncover_tab(index);
 		self.end(&covering);
 		self.keep_closed(index);
-		self.drop_tab(index);
+		let return_focus = self
+			.tab()
+			.filter(|_| index == self.nav.active)
+			.and_then(|tab| tab.return_focus);
+		self.drop_tab_returning_to(index, return_focus);
 	}
 
 	/// Closes tab `index` and ends its programs, for good: it went to
 	/// another machine, or its session closed. The panes blocks opened over
 	/// its panes had parked end with it ([`Self::uncover_tab`]).
 	pub fn drop_tab(&mut self, index: usize) {
+		self.drop_tab_returning_to(index, None);
+	}
+
+	fn drop_tab_returning_to(&mut self, index: usize, return_focus: Option<u64>) {
 		if index >= self.tabs.len() {
 			return;
 		}
@@ -2799,7 +2807,11 @@ impl Session {
 		let tab = self.remove_tab(index);
 		ended.extend(tab.blocks());
 		self.end(&ended);
-		self.touch();
+		if let Some(pane) = return_focus.filter(|&id| self.tab_of(id).is_some()) {
+			self.focus(pane);
+		} else {
+			self.touch();
+		}
 	}
 
 	/// Remember the terminal we are leaving, not a background tab that
