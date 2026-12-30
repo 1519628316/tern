@@ -2438,6 +2438,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			let ready = proxy.clone();
 			self.renderer.on_pipeline_ready(move || ready.wake());
 			let wake = Wake::new(move || proxy.wake());
+			// Headless sessions leave this off: their shots wait for the fonts.
+			#[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+			self.doc.ui().fonts.defer_fallback(wake.clone());
 			crate::Pane::waker(&mut *self.doc, wake);
 			self.channel_attach(host);
 		}
