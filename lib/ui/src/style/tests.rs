@@ -5609,6 +5609,52 @@ fn has_far_sibling_invalidation_skips_unrelated_and_matches_full_restyle() {
 	assert_matches_full(&mut shift_doc, &shift_rows, "mid and end removed");
 }
 
+/// Removing large checklist sections must not invalidate earlier rows for
+/// selectors that can only see the sections themselves, not their contents.
+#[test]
+fn sibling_has_ignores_removed_checklist_contents() {
+	let mut doc = doc_with(
+		".row:has(~ [data-role='slider']) { margin-left: 7px }
+		 .hover-row:has(~ :hover) { margin-top: 5px }",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let rows: Vec<_> = (0..96)
+		.map(|i| el(&mut doc, list, Tag::Div, if i % 2 == 0 { "row" } else { "hover-row" }))
+		.collect();
+	el(&mut doc, list, Tag::Div, "");
+	let checklist = el(&mut doc, list, Tag::Div, "checklist");
+	let item = el(&mut doc, checklist, Tag::Div, "item");
+	doc.set_attr(item, "data-role", "slider");
+	doc.node_mut(item)
+		.element_state
+		.set(ElementState::HOVER, true);
+	for _ in 0..72 {
+		el(&mut doc, checklist, Tag::Div, "item");
+	}
+	restyle(&mut doc);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 0.0);
+
+	doc.detach(checklist);
+	let dirty = rows
+		.iter()
+		.filter(|&&row| doc.node(row).dirty.contains(Dirty::STYLE))
+		.count();
+	assert_eq!(dirty, 0, "removing the checklist invalidated unrelated earlier rows");
+
+	doc.set_attr(checklist, "data-role", "slider");
+	doc.node_mut(checklist)
+		.element_state
+		.set(ElementState::HOVER, true);
+	doc.append(list, checklist);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 7.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 5.0);
+	doc.remove(checklist);
+	assert_eq!(px(&style(&mut doc, rows[0]), Property::MarginLeft), 0.0);
+	assert_eq!(px(&style(&mut doc, rows[1]), Property::MarginTop), 0.0);
+}
+
 /// Separate sheets carrying the same `@scope (roots) to (limits)` share their
 /// bounded scope cache key without colliding with other limits on the same
 /// root.

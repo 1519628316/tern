@@ -1477,9 +1477,13 @@ impl HasAnchors {
 		if self.far_any_leaf {
 			return true;
 		}
+		// At the depth limit only the changed element can match. Scanning
+		// below it can turn a large, unrelated subtree into every group and
+		// force a walk of all earlier siblings.
+		let reaches_below = self.far_open || level < self.far_depth;
 		if self.far_ungrouped
 			&& (!change.subtree
-				|| !leaf
+				|| (reaches_below && !leaf)
 				|| doc.nodes[node]
 					.element_state
 					.intersection(self.far_leaf_states)
@@ -1487,7 +1491,7 @@ impl HasAnchors {
 		{
 			return true;
 		}
-		if change.subtree && !leaf && self.far_groups != 0 {
+		if reaches_below && change.subtree && !leaf && self.far_groups != 0 {
 			let b = *below.get_or_insert_with(|| has_args.below(doc, node));
 			if (b & self.far_groups) != 0 {
 				return true;
