@@ -1168,8 +1168,8 @@ impl View {
 			kinds::web::discard(ui, &mut st.resources.webs, m);
 		}
 		kinds::web::clear(ui, &mut st.resources.webs, st.regions);
-		// A virtualized fold retains detached heads/lines for its next
-		// mount. They are not descendants of the regions we discard below.
+		// A head's pictures and held steps, and the line of a step that shows
+		// none, can be detached: no descendants of the regions discarded below.
 		for head in std::mem::take(&mut st.transcript.folds).into_values() {
 			head.remove(ui, st);
 		}

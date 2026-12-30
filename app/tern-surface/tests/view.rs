@@ -18930,6 +18930,34 @@ fn a_runs_page_long_screenshots_fill_their_tiles_and_a_broken_one_reads_its_name
 	assert_eq!(held, [[768, 1536], [1200, 300]]);
 }
 
+/// The tiles go with the head as its run leaves the window; the decoded
+/// picture stays, so scrolling back shows it at once.
+#[test]
+fn a_runs_pictures_show_at_once_when_it_scrolls_back() {
+	let mut pane = Pane::new();
+	pane.work = true;
+	let (blob, wire) = image_png(160, 100);
+	pane.screen.feed(&wire);
+	let mut shoot = bash("t0", "Shoot it", "done");
+	shoot["c"] = json!([{"id": "i0", "k": "image", "p": {"blob": blob, "alt": "shot.png"}}]);
+	let mut nodes = vec![shoot, bash("t1", "Look at it", "done")];
+	nodes.extend((0..200).map(|i| answer(&format!("a{i}"))));
+	pane.clip(240.0);
+	pane.main(&nodes);
+	pane.scroll_to(0.0);
+	pane.fit();
+	let tile = with_class(&pane, "sf-work-shot")[0];
+	image_callbacks_until(&mut pane, |pane| pane.app.ui.has_class(tile, "sf-thumb-ready"));
+	pane.scroll_end();
+	pane.fit();
+	assert!(!pane.app.ui.contains(tile), "scrolled away");
+	pane.scroll_to(0.0);
+	pane.fit();
+	let tiles = with_class(&pane, "sf-work-shot");
+	assert_eq!(tiles.len(), 1);
+	assert!(pane.app.ui.has_class(tiles[0], "sf-thumb-ready"), "no placeholder on the way back");
+}
+
 /// The lightbox steps through tool results and read galleries in transcript
 /// order.
 #[test]
@@ -19049,6 +19077,61 @@ fn a_packed_runs_head_and_lines_come_back_with_its_column() {
 	pane.fit();
 	assert_eq!(shown(&pane), first, "scrolled back");
 }
+/// A window scrolled through a long chat holds the heads and lines of the
+/// runs in it, not of every run it went past: letting go of the view, as a
+/// reconnect does, then costs a window of them.
+#[test]
+fn runs_scrolled_away_leave_no_heads_or_lines_behind() {
+	let nodes: Vec<Value> = (0..40)
+		.flat_map(|run| {
+			let steps = (0..4)
+				.map(move |step| ran(&format!("t{run}.{step}"), &format!("Step {run}.{step}"), "done"));
+			steps.chain([answer(&format!("a{run}"))])
+		})
+		.collect();
+	let drawn = |pane: &Pane| {
+		["sf-work-head", "sf-work-shots", "sf-work-more", "sf-work-line"]
+			.map(|class| with_class(pane, class))
+			.concat()
+	};
+	let mut pane = Pane::new();
+	pane.work = true;
+	pane.clip(240.0);
+	pane.main(&nodes);
+	pane.scroll_to(0.0);
+	pane.fit();
+	let opened = work_line(&pane, "Step 0.1");
+	pane.click(opened);
+	pane.sync();
+	assert!(!folds(&pane, "t0.1"), "the line opens its step");
+	let mut seen = Vec::new();
+	let mut top = 0.0;
+	while top < pane.app.ui.max_scroll(pane.host)[1] {
+		pane.scroll_to(top);
+		pane.fit();
+		seen.extend(drawn(&pane));
+		top += 200.0;
+	}
+	pane.scroll_end();
+	pane.fit();
+	let shown = drawn(&pane);
+	let left = seen
+		.iter()
+		.filter(|&&el| pane.app.ui.contains(el) && !shown.contains(&el))
+		.count();
+	assert_eq!(left, 0, "heads and lines kept out of the window");
+	// What the user opened is the run's, not its elements': it comes back.
+	pane.scroll_to(0.0);
+	pane.fit();
+	assert!(!folds(&pane, "t0.1"), "the step opened stays open");
+	let line = work_line(&pane, "Step 0.1");
+	assert_ne!(line, opened, "drawn anew");
+	pane.click(line);
+	pane.sync();
+	pane.pass(FOLDED_MS);
+	assert!(folds(&pane, "t0.1"), "a line drawn again folds its step back");
+}
+
 #[test]
 fn calls_in_a_compact_column_are_steps_of_the_run_around_it() {
 	// The lines sit in the column, before the call each stands for.
