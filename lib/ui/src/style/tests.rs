@@ -2368,6 +2368,21 @@ fn has_matches_relative_to_its_anchor() {
 	assert!(has(&doc, wrap, ":has(:is(.a img))"));
 	assert!(!has(&doc, body, ":has(.card + .x .a)") && has(&doc, body, ":has(.card + .x .b)"));
 	assert!(has(&doc, inner, ":not(:has(*))"));
+	// Below the sibling its leading steps end at, not below one they skip.
+	let last = el(&mut doc, body, Tag::Div, "y");
+	let deep = el(&mut doc, last, Tag::Div, "c");
+	el(&mut doc, deep, Tag::Span, "d");
+	assert!(has(&doc, card, ":has(~ .x ~ .y .d)") && has(&doc, card, ":has(~ .x + .y > .c > .d)"));
+	assert!(!has(&doc, card, ":has(~ .x ~ .y .b)") && !has(&doc, card, ":has(~ .x ~ .y > .d)"));
+	assert!(!has(&doc, card, ":has(~ .y ~ .x)") && !has(&doc, card, ":has(~ .y .y)"));
+	// A part belongs to the nearest host above it, here the sibling itself.
+	doc.set_attr(last, "data-component", "y");
+	doc.set_attr(deep, "part", "label");
+	assert!(has(&doc, card, ":has(~ .y:is(body *)::part(label))"));
+	doc.set_attr(deep, "data-component", "c");
+	let nested = el(&mut doc, deep, Tag::Span, "");
+	doc.set_attr(nested, "part", "inner");
+	assert!(!has(&doc, card, ":has(~ .y:is(body *)::part(inner))"));
 }
 
 #[test]
