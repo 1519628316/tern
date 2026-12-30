@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 
+#### Tabs
+
+- Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
