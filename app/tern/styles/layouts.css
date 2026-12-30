@@ -591,9 +591,8 @@
 				/* its fill shows at once: the gliding fill hands it back on the frame it lands (tabbar.rs end_motion) */
 				transition: color 0.15s var(--ease);
 			}
-			> .tn-dk {
-				display: none;
-				--dk: 16px;
+			.tn-tab-icon.flat {
+				margin-right: -2px;
 			}
 			/* where tabs are text alone, one icon per block (tabbar.rs faces): the
 	   others quieter, then the focused one's, set beside the title it names.
@@ -602,12 +601,7 @@
 			.fc {
 				display: flex;
 				align-items: center;
-				flex: none;
 				gap: 5px;
-				margin-right: -2px;
-				&:empty {
-					display: none;
-				}
 			}
 			/* a program's symbol is sized so its strokes stand as tall as a Nerd
 	   Fonts glyph's ink: as tall as a session's icon */
@@ -870,8 +864,7 @@
 			gap: 10px;
 			margin-right: 10px;
 			border-radius: 10px;
-			> .tn-dk {
-				display: inline-block;
+			.tn-dk {
 				--dk: 20px;
 			}
 			/* the title and path give way last: see the side list's .keys (tabs.css) */

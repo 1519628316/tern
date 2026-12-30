@@ -121,6 +121,10 @@ versions (`src/changelog.rs`).
 - The window could freeze while Carly waited for her heartbeat checklist to load
 - With omp's Tool Activity on Concise, calls made together with a file read split Fold work's run and stayed outside it
 
+#### Tabs
+
+- Holding a modifier to show tab numbers no longer shifts the tabs or their titles
+
 ## 1.0.7
 
 ### Changed

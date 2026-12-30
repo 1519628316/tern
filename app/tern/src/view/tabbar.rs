@@ -2635,7 +2635,8 @@ mod tests {
 		assert!(app.ui.has_class(first, "post"));
 		for (i, root) in [last, first, middle].into_iter().enumerate() {
 			assert_eq!(tabrow::number(&app.ui, root), Some(i));
-			assert_eq!(app.ui.text_content(child(&app.ui, root, "tn-num")), (i + 1).to_string());
+			let icon = child(&app.ui, root, "tn-tab-icon");
+			assert_eq!(app.ui.text_content(child(&app.ui, icon, "tn-num")), (i + 1).to_string());
 		}
 	}
 
