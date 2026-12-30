@@ -53,9 +53,10 @@ use crate::{
 
 /// Lines per cold page.
 pub(crate) const PAGE: usize = 128;
-/// Recent lines kept unpacked (the tail holds up to `HOT + PAGE`, or
+/// Recent lines kept unpacked (the tail holds up to `HOT + PAGE`,
 /// `HOT + BURST_PAGES * PAGE` once streaming past `BURST_THRESHOLD` cold
-/// pages).
+/// pages, or up to [`BURST_HOT_MAX`] during an active eviction burst on a
+/// bounded scrollback before going idle).
 const HOT: usize = 32;
 /// Cold pages sealed together once a scrollback is in a streaming burst,
 /// amortizing packer wakeups while keeping peak unpacked lines bounded.
@@ -1091,17 +1092,72 @@ impl Scrollback {
 		self.slab.drop_spares();
 	}
 
+	/// Seals up to `count` pages from the front of `hot`, admitting only what
+	/// the background packer can accept without synchronous packing on the
+	/// calling thread. Returns `true` if any async page was admitted (so
+	/// remaining pages wait for the next idle wake), `false` if the backlog
+	/// was full (in which case a room wake was registered when `pending` is
+	/// empty) or packing ran synchronously (pinned clock / wasm32).
+	fn seal_hot_admitted(&mut self, count: usize, #[cfg(native)] wake: &Wake) -> bool {
+		self.trim_open();
+		let in_flight = self.pending.len();
+		let spare_cap = (in_flight.min(2) + count).min(SPARE_PAGES) * PAGE;
+		self.spares.truncate(spare_cap);
+		#[cfg(native)]
+		let wake_on_room = self.pending.is_empty().then_some(wake);
+		let Some(admitted) = Packed::try_batch(
+			count,
+			#[cfg(native)]
+			wake_on_room,
+			|| {
+				let page = take_page(&mut self.hot);
+				let meta = PageLandmarks::of(&page);
+				(page, meta)
+			},
+		) else {
+			self.seal_hot(count);
+			return false;
+		};
+		let sealed_any = !admitted.is_empty();
+		for (packed, (landmarks, prompts)) in admitted {
+			self.pending.push_back(self.base + self.pages.len() as u64);
+			self.pages.push_back(Page {
+				packed: Some(packed),
+				lines: OnceCell::new(),
+				landmarks,
+				links_cleared: false,
+				prompts,
+			});
+		}
+		sealed_any
+	}
+
 	/// Non-blocking collection of finished packer results when a pane goes
 	/// quiet between pty reads, preventing finished cell buffers from sitting
-	/// uncollected until the next page seals. While pages still pack, `wake`
-	/// is woken after the last of them, for the owner to collect again.
+	/// uncollected until the next page seals. Deferred burst pages are handed
+	/// to the packer only up to its available backlog per call so the UI or
+	/// daemon loop never packs overflow pages synchronously; while pages
+	/// remain pending or deferred, `wake` is armed to drive the next pass.
 	pub(crate) fn poll_ready(&mut self, #[cfg(native)] wake: &Wake) {
 		self.burst_drops = 0;
+		self.poll_pending();
 		let excess = self.hot.len().saturating_sub(HOT) / PAGE;
+		#[cfg(native)]
+		let mut async_sealed = false;
 		if excess > 0 {
-			self.seal_hot(excess);
+			let sealed = self.seal_hot_admitted(
+				excess,
+				#[cfg(native)]
+				wake,
+			);
+			#[cfg(native)]
+			{
+				async_sealed = sealed;
+			}
+			#[cfg(not(native))]
+			let _ = sealed;
 		}
-		if self.hot.capacity() > (HOT + BURST_PAGES * PAGE) * 2 {
+		if self.hot.len() < HOT + PAGE && self.hot.capacity() > (HOT + BURST_PAGES * PAGE) * 2 {
 			self.hot.shrink_to(HOT + BURST_PAGES * PAGE);
 		}
 		self.poll_pending();
@@ -1116,6 +1172,13 @@ impl Scrollback {
 		{
 			self.poll_pending();
 		}
+		// If the admitted slice already completed before we armed a wake and
+		// more deferred burst pages remain in `hot`, schedule one more idle
+		// pass so they drain promptly without synchronous packing here.
+		#[cfg(native)]
+		if async_sealed && self.pending.is_empty() && self.hot.len().saturating_sub(HOT) >= PAGE {
+			wake.wake();
+		}
 		// Pages packed in place hand their buffers back without ever pending.
 		self.spares.truncate(PAGE);
 	}
@@ -1123,7 +1186,7 @@ impl Scrollback {
 	/// Whether an idle scrollback has nothing left to collect or give back.
 	#[cfg(all(test, unix))]
 	pub(crate) const fn is_collected(&self) -> bool {
-		self.pending.is_empty() && self.spares.len() <= PAGE
+		self.pending.is_empty() && self.hot.len() < HOT + PAGE && self.spares.len() <= PAGE
 	}
 
 	/// Number of cold pages currently stored.
@@ -2714,7 +2777,7 @@ mod tests {
 			&wake,
 		);
 		#[cfg(native)]
-		while !sb.pending.is_empty() {
+		while !sb.pending.is_empty() || sb.hot.len() >= HOT + PAGE {
 			woken
 				.recv_timeout(std::time::Duration::from_secs(30))
 				.expect("idle seal wakes owner");
@@ -2735,7 +2798,8 @@ mod tests {
 		};
 
 		// Default 2000-line cap stays in non-blocking burst ring mode (0 cold
-		// pages in steady state) and shrinks `hot` capacity once idle.
+		// pages in steady state) and drains incrementally on idle without
+		// sealing more than the packer backlog in one `poll_ready` call.
 		let mut sb_default = Scrollback::new();
 		for n in 0..6000 {
 			sb_default.push_back(make(n));
@@ -2756,12 +2820,20 @@ mod tests {
 			&wake,
 		);
 		#[cfg(native)]
-		while !sb_default.pending.is_empty() {
+		assert!(
+			sb_default.cold_pages() <= 8,
+			"first idle poll must not synchronously seal past packer BACKLOG (sealed {})",
+			sb_default.cold_pages()
+		);
+		#[cfg(native)]
+		while !sb_default.pending.is_empty() || sb_default.hot.len() >= HOT + PAGE {
 			woken
 				.recv_timeout(std::time::Duration::from_secs(30))
 				.expect("idle seal wakes owner");
 			sb_default.poll_ready(&wake);
 		}
+		assert_eq!(sb_default.cold_pages(), 15);
+		assert!(sb_default.hot.len() < HOT + PAGE);
 		assert!(
 			sb_default.hot.capacity() <= (HOT + BURST_PAGES * PAGE) * 2,
 			"poll_ready shrinks oversized hot capacity (was {cap_before}, now {})",
@@ -2811,7 +2883,7 @@ mod tests {
 			&wake2,
 		);
 		#[cfg(native)]
-		while !sb.pending.is_empty() {
+		while !sb.pending.is_empty() || sb.hot.len() >= HOT + PAGE {
 			woken2
 				.recv_timeout(std::time::Duration::from_secs(30))
 				.expect("idle seal wakes owner");

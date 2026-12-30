@@ -343,30 +343,23 @@ impl Shown<'_> {
 	/// drawn ahead of the shell (`screen/ahead.rs`).
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
-		let mut out = Vec::new();
-		self.runs_into(row, &mut out);
-		out
-	}
-
-	/// [`Shown::runs`], writing into `out` and reusing its `Vec` and per-run
-	/// `String`/`clusters` allocations across rows.
-	pub fn runs_into(&self, row: u16, out: &mut Vec<Run>) {
 		let Some(frozen) = self.frozen else {
-			self.screen.runs_into(row, out);
-			self.screen.ahead_text(row, out);
-			return;
+			let mut runs = self.screen.runs(row);
+			self.screen.ahead_text(row, &mut runs);
+			return runs;
 		};
-		let Some(line) = frozen.frame.lines.get(usize::from(row)) else {
-			out.clear();
-			return;
-		};
-		Screen::line_runs_into(
-			line,
-			frozen.selection,
-			frozen.marker.as_ref(),
-			frozen.first + u64::from(row),
-			out,
-		);
+		frozen
+			.frame
+			.lines
+			.get(usize::from(row))
+			.map_or_default(|line| {
+				Screen::line_runs(
+					line,
+					frozen.selection,
+					frozen.marker.as_ref(),
+					frozen.first + u64::from(row),
+				)
+			})
 	}
 
 	/// Range-row counterpart of [`Screen::has_tall_multicell_at_range`].
@@ -389,36 +382,26 @@ impl Shown<'_> {
 	/// Range-row counterpart of [`Shown::runs`].
 	#[must_use]
 	pub fn runs_at_range(&self, row: i64) -> Vec<Run> {
-		let mut out = Vec::new();
-		self.runs_at_range_into(row, &mut out);
-		out
-	}
-
-	/// Range-row counterpart of [`Shown::runs_into`].
-	pub fn runs_at_range_into(&self, row: i64, out: &mut Vec<Run>) {
 		let Some(frozen) = self.frozen else {
-			self.screen.runs_at_range_into(row, out);
+			let mut runs = self.screen.runs_at_range(row);
 			if let Ok(vis) = u16::try_from(row + self.screen.scroll.offset as i64)
 				&& usize::from(vis) < self.screen.rows
 			{
-				self.screen.ahead_text(vis, out);
+				self.screen.ahead_text(vis, &mut runs);
 			}
-			return;
+			return runs;
 		};
-		let Some(line) = usize::try_from(row)
+		usize::try_from(row)
 			.ok()
 			.and_then(|r| frozen.frame.lines.get(r))
-		else {
-			out.clear();
-			return;
-		};
-		Screen::line_runs_into(
-			line,
-			frozen.selection,
-			frozen.marker.as_ref(),
-			frozen.first.wrapping_add_signed(row),
-			out,
-		);
+			.map_or_default(|line| {
+				Screen::line_runs(
+					line,
+					frozen.selection,
+					frozen.marker.as_ref(),
+					frozen.first.wrapping_add_signed(row),
+				)
+			})
 	}
 
 	/// [`Screen::cursor`] of what shows.
@@ -799,22 +782,6 @@ mod tests {
 		s.feed(b"\x1b[?2026h\rchanged\x1b\x1b[?2026l");
 		assert!(s.synchronized(), "unfinished ESC kept sync open");
 		assert_eq!(text(s.shown(), 0), "frame1");
-	}
-
-	#[test]
-	fn runs_into_reuses_buffers_and_matches_runs() {
-		let mut s = Screen::new(20, 4);
-		s.feed("plain \x1b[31mred\x1b[0m\r\n日本語\r\ne\u{301}x\r\n".as_bytes());
-		let mut buf = Vec::new();
-		for row in 0..4 {
-			s.shown().runs_into(row, &mut buf);
-			assert_eq!(buf, s.shown().runs(row), "row {row} matches");
-			s.shown().runs_at_range_into(i64::from(row), &mut buf);
-			assert_eq!(buf, s.shown().runs_at_range(i64::from(row)), "range {row} matches");
-		}
-		// Blank row clears `buf`.
-		s.shown().runs_into(3, &mut buf);
-		assert!(buf.is_empty());
 	}
 
 	#[test]

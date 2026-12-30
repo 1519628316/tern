@@ -590,6 +590,25 @@ impl Packed {
 		send_batch(pages, slab)
 	}
 
+	/// Submits up to `max` pages to the packer thread without packing any page
+	/// synchronously on the calling thread. Returns `None` when packing must
+	/// run synchronously (clock pinned, no packer threads, or wasm32), or
+	/// `Some(admitted)` with at most [`BACKLOG`] async pages. When `admitted`
+	/// is empty because [`BACKLOG`] is saturated, registers `wake_on_room` to
+	/// fire once a packer slot opens.
+	pub(super) fn try_batch<M>(
+		max: usize,
+		#[cfg(native)] wake_on_room: Option<&Wake>,
+		next_page: impl FnMut() -> (Vec<Line>, M),
+	) -> Option<Vec<(Self, M)>> {
+		try_send_batch(
+			max,
+			#[cfg(native)]
+			wake_on_room,
+			next_page,
+		)
+	}
+
 	/// `lines`, packed on this thread into `slab`; [`Packed::poll`] hands their
 	/// cell buffers back.
 	pub(super) fn here_in(lines: Vec<Line>, slab: &mut PageSlab) -> Self {
@@ -1043,12 +1062,14 @@ fn deflate_live(bytes: &[u8], codec: Codec, strip_links: bool) -> Result<Box<[u8
 #[cfg(native)]
 struct Packer {
 	/// Jobs not started yet, at most [`BACKLOG`].
-	waiting:  AtomicUsize,
+	waiting:     AtomicUsize,
+	/// Whether any idle poller registered a wake waiting for [`BACKLOG`] room.
+	has_waiters: AtomicBool,
 	/// Jobs not finished yet.
-	progress: Arc<Progress>,
+	progress:    Arc<Progress>,
 	/// Pending job queue and sleeper count; `None` when the OS started no
 	/// packer thread.
-	queue:    Option<Arc<Queue>>,
+	queue:       Option<Arc<Queue>>,
 }
 
 #[cfg(native)]
@@ -1063,6 +1084,7 @@ struct Queue {
 struct QueueState {
 	jobs:     VecDeque<Job>,
 	sleepers: usize,
+	waiters:  Vec<Wake>,
 }
 
 /// A page handed to a packer thread.
@@ -1080,7 +1102,19 @@ impl Job {
 		// Bound in this order so unwinding drops job-owned data before
 		// publishing completion too.
 		let Self { completion, slot } = self;
-		PACKER.waiting.fetch_sub(1, Ordering::Relaxed);
+		PACKER.waiting.fetch_sub(1, Ordering::SeqCst);
+		if PACKER.has_waiters.load(Ordering::SeqCst)
+			&& let Some(queue) = &PACKER.queue
+		{
+			let waiters = {
+				let mut state = queue.inner.lock();
+				PACKER.has_waiters.store(false, Ordering::Release);
+				std::mem::take(&mut state.waiters)
+			};
+			for wake in waiters {
+				wake.wake();
+			}
+		}
 		let Some(lines) = slot.take_queued() else {
 			// The pages queued before this one are packed all the same.
 			slot.wake_owner();
@@ -1199,9 +1233,10 @@ static PACKER: LazyLock<Packer> = LazyLock::new(|| {
 		}
 	}
 	Packer {
-		waiting:  AtomicUsize::new(0),
-		progress: Arc::new(Progress::default()),
-		queue:    (started > 0).then_some(queue),
+		waiting:     AtomicUsize::new(0),
+		has_waiters: AtomicBool::new(false),
+		progress:    Arc::new(Progress::default()),
+		queue:       (started > 0).then_some(queue),
 	}
 });
 
@@ -1377,6 +1412,83 @@ fn send_batch(pages: Vec<Vec<Line>>, slab: &mut PageSlab) -> Vec<Packed> {
 	out
 }
 
+/// Reserves up to `max` available [`BACKLOG`] slots without ever packing on
+/// the calling thread. Returns `None` when packing must run synchronously
+/// (pinned clock or no packer threads).
+#[cfg(native)]
+fn try_send_batch<M>(
+	max: usize,
+	wake_on_room: Option<&Wake>,
+	mut next_page: impl FnMut() -> (Vec<Line>, M),
+) -> Option<Vec<(Packed, M)>> {
+	if stencil_time::clock::pinned().is_some() {
+		return None;
+	}
+	let packer = &*PACKER;
+	let queue = packer.queue.as_ref()?;
+	if max == 0 {
+		return Some(Vec::new());
+	}
+	let reserve = |limit: usize| -> usize {
+		let mut cur = packer.waiting.load(Ordering::Relaxed);
+		loop {
+			let take = limit.min(BACKLOG.saturating_sub(cur));
+			if take == 0 {
+				break 0;
+			}
+			match packer.waiting.compare_exchange_weak(
+				cur,
+				cur + take,
+				Ordering::SeqCst,
+				Ordering::Relaxed,
+			) {
+				Ok(_) => break take,
+				Err(next) => cur = next,
+			}
+		}
+	};
+	let mut admit = reserve(max);
+	if admit == 0 {
+		if let Some(wake) = wake_on_room {
+			let mut state = queue.inner.lock();
+			packer.has_waiters.store(true, Ordering::SeqCst);
+			admit = reserve(max);
+			if admit == 0 {
+				state.waiters.push(wake.clone());
+				return Some(Vec::new());
+			}
+			if state.waiters.is_empty() {
+				packer.has_waiters.store(false, Ordering::Release);
+			}
+		} else {
+			return Some(Vec::new());
+		}
+	}
+	let mut out = Vec::with_capacity(admit);
+	let mut jobs: [Option<Job>; BACKLOG] = [const { None }; BACKLOG];
+	for slot_job in &mut jobs[..admit] {
+		let (lines, meta) = next_page();
+		let slot = Slot::queued(lines);
+		*slot_job = Some(Job { slot: Arc::clone(&slot), completion: packer.progress.begin() });
+		out.push((
+			Packed {
+				data:    OnceCell::new(),
+				pending: Some(Box::new(Pending { slot: Some(slot), spares: Vec::new() })),
+			},
+			meta,
+		));
+	}
+	let wake = {
+		let mut state = queue.inner.lock();
+		state.jobs.extend(jobs.into_iter().take(admit).flatten());
+		state.sleepers > 0
+	};
+	if wake {
+		queue.has_work.notify_one();
+	}
+	Some(out)
+}
+
 /// No threads: the page packs in place.
 #[cfg(wasm)]
 const fn send(lines: Vec<Line>) -> Result<Arc<Slot>, Vec<Line>> {
@@ -1389,6 +1501,14 @@ fn send_batch(pages: Vec<Vec<Line>>, slab: &mut PageSlab) -> Vec<Packed> {
 		.into_iter()
 		.map(|p| Packed::here_in(p, slab))
 		.collect()
+}
+
+#[cfg(wasm)]
+fn try_send_batch<M>(
+	_max: usize,
+	_next_page: impl FnMut() -> (Vec<Line>, M),
+) -> Option<Vec<(Packed, M)>> {
+	None
 }
 
 #[cfg(all(test, native))]

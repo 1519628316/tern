@@ -1298,14 +1298,6 @@ impl Parser {
 		&self.relayed
 	}
 
-	/// Drops buffered bytes and any in-flight direct upload held for the
-	/// imageless tee copy, advancing its stream cursor to the parser's
-	/// current position.
-	pub(crate) fn discard_imageless_tee(&mut self) {
-		self.imageless.held.discard_before(self.base);
-		self.imageless.upload = None;
-	}
-
 	/// Plain text, C0 controls and the ESC that starts everything else.
 	fn consume_normal<H: Handler>(&mut self, handler: &mut H, bytes: &[u8], mut at: usize) -> usize {
 		while at < bytes.len() {
@@ -3166,26 +3158,5 @@ mod tests {
 		let mut parser = Parser::new();
 		parser.advance(&mut modes, b"\x1b[?25l\x1b[?2026h\x1b[?1049l\x1b[?25h");
 		assert_eq!(modes.0, vec![(25, false), (2026, true), (1049, false), (25, true)]);
-	}
-
-	#[test]
-	fn discard_imageless_tee_drops_held_bytes_and_upload() {
-		let mut parser = Parser::new();
-		let mut rec = Recorder::default();
-		let mut out = Vec::new();
-		// An unfinished APC holds bytes in `imageless.held`.
-		parser.advance_tee(&mut rec, Feed::Borrowed(b"hi\x1b_Ga=t,m=1;AAAA"), None, Some(&mut out));
-		assert_eq!(out, b"hi");
-		assert_ne!(parser.imageless.held.from, parser.imageless.held.end);
-
-		parser.discard_imageless_tee();
-		assert_eq!(parser.imageless.held.from, parser.base);
-		assert_eq!(parser.imageless.held.end, parser.base);
-		assert!(parser.imageless.upload.is_none());
-
-		// Resuming imageless output later does not flush the discarded prefix.
-		out.clear();
-		parser.advance_tee(&mut rec, Feed::Borrowed(b"\x1b\\next"), None, Some(&mut out));
-		assert_eq!(out, b"\x1b\\next");
 	}
 }

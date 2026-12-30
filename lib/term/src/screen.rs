@@ -559,7 +559,9 @@ struct VtState {
 	/// Last row of the scroll region (inclusive).
 	bottom:           usize,
 	/// What renderers show while a synchronized update holds
-	/// ([`Screen::shown`]): `Some` exactly while ?2026 is set.
+	/// ([`Screen::shown`]): `Some` while ?2026 is set, except inside a
+	/// [`Screen::feed_tee`] batch where [`Self::skip_sync_freeze`] elides the
+	/// snapshot because the batch itself closes ?2026 before returning.
 	frozen:           Option<sync::Frozen>,
 	/// Recycled line buffers from prior synchronized updates, overwritten in
 	/// place on the next [`Screen::freeze`] instead of allocating/freeing
@@ -1127,13 +1129,6 @@ impl Screen {
 		self.sweep_surface_anchors();
 	}
 
-	/// Drops any buffered bytes or in-flight upload held by the parser's
-	/// imageless tee copy, so disabling imageless mirroring does not retain
-	/// stale upload data or flush an old prefix later.
-	pub fn discard_imageless_tee(&mut self) {
-		self.parser.discard_imageless_tee();
-	}
-
 	/// Columns.
 	#[must_use]
 	pub const fn cols(&self) -> u16 {
@@ -1280,42 +1275,23 @@ impl Screen {
 	/// are omitted, and narrow and wide characters never share a run.
 	#[must_use]
 	pub fn runs(&self, row: u16) -> Vec<Run> {
-		let mut out = Vec::new();
-		self.runs_into(row, &mut out);
-		out
-	}
-
-	/// [`Screen::runs`], writing into `out` and reusing its `Vec` and per-run
-	/// `String`/`clusters` allocations across rows.
-	pub fn runs_into(&self, row: u16, out: &mut Vec<Run>) {
-		self.runs_at_range_into(self.range_row(usize::from(row)), out);
+		self.runs_at_range(self.range_row(usize::from(row)))
 	}
 
 	/// Range-row counterpart of [`Screen::runs`].
 	#[must_use]
 	pub fn runs_at_range(&self, row: i64) -> Vec<Run> {
-		let mut out = Vec::new();
-		self.runs_at_range_into(row, &mut out);
-		out
-	}
-
-	/// Range-row counterpart of [`Screen::runs_into`].
-	pub fn runs_at_range_into(&self, row: i64, out: &mut Vec<Run>) {
 		if self.alt_screen() && row < 0 {
-			out.clear();
-			return;
+			return Vec::new();
 		}
-		let Some(line) = self.line_at_range(row) else {
-			out.clear();
-			return;
-		};
-		Self::line_runs_into(
-			line,
-			self.selection.range(),
-			self.scroll.marker.as_ref(),
-			self.abs_of_range(row),
-			out,
-		);
+		self.line_at_range(row).map_or_default(|line| {
+			Self::line_runs(
+				line,
+				self.selection.range(),
+				self.scroll.marker.as_ref(),
+				self.abs_of_range(row),
+			)
+		})
 	}
 
 	/// Whether range row `row` has any multicell origin taller than one row.
@@ -1400,17 +1376,15 @@ impl Screen {
 		))
 	}
 
-	/// Writes the runs of `line`, absolute line `abs`, with `selection` and
-	/// virtual `marker` highlighted into `out`, reusing `out` and its existing
-	/// `Run` string/cluster buffers and pre-sizing each run's text buffer via
-	/// single-pass lookahead.
-	fn line_runs_into(
+	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
+	/// `marker` highlighted ([`Screen::runs`]), pre-sizing each run's text
+	/// buffer via single-pass lookahead.
+	fn line_runs(
 		line: &Line,
 		selection: Option<Selection>,
 		marker: Option<&Marker>,
 		abs: u64,
-		out: &mut Vec<Run>,
-	) {
+	) -> Vec<Run> {
 		let cells = line.cells();
 		let span = selection
 			.and_then(|s| s.span(abs, cells.len()))
@@ -1421,8 +1395,7 @@ impl Screen {
 		} else {
 			let content = line.content_len().min(cells.len());
 			if content == 0 {
-				out.clear();
-				return;
+				return Vec::new();
 			}
 			content
 		};
@@ -1436,18 +1409,14 @@ impl Screen {
 				(last + 1 + usize::from(wide)).min(cells.len())
 			});
 		if end == 0 {
-			out.clear();
-			return;
+			return Vec::new();
 		}
 		let mut virtual_marks = Vec::new();
 		if let Some(marker) = marker {
 			let mut scratch = marks::LineScratch::default();
 			marks::mark_columns_into(line, marker, &mut virtual_marks, &mut scratch);
 		}
-		if out.capacity() == 0 {
-			out.reserve(4);
-		}
-		let mut count = 0usize;
+		let mut out = Vec::with_capacity(4);
 		let mut col = 0usize;
 		while col < end {
 			let cell = cells[col];
@@ -1470,7 +1439,7 @@ impl Screen {
 			let link = cell.link();
 			let multicell = cell.multicell();
 			// Look ahead to the end of this uniform run so `text` can be
-			// sized once (or reused in place) without growth reallocations.
+			// sized once without growth reallocations.
 			let mut run_end = col + 1;
 			let mut any_extra = cell.has_extra();
 			if multicell.is_none() {
@@ -1513,48 +1482,21 @@ impl Screen {
 			}
 			let run_len = run_end - col;
 			let cols = multicell.map_or(run_len as u16, |block| u16::from(block.cells_wide()));
-			let run = if count < out.len() {
-				let run = &mut out[count];
-				run.text.clear();
-				run.clusters.clear();
-				run.pen = cell.pen();
-				run.link = link;
-				run.mark = mark;
-				run.selected = sel;
-				run.col = col as u16;
-				run.cols = cols;
-				run.multicell = multicell;
-				run
-			} else {
-				out.push(Run {
-					text: String::with_capacity(run_len),
-					clusters: Vec::new(),
-					pen: cell.pen(),
-					link,
-					mark,
-					selected: sel,
-					col: col as u16,
-					cols,
-					multicell,
-				});
-				&mut out[count]
-			};
-			if run.text.capacity() < run_len {
-				run.text.reserve(run_len);
-			}
+			let mut text = String::with_capacity(run_len);
+			let mut clusters = Vec::new();
 			if any_extra {
-				run.clusters.reserve(run_len);
+				clusters.reserve(run_len);
 				for (offset, &c) in cells[col..run_end].iter().enumerate() {
 					let c_col = col + offset;
-					let at = run.text.len();
+					let at = text.len();
 					if c.has_extra() {
-						line.push_text(c_col, &mut run.text);
+						line.push_text(c_col, &mut text);
 					} else if c.width() != Width::Spacer {
 						let ch = c.ch();
-						run.text.push(if ch == '\0' { ' ' } else { ch });
+						text.push(if ch == '\0' { ' ' } else { ch });
 					}
-					if run.text.len() > at {
-						run.clusters.push(at as u32);
+					if text.len() > at {
+						clusters.push(at as u32);
 					}
 				}
 			} else if cell_wide {
@@ -1563,18 +1505,28 @@ impl Screen {
 						continue;
 					}
 					let ch = c.ch();
-					run.text.push(if ch == '\0' { ' ' } else { ch });
+					text.push(if ch == '\0' { ' ' } else { ch });
 				}
 			} else {
 				for &c in &cells[col..run_end] {
 					let ch = c.ch();
-					run.text.push(if ch == '\0' { ' ' } else { ch });
+					text.push(if ch == '\0' { ' ' } else { ch });
 				}
 			}
-			count += 1;
+			out.push(Run {
+				text,
+				clusters,
+				pen: cell.pen(),
+				link,
+				mark,
+				selected: sel,
+				col: col as u16,
+				cols,
+				multicell,
+			});
 			col = run_end;
 		}
-		out.truncate(count);
+		out
 	}
 
 	/// Takes the pending answers to terminal queries, TSP replies and errors

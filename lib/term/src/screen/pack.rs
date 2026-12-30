@@ -79,31 +79,6 @@ const SEG_PEN_RESET: u8 = 1 << 7;
 /// The segment flags snapshot wire bytes may hold: every one not live-only.
 const SEG_WIRE: u8 = SEG_PLAIN | SEG_PEN | SEG_LINK | SEG_MARK;
 
-/// Appends `ch` as UTF-8 bytes to `out` without formatting through a temporary
-/// stack buffer.
-#[inline(always)]
-fn push_utf8_char(out: &mut Vec<u8>, ch: char) {
-	let cp = u32::from(ch);
-	if cp < 0x80 {
-		out.push(cp as u8);
-	} else if cp < 0x800 {
-		out.extend_from_slice(&[0xc0 | (cp >> 6) as u8, 0x80 | (cp & 0x3f) as u8]);
-	} else if cp < 0x10000 {
-		out.extend_from_slice(&[
-			0xe0 | (cp >> 12) as u8,
-			0x80 | ((cp >> 6) & 0x3f) as u8,
-			0x80 | (cp & 0x3f) as u8,
-		]);
-	} else {
-		out.extend_from_slice(&[
-			0xf0 | (cp >> 18) as u8,
-			0x80 | ((cp >> 12) & 0x3f) as u8,
-			0x80 | ((cp >> 6) & 0x3f) as u8,
-			0x80 | (cp & 0x3f) as u8,
-		]);
-	}
-}
-
 /// Whether `cells[i]` (and `cells[i + 1]` when wide) can be encoded inside a
 /// [`SEG_MIXED_TEXT`] run with `(style, link, mark)`, returning `Some(step)`
 /// (`1` for narrow, `2` for a standard wide+spacer pair).
@@ -410,13 +385,16 @@ impl Writer {
 				let header = self.0.len();
 				self.0.extend_from_slice(&[0, 0]);
 				let start = self.0.len();
+				let mut buf = [0u8; char::MAX_LEN_UTF8];
 				let mut k = 0usize;
 				while k < rest.len() {
 					let Some(step) = mixed_text_step(rest, k, new_style, link, mark) else {
 						break;
 					};
 					let cell = rest[k];
-					push_utf8_char(&mut self.0, cell.ch());
+					self
+						.0
+						.extend_from_slice(cell.ch().encode_utf8(&mut buf).as_bytes());
 					if cell.has_extra()
 						&& let Some(extra) = line.extra_of(cell)
 					{
