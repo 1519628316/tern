@@ -443,7 +443,8 @@ pub use dialog::{
 pub use global_input::GlobalInput;
 pub use helper::{app_program, helper_program};
 pub use identity::{
-	AppIcon, AppIdentity, BundleConfig, DesktopEntry, MacBundle, app_identity, set_app_identity,
+	AppIcon, AppIconChoice, AppIdentity, BundleConfig, DesktopEntry, MacBundle, app_identity,
+	set_app_identity,
 };
 pub use input::{Event, PointerSample, keyboard_layout};
 #[cfg(native)]

@@ -3,6 +3,7 @@
 
 use objc2::{msg_send, rc::Retained, runtime::AnyObject};
 use objc2_core_foundation::{CGFloat, CGRect};
+use objc2_foundation::NSString;
 
 use super::{app::StencilViewController, uikit, view::StencilView};
 use crate::{DRect, Display};
@@ -16,6 +17,32 @@ pub fn set_badge(text: Option<&str>) {
 	};
 	// SAFETY: `setApplicationIconBadgeNumber:` takes an `NSInteger`.
 	let _: () = unsafe { msg_send![&*uikit::application(), setApplicationIconBadgeNumber: count] };
+}
+
+/// Switches the iOS Home Screen icon via
+/// `UIApplication.setAlternateIconName:completionHandler:`. `None` (or
+/// `choice.alternate == None`) restores the primary `AppIcon`. No-op when the
+/// current alternate icon already matches or alternate icons are not supported.
+pub fn set_app_icon(choice: Option<&crate::AppIconChoice>) {
+	let app = uikit::application();
+	// SAFETY: `supportsAlternateIcons` takes no arguments and returns `BOOL`.
+	let supported: bool = unsafe { msg_send![&*app, supportsAlternateIcons] };
+	if !supported {
+		return;
+	}
+	let want = choice.and_then(|c| c.alternate);
+	// SAFETY: `alternateIconName` takes no arguments and returns `NSString*` or
+	// nil.
+	let current: Option<Retained<NSString>> = unsafe { msg_send![&*app, alternateIconName] };
+	if current.as_deref().map(NSString::to_string).as_deref() == want {
+		return;
+	}
+	let name = want.map(NSString::from_str);
+	let nil: Option<&AnyObject> = None;
+	// SAFETY: `setAlternateIconName:completionHandler:` accepts a nullable
+	// `NSString*` and a nullable completion block on the main thread.
+	let _: () =
+		unsafe { msg_send![&*app, setAlternateIconName: name.as_deref(), completionHandler: nil] };
 }
 
 /// `view`'s tint color in sRGB.

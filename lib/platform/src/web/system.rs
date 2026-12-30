@@ -36,6 +36,9 @@ impl Host {
 		set_badge(&self.shared, text);
 	}
 
+	/// No-op: browser tabs use the page's favicon.
+	pub const fn set_app_icon(&mut self, _choice: Option<&crate::AppIconChoice>) {}
+
 	/// No-op: pages cannot ask for attention.
 	pub const fn request_attention(&mut self, _critical: bool) {}
 

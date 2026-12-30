@@ -872,6 +872,33 @@ impl Toplevel {
 		self.decorated.get()
 	}
 
+	/// Sets the toplevel icon to `png` (`None` restores the app's bundled
+	/// icon) via `xdg_toplevel_icon_v1` where the compositor supports it.
+	pub fn set_icon(&self, png: Option<&'static [u8]>) {
+		let Some(manager) = &self.wl.globals.icons else {
+			return;
+		};
+		let Role::Xdg(xdg) = &self.role else {
+			return;
+		};
+		let shell = xdg.shell.borrow();
+		let Some(shell) = shell.as_ref() else {
+			return;
+		};
+		match png {
+			Some(bytes) => {
+				if let Some(icon) = self.wl.custom_toplevel_icon(bytes) {
+					manager.set_icon(&shell.toplevel, Some(&icon));
+				}
+			},
+			None => {
+				if let Some(icon) = self.wl.toplevel_icon() {
+					manager.set_icon(&shell.toplevel, Some(icon));
+				}
+			},
+		}
+	}
+
 	// ------------------------------------------------------------ scale
 
 	/// The compositor's fractional scale (`wp_fractional_scale_v1`): applied

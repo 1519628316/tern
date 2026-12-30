@@ -715,6 +715,12 @@ impl Host {
 		system::set_badge(text);
 	}
 
+	/// Switches the iOS Home Screen icon to `choice`'s alternate icon name
+	/// (`None` restores the primary app icon).
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		system::set_app_icon(choice);
+	}
+
 	/// No-op: iOS has no attention request.
 	pub const fn request_attention(&mut self, _critical: bool) {}
 

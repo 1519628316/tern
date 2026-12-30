@@ -1172,25 +1172,53 @@ fn pixel(color: stencil_color::Rgba) -> u32 {
 	u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
 }
 
+impl Toplevel {
+	/// Replaces `_NET_WM_ICON` with `png` (`None` restores the app's bundled
+	/// icon).
+	pub fn set_icon(&self, png: Option<&'static [u8]>) {
+		let data = match png {
+			Some(bytes) => icon_from_png(bytes),
+			None => icon(),
+		};
+		if let Some(data) = data {
+			let _ = self.x.xcb.change_property32(
+				PropMode::REPLACE,
+				self.window,
+				self.x.atoms._NET_WM_ICON,
+				AtomEnum::CARDINAL,
+				&data,
+			);
+		}
+	}
+}
+
+/// Encodes one square PNG into `_NET_WM_ICON` ARGB words.
+fn icon_from_png(png: &[u8]) -> Option<Vec<u32>> {
+	let image =
+		stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE).ok()?;
+	if image.width != image.height || image.width == 0 {
+		return None;
+	}
+	let mut data = Vec::with_capacity(2 + image.pixels.len());
+	data.extend([image.width, image.height]);
+	data.extend(image.pixels.iter().map(|pixel| {
+		let [r, g, b, a] = pixel.0;
+		u32::from(a) << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
+	}));
+	Some(data)
+}
+
 /// The app's icon as `_NET_WM_ICON` data: each square PNG render up to
 /// [`ICON_MAX`] as its width, height and non-premultiplied ARGB pixels.
 fn icon() -> Option<Vec<u32>> {
 	let art = app_identity().icon?;
 	let mut data = Vec::new();
 	for &(px, png) in art.png.iter().filter(|&&(px, _)| px <= ICON_MAX) {
-		let Ok(image) =
-			stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE)
-		else {
-			continue;
-		};
-		if image.width != image.height || image.width != px {
-			continue;
+		if let Some(words) = icon_from_png(png)
+			&& words.first().copied() == Some(px)
+		{
+			data.extend(words);
 		}
-		data.extend([image.width, image.height]);
-		data.extend(image.pixels.iter().map(|pixel| {
-			let [r, g, b, a] = pixel.0;
-			u32::from(a) << 24 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-		}));
 	}
 	(!data.is_empty()).then_some(data)
 }

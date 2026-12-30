@@ -80,10 +80,11 @@ use stencil_platform::{
 	self as platform, Accelerator, ClipboardData, Event, Host, HostError, Rect, ShareData,
 };
 pub use stencil_platform::{
-	AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput, HapticCapability,
-	HapticFeedback, HapticOutcome, KeepAwake, LiveActivity, LiveActivityEnd, MessageBox,
-	MessageKind, Notification, NotificationAction, NotificationChannel, OpenDialog, Permission,
-	Pick, PickSource, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog, Sound,
+	AppIconChoice, AppPhase, Contents, DialogId, DialogResult, Display, FileFilter, GlobalInput,
+	HapticCapability, HapticFeedback, HapticOutcome, KeepAwake, LiveActivity, LiveActivityEnd,
+	MessageBox, MessageKind, Notification, NotificationAction, NotificationChannel, OpenDialog,
+	Permission, Pick, PickSource, PowerEvent, Progress, PushKey, PushService, PushToken, SaveDialog,
+	Sound,
 };
 #[cfg(native)]
 use stencil_thread::{Builder, Qos};
@@ -492,6 +493,8 @@ impl AssocJob {
 struct State {
 	/// Dock / taskbar badge.
 	badge:            Option<String>,
+	/// Selected runtime app icon (`None`: the bundled primary icon).
+	app_icon:         Option<AppIconChoice>,
 	/// Dock / taskbar progress.
 	progress:         Progress,
 	/// Window title (`None`: the window options' title, never set).
@@ -1079,6 +1082,12 @@ impl System {
 		self.set(|s| &mut s.badge, text.map(str::to_owned));
 	}
 
+	/// Sets the app's Dock / taskbar / Home Screen icon; `None` restores the
+	/// bundled primary icon.
+	pub fn set_app_icon(&mut self, choice: Option<AppIconChoice>) {
+		self.set(|s| &mut s.app_icon, choice);
+	}
+
 	/// Sets the Dock / taskbar progress indicator.
 	pub fn set_progress(&mut self, progress: Progress) {
 		self.set(|s| &mut s.progress, progress);
@@ -1505,6 +1514,9 @@ impl System {
 		if want.badge != pushed.badge {
 			host.set_badge(want.badge.as_deref());
 		}
+		if want.app_icon != pushed.app_icon {
+			host.set_app_icon(want.app_icon.as_ref());
+		}
 		if want.progress != pushed.progress {
 			host.set_progress(want.progress);
 		}
@@ -1787,6 +1799,7 @@ impl System {
 				"shown": self.live.iter().map(live_activity_json).collect::<Vec<_>>(),
 			},
 			"badge": want.badge,
+			"appIcon": want.app_icon.as_ref().map(|c| c.id),
 			"progress": progress_json(want.progress),
 			"title": want.title,
 			"edited": want.edited,

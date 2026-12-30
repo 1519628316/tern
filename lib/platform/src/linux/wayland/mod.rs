@@ -371,6 +371,8 @@ pub struct Conn {
 	pub blur:       Cell<bool>,
 	/// The app's toplevel icon, made with the first window.
 	icon:           OnceCell<Option<ToplevelIcon>>,
+	/// Runtime custom toplevel icon set via `Host::set_app_icon`.
+	custom_icon:    RefCell<Option<ToplevelIcon>>,
 }
 
 impl Conn {
@@ -425,6 +427,7 @@ impl Conn {
 			cursors,
 			blur: Cell::new(false),
 			icon: OnceCell::new(),
+			custom_icon: RefCell::new(None),
 		};
 		for global in list.contents().clone_list() {
 			if global.interface == "wl_output" {
@@ -494,6 +497,24 @@ impl Conn {
 		);
 		pool.destroy();
 		Some(buffer)
+	}
+
+	/// Builds an `xdg_toplevel_icon_v1` from a single square PNG for runtime
+	/// icon switching, keeping its SHM buffer alive in `custom_icon`.
+	pub fn custom_toplevel_icon(&self, png: &[u8]) -> Option<XdgToplevelIconV1> {
+		let manager = self.globals.icons.as_ref()?;
+		let image =
+			stencil_image::decode(stencil_image::Format::Png, png, stencil_image::Limits::NONE)
+				.ok()?;
+		if image.width != image.height {
+			return None;
+		}
+		let icon = manager.create_icon(&self.qh, ());
+		let buffer = self.shm_buffer(image.width, image.height, &image.pixels)?;
+		icon.add_buffer(&buffer, 1);
+		let handle = icon.clone();
+		*self.custom_icon.borrow_mut() = Some(ToplevelIcon { icon, _buffers: vec![buffer] });
+		Some(handle)
 	}
 
 	/// The app's icon for toplevels: named after the app id (the themed

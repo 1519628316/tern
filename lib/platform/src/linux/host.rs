@@ -793,6 +793,13 @@ impl Host {
 	/// desktop's dock the host does not reach.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
 
+	/// Sets the window icon on X11 (`_NET_WM_ICON`) or Wayland
+	/// (`xdg_toplevel_icon_v1`); `None` restores the bundled app icon.
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		let png = choice.filter(|c| !c.png.is_empty()).map(|c| c.png);
+		self.win.set_icon(png);
+	}
+
 	/// Asks the server for attention (`xdg_activation`, X11's
 	/// `_NET_ACTIVE_WINDOW`: servers that do not raise the window mark it as
 	/// demanding attention); `critical` makes no difference.

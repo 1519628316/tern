@@ -768,6 +768,13 @@ impl Host {
 		self.shared.taskbar.set_badge(self.shared.hwnd(), text);
 	}
 
+	/// Sets the window's title-bar and taskbar icon to `choice` (`None`
+	/// restores the primary app icon).
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		let png = choice.filter(|c| !c.png.is_empty()).map(|c| c.png);
+		self.shared.icons.set_override(self.shared.hwnd(), png);
+	}
+
 	/// Flashes the taskbar button while the window is not in the foreground
 	/// (`FlashWindowEx`): until it comes to the foreground (`critical`), or
 	/// three times, after which the button stays highlighted until the

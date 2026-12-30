@@ -68,11 +68,11 @@ use crate::settings::{BACKGROUND_FADE_MS_RANGE, BACKGROUND_INTERVAL_RANGE, Backg
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
-		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP,
-		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PointerShape, ProgramSettings,
-		ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabOrientation, ThemePref, WEIGHT_RANGE,
-		WelcomeIntro,
+		AppIconStyle, ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING,
+		DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR,
+		MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP, MAX_PADDING, MarkdownColors, Material, PaneHeaders,
+		PointerShape, ProgramSettings, ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE,
+		TabOrientation, ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -121,6 +121,8 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			import_row(doc, prefs, model, sec);
 			background(doc, prefs, model);
 		}
+		#[cfg(native)]
+		app_icon_section(doc, prefs, model);
 		section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(doc, prefs, model, sec);
@@ -389,6 +391,117 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	);
 
 	programs(doc, prefs, model);
+}
+
+/// The App icon section: visual grid of Tern's built-in app icons, Obsidian
+/// Minimal first, with neutral-plate selection and instant live switching.
+#[cfg(native)]
+fn app_icon_section(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	let label = tr!("prefs.appearance.app_icon");
+	let sec = section(doc, prefs, &label);
+	let grid = doc.create(Tag::Div);
+	doc.append(sec, grid);
+	ui!(patch doc, grid =>
+		<div class="tn-ic" role="radiogroup" aria-label={label.clone()}
+			on:keydown={move |doc: &mut Document, ev: &mut Event| icon_gallery_key(doc, prefs, ev)}/>
+	);
+	let chosen = model.settings.app_icon;
+	for style in AppIconStyle::ALL {
+		let on = style == chosen;
+		let name = style.label();
+		let mut thumb = NodeId::default();
+		let tile = doc.create(Tag::Button);
+		doc.append(grid, tile);
+		ui!(patch doc, tile =>
+			<button class="tn-ic-t" class:on={on} role="radio"
+				aria-checked={on.to_string()} aria-label={name} data-icon={style.slug()}
+				on:click={move |doc: &mut Document, _| pick_app_icon(doc, prefs, style)}>
+				<span ref={&mut thumb} class="tn-ic-img" aria-hidden="true"/>
+				<span class="tn-ic-n"><span class="nm">{name}</span><i:check/></span>
+			</button>
+		);
+		crate::view::app_icon::paint_preview(doc, thumb, style);
+	}
+	focus::rove(doc, grid);
+}
+
+/// Persists `style`, updates the icon picker's checked tile in place, and
+/// switches the host's Dock / taskbar / Home Screen icon immediately.
+#[cfg(native)]
+fn pick_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIconStyle) {
+	let changed = super::with_model(doc, prefs, |m| {
+		let changed = m.settings.app_icon != style;
+		m.settings.app_icon = style;
+		changed
+	});
+	let page = prefs.doc(doc);
+	if let Some(grid) = find(doc, page, "tn-ic") {
+		let want = style.slug();
+		for tile in doc.children(grid).to_vec() {
+			let on = doc
+				.attr(tile, "data-icon")
+				.and_then(|v| v.text())
+				.is_some_and(|slug| slug == want);
+			doc.toggle_class(tile, "on", on);
+			doc.set_attr(tile, "aria-checked", on.to_string());
+		}
+		focus::rove(doc, grid);
+	}
+	if !changed {
+		return;
+	}
+	crate::view::defer(doc, move |app| {
+		app.session.settings.app_icon = style;
+		app.session.save_settings();
+		touch::haptic(app, Haptic::Selection);
+		app.render();
+	});
+}
+
+/// Arrow-key navigation across the app icon picker grid.
+#[cfg(native)]
+fn icon_gallery_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
+	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
+		return;
+	}
+	let Some(tile) = doc.focused().filter(|&n| doc.has_class(n, "tn-ic-t")) else {
+		return;
+	};
+	let Some(grid) = doc.parent(tile) else {
+		return;
+	};
+	let items = doc.children(grid).to_vec();
+	let Some(at) = items.iter().position(|&t| t == tile) else {
+		return;
+	};
+	let to = match ev.key {
+		Some(Key::Left) => at.checked_sub(1),
+		Some(Key::Right) => Some(at + 1),
+		Some(Key::Up) => at.checked_sub(columns(doc, &items)),
+		Some(Key::Down) => Some(at + columns(doc, &items)),
+		Some(Key::Home) => Some(0),
+		Some(Key::End) => items.len().checked_sub(1),
+		Some(Key::Enter | Key::Char(' ')) => {
+			ev.prevent();
+			ev.stop();
+			if let Some(style) = items
+				.get(at)
+				.and_then(|&t| doc.attr(t, "data-icon"))
+				.and_then(|v| v.text())
+				.and_then(|slug| AppIconStyle::ALL.into_iter().find(|s| s.slug() == slug))
+			{
+				pick_app_icon(doc, prefs, style);
+			}
+			return;
+		},
+		_ => return,
+	};
+	if let Some(&next) = to.and_then(|i| items.get(i)) {
+		ev.prevent();
+		ev.stop();
+		doc.focus(next);
+		focus::rove(doc, grid);
+	}
 }
 
 /// The Appearance row: light, dark, or following the system; returns its
@@ -2170,6 +2283,8 @@ fn phone_head(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.theme"));
 	theme_list(doc, prefs, model, sec);
+	#[cfg(native)]
+	app_icon_section(doc, prefs, model);
 	section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 }
 
@@ -2898,5 +3013,50 @@ mod tests {
 		app.render();
 		assert_eq!(app.session.theme(!dark), index, "the click kept the look for its appearance");
 		assert_eq!(app.session.theme(dark), saved, "the window's appearance keeps its theme");
+	}
+
+	/// Clicking an icon tile in Settings › Appearance persists `app_icon`,
+	/// updates `aria-checked`, and pushes the selected `AppIconChoice` to
+	/// `System` (returning to `None` when Obsidian default is picked again).
+	#[cfg(native)]
+	#[test]
+	fn picking_an_app_icon_updates_settings_and_system_state() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		stencil_window::update(&mut app, 1000.0);
+
+		let page = app.prefs.kit.doc(&app.ui);
+		let grid = find(&app.ui, page, "tn-ic").expect("the app icon grid");
+		let items = app.ui.children(grid).to_vec();
+		assert_eq!(items.len(), AppIconStyle::ALL.len(), "every icon variant shows");
+		assert_eq!(
+			app.system.json()["appIcon"],
+			Value::Null,
+			"default stencil-minimal uses primary icon"
+		);
+
+		let aurora = items
+			.iter()
+			.copied()
+			.find(|&n| {
+				app.ui
+					.attr(n, "data-icon")
+					.and_then(|v| v.text())
+					.is_some_and(|s| s == "aurora-indigo")
+			})
+			.expect("aurora indigo tile");
+		pick_app_icon(&mut app.ui, app.prefs.kit, AppIconStyle::AuroraIndigo);
+		app.drain_deferred();
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::AuroraIndigo);
+		assert_eq!(app.system.json()["appIcon"], json!("aurora-indigo"));
+		assert!(app.ui.has_class(aurora, "on"));
+
+		pick_app_icon(&mut app.ui, app.prefs.kit, AppIconStyle::StencilMinimal);
+		app.drain_deferred();
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::StencilMinimal);
+		assert_eq!(app.system.json()["appIcon"], Value::Null);
+		assert!(!app.ui.has_class(aurora, "on"));
 	}
 }
