@@ -135,6 +135,9 @@ struct Xdg {
 	maximized:  Cell<bool>,
 	/// The next toplevel opens in full screen (as `maximized`).
 	fullscreen: Cell<bool>,
+	/// Runtime icon override PNG (`None`: bundled primary icon), preserved
+	/// across hide/show remaps when the XDG role is recreated.
+	icon:       Cell<Option<&'static [u8]>>,
 	/// It negotiates decorations (its chrome is not frameless).
 	decorates:  bool,
 }
@@ -164,6 +167,7 @@ impl Xdg {
 			),
 			maximized:  Cell::new(false),
 			fullscreen: Cell::new(false),
+			icon:       Cell::new(None),
 			decorates:  !options.chrome.is_frameless(),
 		}
 	}
@@ -181,9 +185,7 @@ impl Xdg {
 		let toplevel = xdg.get_toplevel(&wl.qh, id);
 		toplevel.set_title(self.title.borrow().clone());
 		toplevel.set_app_id(app_identity().id.clone());
-		if let (Some(manager), Some(icon)) = (&globals.icons, wl.toplevel_icon()) {
-			manager.set_icon(&toplevel, Some(icon));
-		}
+		wl.apply_toplevel_icon(&toplevel, self.icon.get());
 		match self.fixed.get() {
 			Some((width, height)) => {
 				toplevel.set_min_size(width, height);
@@ -872,30 +874,23 @@ impl Toplevel {
 		self.decorated.get()
 	}
 
+	/// Whether this toplevel supports runtime icon overrides (an XDG toplevel
+	/// on a compositor advertising `xdg_toplevel_icon_manager_v1` + `wl_shm`).
+	pub const fn supports_icon(&self) -> bool {
+		matches!(self.role, Role::Xdg(_)) && self.wl.supports_toplevel_icon()
+	}
+
 	/// Sets the toplevel icon to `png` (`None` restores the app's bundled
 	/// icon) via `xdg_toplevel_icon_v1` where the compositor supports it.
+	/// Always remembered on `Xdg` so hiding/showing the window keeps it.
 	pub fn set_icon(&self, png: Option<&'static [u8]>) {
-		let Some(manager) = &self.wl.globals.icons else {
-			return;
-		};
 		let Role::Xdg(xdg) = &self.role else {
 			return;
 		};
+		xdg.icon.set(png);
 		let shell = xdg.shell.borrow();
-		let Some(shell) = shell.as_ref() else {
-			return;
-		};
-		match png {
-			Some(bytes) => {
-				if let Some(icon) = self.wl.custom_toplevel_icon(bytes) {
-					manager.set_icon(&shell.toplevel, Some(&icon));
-				}
-			},
-			None => {
-				if let Some(icon) = self.wl.toplevel_icon() {
-					manager.set_icon(&shell.toplevel, Some(icon));
-				}
-			},
+		if let Some(shell) = shell.as_ref() {
+			self.wl.apply_toplevel_icon(&shell.toplevel, png);
 		}
 	}
 

@@ -36,6 +36,11 @@ impl Host {
 		set_badge(&self.shared, text);
 	}
 
+	/// Browser tabs do not support runtime app icon switching.
+	pub const fn app_icon_supported(&self) -> bool {
+		false
+	}
+
 	/// No-op: browser tabs use the page's favicon.
 	pub const fn set_app_icon(&mut self, _choice: Option<&crate::AppIconChoice>) {}
 

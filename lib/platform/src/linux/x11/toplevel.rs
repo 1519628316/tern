@@ -1173,6 +1173,11 @@ fn pixel(color: stencil_color::Rgba) -> u32 {
 }
 
 impl Toplevel {
+	/// X11 windows always accept `_NET_WM_ICON` updates.
+	pub const fn supports_icon(&self) -> bool {
+		true
+	}
+
 	/// Replaces `_NET_WM_ICON` with `png` (`None` restores the app's bundled
 	/// icon).
 	pub fn set_icon(&self, png: Option<&'static [u8]>) {

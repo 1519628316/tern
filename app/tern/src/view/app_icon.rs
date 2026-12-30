@@ -141,8 +141,32 @@ pub(crate) const fn choice(style: AppIconStyle) -> Option<AppIconChoice> {
 
 /// Pushes the window's configured app icon to `app.system`.
 pub(crate) fn sync(app: &mut super::Tern) {
+	if !app.system.app_icon_supported() {
+		return;
+	}
 	app.system
 		.set_app_icon(choice(app.session.settings.app_icon));
+}
+
+/// Applies the platform's asynchronous completion of an app icon switch (iOS
+/// `UIApplication.setAlternateIconName:completionHandler:`).
+///
+/// When `error` is `Some`, restores `Settings::app_icon`, `System`, and the
+/// open Settings picker back to `active` (`None`: primary bundled icon) so
+/// rejected switches are never saved as if they succeeded and the user can
+/// immediately retry the same tile.
+pub(crate) fn finished(app: &mut super::Tern, active: Option<&str>, error: Option<&str>) {
+	let actual = AppIconStyle::from_alternate_name(active);
+	if let Some(reason) = error {
+		tracing::warn!(active, reason, "the platform rejected the app icon switch");
+		app.system.reconcile_app_icon(choice(actual));
+		if app.session.settings.app_icon != actual {
+			app.session.settings.app_icon = actual;
+			app.session.save_settings();
+		}
+		super::prefs::sync_app_icon(app, actual);
+		app.render();
+	}
 }
 
 /// Decodes and caches all Settings preview bitmaps once per process.

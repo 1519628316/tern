@@ -122,7 +122,9 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 			background(doc, prefs, model);
 		}
 		#[cfg(native)]
-		app_icon_section(doc, prefs, model);
+		if model.app_icon_supported {
+			app_icon_section(doc, prefs, model);
+		}
 		section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 	};
 	font(doc, prefs, model, sec);
@@ -393,7 +395,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	programs(doc, prefs, model);
 }
 
-/// The App icon section: visual grid of Tern's built-in app icons, Obsidian
+/// The App icon section: visual grid of Tern's built-in app icons, Stencil
 /// Minimal first, with neutral-plate selection and instant live switching.
 #[cfg(native)]
 fn app_icon_section(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
@@ -423,6 +425,28 @@ fn app_icon_section(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsMode
 		crate::view::app_icon::paint_preview(doc, thumb, style);
 	}
 	focus::rove(doc, grid);
+}
+
+/// Updates the mounted App icon picker's model and checked tile to `style`
+/// without saving (used when an asynchronous platform switch is rejected).
+#[cfg(native)]
+pub(crate) fn sync_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIconStyle) {
+	super::with_model(doc, prefs, |m| {
+		m.settings.app_icon = style;
+	});
+	let page = prefs.doc(doc);
+	if let Some(grid) = find(doc, page, "tn-ic") {
+		let want = style.slug();
+		for tile in doc.children(grid).to_vec() {
+			let on = doc
+				.attr(tile, "data-icon")
+				.and_then(|v| v.text())
+				.is_some_and(|slug| slug == want);
+			doc.toggle_class(tile, "on", on);
+			doc.set_attr(tile, "aria-checked", on.to_string());
+		}
+		focus::rove(doc, grid);
+	}
 }
 
 /// Persists `style`, updates the icon picker's checked tile in place, and
@@ -458,7 +482,9 @@ fn pick_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIconStyle) {
 	});
 }
 
-/// Arrow-key navigation across the app icon picker grid.
+/// Arrow-key navigation across the app icon picker grid: moves the roving
+/// Tab stop with focus (`focus::rove_to`), and Space/Enter selects the
+/// focused tile.
 #[cfg(native)]
 fn icon_gallery_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 	if ev.mods.primary || ev.mods.secondary || ev.mods.alt {
@@ -481,7 +507,7 @@ fn icon_gallery_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 		Some(Key::Down) => Some(at + columns(doc, &items)),
 		Some(Key::Home) => Some(0),
 		Some(Key::End) => items.len().checked_sub(1),
-		Some(Key::Enter | Key::Char(' ')) => {
+		Some(Key::Enter | Key::Space | Key::Char(' ')) => {
 			ev.prevent();
 			ev.stop();
 			if let Some(style) = items
@@ -496,11 +522,15 @@ fn icon_gallery_key(doc: &mut Document, prefs: kit::Prefs, ev: &mut Event) {
 		},
 		_ => return,
 	};
-	if let Some(&next) = to.and_then(|i| items.get(i)) {
-		ev.prevent();
-		ev.stop();
-		doc.focus(next);
-		focus::rove(doc, grid);
+	let next = to.and_then(|i| items.get(i)).copied();
+	if next.is_none() && matches!(ev.key, Some(Key::Up | Key::Down)) {
+		return;
+	}
+	ev.prevent();
+	ev.stop();
+	if let Some(next) = next {
+		focus::rove_to(doc, grid, next);
+		focus::focus(doc, next);
 	}
 }
 
@@ -2284,7 +2314,9 @@ fn phone_head(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel)
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.theme"));
 	theme_list(doc, prefs, model, sec);
 	#[cfg(native)]
-	app_icon_section(doc, prefs, model);
+	if model.app_icon_supported {
+		app_icon_section(doc, prefs, model);
+	}
 	section(doc, prefs, &stencil_i18n::tr!("prefs.appearance.text"))
 }
 
@@ -3015,12 +3047,14 @@ mod tests {
 		assert_eq!(app.session.theme(dark), saved, "the window's appearance keeps its theme");
 	}
 
-	/// Clicking an icon tile in Settings › Appearance persists `app_icon`,
-	/// updates `aria-checked`, and pushes the selected `AppIconChoice` to
-	/// `System` (returning to `None` when Obsidian default is picked again).
+	/// Arrow keys move focus and the roving `tabindex=0` stop across the App
+	/// icon grid, Tab re-entry lands back on that focused tile, and Space /
+	/// Enter selects it and updates `Settings` + `System`.
 	#[cfg(native)]
 	#[test]
-	fn picking_an_app_icon_updates_settings_and_system_state() {
+	fn app_icon_keyboard_roving_focus_selection_and_rejection_rollback() {
+		use stencil_window::system::{HasSystem as _, SystemEvent};
+
 		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		prefs::open(&mut app, Some(prefs::Page::Appearance));
@@ -3037,26 +3071,124 @@ mod tests {
 			"default stencil-minimal uses primary icon"
 		);
 
-		let aurora = items
-			.iter()
-			.copied()
-			.find(|&n| {
-				app.ui
-					.attr(n, "data-icon")
-					.and_then(|v| v.text())
-					.is_some_and(|s| s == "aurora-indigo")
-			})
-			.expect("aurora indigo tile");
-		pick_app_icon(&mut app.ui, app.prefs.kit, AppIconStyle::AuroraIndigo);
-		app.drain_deferred();
+		let send_key = |app: &mut Tern, key: Key, shift: bool| {
+			let mods = Modifiers { shift, ..Modifiers::default() };
+			app.ui.handle_input(InputEvent::KeyDown {
+				key,
+				physical: stencil_ui::Physical::default(),
+				mods,
+				repeat: false,
+			});
+			app.drain_deferred();
+		};
+
+		// Focus the initially checked tile (Stencil Minimal, index 0) and press
+		// Right -> Obsidian (index 1).
+		app.ui.focus(items[0]);
+		send_key(&mut app, Key::Right, false);
+		assert_eq!(app.ui.focused(), Some(items[1]), "Right moves focus to Obsidian");
+		assert_eq!(
+			app.ui
+				.attr(items[1], "tabindex")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("0"),
+			"roving Tab stop moves to focused unchecked tile"
+		);
+		assert_eq!(
+			app.ui
+				.attr(items[0], "tabindex")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("-1"),
+			"previous tile drops off Tab order"
+		);
+
+		// Leave the grid with Tab, then Shift+Tab re-enters on items[1] (not
+		// items[0]).
+		send_key(&mut app, Key::Tab, false);
+		assert_ne!(app.ui.focused(), Some(items[1]), "Tab leaves the radiogroup");
+		send_key(&mut app, Key::Tab, true);
+		assert_eq!(
+			app.ui.focused(),
+			Some(items[1]),
+			"Shift+Tab re-enters the radiogroup on the roving stop"
+		);
+
+		// Move right twice more -> Aurora Indigo (index 3) and press Space to
+		// select.
+		send_key(&mut app, Key::Right, false);
+		send_key(&mut app, Key::Right, false);
+		let aurora = items[3];
+		assert_eq!(
+			app.ui
+				.attr(aurora, "data-icon")
+				.and_then(|v| v.text())
+				.as_deref(),
+			Some("aurora-indigo")
+		);
+		send_key(&mut app, Key::Space, false);
 		assert_eq!(app.session.settings.app_icon, AppIconStyle::AuroraIndigo);
 		assert_eq!(app.system.json()["appIcon"], json!("aurora-indigo"));
 		assert!(app.ui.has_class(aurora, "on"));
 
-		pick_app_icon(&mut app.ui, app.prefs.kit, AppIconStyle::StencilMinimal);
-		app.drain_deferred();
+		// Rejected switch from primary -> Aurora Indigo (e.g. iOS user canceled /
+		// UIKit error): Settings, picker, and System all roll back to primary and
+		// allow retrying Aurora Indigo.
+		app.system_event(&SystemEvent::AppIconFinished {
+			active: None,
+			error:  Some(String::from("user canceled")),
+		});
 		assert_eq!(app.session.settings.app_icon, AppIconStyle::StencilMinimal);
 		assert_eq!(app.system.json()["appIcon"], Value::Null);
 		assert!(!app.ui.has_class(aurora, "on"));
+		assert!(app.ui.has_class(items[0], "on"));
+
+		// Retrying Aurora Indigo via Enter succeeds cleanly.
+		app.ui.focus(aurora);
+		send_key(&mut app, Key::Enter, false);
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::AuroraIndigo);
+		assert_eq!(app.system.json()["appIcon"], json!("aurora-indigo"));
+		assert!(app.ui.has_class(aurora, "on"));
+
+		// Rejected reset from Aurora Indigo -> Stencil Minimal restores Aurora
+		// Indigo and allows retry.
+		app.ui.focus(items[0]);
+		send_key(&mut app, Key::Enter, false);
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::StencilMinimal);
+		app.system_event(&SystemEvent::AppIconFinished {
+			active: Some(String::from("AppIconAuroraIndigo")),
+			error:  Some(String::from("reset failed")),
+		});
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::AuroraIndigo);
+		assert_eq!(app.system.json()["appIcon"], json!("aurora-indigo"));
+		assert!(app.ui.has_class(aurora, "on"));
+
+		// Retrying reset to primary works after rollback.
+		app.ui.focus(items[0]);
+		send_key(&mut app, Key::Enter, false);
+		assert_eq!(app.session.settings.app_icon, AppIconStyle::StencilMinimal);
+		assert_eq!(app.system.json()["appIcon"], Value::Null);
+		assert!(!app.ui.has_class(aurora, "on"));
+	}
+
+	/// When the attached host cannot switch icons at runtime (e.g. a Wayland
+	/// compositor without `xdg_toplevel_icon_manager_v1` or an iOS device with
+	/// `supportsAlternateIcons == false`), the App icon section is omitted.
+	#[cfg(native)]
+	#[test]
+	fn app_icon_section_is_hidden_when_host_does_not_support_switching() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.system.set_app_icon_supported_for_test(false);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		prefs::open(&mut app, Some(prefs::Page::Appearance));
+		app.render();
+		stencil_window::update(&mut app, 1000.0);
+
+		let page = app.prefs.kit.doc(&app.ui);
+		assert!(
+			find(&app.ui, page, "tn-ic").is_none(),
+			"app icon section must stay hidden when host capability is false"
+		);
 	}
 }

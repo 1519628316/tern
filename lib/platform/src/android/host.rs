@@ -855,6 +855,11 @@ impl Host {
 	/// No-op: launchers badge apps from their notifications.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
 
+	/// Android supports runtime launcher icon switching via `<activity-alias>`.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
 	/// Switches the active launcher `<activity-alias>` via
 	/// `StencilActivity.setAppIcon`.
 	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {

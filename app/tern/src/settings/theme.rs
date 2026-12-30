@@ -526,6 +526,18 @@ impl AppIconStyle {
 		}
 	}
 
+	/// Resolves an iOS `UIApplication.alternateIconName` (`None`: primary
+	/// bundled icon) back to its [`AppIconStyle`].
+	pub fn from_alternate_name(name: Option<&str>) -> Self {
+		match name {
+			None => Self::default(),
+			Some(name) => Self::ALL
+				.into_iter()
+				.find(|style| style.alternate_name() == Some(name))
+				.unwrap_or_default(),
+		}
+	}
+
 	/// Alternate icon name registered in iOS `CFBundleAlternateIcons` and
 	/// Android `<activity-alias>` (`None` for the primary bundled icon).
 	pub const fn alternate_name(self) -> Option<&'static str> {

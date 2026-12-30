@@ -768,6 +768,11 @@ impl Host {
 		self.shared.taskbar.set_badge(self.shared.hwnd(), text);
 	}
 
+	/// Windows always supports runtime window and taskbar icon updates.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
 	/// Sets the window's title-bar and taskbar icon to `choice` (`None`
 	/// restores the primary app icon).
 	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
