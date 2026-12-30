@@ -40,6 +40,7 @@ versions (`src/changelog.rs`).
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+- On a phone, the question before deleting, discarding, quitting or forgetting something could cut a long name: it now wraps, and scrolls when it is taller than the screen
 
 #### omp & agent chats
 

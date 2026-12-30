@@ -2121,7 +2121,7 @@ fn copy_line(app: &mut Tern, line: &str) {
 /// and its `helpers` (nearest first), in the phone's sheet that says how many
 /// go: Quit, and Force Quit in red.
 fn confirm_quit(app: &mut Tern, id: u64, first: &Target, helpers: &[Target], force: bool) {
-	use super::phone_sheet::{self, Detent, Dismiss, Row, Spec};
+	use super::phone_sheet::{self, Row, Spec};
 
 	let own = own(id);
 	let pid = first.pid;
@@ -2165,14 +2165,11 @@ fn confirm_quit(app: &mut Tern, id: u64, first: &Target, helpers: &[Target], for
 	} else {
 		tr!("widgets.procs_phone.quit_2", name = stencil_i18n::Arg::display(&name))
 	};
-	let spec = Spec::new(title)
-		.dismiss(Dismiss::Cancel)
-		.at(Detent::Medium)
-		.class("pr-quit");
+	let spec = Spec::new(title).confirm().class("pr-quit");
 	phone_sheet::open(app, spec, move |app, parts| {
 		let ui = &mut app.ui;
 		stencil_ui::ui!(retain ui, parts.page => <p class="pr-qmsg">{message}</p>);
-		let group = phone_sheet::group(ui, parts.page, &tr!("widgets.procs_phone.quit"));
+		let group = phone_sheet::group(ui, parts.foot, &tr!("widgets.procs_phone.quit"));
 		let go = move |sig: Signal| {
 			let targets = targets.clone();
 			move |doc: &mut Document| {

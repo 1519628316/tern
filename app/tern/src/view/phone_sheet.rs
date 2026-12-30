@@ -163,6 +163,8 @@ pub struct Spec {
 	detent:   Detent,
 	/// Whether it offers Medium.
 	medium:   bool,
+	/// Whether it asks before something is lost ([`Spec::confirm`]).
+	confirm:  bool,
 	/// A class for the consumer's own styles.
 	class:    Option<&'static str>,
 	/// Additional styles for the controls mounted in this sheet.
@@ -180,6 +182,7 @@ impl Spec {
 			dismiss:  Dismiss::Done,
 			detent:   Detent::Large,
 			medium:   true,
+			confirm:  false,
 			class:    None,
 			skins:    &[],
 			on_close: None,
@@ -199,6 +202,16 @@ impl Spec {
 	/// Done or Cancel.
 	pub const fn dismiss(mut self, dismiss: Dismiss) -> Self {
 		self.dismiss = dismiss;
+		self
+	}
+
+	/// Asks before something is lost: Cancel leads, and the title and its line
+	/// wrap at the top of the page, which scrolls once it is taller than the
+	/// screen. The answers go in the foot, always in view.
+	pub const fn confirm(mut self) -> Self {
+		self.dismiss = Dismiss::Cancel;
+		self.detent = Detent::Medium;
+		self.confirm = true;
 		self
 	}
 
@@ -278,6 +291,8 @@ struct Open {
 	dismiss:  Dismiss,
 	/// Whether it offers Medium.
 	medium:   bool,
+	/// Whether it is as tall as its page, up to Large ([`Spec::confirm`]).
+	confirm:  bool,
 	/// The detent it rests at, or is landing on.
 	detent:   Detent,
 	/// Where it is: its offset below Large (px).
@@ -356,7 +371,12 @@ impl Geom {
 	/// The detents of a sheet `h` px tall whose page asks for `content` px,
 	/// in a window `vw` × `vh` px; `medium`: whether it offers Medium.
 	fn of(vw: f32, vh: f32, h: f32, content: f32, medium: bool) -> Self {
-		let room = (vh * MEDIUM).max(MEDIUM_MIN);
+		Self::within((vh * MEDIUM).max(MEDIUM_MIN), vw, vh, h, content, medium)
+	}
+
+	/// [`Self::of`], floating at its page's height while that is at most
+	/// `room` px.
+	fn within(room: f32, vw: f32, vh: f32, h: f32, content: f32, medium: bool) -> Self {
 		let fits = content <= room;
 		let shown = if fits { content } else { room };
 		let medium = (medium && h - shown >= DISTINCT).then_some(h - shown);
@@ -594,7 +614,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	super::phone::close(app);
 	let prev = app.ui.focused();
 	let typing = softkeys::engaged(app);
-	let Spec { title, sub, dismiss, detent, medium, class, skins, on_close } = spec;
+	let Spec { title, sub, dismiss, detent, medium, confirm, class, skins, on_close } = spec;
 	let ui = &mut app.ui;
 	let body = ui.body();
 	let scrim = scrim_node(ui);
@@ -602,6 +622,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	ui.remove_attr(scrim, "hidden");
 	let mut start = NodeId::default();
 	let mut lead = NodeId::default();
+	let mut titles = NodeId::default();
 	let mut end = NodeId::default();
 	let mut done = NodeId::default();
 	let mut page = NodeId::default();
@@ -666,7 +687,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 					</button>
 					<span ref={&mut lead} class="ps-lead" aria-hidden="true"/>
 				</span>
-				<span class="ps-titles">
+				<span ref={&mut titles} class="ps-titles">
 					<h2 id="ps-title" class="ps-title"/>
 					<span id="ps-sub" class="ps-sub" hidden/>
 				</span>
@@ -688,6 +709,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	if let Some(class) = class {
 		ui.add_class(root, class);
 	}
+	ui.toggle_class(root, "ps-confirm", confirm);
 	ui.attach_component_sheets(
 		root,
 		"tn-phone-sheet",
@@ -725,6 +747,7 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 		pages: vec![Page { title, sub, scroll: 0.0, leave: None }],
 		dismiss,
 		medium,
+		confirm,
 		detent,
 		at: 0.0,
 		geom: Geom::default(),
@@ -740,6 +763,10 @@ pub fn open(app: &mut Tern, spec: Spec, build: impl FnOnce(&mut Tern, Parts)) {
 	app.phone_ui.sheet.open = Some(o);
 	build(app, parts);
 	let ui = &mut app.ui;
+	if confirm {
+		let first = ui.children(page).first().copied();
+		ui.insert_before(page, titles, first);
+	}
 	let footed = !ui.children(parts.foot).is_empty();
 	ui.set_attr(parts.foot, "hidden", !footed);
 	ui.toggle_class(parts.root, "has-foot", footed);
@@ -1025,7 +1052,11 @@ fn measure(app: &mut Tern) {
 	let footed = h - ui.client_size(body).h + ui.box_size(foot).h;
 	let content = paged.max(footed);
 	let was = o.geom.shown();
-	o.geom = Geom::of(vw, vh, h, content, o.medium);
+	o.geom = if o.confirm {
+		Geom::within(h, vw, vh, h, content, o.medium)
+	} else {
+		Geom::of(vw, vh, h, content, o.medium)
+	};
 	let shown = o.geom.shown();
 	if (shown - was).abs() >= 0.5 {
 		let html = ui.root();
