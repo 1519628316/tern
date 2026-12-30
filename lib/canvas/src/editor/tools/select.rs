@@ -4,19 +4,21 @@
 //! an arrow or line end, a line's point or the add handle between two (which
 //! inserts a point there), an arrow's bend handle or its label (which slides
 //! along it), a resize or rotate handle, a mouse's rotate zone outside a
-//! corner, a shape (locked
-//! ones are skipped; an unentered group's children select the group), the
-//! inside of the selection box (moves the whole selection), empty canvas
-//! (marquee, or a lasso with ⌥). ⌘ or ⌃ presses the shape itself inside
-//! its group. A click that never drags selects: Shift or Ctrl (⌘ on Apple)
-//! toggles, a click on a selected group enters it and selects the child
-//! there, a click on the selected text box edits it, a click off the shapes
-//! selects the
-//! smallest hollow shape around it or else clears the selection and
-//! leaves the entered group. A double click on a line's point removes it.
-//! A double click on an image crops it; in crop
-//! mode presses work the crop box and the picture instead
-//! ([`crate::editor::crop`]).
+//! corner, a shape (locked ones are skipped; an unentered group's children
+//! select the group), the inside of the selection box (moves the whole
+//! selection), empty canvas (marquee, or a lasso with ⌥).
+//!
+//! A click that never drags selects. Shift toggles at the current group
+//! level; Ctrl (⌘ on Apple) toggles the shape itself inside its group.
+//! With Ctrl (⌘ on Apple) held, a second click toggles again instead of
+//! editing text, cropping an image or removing a line point.
+//!
+//! A plain click on a selected group enters it and selects the child there.
+//! Clicking a selected text box edits it. Clicking off the shapes selects
+//! the smallest hollow shape around the click or else clears the selection
+//! and leaves the entered group. A double click on a line's point removes
+//! it. A double click on an image crops it; in crop mode presses work the
+//! crop box and the picture instead ([`crate::editor::crop`]).
 //!
 //! A mouse also rotates from just outside the box's corners, as in tldraw:
 //! the rotate cursor shows there, turned to the corner and the box.

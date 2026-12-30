@@ -22,6 +22,7 @@ versions (`src/changelog.rs`).
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
 - Each tab remembers its own Files pane width
+- ⌘-click (Ctrl-click on Windows and Linux) on a canvas object adds it to the selection or removes it instead of replacing the selection
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
 #### Carly

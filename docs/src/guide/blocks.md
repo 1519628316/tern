@@ -60,6 +60,8 @@ file…** opens one from a file. Carly can read and draw on canvases.
 With the Select tool, ⌘-click (Ctrl-click on Windows and Linux) to add an
 object to the selection. Click it again with the same key held to remove
 it. This works inside groups, too. Shift-click still toggles whole groups.
+Release ⌘ or Ctrl before double-clicking to edit text, crop an image or
+remove a line point. Otherwise the second click toggles the object again.
 
 ## Board blocks
 
