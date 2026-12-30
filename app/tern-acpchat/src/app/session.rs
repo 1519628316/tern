@@ -728,6 +728,9 @@ impl App {
 	pub(super) fn apply_model(&mut self, model: &str) {
 		let config = &self.transcript.session.config;
 		let agy = self.agy();
+		// agy tells changes in its options: the list's current model stays the
+		// one the session opened on.
+		let told = agy && select_of(config, &acp::SessionConfigOptionCategory::Model).is_some();
 		match config_pick(config, &acp::SessionConfigOptionCategory::Model, model) {
 			Some((_, _, true)) => {},
 			Some((id, value, false)) => {
@@ -738,7 +741,7 @@ impl App {
 			None => match self.session.legacy.as_ref().and_then(|m| {
 				legacy_find(m, model)
 					.or_else(|| if agy { spelled(m, model) } else { None })
-					.map(|hit| (hit.id.clone(), hit.id == m.current))
+					.map(|hit| (hit.id.clone(), !told && hit.id == m.current))
 			}) {
 				Some((_, true)) => {},
 				Some((id, false)) => self.set_legacy_model(id, None),

@@ -2160,6 +2160,21 @@ fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 }
 
 #[test]
+fn the_model_a_chat_opened_on_can_be_named_again_after_a_change() {
+	// agy opened the chat on Neon (High), and its `models` list still says so
+	// once its options tell another level or model.
+	let extra = vec![agy_models("gemini-4-neon"), agy_levels("xhigh", &["low", "high", "xhigh"])];
+	for options in [extra, vec![agy_models("orchestrator-neon")]] {
+		let mut chat = agy_choosing(&options);
+		assert!(chat.app.local(&mut chat.ui, "model", "Gemini Neon (High)"));
+		assert_eq!(chat.app.requests.ids(|_| true).len(), 1, "a model change");
+		let sent = &chat.wire(1)[0];
+		assert_eq!(sent["method"], "session/set_model");
+		assert_eq!(sent["params"]["modelId"], "gemini-4-neon-high");
+	}
+}
+
+#[test]
 fn own_tools_turn_off_fs_and_terminals() {
 	let host = params(&client_caps(true));
 	assert_eq!(host["fs"], json!({"readTextFile": true, "writeTextFile": true}));
