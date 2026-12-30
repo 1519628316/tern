@@ -1641,6 +1641,27 @@ fn handle_inline_ai_key(ui: &mut stencil_ui::Document, root: NodeId, press: &Key
 	}
 }
 
+/// On PC keyboards, the editor's Copy shortcut takes precedence over Vim's
+/// Insert-mode cancel only while there is text selected.
+fn copy_before_vim(ui: &mut stencil_ui::Document, root: NodeId, press: &KeyPress) -> bool {
+	if Keymap::HOST != Keymap::Pc
+		|| press.mods != (Modifiers { primary: true, ..Modifiers::default() })
+		|| !matches!(press.latin_key(), Key::Char('c' | 'C'))
+	{
+		return false;
+	}
+	let mut copied = false;
+	host::lend(ui, root, |ui, view, doc| {
+		if view.vim.enabled && view.vim.state.mode() == crate::VimMode::Insert {
+			view.catch_up(doc);
+			if view.sels.iter().any(|s| !s.is_empty()) {
+				copied = view.copy(ui, doc);
+			}
+		}
+	});
+	copied
+}
+
 /// Keys the text system has no command for: the editor chords of
 /// [`crate::keys`].
 fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
@@ -1731,6 +1752,11 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 			},
 			_ => {},
 		}
+	}
+	if copy_before_vim(ui, root, &press) {
+		ev.prevent();
+		ev.stop();
+		return;
 	}
 	// Vim modal editing intercepts keys before default editor chords.
 	if crate::vim::handle_keydown(ui, root, &press) {

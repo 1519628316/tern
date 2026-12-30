@@ -91,6 +91,7 @@ versions (`src/changelog.rs`).
 - Opening a link to a file on a disk or network share that was slow to answer could freeze the window
 - `tern remote setup` and `tern remote doctor --host` now use the running Linux user service’s key file, and login refusals point to the right logs
 - Space now opens and closes Quick Look for the selected file in a Files block
+- In Vim Insert mode, Ctrl+C now copies selected text like the editor’s Copy menu item; with no selection it still exits Insert mode
 
 #### omp & agent chats
 
