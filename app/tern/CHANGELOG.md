@@ -83,6 +83,7 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - The window could freeze while Carly waited for her heartbeat checklist to load
+- Reduced stalls when a large checklist updates in a long chat
 
 ## 1.0.7
 
