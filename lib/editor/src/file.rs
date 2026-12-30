@@ -53,7 +53,7 @@ pub use location::{
 };
 use stencil_code::{
 	Anchor, BlameEntry, CodeHandle, CodeView, Document, Kind, Layout as CodeLayout, LineNumberMode,
-	MenuContext, Mode, OpenTarget, WhitespaceMode, WrapMode, git, work,
+	MenuContext, Mode, OpenTarget, WhitespaceMode, WrapIndent, WrapMode, git, work,
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;
@@ -126,6 +126,8 @@ pub struct Prefs {
 	pub line_height:       f32,
 	/// Soft wrap for this block's kind (code or prose).
 	pub wrap:              bool,
+	/// Display inset for soft-wrapped continuation rows.
+	pub wrap_indent:       WrapIndent,
 	/// Line numbers in the gutter.
 	pub line_numbers:      bool,
 	/// Pin enclosing AST scope headers at the top of the code view.
@@ -169,6 +171,7 @@ impl Default for Prefs {
 			font:              12,
 			line_height:       1.42,
 			wrap:              false,
+			wrap_indent:       WrapIndent::Indent,
 			line_numbers:      true,
 			line_number_mode:  None,
 			tab_width:         None,
@@ -2054,6 +2057,7 @@ fn apply_prefs(
 			prefs.line_height
 		},
 	);
+	code.set_wrap_indent(ui, doc, prefs.wrap_indent);
 	code.set_wrap(
 		ui,
 		doc,

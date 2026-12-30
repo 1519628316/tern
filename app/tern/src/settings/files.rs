@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use stencil_code::{LineNumberMode, WhitespaceMode};
+use stencil_code::{LineNumberMode, WhitespaceMode, WrapIndent};
 use stencil_editor::GitChanges;
 use stencil_textbuf::encoding::Indent;
 
@@ -63,6 +63,29 @@ impl From<LineNumberSetting> for LineNumberMode {
 			LineNumberSetting::Absolute => Self::Absolute,
 			LineNumberSetting::Relative => Self::Relative,
 			LineNumberSetting::Hybrid => Self::Hybrid,
+		}
+	}
+}
+
+/// How the file editor indents soft-wrapped rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WrapIndentSetting {
+	/// Align with the left edge of the text area.
+	None,
+	/// Match the line's leading whitespace.
+	Same,
+	/// Add two columns to the line's indent where there is room.
+	#[default]
+	Indent,
+}
+
+impl From<WrapIndentSetting> for WrapIndent {
+	fn from(value: WrapIndentSetting) -> Self {
+		match value {
+			WrapIndentSetting::None => Self::None,
+			WrapIndentSetting::Same => Self::Same,
+			WrapIndentSetting::Indent => Self::Indent,
 		}
 	}
 }

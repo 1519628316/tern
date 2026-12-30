@@ -9,7 +9,8 @@ use stencil_ui::Document;
 use super::TernPrefsModel;
 use crate::{
 	settings::{
-		self, AutoSave, GitChangesSetting, LineNumberSetting, WhitespaceSetting, format_rulers,
+		self, AutoSave, GitChangesSetting, LineNumberSetting, WhitespaceSetting, WrapIndentSetting,
+		format_rulers,
 		parse_rulers,
 	},
 	view::{
@@ -483,6 +484,21 @@ fn reading(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		&stencil_i18n::tr!("prefs.files.wrap_prose_hint"),
 		|s| s.files.wrap_prose,
 		|s, v| s.files.wrap_prose = v,
+	);
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.files.wrap_indent"),
+		&stencil_i18n::tr!("prefs.files.wrap_indent_hint"),
+		&[
+			(WrapIndentSetting::None, &stencil_i18n::tr!("prefs.files.whitespace_none")),
+			(WrapIndentSetting::Same, &stencil_i18n::tr!("prefs.files.wrap_indent_same")),
+			(WrapIndentSetting::Indent, &stencil_i18n::tr!("prefs.files.wrap_indent_extra")),
+		],
+		|s| s.files.wrap_indent,
+		|s, v| s.files.wrap_indent = v,
 	);
 	switch(
 		doc,
