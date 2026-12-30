@@ -7,6 +7,9 @@ use super::*;
 pub(super) struct Windows {
 	/// The structure the last window of each key sent, by window key.
 	pub(super) layouts:    BTreeMap<String, String>,
+	/// Commands excluded from Agents for this pane's lifetime. Older
+	/// layout writers discard fields they don't know.
+	pub(super) terminals:  HashMap<u64, Option<String>>,
 	/// The revision of each window key's structure, by window key: what
 	/// `revision` was when it changed last ([`Windows::revise`]), also when
 	/// that left nothing to keep in `layouts`, until no client uses the key
@@ -18,7 +21,8 @@ pub(super) struct Windows {
 	pub(super) revision:   u64,
 	/// The window keys whose last window, one of this machine's
 	/// ([`ClientKind::Window`]), left without closing for good (killed,
-	/// crashed, quit, its connection lost) and that no window showed since:
+	/// crashed, quit, its connection lost) and that no window of this
+	/// machine showed since, whether or not another machine mirrors them:
 	/// a launch beside another window takes their sessions
 	/// ([`Daemon::dropped_for_launch`]).
 	pub(super) dropped:    stencil_hash::HashSet<String>,
@@ -87,6 +91,9 @@ impl Windows {
 	/// Gives every structure a revision of its own after they all came
 	/// back at once (restored, taken over).
 	pub(super) fn revise_all(&mut self) {
+		for layout in self.layouts.values().filter(|s| s.contains("\"no_agent\"")) {
+			let _ = edit_panes(layout, |id, pane| keep_terminal_role(&mut self.terminals, id, pane));
+		}
 		let mut revision = self.revision;
 		self.revisions = self
 			.layouts
@@ -195,11 +202,9 @@ pub(super) fn pick_window(
 /// The window a browser op of window key `window`'s script goes to among
 /// `clients`: `pinned` (the window its block lives in) while it is
 /// connected, else `focused`, else the one that said hello last among the
-/// windows of that key, else among any key's (a JSON script, omp's
-/// `browser` tool, always says the first window's key, which may be closed
-/// or not the one showing its pane); only local windows that run browser
-/// ops ([`Request::Browsers`]: not a browser tab of `tern web serve`, which
-/// drives none).
+/// windows of that key, else among any key's. Only local windows that run
+/// browser ops qualify ([`Request::Browsers`]: not a browser tab of
+/// `tern web serve`, which drives none).
 ///
 /// With no such window on this machine, a client on another machine that
 /// runs them ([`ClientKind::Remote`], [`wire::REMOTE_BROWSERS_LEVEL`]) and
@@ -278,6 +283,43 @@ pub(super) fn pane_ids(layout: &str) -> Vec<u64> {
 		})
 }
 
+/// A layout is opaque apart from the fields the daemon owns. Only
+/// re-encode it when one of those fields changed.
+fn edit_panes(
+	layout: &str,
+	mut edit: impl FnMut(u64, &mut serde_json::Value) -> bool,
+) -> Option<String> {
+	let mut value: serde_json::Value = serde_json::from_str(layout).ok()?;
+	let mut changed = false;
+	for pane in value.get_mut("panes")?.as_array_mut()? {
+		if let Some(id) = pane["id"].as_u64() {
+			changed |= edit(id, pane);
+		}
+	}
+	changed.then(|| value.to_string())
+}
+
+fn keep_terminal_role(
+	terminals: &mut HashMap<u64, Option<String>>,
+	id: u64,
+	pane: &mut serde_json::Value,
+) -> bool {
+	if pane["no_agent"] == true {
+		let command = pane["command"].as_str();
+		let saved = terminals.entry(id).or_default();
+		if saved.as_deref() != command {
+			*saved = command.map(str::to_owned);
+		}
+	} else if let Some(saved) = terminals.get(&id) {
+		if saved.as_deref() == pane["command"].as_str() && pane["restored"] != true {
+			pane["no_agent"] = true.into();
+			return true;
+		}
+		terminals.remove(&id);
+	}
+	false
+}
+
 /// Whether `key` is a window's own key (empty: the first window's; else
 /// numbered from 2), not another client's (a cloud job's work window).
 pub(super) fn window_key(key: &str) -> bool {
@@ -343,27 +385,26 @@ pub(super) fn with_windows(layout: &str, windows: &[&str]) -> String {
 /// `panes`: windows run those panes' login shells instead of the agent
 /// commands the entries name, and republish them unmarked. A structure
 /// that does not read is kept as it is.
-pub(super) fn mark_restored(layout: &str, panes: &[u64]) -> String {
-	let Ok(mut value) = serde_json::from_str::<serde_json::Value>(layout) else {
-		return layout.to_owned();
-	};
-	let Some(list) = value
-		.get_mut("panes")
-		.and_then(serde_json::Value::as_array_mut)
-	else {
-		return layout.to_owned();
-	};
-	for entry in list {
-		if entry
-			.get("id")
-			.and_then(serde_json::Value::as_u64)
-			.is_some_and(|id| panes.contains(&id))
-			&& let Some(entry) = entry.as_object_mut()
-		{
-			entry.insert(String::from("restored"), serde_json::Value::Bool(true));
+pub(super) fn mark_restored(
+	layout: &str,
+	panes: &[u64],
+	awaiting: &HashMap<u64, persist::Awaiting>,
+) -> String {
+	edit_panes(layout, |id, pane| {
+		if !panes.contains(&id) {
+			return false;
 		}
-	}
-	value.to_string()
+		let Some(entry) = pane.as_object_mut() else {
+			return false;
+		};
+		if awaiting.contains_key(&id) && entry.get("no_agent").is_some_and(|v| v == true) {
+			return entry.remove("restored").is_some();
+		}
+		entry.remove("no_agent");
+		entry.insert(String::from("restored"), true.into());
+		true
+	})
+	.unwrap_or_else(|| layout.to_owned())
 }
 
 /// The structure `layout` without the entries of its `panes` list whose
@@ -396,8 +437,8 @@ impl Daemon {
 	/// The structure of window key `window` a window of that key is
 	/// welcomed with; a launch's or a restart's `first` window
 	/// ([`Daemon::opens_kept`]) that is local also gets the other keys whose
-	/// structure no window shows ([`with_windows`]), the first window's
-	/// among them, for it to open their windows.
+	/// structure no window of this machine shows ([`with_windows`]), the
+	/// first window's among them, for it to open their windows.
 	pub(super) fn welcome_layout(
 		&self,
 		window: &str,
@@ -416,16 +457,18 @@ impl Daemon {
 		}
 	}
 
-	/// The keys whose structure no window shows: windows a launch or a
-	/// restart reopens. The quick terminal's ([`QUICK_WINDOW`]) is never
-	/// one: its structure waits for the quick terminal to open again.
+	/// The keys whose structure no window of this machine shows
+	/// ([`Daemon::shown_here`]): windows a launch or a restart reopens,
+	/// beside another machine's window that mirrors one. The quick
+	/// terminal's ([`QUICK_WINDOW`]) is never one: its structure waits for
+	/// the quick terminal to open again.
 	pub(super) fn detached(&self) -> impl Iterator<Item = &str> {
 		self
 			.windows
 			.layouts
 			.keys()
 			.map(String::as_str)
-			.filter(move |&key| reopens(key) && !self.shows(key))
+			.filter(move |&key| reopens(key) && !self.shown_here(key))
 	}
 
 	/// Whether window client `id`, saying hello for window key `window`
@@ -455,8 +498,8 @@ impl Daemon {
 	/// asking afresh (`fresh`) for the empty key `window` whose structure
 	/// is gone (that window was closed for good while another stayed open)
 	/// or holds nothing ([`Daemon::first_is_bare`]) takes the lowest key no
-	/// window shows: else it would open an empty session beside the windows
-	/// it reopens, launch after launch.
+	/// window of this machine shows: else it would open an empty session
+	/// beside the windows it reopens, launch after launch.
 	pub(super) fn kept_for_first(
 		&self,
 		window: &str,
@@ -573,9 +616,12 @@ impl Daemon {
 	/// Whether a window of the daemon's own user ([`ClientKind::Window`]:
 	/// not a script, nor a client the network service vouched for) shows
 	/// window key `key`, one closed for good aside: a window opening
-	/// afresh makes way for those alone. Another machine's window keeps
-	/// the key it asked for to mirror this machine's window of that key,
-	/// so this machine's window mirrors it in turn, whichever came first.
+	/// afresh makes way for those alone, and those alone keep a launch
+	/// from reopening the key ([`Daemon::detached`]) or taking the sessions
+	/// its window left ([`Windows::dropped`]). Another machine's window
+	/// keeps the key it asked for to mirror this machine's window of that
+	/// key, so this machine's window mirrors it in turn, whichever came
+	/// first.
 	pub(super) fn shown_here(&self, key: &str) -> bool {
 		self
 			.clients
@@ -659,7 +705,7 @@ impl Daemon {
 	/// The key whose sessions a launch's first window takes, beside another
 	/// window of this machine showing the first key, rather than a key of
 	/// its own; `None` for none: the lowest key whose window of this machine
-	/// left without closing for good and no window showed since
+	/// left without closing for good and none of this machine showed since
 	/// ([`Daemon::dropped`]), and whose structure still names panes. That
 	/// window was killed, crashed or replaced by a relaunch: without this
 	/// each relaunch would leave its programs running unseen, and the next
@@ -852,6 +898,26 @@ impl Daemon {
 			.iter()
 			.find(|(_, layout)| pane_ids(layout).contains(&pane))
 			.map_or(own, |(key, _)| key.clone())
+	}
+
+	/// The pane that launched a JSON script, found from its socket peer
+	/// rather than the focused window or a window key saved at launch.
+	pub(super) fn browser_script_pane(&self, mut pid: u32) -> Option<u64> {
+		let daemon = std::process::id();
+		for _ in 0..32 {
+			if pid <= 1 || pid == daemon {
+				break;
+			}
+			if let Some((&pane, _)) = self
+				.panes
+				.iter()
+				.find(|(_, p)| p.exited.is_none() && p.term.child_pid() == Some(pid))
+			{
+				return Some(pane);
+			}
+			pid = process::parent(pid)?;
+		}
+		None
 	}
 
 	/// The window key of client `id` (empty when it is gone).
@@ -1056,8 +1122,14 @@ impl Daemon {
 	/// another key (a window of this process handed one to another,
 	/// `session::Handoff`) are listed again to both keys' windows
 	/// ([`Daemon::relist`]). Returns the key's revision now.
-	pub(super) fn relay_key(&mut self, by: u64, window: String, json: String) -> u64 {
-		let named = pane_ids(&json);
+	pub(super) fn relay_key(&mut self, by: u64, window: String, mut json: String) -> u64 {
+		let mut named = Vec::new();
+		if let Some(updated) = edit_panes(&json, |id, pane| {
+			named.push(id);
+			keep_terminal_role(&mut self.windows.terminals, id, pane)
+		}) {
+			json = updated;
+		}
 		// Another window whose blocks are all closed is forgotten
 		// (no launch reopens it); the first window's stays, as does one
 		// showing a remote host's session (its sessions are there, and it

@@ -50,6 +50,7 @@ use super::{
 use crate::{
 	reviews,
 	session::{Toast, hosts},
+	settings::Settings,
 	view::{
 		Tern,
 		git::review::{self, Watched},
@@ -69,7 +70,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 28] = [
+const EVENTS: [&str; 31] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -82,9 +83,12 @@ const EVENTS: [&str; 28] = [
 	"agent_state",
 	"review_changed",
 	"git_changed",
+	"settings_changed",
 	"focus",
 	"pane_created",
 	"pane_closed",
+	"pane_exited",
+	"pane_alert_changed",
 	"tab_created",
 	"tab_closed",
 	"command_started",
@@ -120,6 +124,9 @@ pub struct Window {
 	/// What the open repositories last held, while a plugin listens to
 	/// `git_changed`.
 	repos:    Option<HashMap<Place, RepoSeen>>,
+	/// The preferences at the last render, while a plugin listens to
+	/// `settings_changed`.
+	settings: Option<Box<Settings>>,
 	/// What reaches outside the VMs: the wake, the watcher, Carly's queued
 	/// questions and the processes that outlive a reload.
 	host:     Host,
@@ -809,7 +816,7 @@ impl WindowPlugin {
 			data: package.data_dir(paths),
 			wake: wake.clone(),
 			// Real time in a window; a headless session's virtual time, so
-			// its `wait` fires them ([`poll`] and [`wake_for_timers`] turn
+			// its `wait` fires them ([`poll`] and [`schedule_poll`] turn
 			// their deadlines into delays for `Tern::wake_for_plugins`).
 			clock,
 		})?;
@@ -1333,8 +1340,16 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 		Event::PaneCreated { pane } | Event::PaneClosed { pane } | Event::ReviewChanged { pane } => {
 			t.set("pane", lua_id(*pane))?;
 		},
+		Event::PaneExited { pane, status } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("status", *status)?;
+		},
+		Event::PaneAlertChanged { pane, alert } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("alert", *alert)?;
+		},
 		Event::TabCreated { tab } | Event::TabClosed { tab } => t.set("tab", lua_id(*tab))?,
-		Event::CommandStarted { pane, line } => {
+		Event::CommandStarted { pane, line, .. } => {
 			t.set("pane", lua_id(*pane))?;
 			t.set("line", line.as_str())?;
 		},
@@ -1362,6 +1377,7 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("new", *new)?;
 		},
 		Event::GitChanged { repo } => t.set("repo", repo.as_str())?,
+		Event::SettingsChanged => {},
 		Event::FloatMoved { pane, tab, over, corner, stashed, docked } => {
 			t.set("pane", lua_id(*pane))?;
 			t.set("tab", lua_id(*tab))?;
@@ -1614,21 +1630,46 @@ fn learn_repos(app: &mut Tern) {
 	}
 }
 
+/// Starts or stops comparing preferences, as plugins listen to
+/// `settings_changed`; what they are at the start is no change.
+fn learn_settings(app: &mut Tern) {
+	if !listens(&app.plugins, "settings_changed") {
+		app.plugins.settings = None;
+	} else if app.plugins.settings.is_none() {
+		app.plugins.settings = Some(Box::new(app.session.settings.clone()));
+	}
+}
+
+/// Queues a `settings_changed` event when the window's preferences differ
+/// from those at the last render, while a plugin listens.
+pub fn settings_rendered(app: &mut Tern) {
+	let now = &app.session.settings;
+	let Some(before) = app.plugins.settings.as_deref_mut().filter(|s| *s != now) else {
+		return;
+	};
+	before.clone_from(now);
+	let events = &mut app.session.plugin.events;
+	if !events.contains(&Event::SettingsChanged) {
+		events.push(Event::SettingsChanged);
+	}
+	// Saving a preference renders without waking the plugins.
+	app.service_wake(Capability::Plugins).wake();
+}
+
 /// Runs `f` with the runtime out of `app` (re-entered hook paths find no
 /// plugins), then puts it back: installs the sheets and reads the
 /// registrations the call made, runs a reload asked meanwhile, and (with
 /// `render`) re-renders when the call changed the session or queued
-/// toasts. Code run outside [`poll`] has none after it, so a timer it armed
-/// gets its poll scheduled here ([`wake_for_timers`]).
+/// toasts. Code run outside [`poll`] has none after it, so schedule one
+/// for any events it queued or timers it armed.
 fn with<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let out = with_inner(app, render, f);
-	wake_for_timers(app);
+	schedule_poll(app);
 	out
 }
 
-/// [`with`] without scheduling the poll for the plugins' timers: [`poll`]
-/// reads their deadlines itself at its end, so its own entry skips the
-/// second scan.
+/// [`with`] without scheduling the next poll: [`poll`] checks for more
+/// work itself at its end, so its own entry skips the second scan.
 fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut Tern) -> R) -> R {
 	let mut window = std::mem::take(&mut app.plugins);
 	app.plugins.host.out = true;
@@ -1662,11 +1703,16 @@ fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut 
 	out
 }
 
-/// When the plugins' earliest timer or pause end is due, as a real instant:
-/// a manual clock (headless) is virtual, so the wait is as many real
-/// milliseconds as it has left.
-fn timers_deadline(window: &Window, real: Instant) -> Option<Instant> {
-	window
+/// When to poll next, as a real instant: at once for queued events, else when
+/// the plugins' earliest timer or budget notice is due. A callback can queue
+/// events after the poll took its batch, or outside a poll altogether.
+fn poll_deadline(app: &Tern, real: Instant) -> Option<Instant> {
+	if !app.session.plugin.events.is_empty() {
+		return Some(real);
+	}
+	// A manual clock (headless) is virtual, so the wait is as many real
+	// milliseconds as it has left.
+	app.plugins
 		.registry
 		.plugins
 		.iter()
@@ -1679,16 +1725,15 @@ fn timers_deadline(window: &Window, real: Instant) -> Option<Instant> {
 					at
 				}
 			});
-			timer.into_iter().chain(p.vm.pause_end())
+			timer.into_iter().chain(p.vm.notice_deadline())
 		})
 		.min()
 }
 
-/// Schedules the window's poll for the plugins' earliest timer, for code
-/// that ran outside [`poll`]; a poll already scheduled for then or earlier
-/// stays the only one ([`Tern::wake_for_plugins`]).
-fn wake_for_timers(app: &mut Tern) {
-	if let Some(due) = timers_deadline(&app.plugins, Instant::now()) {
+/// Schedules a poll for work left by code that ran outside [`poll`].
+/// An earlier scheduled poll stays the only one ([`Tern::wake_for_plugins`]).
+fn schedule_poll(app: &mut Tern) {
+	if let Some(due) = poll_deadline(app, Instant::now()) {
 		app.wake_for_plugins(due);
 	}
 }
@@ -1734,6 +1779,7 @@ fn settle(app: &mut Tern) {
 	}
 	mounts::sync(app);
 	learn_reviews(app);
+	learn_settings(app);
 }
 
 /// Puts sheet `name` (`src`) in place, last in the cascade the first time,
@@ -1828,7 +1874,7 @@ pub fn reload(app: &mut Tern) {
 	if settled {
 		window_start(app);
 	}
-	wake_for_timers(app);
+	schedule_poll(app);
 	app.render();
 }
 
@@ -2010,7 +2056,7 @@ pub fn reload_one(app: &mut Tern, id: &str) {
 	app.plugins = window;
 	settle(app);
 	crate::view::keys::apply(app);
-	wake_for_timers(app);
+	schedule_poll(app);
 	app.render();
 }
 
@@ -2976,7 +3022,7 @@ pub fn poll(app: &mut Tern) -> Option<Instant> {
 	if more {
 		return Some(real);
 	}
-	let deadline = timers_deadline(&app.plugins, real)
+	let deadline = poll_deadline(app, real)
 		.into_iter()
 		.chain(app.plugins.agents.due)
 		.min();

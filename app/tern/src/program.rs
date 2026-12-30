@@ -27,7 +27,8 @@ use tern_lens::command::words;
 
 use crate::session::{Pane, dir_name, file::FileGlyph};
 
-/// Longest tidy label (chars) before it ends in `…`.
+/// Longest tidy label (chars) before it ends in `…`; a chat's title has no
+/// limit.
 const TIDY_MAX: usize = 32;
 
 /// Shells: a pane running one of these (or nothing) shows the prompt.
@@ -207,22 +208,40 @@ impl Program {
 		if let Some(block) = pane.github() {
 			return Self::GitHub(block.target.page());
 		}
-		let app = pane
-			.term
-			.as_ref()
-			.and_then(|t| t.screen().surfaces().app())
-			.or_else(|| pane.status_app())
-			.map(|app| Self::named(&app.to_lowercase()));
+		let (surface_app, live_chat, has_status) = pane.term.as_ref().map_or_else(
+			|| {
+				(
+					None,
+					false,
+					pane
+						.ended
+						.as_ref()
+						.is_some_and(|t| t.with_screen_summary(|s| s.status.is_some())),
+				)
+			},
+			|t| {
+				t.with_screen_summary(|s| {
+					let program = s.app.map(|app| {
+						if app.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii()) {
+							Self::named(&app.to_lowercase())
+						} else {
+							Self::named(app)
+						}
+					});
+					(program, s.live_chat, s.status.is_some())
+				})
+			},
+		);
+		let app = surface_app.or_else(|| {
+			has_status
+				.then(|| pane.status_app())
+				.flatten()
+				.map(|app| Self::named(&app.to_lowercase()))
+		});
 		if let Some(program) = app.filter(|&p| p != Self::Other) {
 			return program;
 		}
-		if app == Some(Self::Other)
-			&& pane.term.as_ref().is_some_and(|t| {
-				t.screen()
-					.surfaces()
-					.live()
-					.is_some_and(stencil_term::Surface::chat)
-			}) {
+		if app == Some(Self::Other) && live_chat {
 			return Self::Agent;
 		}
 		let running = pane
@@ -237,7 +256,9 @@ impl Program {
 				return program;
 			}
 		}
-		let titled = pane.title().map_or(Self::Other, Self::of_line);
+		let titled = pane
+			.title()
+			.map_or(Self::Other, |title| Self::of_line(&title));
 		match titled {
 			Self::Other if pane.commands.running.is_some() => Self::Other,
 			Self::Other => Self::Shell,
@@ -750,8 +771,14 @@ fn last_component(word: &str) -> String {
 /// Its command line
 /// or title without `user@host:`, paths down to their last component, the
 /// program and its first argument (`nvim notes.md`, `cargo run`,
-/// `Claude Code`); a shell or a bare path names the directory.
+/// `Claude Code`); a shell or a bare path names the directory. A chat's
+/// title is a phrase, not a command line: it stays whole.
 pub fn tidy(pane: &Pane) -> String {
+	if (pane.shows_chat() || pane.omp_asleep())
+		&& let Some(title) = pane.title()
+	{
+		return title.into_owned();
+	}
 	let source = pane
 		.commands
 		.running
@@ -762,6 +789,16 @@ pub fn tidy(pane: &Pane) -> String {
 	let label =
 		source.map_or_else(|| dir_name(&pane.dir.path), |text| tidy_text(text, &pane.dir.path));
 	ellipsize(&label)
+}
+
+/// Title `title` without the status glyphs a program heads it with, trimmed:
+/// a spinner's frame (`⠋`, `◐`) or an agent's star (`✳ Claude Code`). Empty
+/// when it is nothing else.
+pub fn past_glyph(title: &str) -> &str {
+	title.trim_end().trim_start_matches(|c: char| {
+		c.is_whitespace()
+			|| matches!(c, '\u{2800}'..='\u{28ff}' | '\u{2722}'..='\u{274b}' | '◐'..='◓' | '\u{fe0f}')
+	})
 }
 
 /// [`tidy`] of a command line or title, in `cwd`.
@@ -915,6 +952,16 @@ mod tests {
 		assert_eq!(tidy_text(r"rg '\bfoo\b' src", cwd), r"rg \bfoo\b", "a pattern, not a path");
 		assert_eq!(tidy_text("me@host:~/src/cmd", cwd), "cmd", "a directory, not a shell");
 		assert_eq!(ellipsize(&"x".repeat(40)).chars().count(), TIDY_MAX);
+	}
+
+	#[test]
+	fn status_glyphs_head_no_name() {
+		for title in ["⠋ build", "✳ build", "✳\u{fe0f} build ", "◐ ⠙ build", "build"] {
+			assert_eq!(past_glyph(title), "build", "{title}");
+		}
+		assert_eq!(past_glyph("~/src · main"), "~/src · main");
+		assert_eq!(past_glyph("🧪 tests"), "🧪 tests");
+		assert_eq!(past_glyph("⠋"), "");
 	}
 
 	#[test]

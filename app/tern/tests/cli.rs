@@ -648,6 +648,34 @@ fn listed(socket: &Path) -> Vec<u64> {
 }
 
 #[test]
+fn command_terminals_stay_out_of_agents_when_a_window_reattaches() {
+	let d = daemon("no-agent");
+	let (session, shell) = window(&d.socket);
+	let tab = json_of(&d.socket, &["new", "tab", "--json", "--no-agent", "--", "sleep", "60"]);
+	let split = json_of(&d.socket, &[
+		"split",
+		&shell.to_string(),
+		"right",
+		"--json",
+		"--no-agent",
+		"--",
+		"sleep",
+		"60",
+	]);
+	drop(session);
+
+	let (client, welcome) = connect(&d.socket);
+	let mut attached = Session::new(Settings::default(), std::env::temp_dir(), true);
+	attached.attach(client, welcome);
+	for created in [tab, split] {
+		let id = created["block"].as_u64().unwrap();
+		let pane = attached.pane(id).expect("the reattached command");
+		assert_eq!(pane.agent.command.as_deref(), Some("sleep 60"));
+		assert!(!pane.is_agent());
+	}
+}
+
+#[test]
 fn a_window_edit_and_a_command_made_at_once_both_land() {
 	let d = daemon("window-race");
 	let (mut session, shell) = window(&d.socket);
@@ -1090,6 +1118,34 @@ fn agents_asks_the_windows_for_their_agents_and_waits_until_one_is_idle() {
 	assert_eq!(output.status.code(), Some(1));
 	let stderr = String::from_utf8_lossy(&output.stderr);
 	assert!(stderr.contains("no agent is named nobody"), "{stderr}");
+}
+
+#[test]
+fn agents_wait_reads_a_reply_ready_during_the_last_poll_interval() {
+	let d = daemon("agents-last-poll");
+	let (window, _) = connect(&d.socket);
+	window.take_controls();
+	window.inspect().expect("the daemon answers");
+
+	// The agent finishes after the first snapshot, or in the last case
+	// after the early read but in time for the regular poll.
+	for (timeout, working) in [("0.25", 1), ("0.26", 1), ("0.31", 2)] {
+		let mut polls = 0;
+		let (output, _) = tern_answered(
+			&d.socket,
+			&[&window],
+			&["agents", "wait", "7", "--timeout", timeout],
+			|_, _| {
+				polls += 1;
+				if polls <= working {
+					Some(agent_answer(agent_row(7, "working", None), false, None))
+				} else {
+					Some(agent_answer(agent_row(7, "idle", Some("done")), false, Some("reply")))
+				}
+			},
+		);
+		assert_eq!(printed(&output), "done\n", "timeout {timeout}");
+	}
 }
 
 #[test]

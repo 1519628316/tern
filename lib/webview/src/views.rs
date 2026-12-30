@@ -265,6 +265,28 @@ struct Live {
 	in_scene:  bool,
 }
 
+impl Live {
+	/// Retires the invisible placement of a page nothing keeps live any
+	/// more, a staged one included: whether the host is to hear of it now.
+	/// A hidden page gets no other rectangle, and the window may not paint
+	/// again until it comes back into view.
+	///
+	/// Only for a page the host `suspends` meanwhile
+	/// ([`Host::webview_suspends`]). Any other one draws on muted, and
+	/// leaving this state would let a page nobody sees be heard: it stays
+	/// until the page shows.
+	fn release_offstage(&mut self, slot: &crate::WebSlot, suspends: bool) -> bool {
+		if !suspends || slot.offstage.is_some() || !(self.look.offstage || self.next.offstage) {
+			return false;
+		}
+		if self.next.offstage {
+			self.next.offstage = false;
+			self.show = false;
+		}
+		std::mem::take(&mut self.look.offstage)
+	}
+}
+
 /// Whether every frame's geometry commit went out with that frame's
 /// present: the debug evidence of transactional web view geometry, read
 /// over the control channel (`stats` `webGeometry`).
@@ -288,6 +310,9 @@ pub struct Views {
 	live:       Vec<Live>,
 	/// Elements whose view was made since [`Self::take_opened`].
 	opened:     Vec<NodeId>,
+	/// Elements with an address whose view the host cannot make yet
+	/// ([`Host::webviews_ready`]), as of the last [`Self::sync`].
+	waiting:    Vec<NodeId>,
 	/// Calls handed to a view whose answer is still to come: the view, its
 	/// element, the call's id.
 	awaited:    Vec<(WebViewId, NodeId, u64)>,
@@ -316,8 +341,9 @@ pub struct Views {
 impl Views {
 	/// Brings the host's web views in step with `doc`'s slots, geometry
 	/// aside ([`Self::stage`]): creates views once a slot has an address
-	/// (hidden until the next frame places them; the slot says whether its
-	/// view takes stills, [`WebSlot::stills`](crate::WebSlot::stills)),
+	/// and the host is ready ([`Self::waiting`] until then; hidden until the
+	/// next frame places them; the slot says whether its view takes stills,
+	/// [`WebSlot::stills`](crate::WebSlot::stills)),
 	/// loads re-pointed addresses, passes on history, focus, snapshot and
 	/// Web Inspector requests ([`Self::take_inspectors`]), destroys the
 	/// views of slots
@@ -369,9 +395,18 @@ impl Views {
 			doc.set_web_stand_in(node, false);
 		}
 		let mut placing = false;
+		self.waiting.clear();
 		for at in 0..doc.native_slots().len() {
 			let node = doc.native_slots()[at].node;
-			if doc.web_slot(node).is_none() {
+			let Some(slot) = doc.web_slot(node) else {
+				continue;
+			};
+			// Its requests stay the slot's for the sync that makes the view.
+			if !slot.url.is_empty()
+				&& self.live.iter().all(|l| l.node != node)
+				&& !host.webviews_ready()
+			{
+				self.waiting.push(node);
 				continue;
 			}
 			let requests = doc.take_web_requests(node);
@@ -380,6 +415,15 @@ impl Views {
 			};
 			match self.live.iter_mut().find(|l| l.node == node) {
 				Some(live) => {
+					if live.release_offstage(slot, host.webview_suspends(live.id)) {
+						// Hide before unmuting and leaving offstage mode, so a
+						// released page never restarts presentation in between.
+						if std::mem::take(&mut live.shown) {
+							host.set_webview_visible(live.id, false);
+						}
+						host_look(&live.look, &mut self.host);
+						host.place_webview(live.id, live.look.rect, Some(&self.host));
+					}
 					if requests.load {
 						host.webview_navigate(live.id, &slot.load_url());
 					}
@@ -609,6 +653,11 @@ impl Views {
 				|| live.freeze != live.frozen
 				|| (live.show && live.next != live.look);
 		}
+		// A snapshot requested at the deadline needs the app's host sync,
+		// even when no native geometry changes and nothing paints.
+		if let Some(due) = self.due(now) {
+			doc.wake_at(due);
+		}
 		changed || self.next != self.order
 	}
 
@@ -657,14 +706,28 @@ impl Views {
 		}
 	}
 
-	/// When the next frame is due for the views' own sake (document ms): a
-	/// stand-in still to refresh, a cover whose wait for a still runs out,
-	/// or a cover whose still the next frame paints (`now`).
+	/// When the views next need a frame for their own sake, after `now`
+	/// (document ms).
 	pub fn due(&self, now: f64) -> Option<f64> {
+		self
+			.deadlines(now)
+			.filter(|due| *due > now)
+			.reduce(f64::min)
+	}
+
+	/// Whether the views need the very next frame.
+	pub fn overdue(&self, now: f64) -> bool {
+		self.deadlines(now).any(|due| due <= now)
+	}
+
+	/// The document times (ms) at which the views need a frame: a stand-in
+	/// still to refresh, a cover whose wait for a still runs out, or a cover
+	/// whose still the next frame paints (`now`).
+	fn deadlines(&self, now: f64) -> impl Iterator<Item = f64> + '_ {
 		self
 			.live
 			.iter()
-			.flat_map(|l| {
+			.flat_map(move |l| {
 				let cover = match l.cover {
 					Cover::Off | Cover::On { painted: true } => None,
 					Cover::Waiting { since, .. } => Some(since + COVER_WAIT_MS),
@@ -673,7 +736,6 @@ impl Views {
 				[l.stand_in, cover, l.retake]
 			})
 			.flatten()
-			.reduce(f64::min)
 	}
 
 	/// Whether a page waits for a still to cover it with: a still arriving
@@ -703,6 +765,12 @@ impl Views {
 	/// The host web view filling element `node`, while it has one.
 	pub fn id_of(&self, node: NodeId) -> Option<WebViewId> {
 		self.live.iter().find(|l| l.node == node).map(|l| l.id)
+	}
+
+	/// The elements whose view waits for the host to be ready to make it:
+	/// calls to their pages wait too.
+	pub fn waiting(&self) -> &[NodeId] {
+		&self.waiting
 	}
 
 	/// The elements whose native view [`Self::sync`] made since the last
@@ -893,6 +961,46 @@ mod tests {
 	}
 
 	#[test]
+	fn releasing_a_hidden_driver_retires_the_placement_without_a_visible_frame() {
+		let (mut doc, page, _, mut views) = scene();
+		doc.set_style(page, "display:none");
+		doc.set_web_offstage(page, Some(Size::new(640.0, 480.0)));
+		frame(&mut doc, &mut views, page, 0.0);
+		let live = &mut views.live[0];
+		live.look.clone_from(&live.next);
+		assert!(!live.release_offstage(doc.web_slot(page).unwrap(), true));
+		doc.set_web_offstage(page, None);
+		assert!(live.release_offstage(doc.web_slot(page).unwrap(), true));
+		host_look(&live.look, &mut views.host);
+		assert!(!views.host.offstage && !live.show);
+		assert_eq!(views.host.size, Size::new(640.0, 480.0));
+		assert!(
+			!live.release_offstage(doc.web_slot(page).unwrap(), true),
+			"no further placement until shown again"
+		);
+		doc.set_style(page, "width:200px;height:200px");
+		frame(&mut doc, &mut views, page, 10.0);
+		assert!(views.live[0].show && !views.live[0].next.offstage);
+	}
+
+	#[test]
+	fn a_released_page_that_draws_on_offstage_stays_muted_until_it_shows() {
+		let (mut doc, page, _, mut views) = scene();
+		doc.set_style(page, "display:none");
+		doc.set_web_offstage(page, Some(Size::new(640.0, 480.0)));
+		frame(&mut doc, &mut views, page, 0.0);
+		let live = &mut views.live[0];
+		live.look.clone_from(&live.next);
+		doc.set_web_offstage(page, None);
+		assert!(!live.release_offstage(doc.web_slot(page).unwrap(), false));
+		frame(&mut doc, &mut views, page, 10.0);
+		assert!(!views.live[0].show && views.live[0].look.offstage, "hidden, no look pushed");
+		doc.set_style(page, "width:200px;height:200px");
+		frame(&mut doc, &mut views, page, 20.0);
+		assert!(views.live[0].show && !views.live[0].next.offstage);
+	}
+
+	#[test]
 	fn a_page_something_paints_over_shows_until_its_still_then_hides_behind_it() {
 		let (mut doc, page, menu, mut views) = scene();
 		assert_eq!(frame(&mut doc, &mut views, page, 0.0), (false, false));
@@ -929,7 +1037,14 @@ mod tests {
 		);
 		frame(&mut doc, &mut views, page, 10.0);
 		assert_eq!(views.due(10.0), Some(10.0 + COVER_WAIT_MS));
+		assert!(!views.overdue(10.0));
+		let late = 11.0 + COVER_WAIT_MS;
+		assert!(views.overdue(late), "the wait ran out");
+		views.live[0].retake = Some(late + 5.0);
+		assert_eq!(views.due(late), Some(late + 5.0), "a past deadline hides no later one");
+		views.live[0].retake = None;
 		assert_eq!(frame(&mut doc, &mut views, page, 10.0 + COVER_WAIT_MS), (true, false));
+		assert!(views.overdue(10.0 + COVER_WAIT_MS), "the next frame paints the still");
 		assert_eq!(frame(&mut doc, &mut views, page, 20.0 + COVER_WAIT_MS), (true, true));
 	}
 
@@ -948,18 +1063,24 @@ mod tests {
 		assert_eq!(frame(&mut doc, &mut views, page, 30.0), (true, true));
 		assert_eq!(views.live[0].next.rect, Rect::new(0.0, 0.0, 200.0, 200.0), "where it was");
 
+		// Resize after the original cover timeout, with no animation left.
+		doc.update(300.0);
 		doc.set_style(page, "position:absolute;left:0;top:0;width:300px;height:200px");
-		assert_eq!(frame(&mut doc, &mut views, page, 40.0), (true, true), "still covered");
+		assert_eq!(frame(&mut doc, &mut views, page, 300.0), (true, true), "still covered");
 		assert_eq!(
 			views.live[0].next.rect,
 			Rect::new(0.0, 0.0, 300.0, 200.0),
 			"the page lays out at its new size out of sight"
 		);
 		assert!(!doc.take_web_requests(page).snapshot, "not before the size holds");
-		assert_eq!(views.due(40.0), Some(40.0 + RETAKE_MS));
-		frame(&mut doc, &mut views, page, 40.0 + RETAKE_MS);
+		let retake = 300.0 + RETAKE_MS;
+		assert_eq!(views.due(300.0), Some(retake));
+		doc.wake_at(310.0);
+		doc.update(310.0);
+		assert_eq!(doc.next_app_timer_due(), Some(retake), "the retake still gets a host sync");
+		frame(&mut doc, &mut views, page, retake);
 		assert!(doc.take_web_requests(page).snapshot, "then its still is taken again");
-		frame(&mut doc, &mut views, page, 50.0 + RETAKE_MS);
+		frame(&mut doc, &mut views, page, retake + 10.0);
 		assert!(!doc.take_web_requests(page).snapshot, "once");
 	}
 }

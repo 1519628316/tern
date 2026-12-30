@@ -215,6 +215,34 @@ fn sandbox_and_require() {
 }
 
 #[test]
+fn a_loaded_module_is_required_again_without_the_disk() {
+	let f = fixture(&[
+		("util.luau", "loads = (loads or 0) + 1\nreturn { name = 'root' }"),
+		("lib/util.luau", "loads = (loads or 0) + 1\nreturn { name = 'lib' }"),
+		("lib/mod.luau", "return function() return require('./util') end"),
+	]);
+	run(
+		&f,
+		r#"
+		function modules()
+			return require("./util"), require("./lib/mod")(), select(2, pcall(require, "./util"))
+		end
+		local root, lib = modules()
+		function again()
+			local same, nested, protected = modules()
+			assert(same == root and nested == lib and protected == root, "another module")
+			-- One string names a different file from each directory.
+			return `{same.name} {nested.name} {loads}`
+		end
+		"#,
+	)
+	.unwrap();
+	// A disk that answers nothing useful any more: the modules are gone.
+	fs::remove_dir_all(&f.dir).unwrap();
+	assert_eq!(eval::<String>(&f.vm, "return again()").unwrap(), "root lib 2");
+}
+
+#[test]
 fn budget_trips_and_disables() {
 	let f = fixture(&[]);
 	let failure = f
@@ -263,7 +291,13 @@ fn a_tripped_hook_pauses_with_backoff_and_resumes() {
 	assert!(skipped.disabled && !skipped.tripped, "{skipped:?}");
 	// The pause ends: the hook runs again, and that is told once.
 	end_pause(&f);
+	assert!(
+		f.vm
+			.notice_deadline()
+			.is_some_and(|at| at <= Instant::now())
+	);
 	assert_eq!(f.vm.notices(), [Notice::Resumed { hook: String::from("spin") }]);
+	assert_eq!(f.vm.notice_deadline(), None);
 	assert!(f.vm.notices().is_empty());
 	assert!(f.vm.paused().is_empty());
 	assert!(f.vm.call("spin", BUDGET, |_| Ok(())).is_ok());

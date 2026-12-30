@@ -24,6 +24,7 @@
 //! async operations share awaitable results with ordinary plugin callbacks.
 
 use std::{
+	borrow::Cow,
 	cell::{Cell, RefCell},
 	collections::{BTreeMap, HashMap},
 	fmt,
@@ -491,7 +492,8 @@ pub(crate) struct State {
 	/// The plugin's children this VM's processes join, and the VM's serial
 	/// among the plugin's VMs ([`Vm::join`]).
 	children: RefCell<(Children, u64)>,
-	/// `kv.json` as this VM last read or wrote it.
+	/// `kv.json` as this host VM last read or wrote it; window VMs share a
+	/// copy per process (`api::kv`).
 	pub(crate) kv: RefCell<crate::api::kv::Cache>,
 }
 
@@ -1196,17 +1198,19 @@ impl Vm {
 			.min()
 	}
 
-	/// When the earliest pause of a hook ends, in real time ([`Vm::notices`]
-	/// has news then).
+	/// When [`Vm::notices`] next has news, in real time: now for a new
+	/// pause, otherwise when the first unreported resumption is due.
 	#[must_use]
-	pub fn pause_end(&self) -> Option<Instant> {
-		let now = Instant::now();
+	pub fn notice_deadline(&self) -> Option<Instant> {
+		if !self.state.notices.borrow().is_empty() {
+			return Some(Instant::now());
+		}
 		self
 			.state
 			.paused
 			.borrow()
 			.values()
-			.filter(|p| !p.resumed && p.until > now)
+			.filter(|p| !p.resumed)
 			.map(|p| p.until)
 			.min()
 	}
@@ -1267,14 +1271,21 @@ const fn codegen() -> bool {
 
 /// `require`: `"tern"` returns the API table; other modules stay in the owner
 /// directory.
+///
+/// Finding a module's file asks the disk several times, on the UI thread in a
+/// window VM, and any of those calls can block for seconds. So a string that
+/// loaded a module is looked up once per requiring chunk: requiring it again,
+/// as a handler does on each call, never touches the disk.
 fn require_fn(lua: &Lua, dir: &Path, api: &Table, profile: Profile) -> mlua::Result<Function> {
 	let inner = lua.create_require_function(PluginRequire::new(dir.to_path_buf(), profile))?;
 	let api = api.clone();
-	lua.create_function(move |lua, (name, rest): (Value, MultiValue)| {
+	// By requiring chunk: the modules it loaded, by the string that named them.
+	let loaded = lua.create_table()?;
+	lua.create_function(move |lua, name: Value| {
 		if let Value::String(s) = &name
 			&& s.as_bytes() == b"tern"
 		{
-			return Ok(MultiValue::from_vec(vec![Value::Table(api.clone())]));
+			return Ok(Value::Table(api.clone()));
 		}
 		let name = match name {
 			Value::String(s) if profile == Profile::Carly => {
@@ -1287,10 +1298,41 @@ fn require_fn(lua: &Lua, dir: &Path, api: &Table, profile: Profile) -> mlua::Res
 			},
 			other => other,
 		};
-		let mut args = rest;
-		args.push_front(name);
-		inner.call::<MultiValue>(args)
+		let Some(chunk) = requiring_chunk(lua) else {
+			return inner.call(name);
+		};
+		let modules = match loaded.raw_get::<Option<Table>>(chunk.as_str())? {
+			Some(modules) => modules,
+			None => {
+				let modules = lua.create_table()?;
+				loaded.raw_set(chunk, &modules)?;
+				modules
+			},
+		};
+		let module = modules.raw_get::<Value>(&name)?;
+		if !module.is_nil() {
+			return Ok(module);
+		}
+		let module = inner.call::<Value>(&name)?;
+		modules.raw_set(name, &module)?;
+		Ok(module)
 	})
+}
+
+/// The chunk name of the innermost Lua function calling the running native
+/// one: what `require` resolves a path against.
+fn requiring_chunk(lua: &Lua) -> Option<String> {
+	(1..)
+		.map_while(|level| {
+			lua.inspect_stack(level, |debug| {
+				let source = debug.source();
+				(source.what != "C")
+					.then_some(source.source)
+					.flatten()
+					.map(Cow::into_owned)
+			})
+		})
+		.find_map(|chunk| chunk)
 }
 
 /// Luau require-by-string navigation; plugin paths stay in their package,

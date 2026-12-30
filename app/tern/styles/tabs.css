@@ -108,8 +108,12 @@
 		.g-sp-cur::part(head) {
 			color: var(--t2);
 		}
+		/* a repository or directory gives up its middle, never its own name */
+		.g-path::part(label) {
+			-stencil-ellipsis-at: path;
+		}
 	}
-	/* what a tab's agent says it is doing (tabrow.rs .act; Settings › Appearance › Show agent
+	/* what a tab's agent says, else its state (tabrow.rs .act; Settings › Appearance › Show agent
    activity in tabs): a second line under the title, in meta ink and cut at its tail. The row
    grows to hold it; one-line rows keep the column's 30px (shell.css) */
 	#sidebar .tn-vt .nav-row.act-on {
@@ -263,6 +267,13 @@
 			width: 13px;
 			height: 13px;
 			flex: none;
+		}
+		.tn-vt-by {
+			flex: none;
+			width: 22px;
+			height: 22px;
+			margin-right: -6px;
+			border-radius: 6px;
 		}
 		.fld::part(input) {
 			all: unset;
