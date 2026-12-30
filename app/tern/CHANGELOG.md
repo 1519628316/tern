@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Breaking Changes
+
+- `tern.fs.write` and `tern.fs.remove` return an awaitable so a slow disk no longer freezes the window; handle errors and dependent work in `:next`
+
 ### Added
 
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
@@ -58,9 +62,7 @@ versions (`src/changelog.rs`).
 - On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
 - On Linux and Android, showing a character few of your fonts have could freeze the window while Tern read every installed font
 - On Linux and Android, Tern could freeze while the graphics card was stuck or far behind on earlier frames
-- `tern ctl shot` could freeze the window while a slow graphics driver was still showing a frame
-- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
-- On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds on a machine without a GPU driver
+- On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds with a slow graphics driver or none
 - Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine or a slow disk
 - On Linux, moving the pointer over something new could freeze the window while a slow disk loaded the cursor theme
 - A window could freeze for seconds while the graphics driver was slow to free memory it no longer needed
@@ -84,22 +86,14 @@ versions (`src/changelog.rs`).
 - Very long chats with thousands of thoughts no longer stutter with every new message
 - Long chats whose replies name many files that are not there could freeze the window
 - Reconnecting or waking a long chat stalled the window for longer the more of its folded work had been scrolled past
-
-### Breaking Changes
-
-- `tern.fs.remove` returns an awaitable so slow deletes no longer freeze the window; handle errors and dependent work in `:next`
 - Chats whose subagents made thousands of tool calls no longer stutter with every update
+- Long chats could stutter when a large checklist in them updated
+- A message with thousands of links, code spans or bold words in one paragraph could freeze the window
+- Window plugins listing agents could stall Tern when a chat had a long rewound reply
 
 #### Carly
 
 - The window could freeze while Carly waited for her heartbeat checklist to load
-- Reduced stalls when a large checklist updates in a long chat
-- Window plugins listing agents could stall Tern when a chat had a long rewound reply
-
-### Breaking Changes
-
-- `tern.fs.write` returns an awaitable so slow writes no longer freeze the window; handle errors and dependent work in `:next`
-- A message with thousands of links, code spans or bold words in one paragraph could freeze the window
 
 ## 1.0.7
 
