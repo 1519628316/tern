@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Right-clicking below the Files tree now creates and pastes items at the root instead of in the last selected folder
+
 ## 1.0.8
 
 ### Breaking Changes
