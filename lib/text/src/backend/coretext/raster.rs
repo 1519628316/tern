@@ -16,8 +16,6 @@
 //! fill's gray the strength (brighter dilates more), its coverage kept as
 //! drawn.
 
-#[cfg(target_os = "macos")]
-use std::sync::OnceLock;
 use std::{
 	ptr::{self, NonNull},
 	sync::LazyLock,
@@ -32,8 +30,6 @@ use objc2_core_text::{CTFont, CTFontOrientation, CTFontUIFontType};
 use stencil_color::Rgb8;
 
 use super::{Cf, derive};
-#[cfg(target_os = "macos")]
-use super::{FaceData, FaceHandle};
 use crate::{
 	backend::{MAX_EDGE, PAD, color},
 	fonts::{Face, FontInstance, SizedFont},
@@ -83,8 +79,6 @@ fn probe_id(font: &CTFont) -> Option<u16> {
 /// Probes CoreGraphics like `SkCTFontGetSmoothBehavior`: the same glyph drawn
 /// white on black with and without smoothing, compared pixel by pixel.
 static SMOOTH_BEHAVIOR: LazyLock<SmoothBehavior> = LazyLock::new(|| {
-	#[cfg(target_os = "macos")]
-	await_prefetch();
 	let Some((font, glyph)) = probe_glyph() else {
 		return SmoothBehavior::None;
 	};
@@ -108,53 +102,6 @@ static SMOOTH_BEHAVIOR: LazyLock<SmoothBehavior> = LazyLock::new(|| {
 	}
 	behavior
 });
-
-/// Set once a startup prefetch of CoreText glyph drawing has been requested,
-/// holding the app's font bytes the warmup face is built from.
-#[cfg(target_os = "macos")]
-static PREFETCH_FACE: OnceLock<&'static [u8]> = OnceLock::new();
-
-/// Warms CoreText once through the normal bitmap rasterizer and a
-/// data-backed face, since installed fonts bypass that provider path.
-#[cfg(target_os = "macos")]
-static DRAW_WARMUP: LazyLock<()> = LazyLock::new(|| {
-	let mut face = FaceHandle::default();
-	if let Some(base) = PREFETCH_FACE
-		.get()
-		.and_then(|data| face.base(&FaceData::from(*data), 0))
-	{
-		let font = derive(base, 16.0, None, &[]);
-		if let Some(glyph) = probe_id(&font) {
-			let _ = raster_glyph(&font, glyph, 0, 0.0, Mask::Antialiased);
-		}
-	}
-});
-
-/// Waits for a requested startup warmup to finish before the first glyph draw.
-#[cfg(target_os = "macos")]
-fn await_prefetch() {
-	if PREFETCH_FACE.get().is_some() && LazyLock::get(&DRAW_WARMUP).is_none() {
-		let _span = tracing::trace_span!("await_coretext_draw").entered();
-		LazyLock::force(&DRAW_WARMUP);
-	}
-}
-
-/// Prefetches CoreText's glyph drawing machinery on a background thread.
-///
-/// It draws a glyph into a bitmap through the same entry point rasterization
-/// uses. The caller supplies an embedded face, `data`, that the app uses.
-#[cfg(target_os = "macos")]
-pub fn prefetch_rasterization(data: &'static [u8]) {
-	if PREFETCH_FACE.set(data).is_err() {
-		return;
-	}
-	if let Err(err) = stencil_thread::Builder::new("font-raster", stencil_thread::Qos::Interactive)
-		.spawn(|| {
-			LazyLock::force(&DRAW_WARMUP);
-		}) {
-		tracing::debug!(%err, "cannot prefetch CoreText glyph drawing");
-	}
-}
 
 /// Side of the smoothing probe bitmap.
 const PROBE: usize = 16;
@@ -232,9 +179,6 @@ pub fn rasterize(
 /// Performs the lazy setup `sized` needs before it can be drawn: building its
 /// CoreText font from `face` and `font` when the cache is empty.
 pub fn prepare_raster(face: &mut Face, font: &FontInstance, sized: &mut SizedFont) -> Option<()> {
-	// A requested startup warmup must finish before any glyph draw.
-	#[cfg(target_os = "macos")]
-	await_prefetch();
 	let skew = font.skew;
 	if sized.platform.0.is_none() {
 		let base = face.platform.base(&face.data, face.index)?;
@@ -529,7 +473,10 @@ fn crop(
 mod tests {
 	use skrifa::Tag;
 
-	use super::{super::family_font, *};
+	use super::{
+		super::{FaceData, FaceHandle, family_font},
+		*,
+	};
 
 	/// Glyphs drawn through CoreGraphics match `CTFontDrawGlyphs` byte for
 	/// byte: varied weights, synthetic slant, smoothing, subpixel positions,
