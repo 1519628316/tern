@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 
 - **Feedback from a chat**: ask Claude Code or Codex to report a bug or suggest a feature, then edit and send the draft (off by default, Settings › Agents › MCP servers)
 - **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
+- Plugins can ship widget styles that follow the widget's renderer, so different versions on attached hosts don't mix those styles
 
 ### Changed
 

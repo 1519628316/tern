@@ -34,7 +34,11 @@ use parking_lot::Mutex;
 #[cfg(native)]
 use tern_plugins::manifest::{Paths, Switches};
 
-use crate::session::{Pane, Session, Tab, file::Where};
+use crate::session::{
+	Pane, Session, Tab,
+	file::Where,
+	hosts::{HostId, LOCAL},
+};
 #[cfg(native)]
 use crate::settings::Settings;
 #[cfg(wasm)]
@@ -877,7 +881,15 @@ pub fn widgets(app: &crate::view::Tern) -> Vec<WidgetDecl> {
 	decls
 }
 
-/// Plugin `plugin`'s widget `widget` as it shows with `pane` focused.
+/// A widget's view and the scoped stylesheet of the renderer that supplied it.
+pub struct WidgetRender {
+	/// The latest result of the widget's render hook.
+	pub view:         tern_plugins::widget::WidgetView,
+	/// Host slot and sheet revision, absent without widget styles.
+	pub style_source: Option<(HostId, u64)>,
+}
+
+/// Plugin `plugin`'s widget `widget` with `pane` focused.
 ///
 /// The window half's render for it when the window half offers the widget,
 /// else the host half's last render on the focused pane's host, else on the
@@ -887,17 +899,24 @@ pub fn widget(
 	plugin: &str,
 	widget: &str,
 	pane: Option<&PaneInput>,
-) -> Option<tern_plugins::widget::WidgetView> {
+) -> Option<WidgetRender> {
 	if app.plugins.offers(plugin, widget) {
-		return app.plugins.widget(plugin, widget, pane);
+		let view = app.plugins.widget(plugin, widget, pane)?;
+		let style_source = app
+			.plugins
+			.widget_style_revision(plugin)
+			.map(|revision| (LOCAL, revision));
+		return Some(WidgetRender { view, style_source });
 	}
-	widget_host(app, plugin, widget, pane)?
+	let host = widget_host(app, plugin, widget, pane)?;
+	let widget = host
 		.plugins
 		.widgets
 		.iter()
-		.find(|w| w.plugin == plugin && w.id == widget)?
-		.view
-		.clone()
+		.find(|w| w.plugin == plugin && w.id == widget)?;
+	let view = widget.view.clone()?;
+	let style_source = widget.style_revision.map(|revision| (host.id, revision));
+	Some(WidgetRender { view, style_source })
 }
 
 /// The host whose host half shows plugin `plugin`'s widget `widget` with
@@ -1523,6 +1542,11 @@ impl Window {
 		_: &str,
 		_: Option<&PaneInput>,
 	) -> Option<tern_plugins::widget::WidgetView> {
+		None
+	}
+
+	/// No window renderer loads widget styles here.
+	const fn widget_style_revision(&self, _: &str) -> Option<u64> {
 		None
 	}
 
