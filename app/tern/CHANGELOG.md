@@ -28,6 +28,7 @@ versions (`src/changelog.rs`).
 - In git diffs, plugins can color notes and file badges and quote a line so the note follows it or shows Outdated if it disappears
 - Window plugins can hear when a preference changes with `tern.on("settings_changed", …)`
 - Window plugins can hear when a pane's program exits with `tern.on("pane_exited", …)`, even if the pane stays open
+- Window plugins can hear when a pane gains or loses its unread alert with `tern.on("pane_alert_changed", …)`
 
 ### Changed
 

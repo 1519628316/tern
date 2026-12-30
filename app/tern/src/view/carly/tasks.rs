@@ -1329,6 +1329,7 @@ fn deliver(app: &mut Tern, events: &[Event]) {
 			},
 			// Not an event task watches can name (`tern_carly::schedule`).
 			Event::PaneExited { .. }
+			| Event::PaneAlertChanged { .. }
 			| Event::ReviewChanged { .. }
 			| Event::GitChanged { .. }
 			| Event::SettingsChanged

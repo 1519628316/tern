@@ -465,6 +465,13 @@ pub enum Event {
 		/// The program's exit status.
 		status: i32,
 	},
+	/// A pane gained or lost its unread mark (`pane_alert_changed`).
+	PaneAlertChanged {
+		/// The pane.
+		pane:  u64,
+		/// Whether it has an unread alert.
+		alert: bool,
+	},
 	/// A tab was opened (`tab_created`).
 	TabCreated {
 		/// The tab.
@@ -617,6 +624,7 @@ impl Event {
 			Self::PaneCreated { .. } => "pane_created",
 			Self::PaneClosed { .. } => "pane_closed",
 			Self::PaneExited { .. } => "pane_exited",
+			Self::PaneAlertChanged { .. } => "pane_alert_changed",
 			Self::TabCreated { .. } => "tab_created",
 			Self::TabClosed { .. } => "tab_closed",
 			Self::CommandStarted { .. } => "command_started",
