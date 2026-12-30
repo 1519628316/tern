@@ -1713,6 +1713,8 @@ impl<D: Doc> DocWindow<D> {
 		};
 		#[cfg(target_os = "macos")]
 		let sync = web || self.sync_backing || host.live_resizing();
+		#[cfg(target_os = "macos")]
+		surface.set_tiled(!self.transparent || host.tiled_backdrop());
 		#[cfg(target_os = "ios")]
 		let sync = web || host.live_resizing();
 		#[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -1948,6 +1950,15 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
+	/// Output and app ticks follow the same motion grid. On a Mac the
+	/// display link itself may already be ticking at that rate.
+	fn request_paced(host: &mut Host, wait: f64) {
+		#[cfg(target_os = "macos")]
+		host.request_paced_frame(wait);
+		#[cfg(not(target_os = "macos"))]
+		host.request_frame_after(wait);
+	}
+
 	/// Asks for the frame after the one at [`Self::now`]: at the next refresh
 	/// when `next`, else at the app's paced tick when it is `ticking`, else
 	/// when the document's next timer comes due, no sooner than `paced`.
@@ -1955,7 +1966,7 @@ impl<D: Doc> DocWindow<D> {
 		if next {
 			host.request_frame();
 		} else if let Some(wait) = paced.filter(|_| ticking) {
-			host.request_frame_after(wait);
+			Self::request_paced(host, wait);
 		} else if let Some(due) = self.doc.ui().next_timer_due()
 			&& let Some(ms) = self.timeline.app_ms(due - self.doc_now())
 		{
@@ -2780,7 +2791,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			}
 		}
 		sample.thread = perf::thread_cpu_ms() - cpu;
-		sample.why = perf::Why::of(self.doc.ui(), ticking, more);
+		sample.why = perf::Why::of(self.doc.ui(), ticking, more || ticking);
 		if sync {
 			self.sync(host);
 		} else {
@@ -2858,6 +2869,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		// come due too. Out of sight, only the tick keeps frames coming.
 		let paced = self.paced(self.now);
 		let next = (more && visible) || self.scrolls.pending() || (ticking && paced.is_none());
+		let more = more || ticking;
 		// Only paced work (or nothing) pending and no input for a while: the
 		// display may refresh at the motion rate.
 		#[cfg(target_os = "macos")]
@@ -2977,7 +2989,7 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let wait = self.paced(now).unwrap_or(0.0);
 		self.deliver_queued(host);
 		self.trim_after_turn(host, self.trim_waits);
-		host.request_frame_after(wait);
+		Self::request_paced(host, wait);
 	}
 }
 

@@ -281,6 +281,9 @@ pub struct ViewIvars {
 	clock: RefCell<Option<Clock>>,
 	/// The cap the app asked the clock for ([`StencilView::set_frame_rate`]).
 	frame_rate: Cell<Option<f64>>,
+	/// Ambient cap actually applied to a built-in display link, not a
+	/// requested rate on an external screen or a fallback timer.
+	link_rate: Cell<Option<f64>>,
 	/// User frame cap, independent of the preferred display-link range.
 	frame_gate: crate::FrameGate,
 	/// Frames run unpaced ([`StencilView::set_paced`]): a
@@ -434,6 +437,7 @@ impl ViewIvars {
 			wake_queued: Arc::new(AtomicBool::new(false)),
 			clock: RefCell::new(None),
 			frame_rate: Cell::new(None),
+			link_rate: Cell::new(None),
 			frame_gate: crate::FrameGate::default(),
 			unpaced: Cell::new(false),
 			unpaced_gate: crate::Unpaced::default(),
@@ -1675,8 +1679,21 @@ impl StencilView {
 				(Some(a), Some(b)) => Some(a.min(b)),
 				(a, b) => a.or(b),
 			};
-			clock.set_rate(rate.filter(|_| builtin));
+			let rate = rate.filter(|_| builtin);
+			clock.set_rate(rate);
+			iv.link_rate
+				.set(rate.filter(|_| ambient.is_some() && matches!(clock, Clock::Link(_))));
 		}
+	}
+
+	/// Whether the link already spaces ambient frames by at least `wait`.
+	pub(crate) fn link_paces(&self, wait: f64) -> bool {
+		let iv = self.ivars();
+		!iv.unpaced.get()
+			&& iv
+				.link_rate
+				.get()
+				.is_some_and(|hz| wait <= hz.recip() + 1e-6)
 	}
 
 	/// Requests a display-link frame, or while unpaced one from the main
@@ -2435,11 +2452,16 @@ impl StencilView {
 			self.pause_clock(!self.streaming(refresh + 1));
 			return;
 		}
+		let requested = iv.frame_requested.get();
 		let target = iv.clock.borrow().as_ref().map(Clock::target_timestamp);
 		if let Some(target) = target {
 			self.draw_requested(refresh, target);
 		}
-		self.pause_clock(!iv.frame_requested.get() && !self.streaming(refresh + 1));
+		// Give streaming output until the next capped tick to request it.
+		// Suspending and restarting the link between writes can skip that
+		// tick. Without a request it runs no app frame and pauses here.
+		let coast = requested && iv.link_rate.get().is_some();
+		self.pause_clock(!coast && !iv.frame_requested.get() && !self.streaming(refresh + 1));
 	}
 
 	/// Whether resizes stream at refresh `refresh`: a synchronous resize
