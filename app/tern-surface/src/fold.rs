@@ -958,17 +958,61 @@ pub(crate) struct Stat {
 	pub(crate) removed: u64,
 }
 
-impl Stat {
-	/// What tool `node` and the tools nested in it changed, by their `meta`
-	/// strings' `+N` and `−N` (`-N`) words, as the tool kind colors them; a
-	/// write whose meta counts no lines by its code
-	/// ([`work_changes::written_stat`]).
-	pub(crate) fn of(doc: &Document, node: &Node) -> Self {
+/// The [`Stat`] of each tool a scan has read, with the tools nested in it, at
+/// its subtree's revision: an edit counts again only the tools holding it,
+/// not every call its run nests.
+#[derive(Default)]
+pub(crate) struct Stats(HashMap<String, Derived<Stat>>);
+
+impl Stats {
+	/// What tool `node` and the tools nested in it changed.
+	fn of(&mut self, doc: &Document, node: &Node) -> Stat {
 		if node.subtree_tools() == 0 {
-			return Self::default();
+			return Stat::default();
 		}
-		let tool = node.kind() == Kind::Tool || part::omp_tool(node).is_some();
-		let mut stat = if tool && node.has_meta() {
+		if node.kind() != Kind::Tool && part::omp_tool(node).is_none() {
+			return self.nested(doc, node);
+		}
+		let epoch = doc.subtree_epoch(node);
+		if let Some(&stat) = self.0.get(node.id()).and_then(|known| known.get(epoch)) {
+			return stat;
+		}
+		let mut stat = Stat::own(doc, node);
+		if node.subtree_tools() > 1 {
+			stat = stat + self.nested(doc, node);
+		}
+		if let Some(known) = self.0.get_mut(node.id()) {
+			known.set(epoch, stat);
+		} else {
+			let mut known = Derived::default();
+			known.set(epoch, stat);
+			self.0.insert(node.id().to_owned(), known);
+		}
+		stat
+	}
+
+	/// What the tools below `node` changed.
+	fn nested(&mut self, doc: &Document, node: &Node) -> Stat {
+		doc.children(node)
+			.filter(|kid| kid.subtree_tools() > 0)
+			.fold(Stat::default(), |acc, kid| acc + self.of(doc, kid))
+	}
+
+	/// Forgets tools no longer in `doc` once they outnumber the ones that
+	/// are, so a scan never walks what it remembers for nothing.
+	fn prune(&mut self, doc: &Document) {
+		if self.0.len() > 2 * doc.root().subtree_tools() as usize {
+			self.0.retain(|id, _| doc.get(id).is_some());
+		}
+	}
+}
+
+impl Stat {
+	/// What tool `node` alone changed, by its `meta` strings' `+N` and `−N`
+	/// (`-N`) words, as the tool kind colors them; a write whose meta counts no
+	/// lines by its code ([`work_changes::written_stat`]).
+	fn own(doc: &Document, node: &Node) -> Self {
+		let stat = if node.has_meta() {
 			Props(node.props())
 				.arr("meta")
 				.iter()
@@ -976,13 +1020,8 @@ impl Stat {
 		} else {
 			Self::default()
 		};
-		if tool && stat == Self::default() {
-			stat = work_changes::written_stat(doc, node).unwrap_or_default();
-		}
-		if node.subtree_tools() > u32::from(tool) {
-			doc.children(node)
-				.filter(|kid| kid.subtree_tools() > 0)
-				.fold(stat, |acc, kid| acc + Self::of(doc, kid))
+		if stat == Self::default() {
+			work_changes::written_stat(doc, node).unwrap_or_default()
 		} else {
 			stat
 		}
@@ -1768,7 +1807,17 @@ fn rescan_runs(cx: &mut Cx<'_>, main: &Node) {
 	};
 	let (runs, waiting) = if fold {
 		let archived = cx.surface.role() == Some("omp.session.archive");
-		project_suffix(cx.doc(), main, kept, resume, archived, &mut cx.st.transcript.rail_lens)
+		let doc = cx.doc();
+		let transcript = &mut cx.st.transcript;
+		project_suffix(
+			doc,
+			main,
+			kept,
+			resume,
+			archived,
+			&mut transcript.rail_lens,
+			&mut transcript.fold_stats,
+		)
 	} else {
 		(Vec::new(), 0)
 	};
@@ -3059,8 +3108,8 @@ fn ease_top(ui: &mut UiDocument, el: NodeId, from: f32, ms: f64) {
 }
 
 /// Projects only the document suffix invalidated since the previous scan.
-/// Rail lengths are memoized inputs, not measurements: this produces the
-/// same model whether no window has mounted or every step has one.
+/// Rail lengths and call stats are memoized inputs, not measurements: this
+/// produces the same model whether no window has mounted or every step has one.
 fn project_suffix(
 	doc: &Document,
 	main: &Node,
@@ -3068,8 +3117,10 @@ fn project_suffix(
 	resume: Resume,
 	archived: bool,
 	lens: &mut HashMap<String, Derived<usize>>,
+	stats: &mut Stats,
 ) -> (Vec<Run>, usize) {
-	let (mut suffix, waiting) = runs(doc, main, kept, resume, archived);
+	stats.prune(doc);
+	let (mut suffix, waiting) = runs(doc, main, kept, resume, archived, stats);
 	for step in suffix.iter_mut().flat_map(|run| &mut run.steps) {
 		if matches!(step.act, Act::Thoughts) {
 			step.bodies = bodies(doc, &step.ids, lens);
@@ -3086,6 +3137,7 @@ fn runs(
 	kept: usize,
 	mut state: Resume,
 	archived: bool,
+	stats: &mut Stats,
 ) -> (Vec<Run>, usize) {
 	let mut out: Vec<Run> = Vec::new();
 	let mut cur: Vec<Step> = Vec::new();
@@ -3113,7 +3165,7 @@ fn runs(
 		if node.is_some_and(|n| n.kind() == Kind::Toast) {
 			continue;
 		}
-		let work = node.and_then(|n| work(doc, n));
+		let work = node.and_then(|n| work(doc, n, stats));
 		let finished = node.is_some_and(|n| answer(doc, n) && !streams(doc, n));
 		// Thoughts and events are not the agent going on: a turn interrupted
 		// while thinking leaves the run before it open.
@@ -3617,7 +3669,7 @@ fn ended(doc: &Document, step: &Step) -> Option<f64> {
 /// card, [`part::omp_tool`]), a reply holding only thoughts or an event
 /// ([`Event::of`]); `None` for everything else (messages, answers, notices)
 /// and hidden blocks.
-fn work(doc: &Document, node: &Node) -> Option<Work> {
+fn work(doc: &Document, node: &Node, stats: &mut Stats) -> Option<Work> {
 	if node.is_hidden() {
 		return None;
 	}
@@ -3626,8 +3678,8 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 	}
 	let p = Props(node.props());
 	match node.kind() {
-		Kind::Tool => Some(call(doc, node, p.str("title").or_else(|| p.str("name")))),
-		Kind::Card => part::omp_tool(node).map(|name| call(doc, node, Some(name))),
+		Kind::Tool => Some(call(doc, node, p.str("title").or_else(|| p.str("name")), stats)),
+		Kind::Card => part::omp_tool(node).map(|name| call(doc, node, Some(name), stats)),
 		Kind::Col | Kind::Message if part::chat(node) == Some(Chat::Reply) => {
 			// The turn's footer rides along: a thought-only reply ending a turn
 			// is still thoughts.
@@ -3649,7 +3701,7 @@ fn work(doc: &Document, node: &Node) -> Option<Work> {
 }
 
 /// Tool call `node` titled `title` (else "Tool") as work.
-fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
+fn call(doc: &Document, node: &Node, title: Option<&str>, stats: &mut Stats) -> Work {
 	let p = Props(node.props());
 	let name = p
 		.str("name")
@@ -3700,7 +3752,7 @@ fn call(doc: &Document, node: &Node, title: Option<&str>) -> Work {
 		href,
 		status: p.str("status").unwrap_or_default().to_owned(),
 		access: p.str("access").and_then(Access::parse),
-		stat: Stat::of(doc, node),
+		stat: stats.of(doc, node),
 		expired: p.flag("expired"),
 		// omp sends the body of a call it draws as one row only once it opens.
 		body: doc.children(node).next().is_some() || p.flag("collapsible") && p.flag("collapsed"),
@@ -3748,7 +3800,101 @@ fn el_in(ui: &mut UiDocument, parent: NodeId, tag: Tag, class: &str) -> NodeId {
 
 #[cfg(test)]
 mod tests {
-	use super::{compact, saved};
+	use serde_json::{Value, json};
+	use stencil_term::{Config, Document, Screen};
+
+	use super::{Stat, Stats, compact, saved};
+
+	/// A surface's screen fed `ops` as its frame `seq`.
+	fn feed(screen: &mut Screen, seq: u64, ops: &Value) {
+		let frame = json!({"sf": "s1", "s": seq, "ops": ops});
+		screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	}
+
+	fn doc(screen: &Screen) -> &Document {
+		screen.surfaces().iter().next().expect("a surface").doc()
+	}
+
+	/// A run of one agent holding agents `a` and `b`, two edits in each, `b`'s
+	/// under a section.
+	fn agents() -> Screen {
+		let edit = |id: &str, meta: &str| json!({"id": id, "k": "tool", "p": {"name": "edit", "meta": [meta]}});
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		feed(
+			&mut screen,
+			1,
+			&json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+				{"id": "run", "k": "tool", "p": {"name": "task"}, "c": [
+					{"id": "a", "k": "tool", "p": {"name": "task"}, "c": [edit("a1", "+1 −2"), edit("a2", "+10")]},
+					{"id": "b", "k": "tool", "p": {"name": "task"}, "c": [
+						{"id": "b.s", "k": "section", "c": [edit("b1", "+100"), edit("b2", "−30")]},
+					]},
+				]},
+			]}]]),
+		);
+		screen
+	}
+
+	#[test]
+	fn remembered_stats_follow_every_edit_below_a_call() {
+		let mut screen = agents();
+		let mut stats = Stats::default();
+		let mut run = |screen: &Screen| {
+			let doc = doc(screen);
+			let stat = stats.of(doc, doc.get("run").expect("the run's call"));
+			(stat.added, stat.removed)
+		};
+		assert_eq!(run(&screen), (111, 32));
+		for (seq, op, want) in [
+			(2, json!(["set", "b1", {"meta": ["+200 −1"]}]), (211, 33)),
+			(
+				3,
+				json!(["add", "a3", "a", null, {"id": "a3", "k": "tool", "p": {
+				"name": "write", "target": "new.rs", "meta": ["3 lines"]}, "c": [
+				{"id": "a3.c", "k": "code", "p": {"text": "x\ny\nz\n"}}]}]),
+				(214, 33),
+			),
+			(4, json!(["set", "a3.c", {"text": "x\n"}]), (212, 33)),
+			(5, json!(["set", "a3", {"status": "error"}]), (211, 33)),
+			(6, json!(["del", "a1"]), (210, 31)),
+			(7, json!(["move", "b1", "main", null]), (10, 30)),
+			(8, json!(["move", "b1", "a", null]), (210, 31)),
+		] {
+			feed(&mut screen, seq, &json!([op]));
+			assert_eq!(run(&screen), want, "after {op}");
+		}
+	}
+
+	#[test]
+	fn an_edit_counts_only_the_calls_holding_it_again() {
+		let mut screen = agents();
+		let mut stats = Stats::default();
+		stats.of(doc(&screen), doc(&screen).get("run").expect("the run's call"));
+		feed(&mut screen, 2, &json!([["set", "b1", {"meta": ["+200"]}]]));
+		let doc = doc(&screen);
+		// Figures no reading of the calls gives: they show in the run's total
+		// only where it took what was remembered.
+		for (id, added) in [("a", 5000), ("b2", 70_000)] {
+			let epoch = doc.subtree_epoch(doc.get(id).expect("unchanged call"));
+			let known = stats.0.get_mut(id).expect("remembered");
+			assert!(known.get(epoch).is_some(), "an edit elsewhere leaves {id} known");
+			known.set(epoch, Stat { added, removed: 0 });
+		}
+		let stat = stats.of(doc, doc.get("run").expect("the run's call"));
+		assert_eq!((stat.added, stat.removed), (75_200, 0));
+	}
+
+	#[test]
+	fn stats_of_calls_gone_from_the_document_are_forgotten() {
+		let mut screen = agents();
+		let mut stats = Stats::default();
+		stats.of(doc(&screen), doc(&screen).get("run").expect("the run's call"));
+		assert_eq!(stats.0.len(), 7);
+		feed(&mut screen, 2, &json!([["del", "a"], ["del", "b2"]]));
+		stats.prune(doc(&screen));
+		assert_eq!(stats.0.len(), 3, "the run, b and b1 are left");
+	}
 
 	#[test]
 	fn saved_reads_the_last_figure_of_a_spotlight_note_and_a_cost_as_negative() {
