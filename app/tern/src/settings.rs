@@ -1462,6 +1462,8 @@ pub struct FileTreeSettings {
 	pub hidden:         bool = true,
 	/// Git-ignored entries show, dimmed.
 	pub ignored:        bool = true,
+	/// Names or root-relative globs to hide from the Files pane.
+	pub exclude:        Vec<String>,
 	/// The filter searches inside ignored folders.
 	pub search_ignored: bool,
 	/// Chains of single-folder folders show as one row.

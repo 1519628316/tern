@@ -428,6 +428,45 @@ impl GlobFilter {
 		Ok(Self { include: inc, exclude: exc })
 	}
 
+	/// Compiles exclusions edited live in a file tree. A trailing slash
+	/// names the folder itself, and an invalid pattern leaves other rules in
+	/// effect while it is being edited.
+	pub fn tree_exclusions(patterns: &[String]) -> Self {
+		let exclude = patterns
+			.iter()
+			.filter_map(|p| {
+				compile_glob(p.trim().trim_end_matches(['/', '\\']))
+					.ok()
+					.flatten()
+			})
+			.collect();
+		Self { include: Vec::new(), exclude }
+	}
+
+	/// Whether matching exclusions requires full relative paths.
+	pub(crate) fn has_path_exclusions(&self) -> bool {
+		self.exclude.iter().any(|p| p.path_wide)
+	}
+
+	/// Whether a path or one of its ancestors is excluded from the tree.
+	pub(crate) fn excludes_path(&self, mut rel: &str) -> bool {
+		while !rel.is_empty() {
+			let base = rel.rsplit('/').next().unwrap_or(rel);
+			if self
+				.exclude
+				.iter()
+				.any(|p| p.regex.is_match(if p.path_wide { rel } else { base }))
+			{
+				return true;
+			}
+			let Some((parent, _)) = rel.rsplit_once('/') else {
+				break;
+			};
+			rel = parent;
+		}
+		false
+	}
+
 	/// Whether this filter has no patterns at all.
 	pub const fn is_empty(&self) -> bool {
 		self.include.is_empty() && self.exclude.is_empty()

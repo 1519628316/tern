@@ -1149,12 +1149,20 @@ fn land(app: &mut Tern) {
 /// in their place shows its folder with its row marked, a name that isn't
 /// there its nearest folder.
 fn walk(app: &mut Tern) {
-	let p = &app.tree.phone;
-	let dir = p.dir.clone();
 	let Some(root) = app.session.files.root() else {
 		return;
 	};
 	let tree = &root.tree;
+	let p = &mut app.tree.phone;
+	while tree.excludes_path(&p.dir) {
+		p.dir.truncate(parent(&p.dir).len());
+		p.mark = None;
+		p.picked = None;
+	}
+	if let Some(picked) = &mut p.picked {
+		picked.retain(|rel| !tree.excludes_path(rel));
+	}
+	let dir = p.dir.clone();
 	let (node, exact) = tree.nearest(&dir);
 	if node == NodeIx::NONE {
 		return;

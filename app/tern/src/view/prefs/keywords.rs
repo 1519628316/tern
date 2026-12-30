@@ -80,6 +80,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"lazy restore startup launch hibernate hibernation sleep memory ram wake",
 		),
 		(stencil_i18n::tr!("prefs.pages.show_hidden_files"), "dotfiles"),
+		(
+			stencil_i18n::tr!("prefs.files.exclude_files"),
+			"hide files folders patterns globs dotfiles",
+		),
 		(stencil_i18n::tr!("prefs.pages.auto_save"), "autosave"),
 		(
 			stencil_i18n::tr!("prefs.appearance.balance_splits"),

@@ -724,6 +724,10 @@ fn discrete(settings: &Settings) -> Settings {
 		park_pile_size: 0.0,
 		git: git::discrete(&settings.git),
 		lsp: files::discrete_lsp(&settings.lsp),
+		file_tree: crate::settings::FileTreeSettings {
+			exclude: Vec::new(),
+			..settings.file_tree.clone()
+		},
 		sqlite: databases::discrete(&settings.sqlite),
 		disasm: disasm::discrete(&settings.disasm),
 		notebook: notebooks::discrete(&settings.notebook),

@@ -747,7 +747,7 @@ impl Tern {
 			"selected": flat.rows().iter().filter(|r| sel.contains(&r.tail))
 				.take(64).map(|r| rel(&r.tail)).collect::<Vec<_>>(),
 			"filter": root.filter.as_ref().map(|f| serde_json::json!({
-				"query": f.query, "matches": f.total, "indexed": f.indexed, "done": f.done, "ms": f.ms,
+				"query": f.query, "matches": f.visible, "indexed": f.indexed, "done": f.done, "ms": f.ms,
 				"applyMs": self.tree.apply_ms,
 			})),
 			"status": { "runs": root.status.0, "lastMs": root.status.1 },

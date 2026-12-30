@@ -22,6 +22,7 @@ pub mod persist;
 use std::{
 	collections::{HashMap, HashSet},
 	path::{Path, PathBuf},
+	sync::Arc,
 };
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,7 @@ use stencil_files::{
 	model::{Flat, Load, NodeIx, Row, Splice, Tree, View},
 	ops::{Op, Outcome, UndoRecord},
 	proto::{Change, Event, Match, Opts, Prio, RelPath, Request, join, rel_of},
+	search::GlobFilter,
 	status::StatusMap,
 };
 use stencil_kit::Selection;
@@ -123,8 +125,10 @@ pub struct Filtered {
 	pub flat:       Flat,
 	/// Selection among them.
 	pub sel:        Selection<NodeIx>,
-	/// Matches in total.
+	/// Matches in total, before local visibility exclusions.
 	pub total:      u32,
+	/// Match count shown in the pane.
+	pub visible:    u32,
 	/// Paths indexed so far.
 	pub indexed:    u32,
 	/// The index is complete.
@@ -135,8 +139,46 @@ pub struct Filtered {
 	pub answered:   bool,
 	/// The paths matched (for highlights), by node.
 	pub matched:    HashSet<NodeIx>,
+	/// Ranked worker matches before applying the pane's exclusions.
+	items:          Vec<Match>,
 	/// The scroll the tree had before filtering.
 	pub scroll:     f32,
+}
+
+impl Filtered {
+	/// Rebuilds the visible matches and places the cursor on the best one
+	/// still visible, if any. Ranked matches stay available when an
+	/// exclusion is removed.
+	fn rebuild(&mut self, main: &Tree) -> Option<usize> {
+		let has_exclusions = main.has_exclusions();
+		let mut paths: Vec<_> = self
+			.items
+			.iter()
+			.filter(|m| !main.excludes_path(&m.path))
+			.map(|m| (m.path.as_slice(), m.dir))
+			.collect();
+		self.visible = if has_exclusions {
+			paths.len() as u32
+		} else {
+			self.total
+		};
+		let best = paths.first().map(|&(path, _)| path);
+		paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
+		let (tree, nodes) = Tree::from_paths(paths, main.statuses());
+		let best = best.and_then(|path| tree.resolve(path));
+		self.tree = tree;
+		self.matched = nodes.into_iter().collect();
+		let view = View { hidden: true, ignored: true, compact: false, ..View::default() };
+		self.flat.rebuild(&self.tree, view);
+		let _ = self.flat.take_splices();
+		let shown = self.flat.rows();
+		self.sel.clear();
+		let i = best
+			.and_then(|node| self.flat.find(&self.tree, node))
+			.or_else(|| shown.iter().position(|r| self.matched.contains(&r.tail)))?;
+		self.sel.select_only(shown[i].tail);
+		Some(i)
+	}
 }
 
 /// One root's state.
@@ -381,6 +423,9 @@ pub struct Files {
 	next_op:            u32,
 	/// Filter generations.
 	next_filter:        u32,
+	/// The last Files exclusion setting and its compiled patterns.
+	exclude:            Vec<String>,
+	exclusions:         Option<Arc<GlobFilter>>,
 	/// Paths cut to the pasteboard (dimmed until pasted).
 	pub cut:            Option<(HostId, Vec<PathBuf>)>,
 	/// Bumps on every change the view shows.
@@ -721,6 +766,7 @@ pub fn follow(session: &mut Session) {
 
 /// Shows root `key` (reusing its kept state).
 pub fn show_root(session: &mut Session, key: RootKey) {
+	sync_exclusions(session);
 	if session.files.roots.first().is_some_and(|r| r.key == key) {
 		return;
 	}
@@ -741,6 +787,9 @@ pub fn show_root(session: &mut Session, key: RootKey) {
 		files.roots.remove(i)
 	} else {
 		let mut root = Root::new(key.clone());
+		if let Some(exclusions) = &files.exclusions {
+			root.tree.set_exclusions(Some(Arc::clone(exclusions)));
+		}
 		if let Some(saved) = files.store.get(&identity, &key.path) {
 			root.restore = saved.open.iter().map(|p| p.as_bytes().to_vec()).collect();
 			root.restore_top = saved
@@ -1203,7 +1252,7 @@ fn apply(
 			let Some(filter) = root.filter.as_mut().filter(|f| f.generation == generation) else {
 				return;
 			};
-			matches(filter, &root.tree, &items, total, indexed, done, ms, effects);
+			matches(filter, &root.tree, items, total, indexed, done, ms, effects);
 		},
 		Event::Live(on) => {
 			root.live = on;
@@ -1343,6 +1392,7 @@ fn restore_view(root: &mut Root, effects: &mut Vec<Effect>) {
 		root.scroll = i as f32 * stencil_kit::TREE_ROW + off;
 		effects.push(Effect::Restored);
 	}
+	root.restore_sel.retain(|p| !root.tree.excludes_path(p));
 	if !root.restore_sel.is_empty() {
 		let found: Vec<usize> = root
 			.restore_sel
@@ -1402,7 +1452,7 @@ fn kids_listing(tree: &Tree, node: NodeIx) -> Listing {
 fn matches(
 	filter: &mut Filtered,
 	main: &Tree,
-	items: &[Match],
+	mut items: Vec<Match>,
 	total: u32,
 	indexed: u32,
 	done: bool,
@@ -1415,27 +1465,9 @@ fn matches(
 	filter.done = done;
 	filter.ms = ms;
 	filter.answered = true;
-	let best = items.first().map(|m| m.path.clone());
-	let mut paths: Vec<(&[u8], bool)> = items
-		.iter()
-		.take(MATCH_CAP)
-		.map(|m| (m.path.as_slice(), m.dir))
-		.collect();
-	paths.sort_unstable_by(|a, b| a.0.cmp(b.0));
-	// The builder hands back each match's node: resolving 5 000 paths
-	// again took most of the UI thread's share.
-	let (tree, nodes) = Tree::from_paths(paths.iter().copied(), main.statuses());
-	filter.tree = tree;
-	filter.matched = nodes.into_iter().collect();
-	let view = View { hidden: true, ignored: true, compact: false, ..View::default() };
-	filter.flat.rebuild(&filter.tree, view);
-	let _ = filter.flat.take_splices();
-	filter.sel.clear();
-	if let Some(i) = best
-		.and_then(|p| filter.tree.resolve(&p))
-		.and_then(|n| filter.flat.find(&filter.tree, n))
-	{
-		filter.sel.select_only(filter.flat.get(i).unwrap().tail);
+	items.truncate(MATCH_CAP);
+	filter.items = items;
+	if let Some(i) = filter.rebuild(main) {
 		effects.push(Effect::Scroll(i));
 	}
 }
@@ -1463,11 +1495,13 @@ pub fn set_filter(session: &mut Session, query: &str) {
 			flat: Flat::default(),
 			sel: Selection::default(),
 			total: 0,
+			visible: 0,
 			indexed: 0,
 			done: false,
 			ms: 0.0,
 			answered: false,
 			matched: HashSet::new(),
+			items: Vec::new(),
 			scroll,
 		};
 		// Keep showing the last results until the new ones arrive.
@@ -1476,6 +1510,9 @@ pub fn set_filter(session: &mut Session, query: &str) {
 			filter.flat = old.flat;
 			filter.sel = old.sel;
 			filter.matched = old.matched;
+			filter.items = old.items;
+			filter.visible = old.visible;
+			filter.total = old.total;
 			filter.answered = true;
 			filter.indexed = old.indexed;
 		}
@@ -1501,6 +1538,10 @@ fn open_to(session: &mut Session, rel: RelPath, focus: bool) {
 	let Some(root) = files.roots.first_mut() else {
 		return;
 	};
+	if root.tree.excludes_path(&rel) {
+		root.reveal = None;
+		return;
+	}
 	// Open every listed ancestor; list the first unlisted one.
 	let mut at = root.tree.root();
 	let mut asks = Vec::new();
@@ -1700,6 +1741,7 @@ fn op_done(session: &mut Session, id: u32, outcome: Outcome, effects: &mut Vec<E
 			.iter()
 			.filter(|_| !pending.delete)
 			.filter_map(|p| rel_of(&root.key.path, p))
+			.filter(|rel| !root.tree.excludes_path(rel))
 			.collect();
 		if let Some(first) = rels.first().cloned() {
 			root.restore_sel = rels;
@@ -1829,8 +1871,40 @@ pub fn reorder(session: &mut Session, dir: NodeIx, moving: &[NodeIx], anchor: No
 	files.generation += 1;
 }
 
+/// Rebuilds the Files pane's local projections when its exclusions change.
+/// The worker still lists and indexes the whole tree, including excluded paths.
+pub fn sync_exclusions(session: &mut Session) {
+	let patterns = &session.settings.file_tree.exclude;
+	if session.files.exclude == *patterns {
+		return;
+	}
+	let view = view_of(session);
+	let files = &mut session.files;
+	files.exclude.clone_from(patterns);
+	let compiled = GlobFilter::tree_exclusions(patterns);
+	files.exclusions = (!compiled.is_empty()).then(|| Arc::new(compiled));
+	for root in &mut files.roots {
+		root.tree.set_exclusions(files.exclusions.clone());
+		root.rebuild(view);
+		root.sel.clear();
+		if root
+			.reveal
+			.as_ref()
+			.is_some_and(|(p, _)| root.tree.excludes_path(p))
+		{
+			root.reveal = None;
+		}
+		if let Some(filter) = root.filter.as_mut().filter(|f| f.answered) {
+			let _ = filter.rebuild(&root.tree);
+		}
+	}
+	files.pending_scroll = None;
+	files.generation += 1;
+}
+
 /// Rebuilds every root's rows (a view setting changed).
 pub fn rebuild_rows(session: &mut Session) {
+	sync_exclusions(session);
 	let _span =
 		tracing::trace_span!("filetree_refresh", count = session.files.roots.len()).entered();
 	let view = view_of(session);
@@ -1960,6 +2034,49 @@ mod tests {
 			session.pane_mut(id).unwrap().dir.path = PathBuf::from(dir);
 			assert_eq!(wanted(&session), Some((LOCAL, PathBuf::from(r"D:\work\project"), false)));
 		}
+	}
+
+	#[test]
+	fn files_exclusions_are_independent_of_hidden_and_ignored_flags() {
+		let mut session =
+			Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+		let mut root = Root::new(RootKey { host: LOCAL + 1, path: PathBuf::from("/remote/project") });
+		let mut listing = Listing::default();
+		for (name, flags) in [
+			(".github", Flags::HIDDEN),
+			(".agent", Flags::HIDDEN),
+			("ignored.txt", Flags::IGNORED),
+			("report.log", 0),
+			("README.md", 0),
+		] {
+			listing.push(name.as_bytes(), Kind::File, Flags(flags));
+		}
+		listing.sort();
+		root.tree.merge(root.tree.root(), &listing);
+		session.files.roots.push(root);
+		session.settings.file_tree.exclude =
+			vec![".agent".to_owned(), "*.log".to_owned(), "[z-a]".to_owned()];
+		rebuild_rows(&mut session);
+		let names = |session: &Session| {
+			let root = session.files.root().unwrap();
+			root
+				.flat
+				.rows()
+				.iter()
+				.map(|row| root.tree.name_str(row.tail).into_owned())
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(names(&session), [".github", "ignored.txt", "README.md"]);
+		session.settings.file_tree.hidden = false;
+		rebuild_rows(&mut session);
+		assert_eq!(names(&session), ["ignored.txt", "README.md"]);
+		session.settings.file_tree.hidden = true;
+		session.settings.file_tree.ignored = false;
+		rebuild_rows(&mut session);
+		assert_eq!(names(&session), [".github", "README.md"]);
+		session.settings.file_tree.exclude.clear();
+		rebuild_rows(&mut session);
+		assert_eq!(names(&session), [".agent", ".github", "README.md", "report.log"]);
 	}
 
 	#[test]

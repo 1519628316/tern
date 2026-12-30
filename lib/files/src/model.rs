@@ -21,13 +21,17 @@
 
 use std::{
 	borrow::Cow,
-	sync::atomic::{AtomicU64, Ordering},
+	sync::{
+		Arc,
+		atomic::{AtomicU64, Ordering},
+	},
 };
 
 use stencil_hash::HashMap;
 
 use crate::{
 	listing::{Flags, Kind, Listing},
+	search::GlobFilter,
 	sort,
 	status::{Status, StatusDelta, StatusMap},
 };
@@ -146,6 +150,8 @@ pub struct Tree {
 	ranks:        HashMap<NodeIx, u32>,
 	/// Git status of every changed path (paths relative to the root).
 	status:       StatusMap,
+	/// User exclusions from the visible tree; listings and paths stay intact.
+	exclusions:   Option<Arc<GlobFilter>>,
 	/// Bumps on every change.
 	generation:   u64,
 	/// Scratch path buffer.
@@ -189,6 +195,7 @@ impl Tree {
 			errors:       HashMap::default(),
 			ranks:        HashMap::default(),
 			status:       StatusMap::default(),
+			exclusions:   None,
 			generation:   next_generation(),
 			scratch:      Vec::new(),
 		}
@@ -340,6 +347,45 @@ impl Tree {
 	/// The status map (paths relative to the root).
 	pub const fn statuses(&self) -> &StatusMap {
 		&self.status
+	}
+
+	/// Whether the tree has any compiled exclusions.
+	pub const fn has_exclusions(&self) -> bool {
+		self.exclusions.is_some()
+	}
+
+	/// Sets the visible-path exclusions. The caller rebuilds its flat rows.
+	pub fn set_exclusions(&mut self, exclusions: Option<Arc<GlobFilter>>) {
+		self.exclusions = exclusions;
+		self.generation = next_generation();
+	}
+
+	/// Whether a root-relative path (even one not yet listed) is excluded.
+	pub fn excludes_path(&self, rel: &[u8]) -> bool {
+		self
+			.exclusions
+			.as_ref()
+			.is_some_and(|filter| filter.excludes_path(&String::from_utf8_lossy(rel)))
+	}
+
+	/// Whether this entry or any of its folders is excluded.
+	fn excluded(&self, mut ix: NodeIx) -> bool {
+		let Some(filter) = &self.exclusions else {
+			return false;
+		};
+		if ix == self.root() {
+			return false;
+		}
+		if filter.has_path_exclusions() && self.parent(ix) != self.root() {
+			return self.excludes_path(&self.rel(ix));
+		}
+		while ix != self.root() {
+			if filter.excludes_path(&self.name_str(ix)) {
+				return true;
+			}
+			ix = self.parent(ix);
+		}
+		false
 	}
 
 	/// Whether `ancestor` is `ix` or one of its folders.
@@ -873,7 +919,9 @@ impl View {
 	/// Whether `ix` shows under these settings.
 	pub fn shows(self, tree: &Tree, ix: NodeIx) -> bool {
 		let flags = tree.flags(ix);
-		(self.hidden || !flags.has(Flags::HIDDEN)) && (self.ignored || !flags.has(Flags::IGNORED))
+		(self.hidden || !flags.has(Flags::HIDDEN))
+			&& (self.ignored || !flags.has(Flags::IGNORED))
+			&& !tree.excluded(ix)
 	}
 
 	/// Whether rows follow the tree's own order (names, ascending).
