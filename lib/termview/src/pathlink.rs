@@ -1,8 +1,10 @@
 //! File paths written in text: the grammar that finds a path and the
-//! position written with it, in a terminal row ([`at`]), a code span
-//! ([`whole`]) or prose ([`files`]).
+//! position written with it, in a terminal row ([`at`], [`expanded`]), a
+//! code span ([`whole`]) or prose ([`files`]).
 //!
-//! The grammar works on characters. A path is a run of characters up to
+//! Terminal rows are scanned as `&[char]` (returning character ranges);
+//! prose and code spans are scanned as `&str` (returning UTF-8 byte ranges).
+//! Both share the same grammar. A path is a run of characters up to
 //! whitespace, quotes, the brackets paths seldom hold (`()`, `{}`, `<>`),
 //! the separators tool output puts around paths (`|`, `,`, `;`, `=`), box
 //! drawing and icon glyphs. Trailing sentence punctuation and unbalanced
@@ -23,7 +25,9 @@
 
 use std::ops::Range;
 
-/// A path found in text: character ranges into it.
+/// A path found in text: character ranges into `&[char]` for [`at`] and
+/// [`expanded`], or UTF-8 byte ranges into `&str` for [`files`] and
+/// [`whole`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
 	/// What the link covers: the path and a position written with it.
@@ -61,6 +65,251 @@ const SUFFIX_REACH: usize = 16;
 /// Longest file extension [`names_file`] takes (`.webmanifest`).
 const MAX_EXT: usize = 12;
 
+/// Uniform indexed access over `&[char]` (character offsets, for terminal
+/// rows) and `&str` (UTF-8 byte offsets, for prose and code spans) so the
+/// path grammar lives in one place.
+///
+/// Every index passed to or returned by these methods is a valid unit
+/// boundary (always valid for `[char]`, always a UTF-8 char boundary for
+/// `str`). ASCII characters always have unit width 1 in both.
+trait Text {
+	fn len(&self) -> usize;
+
+	fn is_empty(&self) -> bool {
+		self.len() == 0
+	}
+
+	fn slice(&self, range: Range<usize>) -> &Self;
+	fn char_at(&self, i: usize) -> Option<(char, usize)>;
+	fn first_char(&self) -> Option<char>;
+	fn last_char(&self) -> Option<char>;
+
+	/// ASCII byte at unit offset `i`, or `None` if out of bounds or
+	/// non-ASCII. Safe even at non-boundary byte offsets in UTF-8 because
+	/// continuation bytes are always `>= 0x80`.
+	fn ascii_at(&self, i: usize) -> Option<u8>;
+
+	fn within_chars(&self, max: usize) -> bool;
+	fn any_char(&self, pred: impl FnMut(char) -> bool) -> bool;
+	fn all_chars(&self, pred: impl FnMut(char) -> bool) -> bool;
+	fn find_char(&self, pred: impl FnMut(char) -> bool) -> Option<usize>;
+	fn rfind_char(&self, pred: impl FnMut(char) -> bool) -> Option<usize>;
+	fn find_ascii(&self, needle: u8) -> Option<usize>;
+	fn rfind_ascii(&self, needle: u8) -> Option<usize>;
+	fn find_quote_from(&self, from: usize) -> Option<(usize, u8)>;
+	fn find_ascii_within(&self, start: usize, max_chars: usize, needle: u8) -> Option<usize>;
+	fn starts_with_ascii(&self, i: usize, prefix: &[u8]) -> bool;
+	fn has_scheme(&self) -> bool;
+	fn bracket_balance(&self) -> isize;
+}
+
+impl Text for [char] {
+	fn len(&self) -> usize {
+		self.len()
+	}
+
+	fn slice(&self, range: Range<usize>) -> &Self {
+		&self[range]
+	}
+
+	fn char_at(&self, i: usize) -> Option<(char, usize)> {
+		self.get(i).map(|&c| (c, 1))
+	}
+
+	fn first_char(&self) -> Option<char> {
+		self.first().copied()
+	}
+
+	fn last_char(&self) -> Option<char> {
+		self.last().copied()
+	}
+
+	fn ascii_at(&self, i: usize) -> Option<u8> {
+		let &c = self.get(i)?;
+		u8::try_from(u32::from(c)).ok().filter(u8::is_ascii)
+	}
+
+	fn within_chars(&self, max: usize) -> bool {
+		self.len() <= max
+	}
+
+	fn any_char(&self, mut pred: impl FnMut(char) -> bool) -> bool {
+		self.iter().any(|&c| pred(c))
+	}
+
+	fn all_chars(&self, mut pred: impl FnMut(char) -> bool) -> bool {
+		self.iter().all(|&c| pred(c))
+	}
+
+	fn find_char(&self, mut pred: impl FnMut(char) -> bool) -> Option<usize> {
+		self.iter().position(|&c| pred(c))
+	}
+
+	fn rfind_char(&self, mut pred: impl FnMut(char) -> bool) -> Option<usize> {
+		self.iter().rposition(|&c| pred(c))
+	}
+
+	fn find_ascii(&self, needle: u8) -> Option<usize> {
+		let needle = char::from(needle);
+		self.iter().position(|&c| c == needle)
+	}
+
+	fn rfind_ascii(&self, needle: u8) -> Option<usize> {
+		let needle = char::from(needle);
+		self.iter().rposition(|&c| c == needle)
+	}
+
+	fn find_quote_from(&self, from: usize) -> Option<(usize, u8)> {
+		self
+			.get(from..)?
+			.iter()
+			.enumerate()
+			.find_map(|(off, &c)| match c {
+				'"' => Some((from + off, b'"')),
+				'\'' => Some((from + off, b'\'')),
+				_ => None,
+			})
+	}
+
+	fn find_ascii_within(&self, start: usize, max_chars: usize, needle: u8) -> Option<usize> {
+		let limit = self
+			.len()
+			.min(start.saturating_add(max_chars).saturating_add(1));
+		let needle = char::from(needle);
+		self
+			.get(start..limit)?
+			.iter()
+			.position(|&c| c == needle)
+			.map(|len| start + len)
+	}
+
+	fn starts_with_ascii(&self, i: usize, prefix: &[u8]) -> bool {
+		let Some(tail) = self.get(i..i.saturating_add(prefix.len())) else {
+			return false;
+		};
+		tail.iter().zip(prefix).all(|(&c, &b)| c == char::from(b))
+	}
+
+	fn has_scheme(&self) -> bool {
+		self.array_windows().any(|&w| w == [':', '/', '/'])
+	}
+
+	fn bracket_balance(&self) -> isize {
+		let mut balance = 0isize;
+		for &c in self {
+			match c {
+				'[' => balance += 1,
+				']' => balance -= 1,
+				_ => {},
+			}
+		}
+		balance
+	}
+}
+
+impl Text for str {
+	fn len(&self) -> usize {
+		self.len()
+	}
+
+	fn slice(&self, range: Range<usize>) -> &Self {
+		&self[range]
+	}
+
+	fn char_at(&self, i: usize) -> Option<(char, usize)> {
+		self.get(i..)?.chars().next().map(|c| (c, c.len_utf8()))
+	}
+
+	fn first_char(&self) -> Option<char> {
+		self.chars().next()
+	}
+
+	fn last_char(&self) -> Option<char> {
+		self.chars().next_back()
+	}
+
+	fn ascii_at(&self, i: usize) -> Option<u8> {
+		self.as_bytes().get(i).copied().filter(u8::is_ascii)
+	}
+
+	fn within_chars(&self, max: usize) -> bool {
+		self.len() <= max || self.chars().count() <= max
+	}
+
+	fn any_char(&self, pred: impl FnMut(char) -> bool) -> bool {
+		self.chars().any(pred)
+	}
+
+	fn all_chars(&self, pred: impl FnMut(char) -> bool) -> bool {
+		self.chars().all(pred)
+	}
+
+	fn find_char(&self, mut pred: impl FnMut(char) -> bool) -> Option<usize> {
+		self
+			.char_indices()
+			.find(|&(_, c)| pred(c))
+			.map(|(off, _)| off)
+	}
+
+	fn rfind_char(&self, mut pred: impl FnMut(char) -> bool) -> Option<usize> {
+		self
+			.char_indices()
+			.rfind(|&(_, c)| pred(c))
+			.map(|(off, _)| off)
+	}
+
+	fn find_ascii(&self, needle: u8) -> Option<usize> {
+		self.as_bytes().iter().position(|&b| b == needle)
+	}
+
+	fn rfind_ascii(&self, needle: u8) -> Option<usize> {
+		self.as_bytes().iter().rposition(|&b| b == needle)
+	}
+
+	fn find_quote_from(&self, from: usize) -> Option<(usize, u8)> {
+		let b = self.as_bytes();
+		b.get(from..)?
+			.iter()
+			.position(|&c| matches!(c, b'"' | b'\''))
+			.map(|off| {
+				let i = from + off;
+				(i, b[i])
+			})
+	}
+
+	fn find_ascii_within(&self, start: usize, max_chars: usize, needle: u8) -> Option<usize> {
+		let b = self.as_bytes();
+		let limit = b.len().min(
+			start
+				.saturating_add(max_chars.saturating_mul(4))
+				.saturating_add(1),
+		);
+		let len = b.get(start..limit)?.iter().position(|&c| c == needle)?;
+		let end = start + len;
+		self[start..end].within_chars(max_chars).then_some(end)
+	}
+
+	fn starts_with_ascii(&self, i: usize, prefix: &[u8]) -> bool {
+		self.as_bytes().get(i..i.saturating_add(prefix.len())) == Some(prefix)
+	}
+
+	fn has_scheme(&self) -> bool {
+		self.contains("://")
+	}
+
+	fn bracket_balance(&self) -> isize {
+		let mut balance = 0isize;
+		for &b in self.as_bytes() {
+			match b {
+				b'[' => balance += 1,
+				b']' => balance -= 1,
+				_ => {},
+			}
+		}
+		balance
+	}
+}
+
 /// Whether `c` ends an unquoted path token.
 pub fn breaks(c: char) -> bool {
 	c.is_whitespace()
@@ -74,6 +323,8 @@ pub fn breaks(c: char) -> bool {
 
 /// The single token under `i`, a fallback when an [`expanded`] candidate
 /// does not exist on disk.
+///
+/// Ranges in the returned [`Found`] are character offsets into `text`.
 pub fn at(text: &[char], i: usize) -> Option<Found> {
 	let &c = text.get(i)?;
 	if !breaks(c)
@@ -94,32 +345,28 @@ pub fn at(text: &[char], i: usize) -> Option<Found> {
 	link(text, token(text, p - 1)).filter(|found| found.span.contains(&i))
 }
 
-/// Quoted alternatives to [`at`], in row order. Pair delimiters from the
-/// left so an apostrophe inside double quotes cannot start another path.
-fn quoted(text: &[char]) -> impl Iterator<Item = Found> + '_ {
+/// Quoted alternatives to [`at`], in order. Pair delimiters from the left
+/// so an apostrophe inside double quotes cannot start another path.
+fn quoted<T: Text + ?Sized>(text: &T) -> impl Iterator<Item = Found> + '_ {
 	let mut next = 0;
 	std::iter::from_fn(move || {
-		while next < text.len() {
-			let open = next;
-			let quote = text[open];
-			next += 1;
-			if !matches!(quote, '"' | '\'') || (open > 0 && !breaks(text[open - 1])) {
+		while let Some((open, quote)) = text.find_quote_from(next) {
+			let start = open + 1;
+			next = start;
+			if text.slice(0..open).last_char().is_some_and(|c| !breaks(c)) {
 				continue;
 			}
-			let start = next;
-			let limit = text.len().min(start + MAX_PATH + 1);
-			let Some(len) = text[start..limit].iter().position(|&c| c == quote) else {
+			let Some(end) = text.find_ascii_within(start, MAX_PATH, quote) else {
 				continue;
 			};
-			let end = start + len;
 			next = end + 1;
-			let path = &text[start..end];
+			let path = text.slice(start..end);
 			// A plain token already has exactly the same interpretation.
 			if path.is_empty()
-				|| text[start].is_whitespace()
-				|| text[end - 1].is_whitespace()
-				|| path.iter().any(|c| c.is_control())
-				|| (!path.iter().any(|&c| breaks(c)) && trim(text, start, end) == Some((start, end)))
+				|| path.first_char().is_some_and(char::is_whitespace)
+				|| path.last_char().is_some_and(char::is_whitespace)
+				|| path.any_char(char::is_control)
+				|| (!path.any_char(breaks) && trim(text, start, end) == Some((start, end)))
 			{
 				continue;
 			}
@@ -133,25 +380,15 @@ fn quoted(text: &[char]) -> impl Iterator<Item = Found> + '_ {
 
 /// Wider alternatives to [`at`] in row order, for callers that check
 /// existence before offering a terminal link.
+///
+/// Ranges in each returned [`Found`] are character offsets into `text`.
 pub fn expanded(text: &[char]) -> impl Iterator<Item = Found> + '_ {
-	scan(text, Context::Terminal)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Context {
-	Terminal,
-	Prose,
-}
-
-fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 	let mut quotes = quoted(text).peekable();
 	let mut i = 0;
 	std::iter::from_fn(move || {
 		while i < text.len() {
 			if let Some(q) = quotes.next_if(|q| q.span.start <= i)
 				&& q.span.start == i
-				&& (context == Context::Terminal
-					|| (names_file(text, &q) && bounded_path(&text[q.path.clone()])))
 			{
 				i = q.span.end;
 				return Some(q);
@@ -162,16 +399,7 @@ fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 			}
 			let start = i;
 			i = token_end(text, i);
-			let range = if context == Context::Prose {
-				mentioned(text, start..i)
-			} else {
-				start..i
-			};
-			let found = match context {
-				Context::Terminal => spaced(text, range),
-				Context::Prose => link(text, range).filter(|f| names_file(text, f)),
-			};
-			if let Some(found) = found {
+			if let Some(found) = spaced(text, start..i) {
 				i = i.max(found.span.end);
 				return Some(found);
 			}
@@ -188,11 +416,11 @@ fn spaced(text: &[char], first: Range<usize>) -> Option<Found> {
 		return None;
 	}
 	let prefix = &text[first.clone()];
-	if !prefix.iter().any(separator) {
+	if !prefix.iter().any(|&c| separator(c)) {
 		return None;
 	}
 	let f = link(text, first.clone())?;
-	if f.line.is_some() || names_file(text, &f) {
+	if f.line.is_some() || is_file(text, &f) {
 		return None;
 	}
 	let start = f.path.start;
@@ -211,14 +439,14 @@ fn spaced(text: &[char], first: Range<usize>) -> Option<Found> {
 			return None;
 		}
 		let piece = &text[next..stop];
-		if explicit_start(piece) || piece[0] == '-' || piece.iter().any(shell_char) {
+		if explicit_start(piece) || piece[0] == '-' || piece.iter().any(|&c| shell_char(c)) {
 			break;
 		}
 		end = stop;
 		if (piece.iter().any(|c| matches!(c, '.' | ':' | '#')) || text.get(end) == Some(&'('))
 			&& let Some(found) = link(text, start..end)
 			&& found.path.end > next
-			&& (names_file(text, &found) || found.line.is_some())
+			&& (is_file(text, &found) || found.line.is_some())
 		{
 			return Some(found);
 		}
@@ -234,14 +462,16 @@ fn spaced(text: &[char], first: Range<usize>) -> Option<Found> {
 
 /// The path `text` is as a whole (a code span), including spaces,
 /// brackets and parentheses (`app/(auth)/My Page.tsx`).
-pub fn whole(text: &[char]) -> Option<Found> {
+///
+/// Ranges in the returned [`Found`] are UTF-8 byte offsets into `text`.
+pub fn whole(text: &str) -> Option<Found> {
 	let t = mentioned(text, 0..text.len());
 	let path = &text[t.clone()];
-	if path.first().is_none_or(|c| c.is_whitespace())
-		|| path.last().is_none_or(|c| c.is_whitespace())
+	if path.chars().next().is_none_or(char::is_whitespace)
+		|| path.chars().next_back().is_none_or(char::is_whitespace)
 		|| path
-			.iter()
-			.any(|c| c.is_control() || (c.is_whitespace() && *c != ' '))
+			.chars()
+			.any(|c| c.is_control() || (c.is_whitespace() && c != ' '))
 	{
 		return None;
 	}
@@ -251,31 +481,23 @@ pub fn whole(text: &[char]) -> Option<Found> {
 /// Whether delimited text is one path. With spaces, it must start like one,
 /// or a command (`bun run src/main.rs`) would read as a path, and cannot
 /// contain separate path references (a quoted diagnostic, a code-span list).
-fn bounded_path(path: &[char]) -> bool {
-	if !path.contains(&' ') {
+fn bounded_path(path: &str) -> bool {
+	if !path.contains(' ') {
 		return true;
 	}
 	if !explicit_start(path) {
 		return false;
 	}
 	let mut file = false;
-	for (i, part) in path
-		.split(|&c| c == ' ')
-		.filter(|p| !p.is_empty())
-		.enumerate()
-	{
-		if (i > 0 && explicit_start(part)) || part[0] == '-' {
+	for (i, part) in path.split(' ').filter(|p| !p.is_empty()).enumerate() {
+		if (i > 0 && explicit_start(part)) || part.starts_with('-') {
 			return false;
 		}
-		if part.iter().any(separator) {
+		if part.contains(['/', '\\']) {
 			if file {
 				return false;
 			}
-			let end = part
-				.iter()
-				.rposition(|c| !matches!(c, ',' | ';'))
-				.map_or_default(|i| i + 1);
-			file = has_extension(&part[..end]);
+			file = has_extension(part.trim_end_matches([',', ';']));
 		}
 	}
 	true
@@ -283,25 +505,28 @@ fn bounded_path(path: &[char]) -> bool {
 
 /// Whether a word starts an absolute, home-relative or explicitly relative
 /// path.
-fn explicit_start(part: &[char]) -> bool {
-	match part {
-		['/' | '\\', ..] | ['~' | '.', '/' | '\\', ..] | ['.', '.', '/' | '\\', ..] => true,
-		[drive, ':', '/' | '\\', ..] => drive.is_ascii_alphabetic(),
+fn explicit_start<T: Text + ?Sized>(part: &T) -> bool {
+	let is_sep = |b| matches!(b, Some(b'/' | b'\\'));
+	match (part.ascii_at(0), part.ascii_at(1), part.ascii_at(2)) {
+		(Some(b'/' | b'\\'), ..) => true,
+		(Some(b'~' | b'.'), b1, _) if is_sep(b1) => true,
+		(Some(b'.'), Some(b'.'), b2) if is_sep(b2) => true,
+		(Some(drive), Some(b':'), b2) if drive.is_ascii_alphabetic() && is_sep(b2) => true,
 		_ => false,
 	}
 }
 
-fn separator(c: &char) -> bool {
+const fn separator(c: char) -> bool {
 	matches!(c, '/' | '\\')
 }
 
-fn shell_char(c: &char) -> bool {
+const fn shell_char(c: char) -> bool {
 	matches!(c, '*' | '?' | '$')
 }
 
 /// Path token `t` of `text` without a mention's leading `@` (`@src/a.rs`).
-fn mentioned(text: &[char], t: Range<usize>) -> Range<usize> {
-	if t.len() > 1 && text[t.start] == '@' {
+const fn mentioned(text: &str, t: Range<usize>) -> Range<usize> {
+	if t.end - t.start > 1 && text.as_bytes()[t.start] == b'@' {
 		t.start + 1..t.end
 	} else {
 		t
@@ -309,34 +534,71 @@ fn mentioned(text: &[char], t: Range<usize>) -> Range<usize> {
 }
 
 /// The paths in `text` (prose) that [`names_file`], in order.
-pub fn files(text: &[char]) -> Vec<Found> {
-	scan(text, Context::Prose).collect()
+///
+/// Ranges in each returned [`Found`] are UTF-8 byte offsets into `text`.
+pub fn files(text: &str) -> impl Iterator<Item = Found> + '_ {
+	let mut quotes = quoted(text).peekable();
+	let mut i = 0;
+	std::iter::from_fn(move || {
+		while i < text.len() {
+			if let Some(q) = quotes.next_if(|q| q.span.start <= i)
+				&& q.span.start == i
+				&& names_file(text, &q)
+				&& bounded_path(&text[q.path.clone()])
+			{
+				i = q.span.end;
+				return Some(q);
+			}
+			let c = text[i..].chars().next()?;
+			if breaks(c) {
+				i += c.len_utf8();
+				continue;
+			}
+			let start = i;
+			i = token_end(text, i);
+			let range = mentioned(text, start..i);
+			if let Some(found) = link(text, range).filter(|f| names_file(text, f)) {
+				i = i.max(found.span.end);
+				return Some(found);
+			}
+		}
+		None
+	})
 }
 
-/// Whether `found` (in `text`) reads as a file without asking the disk.
+/// Whether `found` (byte ranges into `text`) reads as a file without asking
+/// the disk.
 ///
 /// It has at least two of a directory separator, a position, and a file
 /// extension, and no glob or shell characters (`*`, `?`, `$`).
-pub fn names_file(text: &[char], found: &Found) -> bool {
-	let path = &text[found.path.clone()];
-	if path.iter().any(shell_char) {
+pub fn names_file(text: &str, found: &Found) -> bool {
+	is_file(text, found)
+}
+
+fn is_file<T: Text + ?Sized>(text: &T, found: &Found) -> bool {
+	let path = text.slice(found.path.clone());
+	if path.any_char(shell_char) {
 		return false;
 	}
-	let dir = path.iter().any(separator);
+	let dir = path.any_char(separator);
 	let position = found.line.is_some_and(|line| line > 0);
 	(dir && position) || ((dir || position) && has_extension(path))
 }
 
-fn has_extension(path: &[char]) -> bool {
-	let name = &path[path.iter().rposition(separator).map_or_default(|i| i + 1)..];
-	let Some(dot) = name.iter().rposition(|&c| c == '.') else {
+fn has_extension<T: Text + ?Sized>(path: &T) -> bool {
+	let name = match path.rfind_char(separator) {
+		Some(i) => path.slice(i + 1..path.len()),
+		None => path,
+	};
+	let Some(dot) = name.rfind_ascii(b'.') else {
 		return false;
 	};
-	let (stem, ext) = (&name[..dot], &name[dot + 1..]);
-	stem.iter().any(|&c| c != '.')
+	let stem = name.slice(0..dot);
+	let ext = name.slice(dot + 1..name.len());
+	stem.any_char(|c| c != '.')
 		&& (1..=MAX_EXT).contains(&ext.len())
-		&& ext.iter().all(char::is_ascii_alphanumeric)
-		&& ext.iter().any(char::is_ascii_alphabetic)
+		&& ext.all_chars(|c| c.is_ascii_alphanumeric())
+		&& ext.any_char(|c| c.is_ascii_alphabetic())
 }
 
 /// The run of path characters around `i`.
@@ -348,21 +610,21 @@ fn token(text: &[char], i: usize) -> Range<usize> {
 	start..token_end(text, i)
 }
 
-fn token_end(text: &[char], i: usize) -> usize {
-	text[i..]
-		.iter()
-		.position(|&c| breaks(c))
-		.map_or(text.len(), |b| i + b)
+fn token_end<T: Text + ?Sized>(text: &T, i: usize) -> usize {
+	text
+		.slice(i..text.len())
+		.find_char(breaks)
+		.map_or_else(|| text.len(), |b| i + b)
 }
 
 /// The path token `t` of `text` holds, with its position.
-fn link(text: &[char], t: Range<usize>) -> Option<Found> {
+fn link<T: Text + ?Sized>(text: &T, t: Range<usize>) -> Option<Found> {
 	let (s, e) = trim(text, t.start, t.end)?;
 	literal(text, s, e)
 }
 
 /// Quoted boundaries are literal; only unquoted tokens need trimming.
-fn literal(text: &[char], s: usize, e: usize) -> Option<Found> {
+fn literal<T: Text + ?Sized>(text: &T, s: usize, e: usize) -> Option<Found> {
 	let w = fragment(text, s, e)
 		.or_else(|| colon_position(text, s, e))
 		.unwrap_or_else(|| {
@@ -372,14 +634,12 @@ fn literal(text: &[char], s: usize, e: usize) -> Option<Found> {
 				..Written::default()
 			})
 		});
-	let path = &text[s..w.path_end];
-	let plausible = path.len() <= MAX_PATH
-		&& path.first() != Some(&'-')
-		&& path.iter().any(|c| c.is_alphanumeric())
-		&& path
-			.iter()
-			.any(|c| !matches!(c, '0'..='9' | '.' | ':' | '-' | '+' | '%'))
-		&& !path.array_windows().any(|&w| w == [':', '/', '/']);
+	let path = text.slice(s..w.path_end);
+	let plausible = path.within_chars(MAX_PATH)
+		&& path.ascii_at(0) != Some(b'-')
+		&& path.any_char(char::is_alphanumeric)
+		&& path.any_char(|c| !matches!(c, '0'..='9' | '.' | ':' | '-' | '+' | '%'))
+		&& !path.has_scheme();
 	plausible.then_some(Found {
 		span: s..w.span_end,
 		path: s..w.path_end,
@@ -391,29 +651,22 @@ fn literal(text: &[char], s: usize, e: usize) -> Option<Found> {
 
 /// `s..e` without trailing punctuation or unbalanced brackets; `None` when
 /// nothing is left.
-fn trim(text: &[char], mut s: usize, mut e: usize) -> Option<(usize, usize)> {
+fn trim<T: Text + ?Sized>(text: &T, mut s: usize, mut e: usize) -> Option<(usize, usize)> {
 	// Punctuation and paired wrappers leave the balance unchanged.
-	let mut balance = 0isize;
-	for c in &text[s..e] {
-		match c {
-			'[' => balance += 1,
-			']' => balance -= 1,
-			_ => {},
-		}
-	}
+	let mut balance = text.slice(s..e).bracket_balance();
 	while s < e {
-		match (text[s], text[e - 1]) {
-			(_, '.' | ',' | ':' | ';' | '!' | '?') => e -= 1,
+		match (text.ascii_at(s), text.ascii_at(e - 1)) {
+			(_, Some(b'.' | b',' | b':' | b';' | b'!' | b'?')) => e -= 1,
 			// `[path:4]`: a note's brackets around the path.
-			('[', ']') if e - s > 2 => {
+			(Some(b'['), Some(b']')) if e - s > 2 => {
 				s += 1;
 				e -= 1;
 			},
-			(_, ']') if balance < 0 => {
+			(_, Some(b']')) if balance < 0 => {
 				e -= 1;
 				balance += 1;
 			},
-			('[', _) if balance > 0 => {
+			(Some(b'['), _) if balance > 0 => {
 				s += 1;
 				balance -= 1;
 			},
@@ -425,54 +678,68 @@ fn trim(text: &[char], mut s: usize, mut e: usize) -> Option<(usize, usize)> {
 
 /// A GitHub-style `#L…` fragment ending the token `s..e`: `#L12`,
 /// `#L12C4`, `#L10-L20` or `#L10-20`.
-fn fragment(text: &[char], s: usize, e: usize) -> Option<Written> {
-	let hash = (s + 1..e).rev().find(|&j| text[j] == '#')?;
-	if hash + 1 >= e || text[hash + 1] != 'L' {
+fn fragment<T: Text + ?Sized>(text: &T, s: usize, e: usize) -> Option<Written> {
+	let (_, first_len) = text.slice(s..e).char_at(0)?;
+	let after_first = s + first_len;
+	let hash = after_first + text.slice(after_first..e).rfind_ascii(b'#')?;
+	if hash + 1 >= e || text.ascii_at(hash + 1) != Some(b'L') {
 		return None;
 	}
 	let from = hash + 2;
 	let k = digits(text, from, e);
-	let line = number(&text[from..k])?;
+	let line = number(text, from..k)?;
 	let mut w = Written { path_end: hash, span_end: e, line: Some(line), ..Written::default() };
-	match text.get(k) {
-		_ if k == e => {},
-		Some('C') => {
-			let m = digits(text, k + 1, e);
-			w.col = Some(number(&text[k + 1..m])?);
-			if m != e {
-				return None;
-			}
-		},
-		Some('-') => {
-			let from = k + 1 + usize::from(k + 1 < e && text[k + 1] == 'L');
-			let m = digits(text, from, e);
-			let end = number(&text[from..m])?;
-			if m != e {
-				return None;
-			}
-			w.end = (end >= line).then_some(end);
-		},
-		_ => return None,
+	if k < e {
+		match text.ascii_at(k) {
+			Some(b'C') => {
+				let m = digits(text, k + 1, e);
+				w.col = Some(number(text, k + 1..m)?);
+				if m != e {
+					return None;
+				}
+			},
+			Some(b'-') => {
+				let from = k + 1 + usize::from(k + 1 < e && text.ascii_at(k + 1) == Some(b'L'));
+				let m = digits(text, from, e);
+				let end = number(text, from..m)?;
+				if m != e {
+					return None;
+				}
+				w.end = (end >= line).then_some(end);
+			},
+			_ => return None,
+		}
 	}
 	Some(w)
 }
 
 /// The first `:line[:col]` or `:start-end` group in `s..e` that ends the
 /// token or is followed by `:` (grep's `path:line:text`).
-fn colon_position(text: &[char], s: usize, e: usize) -> Option<Written> {
-	let ends = |k: usize| k == e || text[k] == ':';
-	(s + 1..e).filter(|&j| text[j] == ':').find_map(|j| {
+fn colon_position<T: Text + ?Sized>(text: &T, s: usize, e: usize) -> Option<Written> {
+	let (_, first_len) = text.slice(s..e).char_at(0)?;
+	let ends = |k: usize| k == e || text.ascii_at(k) == Some(b':');
+	let mut from = s + first_len;
+	while let Some(off) = text.slice(from..e).find_ascii(b':') {
+		let j = from + off;
+		from = j + 1;
 		let k = digits(text, j + 1, e);
 		if k == j + 1 {
-			return None;
+			continue;
 		}
-		let line = number(&text[j + 1..k])?;
-		if k < e && matches!(text[k], '-' | '–') {
-			let m = digits(text, k + 1, e);
-			if m == k + 1 || !ends(m) {
-				return None;
+		let Some(line) = number(text, j + 1..k) else {
+			continue;
+		};
+		if k < e
+			&& let Some((c, dash_len)) = text.char_at(k)
+			&& matches!(c, '-' | '–')
+		{
+			let m = digits(text, k + dash_len, e);
+			if m == k + dash_len || !ends(m) {
+				continue;
 			}
-			let end = number(&text[k + 1..m])?;
+			let Some(end) = number(text, k + dash_len..m) else {
+				continue;
+			};
 			return Some(Written {
 				path_end: j,
 				span_end: m,
@@ -482,71 +749,83 @@ fn colon_position(text: &[char], s: usize, e: usize) -> Option<Written> {
 			});
 		}
 		if !ends(k) {
-			return None;
+			continue;
 		}
-		let m = if k < e { digits(text, k + 1, e) } else { k };
-		let col = (m > k + 1 && ends(m))
-			.then(|| number(&text[k + 1..m]))
-			.flatten();
-		Some(Written {
-			path_end: j,
-			span_end: if col.is_some() { m } else { k },
-			line: Some(line),
-			col,
-			end: None,
-		})
-	})
+		let (col, span_end) = if k < e {
+			let m = digits(text, k + 1, e);
+			if m > k + 1
+				&& ends(m)
+				&& let Some(col) = number(text, k + 1..m)
+			{
+				(Some(col), m)
+			} else {
+				(None, k)
+			}
+		} else {
+			(None, k)
+		};
+		return Some(Written { path_end: j, span_end, line: Some(line), col, end: None });
+	}
+	None
 }
 
 /// A position written right after a path ending at `e`: `(line)`,
 /// `(line,col)`, `(line, col)` or Python's `", line N"`.
-fn after(text: &[char], e: usize) -> Option<Written> {
+fn after<T: Text + ?Sized>(text: &T, e: usize) -> Option<Written> {
 	let at = |line, col, span_end| Written { path_end: e, span_end, line, col, end: None };
-	match text.get(e)? {
-		'(' => {
+	match text.ascii_at(e)? {
+		b'(' => {
 			let k = digits(text, e + 1, text.len());
-			let line = number(&text[e + 1..k])?;
-			match text.get(k)? {
-				')' => Some(at(Some(line), None, k + 1)),
-				',' => {
-					let from = k + 1 + usize::from(text.get(k + 1) == Some(&' '));
+			let line = number(text, e + 1..k)?;
+			match text.ascii_at(k)? {
+				b')' => Some(at(Some(line), None, k + 1)),
+				b',' => {
+					let from = k + 1 + usize::from(text.ascii_at(k + 1) == Some(b' '));
 					let m = digits(text, from, text.len());
-					let col = number(&text[from..m])?;
-					(text.get(m) == Some(&')')).then(|| at(Some(line), Some(col), m + 1))
+					let col = number(text, from..m)?;
+					(text.ascii_at(m) == Some(b')')).then(|| at(Some(line), Some(col), m + 1))
 				},
 				_ => None,
 			}
 		},
-		'"' => {
-			const LINE: &[char] = &[',', ' ', 'l', 'i', 'n', 'e', ' '];
-			let from = e + 1 + LINE.len();
-			if text.get(e + 1..from)? != LINE {
+		b'"' => {
+			const LINE: &[u8] = b", line ";
+			if !text.starts_with_ascii(e + 1, LINE) {
 				return None;
 			}
+			let from = e + 1 + LINE.len();
 			let k = digits(text, from, text.len());
-			Some(at(Some(number(&text[from..k])?), None, e))
+			Some(at(Some(number(text, from..k)?), None, e))
 		},
 		_ => None,
 	}
 }
 
 /// Where the ASCII digits from `from` (before `end`) stop.
-fn digits(text: &[char], from: usize, end: usize) -> usize {
-	text[from..end]
-		.iter()
-		.position(|c| !c.is_ascii_digit())
-		.map_or(end, |n| from + n)
+fn digits<T: Text + ?Sized>(text: &T, from: usize, end: usize) -> usize {
+	let mut i = from;
+	while i < end && text.ascii_at(i).is_some_and(|b| b.is_ascii_digit()) {
+		i += 1;
+	}
+	i
 }
 
-/// `digits` as a number; `None` when empty, zero-led beyond one digit
-/// (`007`: not a line) or too big.
-fn number(digits: &[char]) -> Option<u32> {
-	if digits.is_empty() || (digits.len() > 1 && digits[0] == '0') {
+/// `range` (ASCII digits as produced by [`digits`]) as a number; `None`
+/// when empty, zero-led beyond one digit (`007`: not a line) or too big.
+fn number<T: Text + ?Sized>(text: &T, range: Range<usize>) -> Option<u32> {
+	let len = range.end - range.start;
+	if len == 0 || (len > 1 && text.ascii_at(range.start) == Some(b'0')) {
 		return None;
 	}
-	digits
-		.iter()
-		.try_fold(0u32, |n, c| n.checked_mul(10)?.checked_add(c.to_digit(10)?))
+	let mut n = 0u32;
+	for i in range {
+		let d = text.ascii_at(i)?;
+		if !d.is_ascii_digit() {
+			return None;
+		}
+		n = n.checked_mul(10)?.checked_add(u32::from(d - b'0'))?;
+	}
+	Some(n)
 }
 
 #[cfg(test)]
@@ -555,7 +834,7 @@ mod tests {
 
 	/// `found` in `text` as `span | path | line:col[-end]` (`-` for no
 	/// position).
-	fn show(text: &[char], found: Option<Found>) -> String {
+	fn show_chars(text: &[char], found: Option<Found>) -> String {
 		let Some(found) = found else {
 			return String::from("none");
 		};
@@ -565,14 +844,30 @@ mod tests {
 		format!("{} | {} | {}:{}{end}", s(found.span), s(found.path), n(found.line), n(found.col))
 	}
 
+	/// `found` (byte ranges) in `text` as `span | path | line:col[-end]`.
+	fn show_str(text: &str, found: Option<Found>) -> String {
+		let Some(found) = found else {
+			return String::from("none");
+		};
+		let n = |v: Option<u32>| v.map_or_else(|| String::from("-"), |v| v.to_string());
+		let end = found.end.map_or_default(|e| format!("-{e}"));
+		format!(
+			"{} | {} | {}:{}{end}",
+			&text[found.span],
+			&text[found.path],
+			n(found.line),
+			n(found.col)
+		)
+	}
+
 	/// The link under the first character of `marker` in `line`.
 	fn find(line: &str, marker: &str) -> String {
 		let text: Vec<char> = line.chars().collect();
 		let byte = line.find(marker).expect("the marker is in the line");
 		let i = line[..byte].chars().count();
-		show(
+		show_chars(
 			&text,
-			quoted(&text)
+			quoted(text.as_slice())
 				.find(|f| f.span.contains(&i))
 				.or_else(|| at(&text, i)),
 		)
@@ -580,17 +875,12 @@ mod tests {
 
 	/// The code span `code` as a path.
 	fn code(code: &str) -> String {
-		let text: Vec<char> = code.chars().collect();
-		show(&text, whole(&text))
+		show_str(code, whole(code))
 	}
 
 	/// The file links in prose `prose`, as written.
 	fn prose(prose: &str) -> Vec<String> {
-		let text: Vec<char> = prose.chars().collect();
-		files(&text)
-			.into_iter()
-			.map(|f| show(&text, Some(f)))
-			.collect()
+		files(prose).map(|f| show_str(prose, Some(f))).collect()
 	}
 
 	#[test]
@@ -666,11 +956,11 @@ mod tests {
 			let line = format!("Open {path}:12:4 next, then ./a.rs.");
 			let text: Vec<_> = line.chars().collect();
 			let expected = format!("{path}:12:4 | {path} | 12:4");
-			assert_eq!(show(&text, expanded(&text).next()), expected);
+			assert_eq!(show_chars(&text, expanded(&text).next()), expected);
 		}
 		let diagnostic: Vec<_> = "see /tmp/My Docs/a.cs(7, 2): warning".chars().collect();
 		assert_eq!(
-			show(&diagnostic, expanded(&diagnostic).next()),
+			show_chars(&diagnostic, expanded(&diagnostic).next()),
 			"/tmp/My Docs/a.cs(7, 2) | /tmp/My Docs/a.cs | 7:2"
 		);
 	}
@@ -724,7 +1014,9 @@ mod tests {
 			let text: Vec<_> = format!("File \"{name}\", line 12").chars().collect();
 			let range = 6..6 + name.chars().count();
 			for i in range.clone() {
-				let found = quoted(&text).find(|f| f.span.contains(&i)).unwrap();
+				let found = quoted(text.as_slice())
+					.find(|f| f.span.contains(&i))
+					.unwrap();
 				assert_eq!(found.path, range);
 				assert_eq!(found.line, Some(12));
 			}
@@ -736,9 +1028,9 @@ mod tests {
 	fn quoted_diagnostics_keep_an_independent_token() {
 		let text: Vec<_> = r#"error: "cannot open ./src/main.rs""#.chars().collect();
 		let i = text.len() - 3;
-		assert_eq!(show(&text, at(&text, i)), "./src/main.rs | ./src/main.rs | -:-");
+		assert_eq!(show_chars(&text, at(&text, i)), "./src/main.rs | ./src/main.rs | -:-");
 		assert_eq!(
-			show(&text, quoted(&text).next()),
+			show_chars(&text, quoted(text.as_slice()).next()),
 			"cannot open ./src/main.rs | cannot open ./src/main.rs | -:-"
 		);
 	}
@@ -830,5 +1122,37 @@ mod tests {
 		] {
 			assert_eq!(prose(not), Vec::<String>::new(), "{not:?}");
 		}
+	}
+
+	#[test]
+	fn utf8_prose_and_code_spans_keep_exact_byte_ranges() {
+		assert_eq!(prose("See build/Makefile:3–7 and 项目/a.rs:12."), [
+			"build/Makefile:3–7 | build/Makefile | 3:--7",
+			"项目/a.rs:12 | 项目/a.rs | 12:-",
+		]);
+		assert_eq!(prose(r#"Open "./项目/a b.rs:3:9" and './文档/notes.txt#L4' now."#), [
+			"./项目/a b.rs:3:9 | ./项目/a b.rs | 3:9",
+			"./文档/notes.txt#L4 | ./文档/notes.txt | 4:-",
+		]);
+		assert_eq!(
+			prose(r#"File "/tmp/x.py", line 7, in <module>"#),
+			["/tmp/x.py | /tmp/x.py | 7:-"]
+		);
+		assert_eq!(prose("[[app/[slug]/page.tsx:12:3...]]?! tell @src/a.rs:3"), [
+			"app/[slug]/page.tsx:12:3 | app/[slug]/page.tsx | 12:3",
+			"src/a.rs:3 | src/a.rs | 3:-",
+		]);
+		assert_eq!(prose("src/a.ts(12, 5): error and x/b.cs(7): warning"), [
+			"src/a.ts(12, 5) | src/a.ts | 12:5",
+			"x/b.cs(7) | x/b.cs | 7:-",
+		]);
+		assert_eq!(code("项目/a.rs:3–7"), "项目/a.rs:3–7 | 项目/a.rs | 3:--7");
+		assert_eq!(code("@项目/a.rs#L9"), "项目/a.rs#L9 | 项目/a.rs | 9:-");
+		// Multi-byte path with exactly MAX_PATH chars is accepted; MAX_PATH + 1
+		// is rejected.
+		let exact = format!("\"{}/a.rs\"", "中".repeat(MAX_PATH - 5));
+		assert_eq!(files(&exact).count(), 1);
+		let over = format!("\"{}/a.rs\"", "中".repeat(MAX_PATH - 4));
+		assert_eq!(files(&over).count(), 0);
 	}
 }

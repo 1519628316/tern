@@ -108,6 +108,7 @@ use std::{
 	borrow::Cow,
 	cell::RefCell,
 	fmt::Write as _,
+	ops::Range,
 	rc::{Rc, Weak},
 	sync::Arc,
 };
@@ -176,55 +177,63 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 /// One chunk.
 struct Chunk {
 	/// Its source.
-	src:   String,
+	src:     String,
 	/// Byte position in the complete Markdown source.
-	start: usize,
+	start:   usize,
 	/// Its view, once drawn.
-	view:  Option<MarkdownHandle>,
+	view:    Option<MarkdownHandle>,
 	/// Hover hosts reported by the retained view's inline renderers.
-	hosts: MarkHosts,
+	hosts:   MarkHosts,
 	/// Its source, tokens or definitions changed since its view was drawn.
-	dirty: bool,
+	dirty:   bool,
+	/// Must rebuild the view via [`MarkdownHandle::set_source`] instead of
+	/// incremental [`MarkdownHandle::append`] (config, marks, definitions, or
+	/// non-append rewrite).
+	rebuild: bool,
 	/// Its view was last rendered as the provisional tail of a stream.
-	live:  bool,
+	live:    bool,
 	/// What it is to a thought's [`rail`], as its source was last drawn.
-	line:  rail::Line,
+	line:    rail::Line,
 	/// Bytes at its start its view leaves out ([`rail::cut`]): offsets in
 	/// the view are offsets in `src` past them.
-	cut:   usize,
+	cut:     usize,
 }
 
 /// A drawn `md` node.
 #[derive(Default)]
 struct MdState {
 	/// Mounted chunks, in order: of `source` up to `shown`.
-	chunks:       Vec<Chunk>,
+	chunks:                 Vec<Chunk>,
 	/// The source (`text`).
-	source:       String,
+	source:                 String,
 	/// Bytes of `source` drawn: all of them unless it types out
 	/// ([`Typing`]).
-	shown:        Derived<usize>,
+	shown:                  Derived<usize>,
 	/// The revision of the retained source and marks used by detached copy
 	/// handlers. A fit or pace can update these before the ordinary walk.
-	source_epoch: Option<EpochId>,
+	source_epoch:           Option<EpochId>,
+	/// Whether the last streaming-stable chunk of `source` contains `]:`,
+	/// meaning a subsequent append without `]:` could still complete or alter
+	/// a link reference definition.
+	source_tail_def_marker: bool,
 	/// `stream` drawn.
-	stream:       bool,
+	stream:                 bool,
 	/// [`crate::Env::run_code`] drawn.
-	run_code:     bool,
+	run_code:               bool,
 	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
-	code:         run::CodeOpts,
+	code:                   run::CodeOpts,
 	/// How to draw this body and interpret its math.
-	body:         Body,
+	body:                   Body,
 	/// The rail of a thought in the live transcript.
-	rail:         rail::Rail,
+	rail:                   rail::Rail,
 	/// `marks` drawn.
-	marks:        Marks,
+	marks:                  Marks,
 	/// The source's link reference definitions, shared by the chunks.
-	defs:         Rc<Definitions>,
+	defs:                   Rc<Definitions>,
 	/// The node's `cwd`, which its chunks' relative images resolve against.
-	base:         Base,
+	base:                   Base,
 	/// The link schemes the node claims (`links`).
-	links:        Schemes,
+	links:                  Schemes,
 }
 
 /// An `md` node's `cwd`, shared with its chunks' image hooks: what their
@@ -599,8 +608,9 @@ impl Body {
 }
 
 /// Re-renders the chunks whose source, marks, definitions or streaming
-/// changed, and the prefix of the source a typing stream shows by now. The
-/// walk's draw also takes the view's paced fill for the node's
+/// changed, and the prefix of the source a typing stream shows by now.
+///
+/// The walk's draw also takes the view's paced fill for the node's
 /// measurements.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let doc = cx.doc();
@@ -689,10 +699,30 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	// before the view syncs, a node the walk did not draw again). The
 	// typing and the chunks follow the text then too, else they would cut
 	// the new text where the old one was cut.
-	let changed = new_revision && s.source != source;
+	let (changed, appended) = if new_revision {
+		if source.len() > s.source.len() && source.as_bytes().starts_with(s.source.as_bytes()) {
+			(true, Some(&source[s.source.len()..]))
+		} else if s.source != source {
+			(true, None)
+		} else {
+			(false, None)
+		}
+	} else {
+		(false, None)
+	};
 	let links = Schemes::new(p.arr("links").iter().filter_map(serde_json::Value::as_str));
 	let options = body.options(links);
-	let redefined = if changed || s.body != body {
+	let scan_defs = if s.body != body {
+		true
+	} else if let Some(delta) = appended {
+		s.source_tail_def_marker
+			|| delta.contains("]:")
+			|| (s.source.ends_with(']') && delta.starts_with(':'))
+	} else {
+		changed
+	};
+	let redefined = if scan_defs {
+		s.source_tail_def_marker = tail_has_def_marker(&options, source);
 		let definitions = options.definitions(source);
 		if *s.defs == definitions {
 			false
@@ -704,75 +734,119 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		false
 	};
 	let old = changed.then_some(s.source.as_str());
-	let shown = typed(cx, node, old, source, stream, body.math(), first);
+	let shown = typed(cx, node, old, appended.is_some(), source, stream, body.math(), first);
 	let drawn = &source[..shown];
-	if first
-		|| body != s.body
-		|| Some(&shown) != s.shown.get(epoch)
-		|| (changed && s.source.get(..shown) != Some(drawn))
-	{
-		// A thought's rail steps by paragraph: the one being written is a
-		// chunk of its own before its line ends.
-		let chunks = options.chunk_iter(drawn);
-		let parts: Vec<_> = if body == Body::Rail {
-			chunks.eager()
-		} else {
-			chunks
-		}
-		.collect();
-		// Runs follow their chunks: forgotten with the code they ran, moved
-		// with chunks the text before them moved (all at once, from the old
-		// starts, so no run moves twice).
-		let mut moves = Vec::new();
-		for (index, range) in parts.iter().enumerate() {
-			let part = &drawn[range.clone()];
-			match s.chunks.get_mut(index) {
-				Some(chunk) if chunk.src == part => {
-					if chunk.start != range.start {
-						moves.push((chunk.start, range.start));
-					}
-					chunk.start = range.start;
-				},
-				Some(chunk) => {
-					// The menu still copies the previous source.
-					if let Some(view) = &chunk.view {
-						cx.ui.remove_class(view.root, "copy-target");
-					}
-					run::lose(cx.st, node.id(), chunk.start, |code| part.contains(code));
-					if chunk.start != range.start {
-						moves.push((chunk.start, range.start));
-					}
-					part.clone_into(&mut chunk.src);
-					chunk.start = range.start;
-					chunk.dirty = true;
-				},
-				None => {
-					s.chunks.push(Chunk {
-						src:   part.to_owned(),
-						start: range.start,
-						view:  None,
-						hosts: MarkHosts::default(),
-						dirty: true,
-						live:  false,
-						line:  rail::Line::default(),
-						cut:   0,
-					});
-				},
+	let drawn_changed = if appended.is_some() {
+		shown > s.source.len()
+	} else {
+		changed && s.source.get(..shown) != Some(drawn)
+	};
+	if first || body != s.body || Some(&shown) != s.shown.get(epoch) || drawn_changed {
+		let prev_drawn_len = s
+			.chunks
+			.last()
+			.map_or(0, |last| last.start + last.src.len());
+		let can_tail_chunk = !first
+			&& body == s.body
+			&& (!changed || appended.is_some())
+			&& !s.chunks.is_empty()
+			&& shown >= prev_drawn_len;
+		if !(can_tail_chunk && shown == prev_drawn_len) {
+			let (base_index, base_offset) = if can_tail_chunk {
+				let tail_idx = s.chunks.len() - 1;
+				// Eager chunking (thought rails) splits before an unfinished
+				// last line, which a later append can merge back into the
+				// preceding chunk (e.g. a growing bare fence).
+				let from_idx = if body == Body::Rail && !s.chunks[tail_idx].src.contains('\n') {
+					tail_idx.saturating_sub(1)
+				} else {
+					tail_idx
+				};
+				(from_idx, s.chunks[from_idx].start)
+			} else {
+				(0, 0)
+			};
+			// A thought's rail steps by paragraph: the one being written is a
+			// chunk of its own before its line ends.
+			let slice = &drawn[base_offset..];
+			let chunks = options.chunk_iter(slice);
+			let mut parts_len = base_index;
+			// Runs follow their chunks: forgotten with the code they ran, moved
+			// with chunks the text before them moved (all at once, from the old
+			// starts, so no run moves twice).
+			let mut moves = Vec::new();
+			let mut apply = |range: Range<usize>| {
+				let abs_start = base_offset + range.start;
+				let part = &slice[range];
+				let index = parts_len;
+				parts_len += 1;
+				match s.chunks.get_mut(index) {
+					Some(chunk) if chunk.src == part => {
+						if chunk.start != abs_start {
+							moves.push((chunk.start, abs_start));
+						}
+						chunk.start = abs_start;
+					},
+					Some(chunk) => {
+						// The menu still copies the previous source.
+						if let Some(view) = &chunk.view {
+							cx.ui.remove_class(view.root, "copy-target");
+						}
+						run::lose(cx.st, node.id(), chunk.start, |code| part.contains(code));
+						if chunk.start != abs_start {
+							moves.push((chunk.start, abs_start));
+						}
+						if part.len() > chunk.src.len()
+							&& part.as_bytes().starts_with(chunk.src.as_bytes())
+						{
+							chunk.src.push_str(&part[chunk.src.len()..]);
+						} else {
+							part.clone_into(&mut chunk.src);
+							chunk.rebuild = true;
+						}
+						chunk.start = abs_start;
+						chunk.dirty = true;
+					},
+					None => {
+						s.chunks.push(Chunk {
+							src:     part.to_owned(),
+							start:   abs_start,
+							view:    None,
+							hosts:   MarkHosts::default(),
+							dirty:   true,
+							rebuild: false,
+							live:    false,
+							line:    rail::Line::default(),
+							cut:     0,
+						});
+					},
+				}
+			};
+			if body == Body::Rail {
+				for range in chunks.eager() {
+					apply(range);
+				}
+			} else {
+				for range in chunks {
+					apply(range);
+				}
 			}
-		}
-		for gone in s.chunks.drain(parts.len()..) {
-			forget_hosts(cx.st, &gone.hosts);
-			run::lose(cx.st, node.id(), gone.start, |_| false);
-			if let Some(view) = gone.view {
-				cx.ui.remove(view.root);
+			for gone in s.chunks.drain(parts_len..) {
+				forget_hosts(cx.st, &gone.hosts);
+				run::lose(cx.st, node.id(), gone.start, |_| false);
+				if let Some(view) = gone.view {
+					cx.ui.remove(view.root);
+				}
 			}
-		}
-		if !moves.is_empty() {
-			cx.st.resources.runs.relocate(node.id(), &moves);
+			if !moves.is_empty() {
+				cx.st.resources.runs.relocate(node.id(), &moves);
+			}
 		}
 		s.shown.set(epoch, shown);
 	}
-	if changed {
+	if let Some(delta) = appended {
+		s.source.push_str(delta);
+	} else if changed {
 		source.clone_into(&mut s.source);
 	}
 	s.source_epoch = Some(epoch);
@@ -788,6 +862,7 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	{
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
+			chunk.rebuild = true;
 		}
 	}
 	s.links = links;
@@ -811,6 +886,15 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	m.fit = Some(FitWhen { resize: true, ..FitWhen::default() });
 }
 
+/// Whether the last streaming-stable chunk of `source` contains `]:`.
+fn tail_has_def_marker(options: &Options, source: &str) -> bool {
+	if !source.contains("]:") {
+		return false;
+	}
+	let last_start = options.chunk_iter(source).last().map_or(0, |r| r.start);
+	source[last_start..].contains("]:")
+}
+
 /// How much of `source` (bytes) `node` draws, `old` the source it drew from
 /// until now when that changed: all of it, unless it streams. A stream in a
 /// pane in sight ([`crate::view::State::out_of_sight`]: not on the frame
@@ -821,6 +905,7 @@ fn typed(
 	cx: &mut Cx<'_>,
 	node: &Node,
 	old: Option<&str>,
+	appended: bool,
 	source: &str,
 	stream: bool,
 	math: Math,
@@ -851,9 +936,13 @@ fn typed(
 		typing.finish(epoch, shown);
 		return shown;
 	}
-	let kept = old
-		.filter(|_| !first)
-		.map(|old| text::common_prefix(old, source));
+	let kept = if first {
+		None
+	} else if appended {
+		old.map(str::len)
+	} else {
+		old.map(|old| text::common_prefix(old, source))
+	};
 	typing.step(epoch, source, kept, now, math)
 }
 
@@ -1063,6 +1152,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		// shell code offers Run ([`run::decorate`]).
 		if chunk.live != live && (chunk.src.contains("```") || chunk.src.contains("~~~")) {
 			chunk.dirty = true;
+			chunk.rebuild = true;
 		}
 		if chunk.view.is_none() || chunk.dirty {
 			(chunk.line, chunk.cut) = if s.body == Body::Rail {
@@ -1073,6 +1163,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 			};
 		}
 		let redraw = chunk.view.is_none() || chunk.dirty;
+		let mut rebuilt_from = 0;
 		if chunk.view.is_none() {
 			chunk.view = Some(mount_view(cx.ui, el, Content {
 				source:      &rail::shown(&chunk.src, chunk.cut),
@@ -1089,18 +1180,36 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				diff_tools:  true,
 			}));
 			chunk.dirty = false;
+			chunk.rebuild = false;
 			chunk.live = live;
 		}
 		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
 		if chunk.dirty {
-			forget_hosts(cx.st, &chunk.hosts);
 			view.set_streaming(live);
 			view.set_options(s.body.options(s.links));
 			view.set_code_icons(s.code.icons);
 			view.set_cwd(s.code.cwd());
 			view.set_definitions(Rc::clone(&s.defs));
-			view.set_source(cx.ui, &footnote_marks(&rail::shown(&chunk.src, chunk.cut)));
+			let shown = rail::shown(&chunk.src, chunk.cut);
+			let rendered = footnote_marks(&shown);
+			if chunk.rebuild {
+				forget_hosts(cx.st, &chunk.hosts);
+				view.set_source(cx.ui, &rendered);
+			} else if let Some(delta) = rendered.strip_prefix(view.source()) {
+				rebuilt_from = view.append(cx.ui, delta);
+				chunk.hosts.borrow_mut().retain(|(host, _)| {
+					let alive = cx.ui.contains(*host);
+					if !alive {
+						cx.st.chrome.hover.forget(*host);
+					}
+					alive
+				});
+			} else {
+				forget_hosts(cx.st, &chunk.hosts);
+				view.set_source(cx.ui, &rendered);
+			}
 			chunk.dirty = false;
+			chunk.rebuild = false;
 			chunk.live = live;
 		}
 		if redraw {
@@ -1108,11 +1217,13 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				cx.st.chrome.hover.host_part(*host, id, part);
 			}
 			// Claimed first: the path link passes leave claimed links alone.
-			claim_links(cx.ui, view.root, &s.links);
-			if let Some(base) = s.code.cwd() {
-				crate::files::rebase_links(cx.ui, view.root, base);
+			for &(_, section) in &view.sections()[rebuilt_from..] {
+				claim_links(cx.ui, section, &s.links);
+				if let Some(base) = s.code.cwd() {
+					crate::files::rebase_links(cx.ui, section, base);
+				}
+				crate::files::note_links(cx.ui, section);
 			}
-			crate::files::note_links(cx.ui, view.root);
 		}
 		cx.ui.toggle_class(view.root, "streaming", live);
 		order.push(view.root);
@@ -1616,22 +1727,22 @@ fn with_files(spans: Vec<Span>) -> Vec<Span> {
 			out.push(span);
 			continue;
 		}
-		let chars: Vec<char> = span.t.chars().collect();
-		let files = pathlink::files(&chars);
-		if files.is_empty() {
-			out.push(span);
-			continue;
-		}
-		let mut at = 0;
-		for found in files {
-			if found.span.start > at {
-				out.push(Span { t: chars[at..found.span.start].iter().collect(), ..Span::default() });
+		let mut files = pathlink::files(&span.t);
+		if let Some(first) = files.next() {
+			let mut at = 0;
+			for found in std::iter::once(first).chain(files) {
+				if found.span.start > at {
+					out.push(Span { t: span.t[at..found.span.start].to_owned(), ..Span::default() });
+				}
+				at = found.span.end;
+				out.push(file_span(&span.t, &found));
 			}
-			at = found.span.end;
-			out.push(file_span(&chars, &found));
-		}
-		if at < chars.len() {
-			out.push(Span { t: chars[at..].iter().collect(), ..Span::default() });
+			if at < span.t.len() {
+				out.push(Span { t: span.t[at..].to_owned(), ..Span::default() });
+			}
+		} else {
+			drop(files);
+			out.push(span);
 		}
 	}
 	out
@@ -1654,29 +1765,34 @@ fn code_file(code: &str) -> Option<Vec<Span>> {
 	if !may_name_file(code) {
 		return None;
 	}
-	let chars: Vec<char> = code.chars().collect();
-	let found = pathlink::whole(&chars).filter(|found| pathlink::names_file(&chars, found))?;
+	let found = pathlink::whole(code).filter(|found| pathlink::names_file(code, found))?;
 	let mut spans = Vec::with_capacity(2);
 	if found.span.start > 0 {
-		spans.push(Span::plain(&chars[..found.span.start].iter().collect::<String>()));
+		spans.push(Span::plain(&code[..found.span.start]));
 	}
-	spans.push(file_span(&chars, &found));
+	spans.push(file_span(code, &found));
 	Some(spans)
 }
 
-/// The path `found` in `chars` as written, a `path` span linked to it.
+/// The path `found` (byte ranges) in `text` as written, a `path` span linked
+/// to it.
 ///
 /// The link is the path (`%` and `#` escaped, as a link target's path is
 /// `%XX`-decoded) and its position as a fragment: `#L12`, `#L12C4` or
 /// `#L10-L20`, which the host opens at that line.
-fn file_span(chars: &[char], found: &Found) -> Span {
-	let mut href = String::with_capacity(found.path.len() + 12);
-	for &c in &chars[found.path.clone()] {
-		match c {
-			'%' => href.push_str("%25"),
-			'#' => href.push_str("%23"),
-			c => href.push(c),
+fn file_span(text: &str, found: &Found) -> Span {
+	let path = &text[found.path.clone()];
+	let mut href = String::with_capacity(path.len() + 12);
+	if path.contains(['%', '#']) {
+		for c in path.chars() {
+			match c {
+				'%' => href.push_str("%25"),
+				'#' => href.push_str("%23"),
+				c => href.push(c),
+			}
 		}
+	} else {
+		href.push_str(path);
 	}
 	if let Some(line) = found.line {
 		let _ = write!(href, "#L{line}");
@@ -1687,7 +1803,7 @@ fn file_span(chars: &[char], found: &Found) -> Span {
 		}
 	}
 	Span {
-		t:      chars[found.span.clone()].iter().collect(),
+		t:      text[found.span.clone()].to_owned(),
 		s:      String::from("path"),
 		fx:     String::new(),
 		href:   Some(href),
@@ -1769,5 +1885,212 @@ mod tests {
 			(marks[0].span.clone(), Some(&marks[0])),
 			(marks[0].span.clone(), Some(&marks[0])),
 		]);
+	}
+
+	#[test]
+	fn prose_and_code_spans_link_unicode_quoted_and_diagnostic_paths() {
+		assert_eq!(
+			drawn("See build/Makefile:3–7 and 项目/a.rs:12."),
+			"See [build/Makefile:3–7 → build/Makefile#L3-L7] and [项目/a.rs:12 → 项目/a.rs#L12]."
+		);
+		assert_eq!(
+			drawn(r#"Open "C:\dev\My Docs\notes.txt#L12" and './My Docs/notes.txt' first."#),
+			r#"Open "[C:\dev\My Docs\notes.txt#L12 → C:\dev\My Docs\notes.txt#L12]" and '[./My Docs/notes.txt → ./My Docs/notes.txt]' first."#
+		);
+		assert_eq!(
+			drawn(r#"File "/tmp/x.py", line 7, in <module>"#),
+			r#"File "[/tmp/x.py → /tmp/x.py#L7]", line 7, in <module>"#
+		);
+		assert_eq!(
+			drawn(r#"try "bun run src/main.rs" and error: "cannot open ./src/main.rs""#),
+			r#"try "bun run [src/main.rs → src/main.rs]" and error: "cannot open [./src/main.rs → ./src/main.rs]""#
+		);
+		assert_eq!(
+			drawn("[[app/[slug]/page.tsx:12:3...]]?! tell @src/a.rs:3"),
+			"[[[app/[slug]/page.tsx:12:3 → app/[slug]/page.tsx#L12C3]...]]?! tell @[src/a.rs:3 → \
+			 src/a.rs#L3]"
+		);
+		assert_eq!(
+			drawn("src/a.ts(12, 5): error and x/b.cs(7): warning"),
+			"[src/a.ts(12, 5) → src/a.ts#L12C5]: error and [x/b.cs(7) → x/b.cs#L7]: warning"
+		);
+		assert_eq!(
+			drawn("In ~/project run src/main.rs; https://x.io/a.html v1.2/3"),
+			"In ~/project run [src/main.rs → src/main.rs]; https://x.io/a.html v1.2/3"
+		);
+		let href = |code: &str| code_file(code).and_then(|s| s.last()?.href.clone());
+		assert_eq!(href("项目/a.rs:12:3").as_deref(), Some("项目/a.rs#L12C3"));
+		assert_eq!(href("/tmp/My Docs/notes.txt#L4").as_deref(), Some("/tmp/My Docs/notes.txt#L4"));
+	}
+
+	#[test]
+	fn relative_cwd_links_are_not_double_rebased_across_streaming_appends() {
+		use serde_json::json;
+		use stencil_math::Size;
+		use stencil_term::{Config, Screen, Surfaces};
+
+		use crate::view::{
+			Chat, ChatWidth, DESIGN_FONT, Env, Hosts, Intro, Place, TAB_WIDTH, Tags, View,
+		};
+
+		fn make_env(surfaces: &Surfaces, now: f64) -> Env<'_> {
+			Env {
+				surfaces,
+				dark: false,
+				reduce_motion: true,
+				font: DESIGN_FONT,
+				ui_font: DESIGN_FONT,
+				cell: Size::new(8.0, 17.0),
+				advance: 8.0,
+				now,
+				visible: true,
+				sized_headings: false,
+				theme_markdown: false,
+				split_diffs: false,
+				tab_width: TAB_WIDTH,
+				fold_work: false,
+				fold_finished: false,
+				expand_thoughts: false,
+				thought_lines: 1,
+				wrap_code: false,
+				chat: Chat::default(),
+				focused: true,
+				fold_unfocused: false,
+				window_focused: true,
+				phone: false,
+				compact: false,
+				caption: Default::default(),
+				place: Place::default(),
+				dir: "",
+				tags: Tags::default(),
+				chat_width: ChatWidth::default(),
+				intro: Intro::default(),
+				settings_window: false,
+				native_editing: true,
+				markdown_composer: false,
+				plain_links: false,
+				run_code: false,
+				native_output: true,
+				images: None,
+				images_version: 0,
+				attach: false,
+				draft_editor: false,
+				web: None,
+			}
+		}
+
+		let mut ui = Document::new();
+		ui.set_viewport(800.0, 600.0, 1.0);
+		ui.set_lazy(false);
+		let body = ui.body();
+		let mut make_host = || {
+			let el = ui.create(Tag::Div);
+			ui.append(body, el);
+			el
+		};
+		let hosts = Hosts { main: make_host(), dock: make_host(), layer: make_host() };
+		let mut view = View::mount(&mut ui, hosts);
+		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
+		let mut seq = 0u64;
+		let mut send = |ui: &mut Document, ops: serde_json::Value| {
+			seq += 1;
+			let frame = json!({"sf": "s1", "s": seq, "ops": ops});
+			screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+			let surfaces = screen.surfaces();
+			let surface = surfaces.active_inline().unwrap();
+			let now = ui.now;
+			let env = make_env(surfaces, now);
+			view.sync(ui, surface, &env);
+			ui.update(now);
+			view.fit(ui, surface, &env);
+		};
+
+		let link_hrefs = |ui: &Document| -> Vec<String> {
+			ui.query_all("a[href]")
+				.unwrap()
+				.into_iter()
+				.filter_map(|el| ui.attr(el, "href")?.text().map(Cow::into_owned))
+				.collect()
+		};
+		let path_hrefs = |ui: &Document| -> Vec<String> {
+			ui.query_all(".sf-link[data-href]")
+				.unwrap()
+				.into_iter()
+				.filter_map(|el| ui.attr(el, "data-href")?.text().map(Cow::into_owned))
+				.collect()
+		};
+
+		send(
+			&mut ui,
+			json!([["add", "main", "s1", null, {
+				"id": "main",
+				"k": "col",
+				"c": [{
+					"id": "m",
+					"k": "md",
+					"p": {
+						"text": "See [first](a.rs) and dir/one.rs\n\nSecond",
+						"cwd": "sub",
+						"stream": true,
+					},
+				}],
+			}]]),
+		);
+		assert_eq!(link_hrefs(&ui), ["sub/a.rs"]);
+		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
+
+		send(
+			&mut ui,
+			json!([["set", "m", {
+				"text": "See [first](a.rs) and dir/one.rs\n\nSecond line",
+			}]]),
+		);
+		assert_eq!(link_hrefs(&ui), ["sub/a.rs"]);
+		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
+
+		send(
+			&mut ui,
+			json!([["set", "m", {
+				"text": "See [first](a.rs) and dir/one.rs\n\nSecond line\n\nThird [second](b.rs)\n",
+			}]]),
+		);
+		assert_eq!(link_hrefs(&ui), ["sub/a.rs", "sub/b.rs"]);
+		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
+
+		send(&mut ui, json!([["set", "m", {"stream": false}]]));
+		assert_eq!(link_hrefs(&ui), ["sub/a.rs", "sub/b.rs"]);
+		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
+
+		// Also verify the `rebuilt_from` contract directly when
+		// `MarkdownHandle::append` retains a closed section (`rebuilt_from == 1`)
+		// under a relative `cwd`.
+		let mut ui2 = Document::new();
+		let body = ui2.body();
+		let mut handle = MarkdownView::default()
+			.source("[first](a.rs)\n\nSecond\n")
+			.streaming(true)
+			.mount(&mut ui2, body);
+		for &(_, section) in handle.sections() {
+			crate::files::rebase_links(&mut ui2, section, "sub");
+		}
+		assert_eq!(link_hrefs(&ui2), ["sub/a.rs"]);
+		let first_section = handle.sections()[0].1;
+
+		let rebuilt_from = handle.append(&mut ui2, "more [second](b.rs)");
+		assert_eq!(rebuilt_from, 1);
+		assert_eq!(handle.sections()[0].1, first_section, "closed section is retained across append");
+		for &(_, section) in &handle.sections()[rebuilt_from..] {
+			crate::files::rebase_links(&mut ui2, section, "sub");
+		}
+		assert_eq!(link_hrefs(&ui2), ["sub/a.rs", "sub/b.rs"]);
+
+		// Empty non-dirty append retains all sections and must not double-rebase.
+		let rebuilt_empty = handle.append(&mut ui2, "");
+		assert_eq!(rebuilt_empty, handle.sections().len());
+		for &(_, section) in &handle.sections()[rebuilt_empty..] {
+			crate::files::rebase_links(&mut ui2, section, "sub");
+		}
+		assert_eq!(link_hrefs(&ui2), ["sub/a.rs", "sub/b.rs"]);
 	}
 }
