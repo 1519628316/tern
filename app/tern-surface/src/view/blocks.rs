@@ -662,7 +662,6 @@ fn restamp_block(
 	}
 	let prompt = is_prompt(block);
 	b.prompts.restamped(i, prompt);
-	b.wraps.tail.restamped_prompt(i, prompt);
 }
 
 /// Brings `main`'s blocks ([`Blocks`]) up to date with the document and
@@ -792,13 +791,7 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 			let sig = decor_sig(doc, new_block);
 			b.sigs.insert(Arc::clone(new_id), (prev_len, sig));
 			dirty = Some(dirty.map_or(prev_len, |old| old.min(prev_len)));
-			if is_prompt(new_block) {
-				b.wraps.tail.prompts.push(prev_len);
-			}
-			b.prompts.reset(ids.len());
-			for &p in &b.wraps.tail.prompts {
-				b.prompts.push(p);
-			}
+			b.prompts.append(prev_len, is_prompt(new_block));
 			b.version = Some(epoch);
 			b.wraps.tail.tail_appended = true;
 			#[cfg(test)]
@@ -829,7 +822,6 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 				dirty = Some(dirty.map_or(ids.len(), |old| old.min(ids.len())));
 			}
 			b.prompts.reset(ids.len());
-			b.wraps.tail.prompts.clear();
 			let seen = b.subtree;
 			for (i, id) in ids.iter().enumerate() {
 				let block = doc.get(id);
@@ -854,7 +846,6 @@ pub(super) fn blocks(cx: &mut Cx<'_>, node: &Node, rebuild: bool, decor: &mut bo
 				}
 				if block.is_some_and(is_prompt) {
 					b.prompts.push(i);
-					b.wraps.tail.prompts.push(i);
 				}
 			}
 			// Only prune maps when old blocks were actually removed or on a full
@@ -1119,7 +1110,9 @@ pub(super) fn regroup(cx: &mut Cx<'_>, node: &Node, fresh: bool) -> bool {
 }
 
 /// Tracks `main`'s last reconciled child list and tail block so streaming
-/// updates to the tail reply and single-block appends avoid O(M) rescans.
+/// updates to the tail reply and single-block appends skip application-level
+/// block/group rescans (`sync_items` still reconciles the keyed item list on
+/// appends).
 #[derive(Default)]
 struct TailTrack {
 	/// Document epoch (`doc.epoch()`) at the end of the last [`blocks`] sync:
@@ -1129,11 +1122,9 @@ struct TailTrack {
 	child_count:   usize,
 	/// Last child's block id at the last [`blocks`] sync.
 	tail_id:       Option<Arc<str>>,
-	/// Mirror of `Blocks::prompts` indices so single-block appends can
-	/// refresh `Prompts` without rescanning every block in `main`.
-	prompts:       Vec<usize>,
 	/// Set by [`blocks`] when the just-finished `fresh` sync was a single
-	/// tail append; consumed by [`regroup`] to append the tail unit in O(1).
+	/// tail append; consumed by [`regroup`] to append the tail unit without
+	/// rescanning earlier groups.
 	tail_appended: bool,
 	#[cfg(test)]
 	tail_updates:  usize,
@@ -1145,19 +1136,6 @@ struct TailTrack {
 	inc_regroups:  usize,
 	#[cfg(test)]
 	full_regroups: usize,
-}
-
-impl TailTrack {
-	fn restamped_prompt(&mut self, i: usize, prompt: bool) {
-		match self.prompts.binary_search(&i) {
-			Ok(at) if !prompt => {
-				self.prompts.remove(at);
-			},
-			Ok(_) => {},
-			Err(at) if prompt => self.prompts.insert(at, i),
-			Err(_) => {},
-		}
-	}
 }
 
 /// Blocks' content as their wrapped-height estimates count it, by block id:
@@ -2209,6 +2187,69 @@ mod tests {
 			assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
 		}
 
+		fn settle(&mut self) {
+			let surfaces = self.screen.surfaces();
+			let surface = surfaces.active_inline().expect("inline surface");
+			let env = Env {
+				surfaces,
+				dark: false,
+				reduce_motion: false,
+				font: DESIGN_FONT,
+				ui_font: DESIGN_FONT,
+				cell: stencil_math::Size::new(8.0, 17.0),
+				advance: 8.0,
+				now: self.ui.now,
+				visible: true,
+				sized_headings: false,
+				theme_markdown: false,
+				split_diffs: false,
+				tab_width: TAB_WIDTH,
+				fold_work: false,
+				fold_finished: false,
+				expand_thoughts: false,
+				thought_lines: 1,
+				wrap_code: false,
+				chat: Chat::default(),
+				focused: true,
+				fold_unfocused: false,
+				window_focused: true,
+				phone: false,
+				compact: false,
+				caption: Default::default(),
+				place: Place::default(),
+				dir: "",
+				tags: Tags::default(),
+				chat_width: ChatWidth::default(),
+				intro: Intro::default(),
+				settings_window: false,
+				native_editing: true,
+				markdown_composer: false,
+				plain_links: false,
+				run_code: false,
+				native_output: true,
+				images: None,
+				images_version: 0,
+				attach: false,
+				draft_editor: false,
+				web: None,
+			};
+			for _ in 0..4 {
+				self.ui.now += 16.0;
+				self.view.sync(&mut self.ui, surface, &env);
+				self.ui.begin_layout_batch();
+				let ui = &mut self.ui;
+				let view = &mut self.view;
+				stencil_ui::finish_layout_with(
+					&mut (ui, view),
+					|(ui, _)| ui,
+					|(ui, view)| {
+						view.fit(ui, surface, &env);
+					},
+				);
+			}
+			assert!(self.view.crash_why().is_none(), "{:?}", self.view.crash_why());
+		}
+
 		fn stats(&self) -> (usize, usize, usize, usize, usize) {
 			let st = self.view.st.borrow();
 			let t = &st.transcript.blocks.wraps.tail;
@@ -2255,38 +2296,91 @@ mod tests {
 
 	#[test]
 	fn tail_append_fast_path_appends_incrementally() {
-		let mut t = Transcript::new();
+		<stencil_effects::Effects as stencil_ui::Plugin>::register();
+		let mut ui = stencil_ui::Document::new();
+		<stencil_effects::Effects as stencil_ui::Plugin>::install(&mut ui);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT]);
+		stencil_kit::add_sheets(&mut ui, crate::SHEETS);
+		ui.set_viewport(800.0, 600.0, 1.0);
+		assert!(
+			ui.add_sheet("pager.css", ".pager { height: 600px; overflow-y: auto }")
+				.is_empty()
+		);
+		let body = ui.body();
+		let pager = ui.create(stencil_ui::Tag::Div);
+		ui.add_class(pager, "pager");
+		ui.append(body, pager);
+		let mut view = View::mount(&mut ui, Hosts { main: pager, dock: body, layer: body });
+		view.pace(false);
+		let mut screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config {
+			surfaces: true,
+			..stencil_term::Config::default()
+		});
+		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\",\"role\":\"omp.session\"}\x1b\\");
+		let mut t = Transcript { ui, view, screen, seq: 0 };
 		t.frame(serde_json::json!([
 			["add", "main", "s1", null, {"id":"main", "k":"col", "c":[
 				{"id":"b0", "k":"md", "p":{"text":"hi", "role":"omp.user"}},
 				{"id":"b1", "k":"md", "p":{"text":"reply", "stream":true}}
 			]}]
 		]));
+		t.settle();
 		let (_, _, fs0, _, fr0) = t.stats();
 
-		// Bare single-block append at the tail takes the incremental fast path
-		// in both `blocks()` and `regroup()`.
+		// Bare single-block append at the tail skips the full block/group scan.
 		t.frame(serde_json::json!([
 			["add", "b2", "main", null, {"id":"b2", "k":"md", "p":{"text":"next", "role":"omp.user"}}]
 		]));
+		t.settle();
 		let (tu, ta, fs, ir, fr) = t.stats();
 		assert_eq!((tu, ta, fs, ir, fr), (0, 1, fs0, 1, fr0));
 
-		// Previous-tail edit + single-block tail append also takes the fast path.
+		// Previous-tail edit + single-block tail append updates both the edited
+		// previous tail's visible text/prompt mark and the appended block while
+		// preserving a scroll anchor set on the previous tail.
+		let main = t.view.main_region();
+		let b2_top = t.ui.item_top(main, 2);
+		t.ui.set_scroll_anchor(main, Some(b2_top + 4.0));
 		t.frame(serde_json::json!([
 			["set", "b2", {"text":"next edited"}],
 			["add", "b3", "main", null, {"id":"b3", "k":"md", "p":{"text":"answer"}}]
 		]));
+		t.settle();
 		let (tu, ta, fs, ir, fr) = t.stats();
 		assert_eq!((tu, ta, fs, ir, fr), (0, 2, fs0, 2, fr0));
 
-		let main = t.view.main_region();
 		assert_eq!(t.ui.items_len(main), 4);
-		let st = t.view.st.borrow();
-		assert_eq!(st.transcript.blocks.units, vec![0, 1, 2, 3]);
-		assert_eq!(st.transcript.blocks.keys.len(), 4);
-		assert_eq!(st.transcript.blocks.sigs.len(), 4);
-		assert_eq!(st.transcript.blocks.sigs["b3"].0, 3);
+		let held = t
+			.ui
+			.scroll_anchor(main)
+			.expect("scroll anchor on previous tail must remain set");
+		assert!(
+			(held - t.ui.item_top(main, 2) - 4.0).abs() < 1.0,
+			"scroll anchor must track b2 across edit + tail append"
+		);
+		let text = t.ui.text_content(main);
+		assert!(text.contains("hi"), "initial prompt visible: {text:?}");
+		assert!(
+			text.contains("next edited"),
+			"edited previous tail must reach UI: text={text:?} mounted={:?} wanted={:?} pending={} \
+			 len={} units={:?} waiting={} fit_pending={} regroup={} needs_flush={} has_box={}",
+			t.ui.mounted_items(main),
+			t.ui.wanted_items(main),
+			t.ui.items_pending(main),
+			t.ui.items_len(main),
+			t.view.st.borrow().transcript.blocks.units,
+			t.view.st.borrow().fit.waiting,
+			t.view.st.borrow().fit.pending.is_some(),
+			t.view.st.borrow().transcript.blocks.regroup,
+			t.ui.needs_flush(),
+			t.ui.node(main).layout().has_box,
+		);
+		assert!(text.contains("answer"), "appended tail must reach UI: {text:?}");
+
+		let surface = t.screen.surfaces().active_inline().expect("inline surface");
+		let marks = t.view.marks(&mut t.ui, surface).expect("prompt marks");
+		let labels: Vec<&str> = marks.iter().map(|m| &*m.label).collect();
+		assert_eq!(labels, vec!["hi", "next edited"]);
 	}
 
 	#[test]

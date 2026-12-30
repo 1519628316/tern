@@ -733,6 +733,10 @@ impl PaneMeta {
 			.map(|t| t.screen().version());
 		let key = (session.version, screen, pane.term.is_some());
 		if self.key == Some(key) {
+			// `Session::seen` / `Session::mark_read` clear `alert` and set
+			// `failure_seen` without advancing `session.version` or the screen,
+			// so keep caption state live on cache hits.
+			self.state = super::surface::caption(pane, &self.label).state;
 			return true;
 		}
 		pane.dir.path.clone_into(&mut self.dir);
@@ -5046,8 +5050,7 @@ pub fn fit(app: &mut Tern) {
 		} else {
 			Sizing::Live
 		};
-		let _ = view.meta.refresh(session, view.id);
-		let run_code = view.meta.run_code;
+		let run_code = super::runs::here(session, view.id);
 		if let Some(mut planned) = view.surfaces.plan_visible(
 			ui,
 			handle,

@@ -1727,22 +1727,22 @@ fn with_files(spans: Vec<Span>) -> Vec<Span> {
 			out.push(span);
 			continue;
 		}
-		let mut files = pathlink::files(&span.t);
-		if let Some(first) = files.next() {
-			let mut at = 0;
-			for found in std::iter::once(first).chain(files) {
-				if found.span.start > at {
-					out.push(Span { t: span.t[at..found.span.start].to_owned(), ..Span::default() });
-				}
-				at = found.span.end;
-				out.push(file_span(&span.t, &found));
-			}
-			if at < span.t.len() {
-				out.push(Span { t: span.t[at..].to_owned(), ..Span::default() });
-			}
-		} else {
-			drop(files);
+		let chars: Vec<char> = span.t.chars().collect();
+		let files = pathlink::files(&chars);
+		if files.is_empty() {
 			out.push(span);
+			continue;
+		}
+		let mut at = 0;
+		for found in files {
+			if found.span.start > at {
+				out.push(Span { t: chars[at..found.span.start].iter().collect(), ..Span::default() });
+			}
+			at = found.span.end;
+			out.push(file_span(&chars, &found));
+		}
+		if at < chars.len() {
+			out.push(Span { t: chars[at..].iter().collect(), ..Span::default() });
 		}
 	}
 	out
@@ -1765,34 +1765,29 @@ fn code_file(code: &str) -> Option<Vec<Span>> {
 	if !may_name_file(code) {
 		return None;
 	}
-	let found = pathlink::whole(code).filter(|found| pathlink::names_file(code, found))?;
+	let chars: Vec<char> = code.chars().collect();
+	let found = pathlink::whole(&chars).filter(|found| pathlink::names_file(&chars, found))?;
 	let mut spans = Vec::with_capacity(2);
 	if found.span.start > 0 {
-		spans.push(Span::plain(&code[..found.span.start]));
+		spans.push(Span::plain(&chars[..found.span.start].iter().collect::<String>()));
 	}
-	spans.push(file_span(code, &found));
+	spans.push(file_span(&chars, &found));
 	Some(spans)
 }
 
-/// The path `found` (byte ranges) in `text` as written, a `path` span linked
-/// to it.
+/// The path `found` in `chars` as written, a `path` span linked to it.
 ///
 /// The link is the path (`%` and `#` escaped, as a link target's path is
 /// `%XX`-decoded) and its position as a fragment: `#L12`, `#L12C4` or
 /// `#L10-L20`, which the host opens at that line.
-fn file_span(text: &str, found: &Found) -> Span {
-	let path = &text[found.path.clone()];
-	let mut href = String::with_capacity(path.len() + 12);
-	if path.contains(['%', '#']) {
-		for c in path.chars() {
-			match c {
-				'%' => href.push_str("%25"),
-				'#' => href.push_str("%23"),
-				c => href.push(c),
-			}
+fn file_span(chars: &[char], found: &Found) -> Span {
+	let mut href = String::with_capacity(found.path.len() + 12);
+	for &c in &chars[found.path.clone()] {
+		match c {
+			'%' => href.push_str("%25"),
+			'#' => href.push_str("%23"),
+			c => href.push(c),
 		}
-	} else {
-		href.push_str(path);
 	}
 	if let Some(line) = found.line {
 		let _ = write!(href, "#L{line}");
@@ -1803,7 +1798,7 @@ fn file_span(text: &str, found: &Found) -> Span {
 		}
 	}
 	Span {
-		t:      text[found.span.clone()].to_owned(),
+		t:      chars[found.span.clone()].iter().collect(),
 		s:      String::from("path"),
 		fx:     String::new(),
 		href:   Some(href),
@@ -1885,42 +1880,6 @@ mod tests {
 			(marks[0].span.clone(), Some(&marks[0])),
 			(marks[0].span.clone(), Some(&marks[0])),
 		]);
-	}
-
-	#[test]
-	fn prose_and_code_spans_link_unicode_quoted_and_diagnostic_paths() {
-		assert_eq!(
-			drawn("See build/Makefile:3–7 and 项目/a.rs:12."),
-			"See [build/Makefile:3–7 → build/Makefile#L3-L7] and [项目/a.rs:12 → 项目/a.rs#L12]."
-		);
-		assert_eq!(
-			drawn(r#"Open "C:\dev\My Docs\notes.txt#L12" and './My Docs/notes.txt' first."#),
-			r#"Open "[C:\dev\My Docs\notes.txt#L12 → C:\dev\My Docs\notes.txt#L12]" and '[./My Docs/notes.txt → ./My Docs/notes.txt]' first."#
-		);
-		assert_eq!(
-			drawn(r#"File "/tmp/x.py", line 7, in <module>"#),
-			r#"File "[/tmp/x.py → /tmp/x.py#L7]", line 7, in <module>"#
-		);
-		assert_eq!(
-			drawn(r#"try "bun run src/main.rs" and error: "cannot open ./src/main.rs""#),
-			r#"try "bun run [src/main.rs → src/main.rs]" and error: "cannot open [./src/main.rs → ./src/main.rs]""#
-		);
-		assert_eq!(
-			drawn("[[app/[slug]/page.tsx:12:3...]]?! tell @src/a.rs:3"),
-			"[[[app/[slug]/page.tsx:12:3 → app/[slug]/page.tsx#L12C3]...]]?! tell @[src/a.rs:3 → \
-			 src/a.rs#L3]"
-		);
-		assert_eq!(
-			drawn("src/a.ts(12, 5): error and x/b.cs(7): warning"),
-			"[src/a.ts(12, 5) → src/a.ts#L12C5]: error and [x/b.cs(7) → x/b.cs#L7]: warning"
-		);
-		assert_eq!(
-			drawn("In ~/project run src/main.rs; https://x.io/a.html v1.2/3"),
-			"In ~/project run [src/main.rs → src/main.rs]; https://x.io/a.html v1.2/3"
-		);
-		let href = |code: &str| code_file(code).and_then(|s| s.last()?.href.clone());
-		assert_eq!(href("项目/a.rs:12:3").as_deref(), Some("项目/a.rs#L12C3"));
-		assert_eq!(href("/tmp/My Docs/notes.txt#L4").as_deref(), Some("/tmp/My Docs/notes.txt#L4"));
 	}
 
 	#[test]

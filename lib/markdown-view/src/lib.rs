@@ -2065,28 +2065,12 @@ impl MarkdownHandle {
 
 		let (mut parsed, open_blocks) = {
 			let defs = merged_defs(&self.defs, &self.source_defs);
-			if new_open_start == start {
-				let parsed = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
-				let open_blocks = parsed.blocks.len();
-				(parsed, Some(open_blocks))
-			} else if opts.skip_title {
-				let parsed = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
-				(parsed, None)
-			} else {
-				// `new_open_start` is a chunk sync point: parse closed and open
-				// parts once each so `open_blocks` is exact for the next append.
-				let mut closed =
-					stencil_markdown::parse_with(&self.source[start..new_open_start], &opts, &defs);
-				let mut open =
-					stencil_markdown::parse_with(&self.source[new_open_start..], &opts, &defs);
-				let open_blocks = open.blocks.len();
-				let closed_mermaids = count_mermaids(&closed.blocks);
-				if closed_mermaids > 0 {
-					offset_mermaids(&mut open.blocks, closed_mermaids);
-				}
-				closed.blocks.extend(open.blocks);
-				(closed, Some(open_blocks))
-			}
+			let parsed = stencil_markdown::parse_with(&self.source[start..], &opts, &defs);
+			// Only cache `open_blocks` when `open_start` did not advance; across a
+			// chunk boundary, keep a single parse so options like `recover_svg`
+			// produce the exact AST of a full parse.
+			let open_blocks = (new_open_start == start).then_some(parsed.blocks.len());
+			(parsed, open_blocks)
 		};
 		self.open_blocks = open_blocks;
 		offset_mermaids(&mut parsed.blocks, state.mermaid);
@@ -5015,18 +4999,44 @@ mod tests {
 		out
 	}
 
+	#[test]
+	fn append_matches_set_source_for_recovered_svg_across_blank_line() {
+		let opts = stencil_markdown::Options { recover_svg: true, ..Default::default() };
+		let doc =
+			assert_streamed_matches_full_with(opts, "- foo", &["\n\n```svg\n<svg></svg>\n\nhello\n"]);
+		assert_eq!(doc.query_all("ul").unwrap().len(), 1);
+		assert_eq!(doc.query_all("p").unwrap().len(), 0);
+	}
+
 	fn assert_streamed_matches_full(initial: &str, deltas: &[&str]) -> Document {
+		assert_streamed_matches_full_with(stencil_markdown::Options::default(), initial, deltas)
+	}
+
+	fn assert_streamed_matches_full_with(
+		opts: stencil_markdown::Options,
+		initial: &str,
+		deltas: &[&str],
+	) -> Document {
+		let mount = |doc: &mut Document, source: &str| {
+			Markdown::register();
+			let body = doc.body();
+			MarkdownView::default()
+				.source(source)
+				.options(opts)
+				.streaming(true)
+				.mount(doc, body)
+		};
 		let mut full_src = String::from(initial);
 		for delta in deltas {
 			full_src.push_str(delta);
 		}
 		let mut full_doc = Document::new();
-		let mut full_handle = streaming(&mut full_doc, "");
+		let mut full_handle = mount(&mut full_doc, "");
 		full_handle.set_source(&mut full_doc, &full_src);
 		let expected = dom_snapshot(&full_doc, full_handle.root);
 
 		let mut streamed_doc = Document::new();
-		let mut streamed_handle = streaming(&mut streamed_doc, initial);
+		let mut streamed_handle = mount(&mut streamed_doc, initial);
 		for delta in deltas {
 			streamed_handle.append(&mut streamed_doc, delta);
 		}
@@ -5034,7 +5044,7 @@ mod tests {
 		assert_eq!(dom_snapshot(&streamed_doc, streamed_handle.root), expected);
 
 		let mut from_empty_doc = Document::new();
-		let mut from_empty = streaming(&mut from_empty_doc, "");
+		let mut from_empty = mount(&mut from_empty_doc, "");
 		from_empty.append(&mut from_empty_doc, initial);
 		for delta in deltas {
 			from_empty.append(&mut from_empty_doc, delta);

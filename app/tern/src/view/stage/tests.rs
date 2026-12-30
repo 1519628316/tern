@@ -3297,3 +3297,35 @@ fn grid_style_wires_windows_right_click_setting() {
 		Settings { right_click: crate::settings::RightClick::ContextMenu, ..Settings::default() };
 	assert_eq!(GridStyle::of(&menu, false).options.right_click, stencil_termview::RightClick::Menu);
 }
+
+#[test]
+fn pane_meta_refreshes_caption_state_after_failure_acknowledgement() {
+	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+	let mut session = Session::new(settings, std::env::temp_dir(), true);
+	session.set_wake(stencil_thread::Wake::Noop);
+	let id = session.focus_id().expect("a pane");
+	{
+		let pane = session.pane_mut(id).expect("pane");
+		pane.signals.alert = Some(crate::session::Alert::Failed);
+		pane.signals.failure_seen = false;
+	}
+	let version_before = session.version;
+	let mut meta = PaneMeta::default();
+	assert!(meta.refresh(&session, id));
+	assert_eq!(meta.state, Some(tern_surface::CaptionState::Failed));
+
+	// Simulate `Session::seen` / `Session::mark_read`: clears alert and sets
+	// `failure_seen` without touching `session.version` or the terminal screen.
+	{
+		let pane = session.pane_mut(id).expect("pane");
+		pane.signals.alert = None;
+		pane.signals.failure_seen = true;
+	}
+	assert_eq!(session.version, version_before);
+	assert!(meta.refresh(&session, id));
+	assert_eq!(
+		meta.state,
+		Some(tern_surface::CaptionState::Idle),
+		"acknowledged failed pane must drop stale Failed caption state"
+	);
+}
