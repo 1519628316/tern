@@ -99,7 +99,8 @@
 //! restored buffer (clean again if the disk already holds its text; in
 //! conflict if the disk changed since the journal's base). Buffers nobody
 //! shows linger: a clean one for [`LINGER`] (a window reconnecting picks it
-//! up), a dirty one until it is closed.
+//! up), a dirty one until it is closed. Restored text nobody changed or let go
+//! of ([`Request::Discard`]) stays when it is closed too: no user was asked.
 //!
 //! # Notes
 //!
@@ -1302,6 +1303,9 @@ struct Entry {
 	saved_text:  Option<Rope>,
 	/// Its text came from a journal.
 	restored:    bool,
+	/// A window changed that text, or its user let go of it
+	/// ([`Request::Discard`]): it closes as any other.
+	answered:    bool,
 	/// This user may not write the file.
 	read_only:   bool,
 	/// The disk change last reported and not resolved.
@@ -1377,6 +1381,7 @@ impl Entry {
 			clean: Some(0),
 			saved_text: None,
 			restored: false,
+			answered: false,
 			read_only: false,
 			seen: None,
 			replicas: Vec::new(),
@@ -2234,7 +2239,13 @@ impl State {
 			},
 			Request::Revert { handle } => {
 				if self.may_edit(conn, handle) {
+					self.answer(handle);
 					self.check(handle, CheckKind::Revert(None));
+				}
+			},
+			Request::Discard { handle } => {
+				if self.may_edit(conn, handle) {
+					self.answer(handle);
 				}
 			},
 			Request::Reopen { handle, encoding } => {
@@ -3172,6 +3183,7 @@ impl State {
 		};
 		let version = entry.server.commit(changes.clone());
 		entry.apply(&self.lsp, version, origin, seq, changes.clone());
+		entry.answered = true;
 		self.broadcast_edit(handle, &Reply::Edited { handle, version, origin, seq, changes });
 	}
 
@@ -4052,8 +4064,15 @@ impl State {
 		});
 	}
 
+	/// `handle`'s user does not save its unsaved text.
+	fn answer(&mut self, handle: u64) {
+		if let Some(entry) = self.files.get_mut(&handle) {
+			entry.answered = true;
+		}
+	}
+
 	/// Connection `conn` closed `handle`: the last window closing it drops
-	/// the buffer.
+	/// the buffer, unless it holds restored text nobody was asked about.
 	fn close(&mut self, conn: u64, handle: u64) {
 		let Some(entry) = self.files.get_mut(&handle) else {
 			return;
@@ -4073,7 +4092,7 @@ impl State {
 			if !entry.saving {
 				self.start_save(handle, SaveRequest::auto());
 			}
-		} else if last && !entry.saving {
+		} else if last && !entry.saving && (!entry.restored || entry.answered) {
 			self.drop_entry(handle);
 		} else if !entry.shown() && entry.idle_since.is_none() {
 			entry.idle_since = Some(Instant::now());

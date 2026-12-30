@@ -2788,3 +2788,269 @@ fn a_waiting_path_click_ends_at_the_next_press_or_key() {
 	}
 	assert!(wrong.is_empty(), "opened, or did not, against the rule: {wrong:?}");
 }
+
+/// A file in `dir` holding "saved", and a restarted hub that kept "typed "
+/// before it, unsaved.
+fn restored_in(dir: &Path) -> (FileRef, Arc<crate::files::hub::Hub>) {
+	let journals = dir.join("buffers");
+	let file = file_in(dir, "a.txt", "saved\n");
+	let start = || Arc::new(crate::files::hub::Hub::start(Some(journals.clone())).expect("hub"));
+	let old = start();
+	let mut before = client::Files::new();
+	before.in_process(LOCAL, &old);
+	let doc = before.open(&file, true);
+	hear(&mut before, "the load", |e| matches!(e, FileEvent::Loaded { .. }));
+	before.edit(doc, &ChangeSet::insert(6, 0, "typed "));
+	drop(before);
+	drop(old);
+	(file, start())
+}
+
+/// `:q!` drops unsaved text without a question, text a restart kept too.
+#[test]
+fn a_forced_vim_quit_discards_restored_text() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (file, hub) = restored_in(dir.path());
+	let (mut app, _) = window_on(&hub, dir.path());
+	for shown in ["typed saved\n", "saved\n"] {
+		let block = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a block");
+		until(&mut app, "the text", |app| load(app, block) == Some(Load::Ready));
+		assert_eq!(text(&app, block).as_deref(), Some(shown));
+		code_host::vim_ex(&mut app, block, stencil_vim::ExCommand::Quit { force: true });
+		assert!(app.session.pane(block).is_none(), "it closes");
+	}
+}
+
+/// `:q!` while a restarted hub is still asked for the file: the text it brings
+/// back came while the link was down, so the block never showed it.
+#[test]
+fn a_forced_vim_quit_keeps_restored_text_it_never_showed() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let first = hub();
+	let (mut app, _) = window_on(&first, dir.path());
+	let shown = file_in(dir.path(), "a.txt", "saved\n");
+	let block = open(&mut app, Open::new(shown, Where::Beside)).expect("a block");
+	until(&mut app, "the text", |app| load(app, block) == Some(Load::Ready));
+	app.files.client.disconnect(LOCAL);
+
+	let (file, hub) = restored_in(dir.path());
+	app.files.client.in_process(LOCAL, &hub);
+	assert_eq!(text(&app, block).as_deref(), Some("saved\n"));
+	code_host::vim_ex(&mut app, block, stencil_vim::ExCommand::Quit { force: true });
+	let other = file_in(dir.path(), "b.txt", "other\n");
+	let other = open(&mut app, Open::new(other, Where::Beside)).expect("a block");
+	until(&mut app, "the other file", |app| load(app, other) == Some(Load::Ready));
+	assert_eq!(left_by(&app, &hub, &file), "typed saved\n");
+}
+
+/// The text shows in a file block, which asks nothing as it closes last, while
+/// `:q!` in another window lets go of it.
+#[test]
+fn a_file_block_keeps_no_text_another_window_discards() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (file, hub) = restored_in(dir.path());
+	let show = |app: &mut Tern, file: &FileRef| {
+		let block = open(app, Open::new(file.clone(), Where::Beside)).expect("a block");
+		until(app, "the text", |app| load(app, block) == Some(Load::Ready));
+		block
+	};
+	let (mut app, _) = window_on(&hub, dir.path());
+	let (mut other, _) = window_on(&hub, dir.path());
+	let block = show(&mut app, &file);
+	assert_eq!(text(&app, block).as_deref(), Some("typed saved\n"));
+
+	let there = show(&mut other, &file);
+	code_host::vim_ex(&mut other, there, stencil_vim::ExCommand::Quit { force: true });
+	assert!(other.session.pane(there).is_none(), "it closes");
+	// The hub heard of the close by the time it answers this.
+	show(&mut other, &file_in(dir.path(), "b.txt", "other\n"));
+
+	assert!(close_pane(&mut app, block), "it asks nothing");
+	let block = show(&mut app, &file);
+	assert_eq!(text(&app, block).as_deref(), Some("saved\n"), "the text does not come back");
+}
+
+/// Polls the window, its blocks' files too, until `done`.
+fn play(app: &mut Tern, what: &str, done: impl Fn(&Tern) -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(20);
+	while !done(app) {
+		assert!(Instant::now() < deadline, "gave up waiting for {what}");
+		app.poll();
+		app.render();
+		thread::sleep(Duration::from_millis(5));
+	}
+}
+
+/// Answers the one question that is open.
+#[track_caller]
+fn press(app: &mut Tern, button: usize) {
+	let [question] = app.system.dialogs().collect::<Vec<_>>()[..] else {
+		panic!("one question is open");
+	};
+	let result = DialogResult::Message { button, checked: false };
+	stencil_window::system::answer_dialog(app, question, result);
+}
+
+/// File `name` holding `saved`, which `show` opens in a block. Another window
+/// leaves `unsaved` in it and the hub restarts; the block asks whether to take
+/// that text and is answered `keep`: it goes on with its own.
+fn kept_beside(
+	dir: &Path,
+	(name, saved, unsaved): (&str, &str, &str),
+	show: impl FnOnce(&mut Tern, &FileRef) -> u64,
+	keep: usize,
+) -> (Tern, u64, FileRef, Arc<crate::files::hub::Hub>) {
+	let journals = dir.join("buffers");
+	let start = || Arc::new(crate::files::hub::Hub::start(Some(journals.clone())).expect("hub"));
+	let file = file_in(dir, name, saved);
+	let old = start();
+	let (mut app, _) = window_on(&old, dir);
+	let id = show(&mut app, &file);
+
+	let holds_unsaved = |app: &Tern| {
+		app.files.doc_of(&file).is_some_and(|d| {
+			d.load == Load::Ready
+				&& d.mine.is_none()
+				&& d
+					.text
+					.as_ref()
+					.is_some_and(|text| text.borrow().text == unsaved)
+		})
+	};
+	let mut other = client::Files::new();
+	other.in_process(LOCAL, &old);
+	let doc = other.open(&file, true);
+	hear(&mut other, "the load", |e| matches!(e, FileEvent::Loaded { .. }));
+	other.edit(doc, &ChangeSet::replace(saved.len(), 0..saved.len(), unsaved));
+	play(&mut app, "the other window's text", holds_unsaved);
+	drop(other);
+	app.files.client.disconnect(LOCAL);
+	drop(old);
+
+	let hub = start();
+	app.files.client.in_process(LOCAL, &hub);
+	play(&mut app, "the question", |app| app.system.dialogs().count() == 1);
+	press(&mut app, keep);
+	play(&mut app, "the restored text", holds_unsaved);
+	(app, id, file, hub)
+}
+
+/// What a new window on `hub` gets of `file`, which `app` let go of.
+fn left_by(app: &Tern, hub: &Arc<crate::files::hub::Hub>, file: &FileRef) -> String {
+	assert!(app.files.doc_of(file).is_none(), "the file is closed");
+	let mut next = client::Files::new();
+	next.in_process(LOCAL, hub);
+	next.open(file, true);
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let (mut left, mut loaded) = (String::new(), false);
+	while !loaded {
+		assert!(Instant::now() < deadline, "gave up waiting for the text");
+		for event in next.poll() {
+			match event {
+				FileEvent::Chunk { text, .. } => left.push_str(&text.to_string()),
+				FileEvent::Loaded { .. } => loaded = true,
+				_ => {},
+			}
+		}
+		thread::sleep(Duration::from_millis(5));
+	}
+	left
+}
+
+/// An SQL tab went on with its own text over the one a restart brought back:
+/// Save As and Don't Save are not about that one, so it stays.
+#[test]
+fn an_sql_tab_lets_go_only_of_restored_text_it_showed() {
+	use crate::{
+		session::sqlite::{Start, Target},
+		view::sqlite::{self, execute::Script},
+	};
+
+	const NO: usize = 2;
+	const DONT_SAVE: usize = 1;
+	type Leave = fn(&mut Tern, u64, &Path);
+	let ways: [(&str, Leave); 3] = [
+		("Save As", |app, id, dir| {
+			let to = dir.join("b.sql");
+			let save = Script::Save(to.to_string_lossy().into_owned());
+			assert!(save.run(app, id).is_ok());
+			play(app, "the tab's new place", |app| {
+				sqlite::state(app)
+					.to_string()
+					.contains(r#""title":"b.sql""#)
+			});
+			assert_eq!(std::fs::read_to_string(to).expect("the new file"), "select 1;\n");
+		}),
+		("closing the tab", |app, id, _| {
+			assert!(Script::Close.run(app, id).is_ok());
+			press(app, DONT_SAVE);
+		}),
+		("closing the block", |app, id, _| {
+			assert_eq!(guard::close(app, guard::Target::Pane(id)), guard::Closing::Asking);
+			press(app, DONT_SAVE);
+			play(app, "the close", |app| app.session.pane(id).is_none());
+		}),
+	];
+	let mut lost = Vec::new();
+	for (way, leave) in ways {
+		let dir = tempfile::tempdir().expect("tmp");
+		let show = |app: &mut Tern, file: &FileRef| {
+			let path = dir.path().join("data.db");
+			std::fs::write(&path, "").expect("an empty database");
+			let target = Target::File { path, read_only: false };
+			let id = app.session.new_sqlite(target, Start::Open, Where::Beside);
+			play(app, "the database", |app| {
+				sqlite::state(app).to_string().contains(r#""phase":"open""#)
+			});
+			let sql = Script::Open(file.path.to_string_lossy().into_owned());
+			assert!(sql.run(app, id).is_ok());
+			play(app, "the SQL file", |app| sqlite::state(app).to_string().contains("select 1;"));
+			id
+		};
+		let texts = ("a.sql", "select 1;\n", "select 'typed';\n");
+		let (mut app, id, file, hub) = kept_beside(dir.path(), texts, show, NO);
+		leave(&mut app, id, dir.path());
+		if left_by(&app, &hub, &file) != "select 'typed';\n" {
+			lost.push(way);
+		}
+	}
+	assert!(lost.is_empty(), "the restored text is gone after: {lost:?}");
+}
+
+/// Keep Mine in a notebook, then Don't Save: that is about its own cells, not
+/// about the text a restart brought back.
+#[test]
+fn a_notebook_lets_go_only_of_restored_text_it_showed() {
+	use crate::view::notebook::{
+		self,
+		world::{Script, Text},
+	};
+
+	const KEEP_MINE: usize = 1;
+	const DONT_SAVE: usize = 1;
+	let cell = |source: &str| {
+		serde_json::json!({
+			"cells": [{
+				"cell_type": "markdown", "id": "one", "metadata": {}, "source": [source],
+			}],
+			"metadata": {}, "nbformat": 4, "nbformat_minor": 5,
+		})
+		.to_string()
+	};
+	let (saved, unsaved) = (cell("saved"), cell("typed"));
+	let dir = tempfile::tempdir().expect("tmp");
+	let show = |app: &mut Tern, file: &FileRef| {
+		let id = notebook::open_file(app, file.clone(), Where::Beside).expect("a notebook");
+		play(app, "the notebook", |app| notebook::state(app)[0]["phase"] == "ready");
+		for script in [Script::Select(0), Script::Edit, Script::Type(Text(String::from("mine")))] {
+			assert!(script.run(app).is_ok());
+		}
+		id
+	};
+	let texts = ("a.ipynb", saved.as_str(), unsaved.as_str());
+	let (mut app, id, file, hub) = kept_beside(dir.path(), texts, show, KEEP_MINE);
+	assert_eq!(guard::close(&mut app, guard::Target::Pane(id)), guard::Closing::Asking);
+	press(&mut app, DONT_SAVE);
+	play(&mut app, "the close", |app| app.session.pane(id).is_none());
+	assert_eq!(left_by(&app, &hub, &file), unsaved);
+}

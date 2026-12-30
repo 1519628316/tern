@@ -423,6 +423,12 @@ pub enum Request {
 		/// The file.
 		handle: u64,
 	},
+	/// The user does not save `handle`'s unsaved changes: text restored from a
+	/// journal is dropped as any other by the last window closing it.
+	Discard {
+		/// The file.
+		handle: u64,
+	},
 	/// Read `handle`'s file again in another encoding (a label
 	/// `encoding_rs` knows), dropping unsaved changes.
 	Reopen {
@@ -432,7 +438,8 @@ pub enum Request {
 		encoding: String,
 	},
 	/// The window no longer shows `handle`; the last window closing it drops
-	/// the buffer, saved or not (a dirty block asks before it closes).
+	/// the buffer, saved or not (a dirty block asks before it closes), except
+	/// restored text nobody changed or let go of ([`Request::Discard`]).
 	Close {
 		/// The file.
 		handle: u64,
@@ -861,6 +868,7 @@ impl From<&Request> for pb::Request {
 				create_dirs: *create_dirs,
 			}),
 			Request::Revert { handle } => Kind::Revert(w::Revert { handle: *handle }),
+			Request::Discard { handle } => Kind::Discard(w::Discard { handle: *handle }),
 			Request::Reopen { handle, encoding } => {
 				Kind::Reopen(w::Reopen { handle: *handle, encoding: encoding.clone() })
 			},
@@ -976,6 +984,7 @@ impl TryFrom<pb::Request> for Request {
 				create_dirs: m.create_dirs,
 			},
 			Kind::Revert(m) => Self::Revert { handle: m.handle },
+			Kind::Discard(m) => Self::Discard { handle: m.handle },
 			Kind::Reopen(m) => Self::Reopen { handle: m.handle, encoding: m.encoding },
 			Kind::Close(m) => Self::Close { handle: m.handle },
 			Kind::Stat(m) => Self::Stat { id: m.id, path: m.path },
@@ -1826,6 +1835,7 @@ mod tests {
 				create_dirs: false,
 			},
 			Request::Revert { handle: 15 },
+			Request::Discard { handle: 33 },
 			Request::Reopen { handle: 16, encoding: String::from("windows-1252") },
 			Request::Close { handle: 17 },
 			Request::Stat { id: 18, path: String::from("/d") },

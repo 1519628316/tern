@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Previewing a file in the Files pane, or opening it as a notebook, board or SQL file, could delete unsaved changes kept from before a restart
+
 ## 1.0.8
 
 ### Breaking Changes

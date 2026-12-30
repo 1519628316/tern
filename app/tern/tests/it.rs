@@ -45,6 +45,7 @@ mod push_in_front;
 mod quick_chat;
 mod read_dwell;
 mod remote;
+mod restored_text;
 mod retro;
 mod run_again;
 mod settings_width;

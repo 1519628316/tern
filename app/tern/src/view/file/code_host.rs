@@ -382,6 +382,15 @@ pub(in crate::view) fn vim_ex(app: &mut Tern, id: u64, cmd: stencil_vim::ExComma
 			}
 		},
 		ExCommand::Quit { force: true } => {
+			// Changes that came while the link was down were not shown.
+			if let Some(doc) = app
+				.files
+				.doc_of_block(id)
+				.filter(|d| unsaved_in(d, &app.files.client).is_some())
+				.map(|d| d.id)
+			{
+				app.files.client.discard(doc);
+			}
 			close_now(app, id);
 		},
 		ExCommand::Quit { force: false } => {
