@@ -2433,7 +2433,16 @@ impl Session {
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
-		self.tabs.retain(|t| host_of(t.id) != host);
+		let mut return_focus = HashMap::new();
+		self.tabs.retain(|t| {
+			if host_of(t.id) != host {
+				return true;
+			}
+			if let Some(pane) = t.return_focus {
+				return_focus.insert(t.id, pane);
+			}
+			false
+		});
 		self.files.pins.retain(|&id, _| host_of(id) != host);
 		for t in &s.tabs {
 			if let Some(path) = &t.files {
@@ -2452,8 +2461,9 @@ impl Session {
 			for sheet in &mut sheets {
 				sheet.map_ids(tag);
 			}
+			let id = tag(t.id);
 			Tab {
-				id: tag(t.id),
+				id,
 				space: tag(t.space),
 				name: t.name,
 				color: t.color,
@@ -2465,6 +2475,7 @@ impl Session {
 				sheets,
 				glimpse: None,
 				files_width: t.files_width.map(crate::settings::clamp_files_width),
+				return_focus: return_focus.remove(&id),
 			}
 		}));
 		let closed = self.drop_missing_leaves(host);
