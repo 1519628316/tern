@@ -46,6 +46,10 @@ versions (`src/changelog.rs`).
 - **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
 - Plugins can ship widget styles that follow the widget's renderer, so different versions on attached hosts don't mix those styles
 
+#### omp & agent chats
+
+- A question over the composer collapses to one line, so you can read the reply it is about, and opens again with your answers kept; on a phone, drag it down
+
 ### Changed
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere

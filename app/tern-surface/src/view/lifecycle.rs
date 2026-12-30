@@ -602,6 +602,7 @@ impl View {
 		decos |= sync_notes(&mut cx);
 		decos |= sync_provider(&mut cx);
 		decos |= sync_ask_bar(&mut cx);
+		changed |= dialog::sync_ask(&mut cx);
 		decos |= crate::rewind::sync(&mut cx);
 		// The bar holds other decos, or its items measure anew: fit it again.
 		if decos || reflow {

@@ -1733,19 +1733,31 @@ fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 }
 
 /// TermPolicy calls this while the terminal is lent to the document and
-/// before it writes the current key. Only the window effects can wait.
-fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
+/// before it writes the current key. Only the window effects can wait. True
+/// when the input opened a collapsed question rather than answer it unseen.
+fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
 	let Some(&GridOwner { id, grid }) = doc.state::<GridOwner>(root) else {
-		return;
+		return false;
 	};
-	grid.with(doc, |_, doc, term| {
-		if let Some(term) = term
-			&& let Some(live) = term.screen().surfaces().live()
-			&& let Some(text) = tern_surface::View::take_kept(doc, root, live)
-		{
+	let expanded = grid.with(doc, |_, doc, term| {
+		let Some(term) = term else {
+			return false;
+		};
+		let Some(live) = term.screen().surfaces().live() else {
+			return false;
+		};
+		let typing = !matches!(input, Sending::Key(..));
+		if tern_surface::View::expand_ask(doc, root, live, typing) {
+			return true;
+		}
+		if let Some(text) = tern_surface::View::take_kept(doc, root, live) {
 			term.write(text.as_bytes());
 		}
+		false
 	});
+	if expanded == Some(true) {
+		return true;
+	}
 	// The summoned stack and the composer show what was sent themselves.
 	match input {
 		Sending::Key(key, mods, base) => {
@@ -1760,6 +1772,7 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) {
 			defer_tracked(doc, move |app| grid_sending(app, id, Sending::Paste(&text)));
 		},
 	}
+	false
 }
 
 pub(crate) fn grid_sending(app: &mut Tern, id: u64, input: Sending<'_>) {
