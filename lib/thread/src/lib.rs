@@ -484,8 +484,9 @@ pub fn wait_exit<T>(thread: JoinHandle<T>) {
 	}
 }
 
-/// The shared pool of `qos`, started on first use with a thread per core
-/// (`RAYON_NUM_THREADS` overrides), threads named `stencil-<class>-N`.
+/// The shared pool of `qos`, started on first use with a thread count capped
+/// per class (see `pool_threads`, overridden when `RAYON_NUM_THREADS` is set),
+/// threads named `stencil-<class>-N`.
 ///
 /// When the OS refuses that many threads (out of memory or thread slots) the
 /// pool starts with fewer, down to one, and the first caller waits until the
@@ -674,48 +675,60 @@ pub fn fan_out<T>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T))
 	}
 }
 
+/// Target thread count for `qos`'s shared rayon pool on a machine with `cores`
+/// hardware threads. Each class is capped so high-core-count machines do not
+/// spawn dozens of idle rayon workers per QoS tier.
+#[cfg(native)]
+fn pool_threads(qos: Qos, cores: usize) -> usize {
+	let cores = cores.max(1);
+	match qos {
+		Qos::Interactive => (cores / 2).clamp(2, 6).min(cores),
+		Qos::User => (cores / 2).clamp(2, 8).min(cores),
+		Qos::Utility => (cores / 4).clamp(2, 4).min(cores),
+		Qos::Background => (cores / 4).clamp(1, 2).min(cores),
+	}
+}
+
+/// Initial thread count requested from rayon for `qos` on a machine with
+/// `cores` hardware threads: `0` when `RAYON_NUM_THREADS` is set (so rayon
+/// honors the environment override), otherwise the per-class cap from
+/// [`pool_threads`].
+#[cfg(native)]
+fn requested_threads(qos: Qos, cores: usize, rayon_env_set: bool) -> usize {
+	if rayon_env_set {
+		0
+	} else {
+		pool_threads(qos, cores)
+	}
+}
+
 /// Builds the pool [`pool`] returns for `qos`, with fewer threads when the OS
 /// refuses some (see [`degrade`]).
 #[cfg(native)]
 fn start(qos: Qos) -> rayon::ThreadPool {
 	let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-	// Cap `Qos::Interactive` so short frame-rate `fan_out` bursts do not wake
-	// all cores into rayon's `swtch_pri` yield spin loop at highest priority.
-	let target = if matches!(qos, Qos::Interactive) {
-		(cores / 2).clamp(2, 6).min(cores)
-	} else {
-		cores
-	};
-	degrade(
-		qos.name(),
-		target,
-		|threads| {
-			let n = if threads == 0 && matches!(qos, Qos::Interactive) {
-				target
-			} else {
-				threads
-			};
-			build(qos, n)
-		},
-		thread::sleep,
-	)
+	let rayon_env_set = std::env::var_os("RAYON_NUM_THREADS").is_some_and(|v| !v.is_empty());
+	let initial = requested_threads(qos, cores, rayon_env_set);
+	degrade(qos.name(), initial, cores, |threads| build(qos, threads), thread::sleep)
 }
 
-/// Calls `build` with a thread count: 0 (rayon's default) first, then, each
-/// time it fails because the OS refused a thread, half as many as last time
-/// (half of `cores` after the default), down to one. Once even one thread is
-/// refused it asks for one again after a `wait` that doubles up to a second,
-/// until the OS gives one: queued work needs a thread, and an OS out of
-/// threads or memory usually recovers once a burst of threads ends.
+/// Calls `build` with a thread count: `initial` first (`0` asks rayon for its
+/// default, including `RAYON_NUM_THREADS`), then, each time it fails because
+/// the OS refused a thread, half as many as last time (half of `cores` after
+/// `0`), down to one. Once even one thread is refused it asks for one again
+/// after a `wait` that doubles up to a second, until the OS gives one: queued
+/// work needs a thread, and an OS out of threads or memory usually recovers
+/// once a burst of threads ends.
 #[cfg(native)]
 fn degrade<T, E: fmt::Display>(
 	pool: &str,
+	initial: usize,
 	cores: usize,
 	mut build: impl FnMut(usize) -> Result<T, E>,
 	mut wait: impl FnMut(Duration),
 ) -> T {
 	const FIRST_PAUSE: Duration = Duration::from_millis(10);
-	let mut threads = 0;
+	let mut threads = initial;
 	let mut pause = FIRST_PAUSE;
 	loop {
 		match build(threads) {
@@ -761,7 +774,7 @@ mod tests {
 	use std::thread;
 
 	#[cfg(native)]
-	use super::{Builder, PriorityMutex, degrade};
+	use super::{Builder, PriorityMutex, degrade, pool_threads, requested_threads};
 	use super::{Qos, fan_out};
 
 	#[cfg(native)]
@@ -812,14 +825,45 @@ mod tests {
 
 	#[cfg(native)]
 	#[test]
+	fn pool_threads_caps_every_qos_class() {
+		let row = |cores| {
+			[
+				pool_threads(Qos::Interactive, cores),
+				pool_threads(Qos::User, cores),
+				pool_threads(Qos::Utility, cores),
+				pool_threads(Qos::Background, cores),
+			]
+		};
+		assert_eq!(row(1), [1, 1, 1, 1]);
+		assert_eq!(row(2), [2, 2, 2, 1]);
+		assert_eq!(row(4), [2, 2, 2, 1]);
+		assert_eq!(row(8), [4, 4, 2, 2]);
+		assert_eq!(row(16), [6, 8, 4, 2]);
+		assert_eq!(row(36), [6, 8, 4, 2]);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn requested_threads_honors_rayon_env_override() {
+		for cores in [1, 4, 8, 16, 36] {
+			for qos in [Qos::Interactive, Qos::User, Qos::Utility, Qos::Background] {
+				assert_eq!(requested_threads(qos, cores, false), pool_threads(qos, cores));
+				assert_eq!(requested_threads(qos, cores, true), 0);
+			}
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
 	fn a_pool_the_os_refuses_threads_starts_with_fewer() {
 		let mut asked = Vec::new();
 		let threads = degrade(
 			"test",
 			12,
+			12,
 			|threads| {
 				asked.push(threads);
-				if threads > 0 && threads <= 3 {
+				if threads <= 3 {
 					Ok(threads)
 				} else {
 					Err("refused")
@@ -827,7 +871,7 @@ mod tests {
 			},
 			|_| panic!("a pool that got threads waits for none"),
 		);
-		assert_eq!((threads, asked), (3, vec![0, 6, 3]));
+		assert_eq!((threads, asked), (3, vec![12, 6, 3]));
 	}
 
 	#[cfg(native)]
@@ -837,6 +881,60 @@ mod tests {
 		let mut waits = Vec::new();
 		let threads = degrade(
 			"test",
+			4,
+			8,
+			|threads| {
+				asked.push(threads);
+				if asked.len() == 8 {
+					Ok(threads)
+				} else {
+					Err("refused")
+				}
+			},
+			|pause| waits.push(pause.as_millis()),
+		);
+		assert_eq!((threads, asked), (1, vec![4, 2, 1, 1, 1, 1, 1, 1]));
+		assert_eq!(waits, [10, 20, 40, 80, 160]);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn degrade_with_zero_initial_asks_rayon_default_then_halves_cores() {
+		let mut asked = Vec::new();
+		let threads = degrade(
+			"test",
+			0,
+			12,
+			|threads| {
+				asked.push(threads);
+				Ok::<_, &str>(threads)
+			},
+			|_| panic!("no wait expected"),
+		);
+		assert_eq!((threads, asked), (0, vec![0]));
+
+		let mut asked = Vec::new();
+		let threads = degrade(
+			"test",
+			0,
+			12,
+			|threads| {
+				asked.push(threads);
+				if threads > 0 && threads <= 3 {
+					Ok(threads)
+				} else {
+					Err("refused")
+				}
+			},
+			|_| panic!("no wait expected"),
+		);
+		assert_eq!((threads, asked), (3, vec![0, 6, 3]));
+
+		let mut asked = Vec::new();
+		let mut waits = Vec::new();
+		let threads = degrade(
+			"test",
+			0,
 			4,
 			|threads| {
 				asked.push(threads);
@@ -850,6 +948,23 @@ mod tests {
 		);
 		assert_eq!((threads, asked), (1, vec![0, 2, 1, 1, 1, 1, 1, 1]));
 		assert_eq!(waits, [10, 20, 40, 80, 160]);
+
+		let mut asked = Vec::new();
+		let threads = degrade(
+			"test",
+			0,
+			0,
+			|threads| {
+				asked.push(threads);
+				if threads > 0 {
+					Ok(threads)
+				} else {
+					Err("refused")
+				}
+			},
+			|_| panic!("no wait expected"),
+		);
+		assert_eq!((threads, asked), (1, vec![0, 1]));
 	}
 
 	#[cfg(native)]
