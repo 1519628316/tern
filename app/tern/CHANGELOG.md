@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
+- TypeScript SDK apps can update long views faster by reusing unchanged nodes between renders
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 

@@ -56,7 +56,7 @@ export class Tree {
          if (seen.has(childId))
             throw new ViewError(`${id}: duplicate child key ${JSON.stringify(name)}`);
          seen.add(childId);
-         children.push(new Tree(childId, child));
+         children.push(treeFor(childId, child));
       });
       this.children = children;
    }
@@ -76,6 +76,16 @@ export class Tree {
       if (this.children.length > 0) out.c = this.children.map(child => child.wire());
       return out;
    }
+}
+
+const trees = new WeakMap<Node, Tree>();
+
+function treeFor(id: string, node: Node): Tree {
+   const cached = trees.get(node);
+   if (cached?.id === id) return cached;
+   const tree = new Tree(id, node);
+   trees.set(node, tree);
+   return tree;
 }
 
 /** A list of children as a `col` region root. */
@@ -142,7 +152,7 @@ export class View {
       return new View(
          REGIONS.map(name => {
             const root = regionRoot(input[name]);
-            return root ? new Tree(name, root) : undefined;
+            return root ? treeFor(name, root) : undefined;
          })
       );
    }
@@ -180,6 +190,7 @@ export class View {
 
 /** Ops turning `old` into `now`, which share id and kind. */
 function diff(old: Tree, now: Tree, ops: Op[]): void {
+   if (old === now) return;
    const text = isTextKind(now.kind);
    const set: Record<string, Json> = {};
    let changed = false;
@@ -212,7 +223,7 @@ function diff(old: Tree, now: Tree, ops: Op[]): void {
          }
       }
    }
-   children(old, now, ops);
+   if (old.children.length || now.children.length) children(old, now, ops);
 }
 
 /** Indices into `seq` of one longest strictly rising subsequence. */

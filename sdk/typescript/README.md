@@ -166,6 +166,14 @@ Each layer is usable without the ones above it.
   root itself (Tern ignores a region root's own kind and props, so make it a
   container such as `<col>`); a list given for a region is wrapped in a `col`.
 
+Reuse the same `Node` object at the same id across renders to skip unchanged
+subtrees. Moving a node to another parent or using it at two ids rebuilds it
+with the correct child and slot ids.
+
+Treat nodes as immutable, including any props, children and slots passed to
+`new Node`. The SDK does not freeze them. In-place edits can go unnoticed.
+Build a new node for a change and replace its ancestors up to the region root.
+
 A child's id is `<parent id>.<key>`, its `key` prop or else its index; two
 siblings with one id reject the whole view with a `ViewError` before
 anything is sent.
