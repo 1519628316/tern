@@ -29,7 +29,7 @@ use super::{
 	hosts::{HostId, LOCAL},
 };
 #[cfg(desktop)]
-use crate::daemon::remote::LocalPage;
+use crate::daemon::remote::{ForwardedPort, LocalPage};
 use crate::{
 	daemon::client::Client,
 	layout::{Corner, Dir},
@@ -325,6 +325,15 @@ impl Session {
 			.and_then(|host| host.link.client())
 			.ok_or(io::ErrorKind::NotConnected)?
 			.forward_page(url)
+	}
+
+	/// Stops forwarding `port` of host `host`'s `localhost`
+	/// ([`Client::stop_forward`]).
+	#[cfg(desktop)]
+	pub fn stop_forward(&self, host: HostId, port: &ForwardedPort) {
+		if let Some(client) = self.host(host).and_then(|host| host.link.client()) {
+			client.stop_forward(port);
+		}
 	}
 
 	/// Points browser block `id`'s shown tab at `url`: every window's web

@@ -3220,6 +3220,20 @@ impl Client {
 			.forward_page(url, &|| self.page_wake())
 	}
 
+	/// The ports of the remote host's `localhost` forwarded for the default
+	/// browser ([`Client::forward_page`]), in the order they started.
+	#[cfg(desktop)]
+	pub fn forwarded_ports(&self) -> Vec<crate::daemon::remote::ForwardedPort> {
+		self.shared.transport.forwarded_ports()
+	}
+
+	/// Stops forwarding `port`, one of [`Client::forwarded_ports`]: it and
+	/// the connections open through it close.
+	#[cfg(desktop)]
+	pub fn stop_forward(&self, port: &crate::daemon::remote::ForwardedPort) {
+		self.shared.transport.stop_forward(port);
+	}
+
 	/// What wakes the window when one of the remote host's pages asks for a
 	/// file.
 	#[cfg(native)]

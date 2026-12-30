@@ -73,11 +73,15 @@ Right-click an `http://localhost`, `127.0.0.1` or `[::1]` link in a remote
 pane and pick **Forward port and open in default browser**. Tern forwards
 that port from the pane's host to your computer, on the same port number
 when it is free and on another one otherwise, and opens the page there.
-Picking the same port again reuses the forward, which lasts until you
-disconnect the host.
+Picking the same port again reuses the forward, which lasts until you stop
+it or disconnect the host.
 
-To have a click do the same, turn on Settings › General › Links › **Forward
-localhost links from remote panes**. Then ⌥-click (Alt-click) opens such a link in
+Settings › Hosts › Port forwarding lists the forwarded ports. Each can be
+opened in the default browser again or stopped, which also closes the
+connections open through it.
+
+To have a click do the same, turn on **Forward localhost links from
+remote panes** there. Then ⌥-click (Alt-click) opens such a link in
 a browser block instead. Tern forwards a port only when you open a link to it,
 never because a server started.
 

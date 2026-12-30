@@ -439,7 +439,7 @@ pub(super) use login::upgrade_own;
 #[cfg(native)]
 pub use origin::FileAsk;
 #[cfg(desktop)]
-pub use origin::outside::{LocalPage, forwardable};
+pub use origin::outside::{ForwardedPort, LocalPage, forwardable};
 #[cfg(native)]
 pub use pages::PageProxy;
 #[cfg(native)]

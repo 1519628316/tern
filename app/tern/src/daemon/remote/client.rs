@@ -1035,6 +1035,22 @@ impl Transport for Remote {
 		self.tunnels.origin()?.forward_page(url)
 	}
 
+	#[cfg(desktop)]
+	fn forwarded_ports(&self) -> Vec<super::ForwardedPort> {
+		self
+			.tunnels
+			.origins()
+			.started()
+			.map_or_default(|origin| origin.forwarded())
+	}
+
+	#[cfg(desktop)]
+	fn stop_forward(&self, port: &super::ForwardedPort) {
+		if let Some(origin) = self.tunnels.origins().started() {
+			origin.stop_forward(port);
+		}
+	}
+
 	fn page_asks(&self) -> Vec<super::FileAsk> {
 		self.tunnels.origins().asks()
 	}

@@ -557,7 +557,7 @@ pub struct Settings {
 	pub github_links:            bool = true,
 	/// Whether a click on a link to a remote pane's `localhost` forwards its
 	/// port and opens it in the default browser, wherever other web links
-	/// open (Settings › General › Links). The link's menu offers it either
+	/// open (Settings › Hosts › Port forwarding). The link's menu offers it either
 	/// way.
 	pub forward_localhost_links: bool,
 	/// Which website data store new browser blocks start in (macOS and

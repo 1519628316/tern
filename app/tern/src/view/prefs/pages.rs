@@ -33,7 +33,7 @@ use crate::{
 };
 
 /// Modifier `pick` alone as this keyboard labels it (`⌘`, `Ctrl`).
-fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
+pub(super) fn modifier(pick: fn(&mut Modifiers) -> &mut bool) -> String {
 	let mut mods = Modifiers::default();
 	*pick(&mut mods) = true;
 	keymap::modifier_label(mods)
@@ -393,20 +393,6 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		),
 		|s| s.github_links,
 		|s, v| s.github_links = v,
-	);
-	#[cfg(desktop)]
-	switch(
-		doc,
-		prefs,
-		model,
-		sec,
-		&stencil_i18n::tr!("prefs.pages.forward_remote_localhost_links"),
-		&stencil_i18n::tr!(
-			"prefs.pages.forward_remote_localhost_links_hint",
-			modifier = stencil_i18n::Arg::display(&(modifier(|m| &mut m.alt)))
-		),
-		|s| s.forward_localhost_links,
-		|s, v| s.forward_localhost_links = v,
 	);
 	browser(doc, prefs, model);
 	#[cfg(target_os = "macos")]

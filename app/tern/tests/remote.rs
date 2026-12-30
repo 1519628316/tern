@@ -2580,10 +2580,38 @@ fn a_page_of_the_hosts_localhost_reaches_the_default_browser() {
 	let again = app.session.forward_page(host, &url).expect("forwarded");
 	assert_eq!((again.local, again.fresh), (page.local, false));
 
+	// Settings › Hosts lists the forward and its ✕ stops it, with a
+	// connection still open through it; the port can be forwarded again.
+	let closes = |port: u16| {
+		let deadline = Instant::now() + WAIT;
+		while std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+			assert!(Instant::now() < deadline, "port {port} still listens");
+			thread::sleep(Duration::from_millis(20));
+		}
+	};
+	let mut open = std::net::TcpStream::connect(("127.0.0.1", page.local)).expect("it listens");
+	open.set_read_timeout(Some(WAIT)).expect("a timeout");
+	view::prefs::open(&mut app, Some(view::prefs::Page::Hosts));
+	let row = format!("127.0.0.1:{port} → localhost:{}", page.local);
+	let listed = |app: &Tern| {
+		app.ui
+			.query_all(".tn-pk-fp")
+			.expect("a selector")
+			.into_iter()
+			.any(|n| app.ui.text_content(n) == row)
+	};
+	view_until(&mut app, "the forward listed", |app| listed(app).then_some(()));
+	let stop = app
+		.ui
+		.query_all(&format!("[aria-label=\"Stop forwarding 127.0.0.1:{port}\"]"))
+		.expect("a selector")[0];
+	app.ui.click(stop);
+	view_until(&mut app, "the forward gone", |app| (!listed(app)).then_some(()));
+	closes(page.local);
+	assert_eq!(open.read(&mut [0]).ok(), Some(0), "its open connection ends");
+
+	let page = app.session.forward_page(host, &url).expect("forwarded");
+	assert!(page.fresh);
 	app.session.detach_host(host);
-	let deadline = Instant::now() + WAIT;
-	while std::net::TcpStream::connect(("127.0.0.1", page.local)).is_ok() {
-		assert!(Instant::now() < deadline, "the forward outlived its host");
-		thread::sleep(Duration::from_millis(20));
-	}
+	closes(page.local);
 }

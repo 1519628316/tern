@@ -7,7 +7,9 @@
 //! resolves it. They take the host's port number while nothing here uses
 //! it, so a page's own absolute links to `localhost` keep working, else a
 //! free one. They live as long as the link, through reconnects, and picking
-//! the port again reuses them.
+//! the port again reuses them; Settings › Hosts lists them
+//! ([`Origin::forwarded`]) and stops one with its connections
+//! ([`Origin::stop_forward`]).
 //!
 //! Any program here could connect to such a port, so it asks for a secret
 //! as the ports web views load do (see [`super`]), one of its own: the
@@ -23,7 +25,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-use tokio::{io::AsyncWriteExt as _, net::TcpStream};
+use tokio::{io::AsyncWriteExt as _, net::TcpStream, sync::watch};
 
 use super::{
 	GATE, HEAD_WAIT, Origin, Status, accept, admission, carries, loopback_target, relay,
@@ -58,6 +60,29 @@ pub struct LocalPage {
 	pub fresh: bool,
 }
 
+/// A port of a remote host's `localhost` forwarded for this machine's
+/// default browser ([`crate::daemon::client::Client::forwarded_ports`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardedPort {
+	/// The host's name for its loopback (`localhost`, `127.0.0.1`, `::1`).
+	pub name:  String,
+	/// The host's port.
+	pub port:  u16,
+	/// The loopback port here.
+	pub local: u16,
+}
+
+impl ForwardedPort {
+	/// Where the host's server is, as a link writes it (`[::1]:3000`).
+	pub fn address(&self) -> String {
+		if self.name.contains(':') {
+			format!("[{}]:{}", self.name, self.port)
+		} else {
+			format!("{}:{}", self.name, self.port)
+		}
+	}
+}
+
 /// A page a browser is on its way to.
 struct Ticket {
 	/// What its address carries (hex).
@@ -80,9 +105,27 @@ pub(super) struct Forward {
 	secret:  String,
 	/// The tickets no browser used yet, oldest first.
 	tickets: Mutex<VecDeque<Ticket>>,
+	/// Whether the user stopped it, ending its listeners and connections.
+	stopped: watch::Sender<bool>,
 }
 
 impl Forward {
+	/// Runs `work`, dropping it once the forward is stopped.
+	async fn until_stopped(self: Arc<Self>, work: impl Future<Output = ()>) {
+		let mut stopped = self.stopped.subscribe();
+		let stop = async {
+			while !*stopped.borrow_and_update() {
+				if stopped.changed().await.is_err() {
+					return;
+				}
+			}
+		};
+		tokio::select! {
+			() = work => {},
+			() = stop => {},
+		}
+	}
+
 	/// The cookie carrying the secret: cookies are per address, not per
 	/// port, so its name says the port.
 	fn cookie(&self) -> String {
@@ -141,6 +184,30 @@ impl Origin {
 		Ok(LocalPage { url: forward.ticket(&rest)?, port, local: forward.local, fresh })
 	}
 
+	/// The ports forwarded for the default browser, in the order they
+	/// started.
+	pub(in crate::daemon::remote) fn forwarded(&self) -> Vec<ForwardedPort> {
+		self
+			.outside
+			.lock()
+			.iter()
+			.map(|f| ForwardedPort { name: f.name.clone(), port: f.port, local: f.local })
+			.collect()
+	}
+
+	/// Stops forwarding `port`: its listeners here close, and so do the
+	/// connections open through it. Nothing when it is not forwarded.
+	pub(in crate::daemon::remote) fn stop_forward(&self, port: &ForwardedPort) {
+		for stopped in self
+			.outside
+			.lock()
+			.extract_if(.., |f| f.local == port.local && f.port == port.port && f.name == port.name)
+		{
+			stopped.stopped.send_replace(true);
+			tracing::debug!(port = port.port, local = port.local, "stopped forwarding a port");
+		}
+	}
+
 	/// The forward of the host's `name:port`, and whether this started it.
 	///
 	/// # Errors
@@ -165,14 +232,20 @@ impl Origin {
 			v6: listeners.len() > 1,
 			secret: token()?,
 			tickets: Mutex::default(),
+			stopped: watch::Sender::new(false),
 		});
 		for listener in listeners {
 			let at = listener.local_addr()?;
 			let (origin, serving) = (Arc::clone(self), Arc::clone(&forward));
+			let taking = accept(listener, at, self.relisten.subscribe(), move |client| {
+				Arc::clone(&serving).until_stopped(serve(
+					client,
+					Arc::clone(&origin),
+					Arc::clone(&serving),
+				))
+			});
 			self.runtime.spawn(tracing::Instrument::instrument(
-				accept(listener, at, self.relisten.subscribe(), move |client| {
-					serve(client, Arc::clone(&origin), Arc::clone(&serving))
-				}),
+				Arc::clone(&forward).until_stopped(taking),
 				tracing::debug_span!("browser_forward", port),
 			));
 		}
