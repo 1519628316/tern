@@ -931,6 +931,17 @@ mod pointer {
 			assert_eq!(copied(&mut app), menu_copy, "Ctrl+C should match menu Copy");
 			assert_eq!(mode(&app), VimMode::Insert);
 			assert_eq!(primary(&app), (6, 16), "copy keeps the selection");
+
+			// Copy breaks a mapping sequence without dropping its typed prefix.
+			app.code.with_view(&mut app.ui, |ui, view| {
+				view.set_vimrc(ui, Some(Arc::new(crate::Vimrc::parse("inoremap jk <Esc>"))));
+			});
+			vim_keys(&mut app, "j");
+			key(&mut app, 'c', ctrl);
+			assert_eq!(copied(&mut app), menu_copy);
+			vim_keys(&mut app, "k");
+			assert_eq!(text(&app), "alpha jk\n");
+			assert_eq!(mode(&app), VimMode::Insert);
 		} else {
 			assert_eq!(copied(&mut app), None, "Apple uses Command+C for copy");
 			assert_eq!(mode(&app), VimMode::Normal);

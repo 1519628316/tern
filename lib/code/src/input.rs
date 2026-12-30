@@ -1762,6 +1762,8 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		}
 	}
 	if copy_before_vim(ui, root, &press) {
+		// Copy the selection before releasing any buffered Insert keys over it.
+		crate::vim::mapping::interrupt(ui, root);
 		ev.prevent();
 		ev.stop();
 		return;

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Use .vimrc**: opt into custom Vim shortcuts and system clipboard sharing on desktop in Settings › Files & Editor
+
 ## 1.0.8
 
 ### Breaking Changes
