@@ -217,11 +217,12 @@ fn a_short_confirmation_has_nothing_to_scroll() {
 
 /// The safer answer is named nowhere else in the sheet.
 #[test]
-fn git_answers_of_two_lines_show_whole() {
+fn git_answers_of_three_lines_show_whole() {
 	let mut phone = Phone::new();
 	let origin = git::Origin::repo(Place::local(PathBuf::from("/tmp")));
 	let action = "Delete origin/feature/phone-confirmation-sheets";
-	let safer = "Réinitialiser en conservant mes modifications";
+	let safer = "Réinitialiser en conservant mes modifications, y compris celles qui ne sont pas \
+	             encore indexées";
 	ask_git(&mut phone.app, origin, "Delete it?", "Gone.", action, safer);
 	phone.pass(20);
 	let answers = [".gp-ca.bad", ".gp-ca:not(.bad):not(.gp-cancelb)"].map(|s| phone.one(s));

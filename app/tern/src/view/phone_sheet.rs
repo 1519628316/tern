@@ -24,9 +24,10 @@
 //! `.ps-section` headings over `.ps-group`s of [`Row`]s (44 or 56 px: icon,
 //! label, value, chevron or switch, destructive tone), a `.ps-tiles` grid of
 //! [`Tile`]s, a [`stepper`], and a `.ps-foot` holding one white
-//! [`primary`] pill. It is a `role=dialog` that keeps the keyboard inside
-//! and gives it back on closing. When the keyboard takes room, [`refit`]
-//! grows the sheet and reveals the field above its pinned foot.
+//! [`primary`] pill or, in a [`Spec::confirm`], the answers. It is a
+//! `role=dialog` that keeps the keyboard inside and gives it back on closing.
+//! When the keyboard takes room, [`refit`] grows the sheet and reveals the
+//! field above its pinned foot.
 //!
 //! [`undo_toast`] puts an Undo toast at the bottom, over a terminal's key
 //! row or a chat's composer.
@@ -265,7 +266,8 @@ pub struct Parts {
 	pub done:  NodeId,
 	/// The first page (`.ps-page`), in the scrolling body.
 	pub page:  NodeId,
-	/// `.ps-foot`, for one [`primary`] pill (it shows once filled).
+	/// `.ps-foot`, for one [`primary`] pill or a [`Spec::confirm`]'s [`group`]
+	/// of answers (it shows once filled).
 	pub foot:  NodeId,
 }
 
