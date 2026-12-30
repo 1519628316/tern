@@ -208,35 +208,17 @@ impl Program {
 		if let Some(block) = pane.github() {
 			return Self::GitHub(block.target.page());
 		}
-		let (surface_app, live_chat, has_status) = pane.term.as_ref().map_or_else(
-			|| {
-				(
-					None,
-					false,
-					pane
-						.ended
-						.as_ref()
-						.is_some_and(|t| t.with_screen_summary(|s| s.status.is_some())),
-				)
-			},
-			|t| {
-				t.with_screen_summary(|s| {
-					let program = s.app.map(|app| {
-						if app.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii()) {
-							Self::named(&app.to_lowercase())
-						} else {
-							Self::named(app)
-						}
-					});
-					(program, s.live_chat, s.status.is_some())
-				})
-			},
-		);
-		let app = surface_app.or_else(|| {
-			has_status
-				.then(|| pane.status_app())
-				.flatten()
-				.map(|app| Self::named(&app.to_lowercase()))
+		let live = pane.term.is_some();
+		let (app, live_chat) = pane.with_screen_summary(|s| {
+			let name = s.app.filter(|_| live).or(s.status_app);
+			let program = name.map(|app| {
+				if app.bytes().any(|b| b.is_ascii_uppercase() || !b.is_ascii()) {
+					Self::named(&app.to_lowercase())
+				} else {
+					Self::named(app)
+				}
+			});
+			(program, live && s.live_chat)
 		});
 		if let Some(program) = app.filter(|&p| p != Self::Other) {
 			return program;

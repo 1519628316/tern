@@ -46,6 +46,7 @@ versions (`src/changelog.rs`).
 
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
+- Refreshing tab icons could freeze the window while a remote pane was processing output
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Plugin or program stylesheets with hundreds of `:has()` rules could freeze the window when a long list changed at once
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
