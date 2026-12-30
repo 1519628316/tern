@@ -639,8 +639,7 @@ fn read_acp_answers(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsMode
 			let before = (local.opens_chats(), local.drafts_feedback());
 			local.auto_acp = saved.auto_acp;
 			local.feedback_mcp = local.feedback_mcp.or(saved.feedback_mcp);
-			before != (local.opens_chats(), local.drafts_feedback())
-				&& model.remote_host.is_none()
+			before != (local.opens_chats(), local.drafts_feedback()) && model.remote_host.is_none()
 		});
 		if changed
 			&& (prefs.page::<super::Page>(doc) == Some(super::Page::Agents)
@@ -651,7 +650,10 @@ fn read_acp_answers(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsMode
 		}
 	});
 	if let Err(error) = blocking::run(Qos::User, move || {
-		if tx.send(crate::settings::Settings::saved_acp_answers()).is_ok() {
+		if tx
+			.send(crate::settings::Settings::saved_acp_answers())
+			.is_ok()
+		{
 			wake.wake();
 		}
 	}) {

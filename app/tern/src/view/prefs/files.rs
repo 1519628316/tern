@@ -10,8 +10,7 @@ use super::TernPrefsModel;
 use crate::{
 	settings::{
 		self, AutoSave, GitChangesSetting, LineNumberSetting, WhitespaceSetting, WrapIndentSetting,
-		format_rulers,
-		parse_rulers,
+		format_rulers, parse_rulers,
 	},
 	view::{
 		commands::Command,
