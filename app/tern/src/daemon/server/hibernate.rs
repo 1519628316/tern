@@ -1473,26 +1473,51 @@ impl Daemon {
 		}
 	}
 
-	/// Metadata stamp `(mtime, len)` of `settings.json`, or `None` when
-	/// missing/inaccessible. Used by [`Self::scan_idle`] to skip reading and
-	/// parsing `settings.json` every 30 s when nothing changed on disk.
-	pub(super) fn settings_file_stamp(&self) -> Option<(Option<std::time::SystemTime>, u64)> {
-		let path = crate::settings::file()?;
-		let meta = std::fs::metadata(path).ok()?;
+	/// Metadata stamp `(mtime, len)` of `settings.json` inside `dir`, or `None`
+	/// when missing/inaccessible.
+	pub(super) fn settings_stamp_in(dir: &Path) -> Option<(Option<std::time::SystemTime>, u64)> {
+		let meta = std::fs::metadata(dir.join("settings.json")).ok()?;
 		Some((meta.modified().ok(), meta.len()))
 	}
 
-	/// Rereads the user's hibernation settings. Turning hibernation on or
-	/// off changes every pane's sleep capability, which windows hear at once
-	/// ([`Self::refresh_sleep_states`]).
+	/// Metadata stamp `(mtime, len)` of the process's `settings.json`, or
+	/// `None` when missing/inaccessible. Used by [`Self::scan_idle`] to skip
+	/// reading and parsing `settings.json` every 30 s when nothing changed on
+	/// disk.
+	pub(super) fn settings_file_stamp(&self) -> Option<(Option<std::time::SystemTime>, u64)> {
+		Self::settings_stamp_in(&crate::settings::config_dir()?)
+	}
+
+	/// Rereads the user's hibernation settings through [`Settings::load`] (so
+	/// malformed sibling fields still fall back per-leaf via `from_values`).
+	/// Turning hibernation on or off changes every pane's sleep capability,
+	/// which windows hear at once ([`Self::refresh_sleep_states`]).
 	pub(super) fn reload_hibernate(&mut self) {
 		self.defaults.hibernate_stamp = self.settings_file_stamp();
-		let settings = Settings::saved_hibernate();
+		self.apply_hibernate(Settings::load().hibernate);
+	}
+
+	/// Applies a newly loaded [`HibernateSettings`], updating sleep capability
+	/// advertisements when `enabled` toggled.
+	fn apply_hibernate(&mut self, settings: HibernateSettings) {
 		let toggled = settings.enabled != self.defaults.hibernate.enabled;
 		self.defaults.hibernate = settings;
 		if toggled {
 			self.refresh_sleep_states();
 		}
+	}
+
+	/// Refreshes [`ScreenDefaults::hibernate`] from `dir` only when its
+	/// `settings.json` `(mtime, len)` stamp moved since the last read. Returns
+	/// whether a reload ran.
+	pub(super) fn reload_hibernate_if_changed(&mut self, dir: &Path) -> bool {
+		let stamp = Self::settings_stamp_in(dir);
+		if stamp == self.defaults.hibernate_stamp {
+			return false;
+		}
+		self.defaults.hibernate_stamp = stamp;
+		self.apply_hibernate(Settings::load_from(dir).hibernate);
+		true
 	}
 
 	/// Looks the panes over ([`SCAN_EVERY`]): those idle past the user's
@@ -1501,9 +1526,8 @@ impl Daemon {
 		if !Self::supports_sleep() {
 			return;
 		}
-		let stamp = self.settings_file_stamp();
-		if stamp != self.defaults.hibernate_stamp {
-			self.reload_hibernate();
+		if let Some(dir) = crate::settings::config_dir() {
+			self.reload_hibernate_if_changed(&dir);
 		}
 		self.scan_idle_with(self.defaults.hibernate.clone());
 	}

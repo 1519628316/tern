@@ -36,7 +36,7 @@ versions (`src/changelog.rs`).
 
 - The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
 - Each tab remembers its own Files pane width
-- Background windows pause working tab and chat shimmer/spinner animations and throttle ambient frame pacing and backdrop luminance sampling, cutting idle and streaming CPU/GPU usage
+- Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
 #### Carly

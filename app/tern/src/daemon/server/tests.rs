@@ -7404,6 +7404,42 @@ fn completed_chat_turn_starts_a_fresh_idle_interval() {
 	);
 }
 
+/// `reload_hibernate_if_changed` skips reading `settings.json` when its
+/// `(mtime, len)` stamp has not moved, reloads when the file is edited, and
+/// preserves valid fields (e.g. `enabled: false`) even if a sibling leaf is
+/// malformed.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn hibernate_settings_reload_on_file_change_and_preserve_malformed_siblings() {
+	let dir = tempfile::tempdir().unwrap();
+	let (_wakeup, mut daemon, _window, _session) = sleepy_daemon(dir.path(), "exit 0");
+	let cfg = tempfile::tempdir().unwrap();
+	let settings_path = cfg.path().join("settings.json");
+
+	// Initial state: file absent -> stamp None -> no reload once recorded.
+	daemon.defaults.hibernate_stamp = Daemon::settings_stamp_in(cfg.path());
+	assert!(!daemon.reload_hibernate_if_changed(cfg.path()));
+
+	// Writing settings.json with enabled=false and a malformed sibling field
+	// triggers a reload and preserves enabled=false via Settings::load_from.
+	std::fs::write(&settings_path, br#"{"hibernate":{"enabled":false,"idle_minutes":"never"}}"#)
+		.unwrap();
+	assert!(daemon.reload_hibernate_if_changed(cfg.path()), "edited settings.json reloads");
+	assert!(
+		!daemon.defaults.hibernate.enabled,
+		"malformed sibling field must not re-enable hibernation"
+	);
+
+	// Subsequent scan without editing settings.json skips reading the file.
+	assert!(!daemon.reload_hibernate_if_changed(cfg.path()), "unchanged file skips reload");
+
+	// Re-enabling hibernation with a different file length triggers a reload.
+	std::fs::write(&settings_path, br#"{"hibernate":{"enabled":true,"idle_minutes":15}}"#).unwrap();
+	assert!(daemon.reload_hibernate_if_changed(cfg.path()));
+	assert!(daemon.defaults.hibernate.enabled);
+	assert_eq!(daemon.defaults.hibernate.idle_minutes, 15);
+}
+
 /// A user's keystroke coalesced with view traffic still counts as input.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]

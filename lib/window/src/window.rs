@@ -2641,13 +2641,8 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 		let frozen = self.timeline.frozen();
 		#[cfg(wasm)]
 		let frozen = false;
+		let pace = stencil_ui::anim::Pace::of(saving, frozen);
 		let interacting = self.now - self.input_at < INPUT_HOLD_MS;
-		// An unfocused window that is not actively receiving input (pointer
-		// hover/scroll/drag) steps ambient animations and streaming frames at
-		// the saving-power grid (30 Hz motion / 15 Hz repaint) instead of
-		// 60/30 Hz, cutting background CPU and GPU wakeups in half.
-		let unfocused = !self.settings.focused && !interacting;
-		let pace = stencil_ui::anim::Pace::of(saving || unfocused, frozen);
 		let options = crate::render_options(&mut *self.doc);
 		if self.frame_limit != options.max_fps {
 			self.frame_limit = options.max_fps;

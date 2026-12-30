@@ -243,12 +243,12 @@
 			opacity: 0.55;
 		}
 	}
-	/* An inactive window holds working tab icon pulses and gloss sweeps still,
-	   matching stage.css glows so background tabs stop waking the display link. */
+	/* An inactive window rests working tab icons at full opacity and clears
+	   the tile gloss sweep instead of freezing mid-fade or mid-tile. */
 	html.inactive .tn-face[data-st='working']:not([data-still]),
 	html.inactive .tn-dk-c[data-st='working']:not([data-still])::before,
 	html.inactive .tn-dk-c[data-st='working']:not([data-still])::after {
-		animation-play-state: paused;
+		animation: none;
 	}
 
 	/* the state's shape, not only its color (tab lists, the switcher), in the

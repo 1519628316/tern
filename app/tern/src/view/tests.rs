@@ -866,9 +866,9 @@ fn inactive_window_pauses_working_tab_and_surface_animations() {
 			.node(name)
 			.style()
 			.computed
-			.get(Property::AnimationPlayState)
+			.get(Property::AnimationName)
 			.to_string(),
-		"paused",
+		"none",
 		"focused working tab shimmer runs"
 	);
 	assert_ne!(
@@ -876,9 +876,9 @@ fn inactive_window_pauses_working_tab_and_surface_animations() {
 			.node(face)
 			.style()
 			.computed
-			.get(Property::AnimationPlayState)
+			.get(Property::AnimationName)
 			.to_string(),
-		"paused",
+		"none",
 		"focused working tab face pulse runs"
 	);
 	assert_ne!(
@@ -887,44 +887,94 @@ fn inactive_window_pauses_working_tab_and_surface_animations() {
 		"focused spindle runs"
 	);
 
-	// Unfocused window: html.inactive + .sf-blurred pause them all.
+	// Unfocused window: html.inactive + .sf-blurred rest animations cleanly
+	// (`animation: none`) rather than freezing mid-opacity or off-track.
 	let root = app.ui.root();
 	app.ui.add_class(root, "inactive");
 	app.ui.add_class(region, "sf-blurred");
+
+	// Mount an indeterminate `.sf-progress` bar *while already blurred* and
+	// an OSC 9;4 `.tn-prog.on.ind` bar while inactive: both must show a
+	// visible resting fill overlapping their track instead of holding off-screen
+	// at translateX(-100%).
+	let progress = app.ui.create(Tag::Div);
+	app.ui.add_class(progress, "sf-progress");
+	app.ui.add_class(progress, "indeterminate");
+	app.ui.append(region, progress);
+	let track = app.ui.create(Tag::Div);
+	app.ui.add_class(track, "track");
+	app.ui.append(progress, track);
+	let fill = app.ui.create(Tag::Div);
+	app.ui.add_class(fill, "fill");
+	app.ui.append(track, fill);
+
+	let pane_body = *app
+		.ui
+		.query_all(".tn-body")
+		.expect("valid selector")
+		.first()
+		.expect("pane body");
+	let pane_prog = app.ui.create(Tag::Div);
+	app.ui.add_class(pane_prog, "tn-prog");
+	app.ui.add_class(pane_prog, "on");
+	app.ui.add_class(pane_prog, "ind");
+	app.ui
+		.style(pane_prog)
+		.set(Property::Width, stencil_ui::css::Length::Percent(30.0));
+	app.ui.append(pane_body, pane_prog);
+
 	stencil_window::update(&mut app, 200.0);
 	assert_eq!(
 		app.ui
 			.node(name)
 			.style()
 			.computed
-			.get(Property::AnimationPlayState)
+			.get(Property::AnimationName)
 			.to_string(),
-		"paused",
-		"inactive window pauses working tab shimmer"
+		"none",
+		"inactive window stops working tab shimmer"
 	);
 	assert_eq!(
 		app.ui
 			.node(face)
 			.style()
 			.computed
-			.get(Property::AnimationPlayState)
+			.get(Property::AnimationName)
 			.to_string(),
-		"paused",
-		"inactive window pauses working tab face pulse"
+		"none",
+		"inactive window rests working tab face at full opacity"
 	);
 	assert_eq!(
 		app.ui
 			.node(shimmer)
 			.style()
 			.computed
-			.get(Property::AnimationPlayState)
+			.get(Property::AnimationName)
 			.to_string(),
-		"paused",
-		"blurred surface pauses working shimmer"
+		"none",
+		"blurred surface stops working shimmer"
 	);
 	assert_eq!(
 		app.ui.node(spindle).style().computed.var("--sf-spindle"),
 		Some("still"),
 		"blurred surface holds spindle still"
+	);
+
+	let track_rect = app.ui.rect(track).raw();
+	let fill_rect = app.ui.rect(fill).raw();
+	assert!(
+		track_rect.w > 0.0
+			&& fill_rect.w > 0.0
+			&& fill_rect.x >= track_rect.x - 0.5
+			&& fill_rect.x + fill_rect.w <= track_rect.x + track_rect.w + 0.5,
+		"blurred indeterminate .sf-progress fill must overlap its track: track={track_rect:?} \
+		 fill={fill_rect:?}"
+	);
+	let body_rect = app.ui.rect(pane_body).raw();
+	let prog_rect = app.ui.rect(pane_prog).raw();
+	assert!(
+		prog_rect.w >= body_rect.w * 0.95 && prog_rect.x >= body_rect.x - 0.5,
+		"inactive .tn-prog.ind must render full-width on-track instead of off-screen: \
+		 body={body_rect:?} prog={prog_rect:?}"
 	);
 }

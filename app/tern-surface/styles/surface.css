@@ -1598,16 +1598,23 @@
 	.sf-blurred .sf-spindle {
 		--sf-spindle: still;
 	}
-	/* An inactive window holds decorative working shimmers and spinner loops
+	/* An inactive window rests decorative working shimmers and spinner loops
 	   still so background windows stop burning GPU/CPU redraws while the user
 	   works in another app (matching html.inactive in stage.css). */
 	.sf-blurred .sf-fx-shimmer,
 	.sf-blurred .sf-fx-pulse,
 	.sf-blurred .sf-spin .strip,
 	.sf-blurred .sf-dots > i,
-	.sf-blurred .sf-orbit,
+	.sf-blurred .sf-orbit {
+		animation: none !important;
+	}
+	.sf-blurred .sf-fx-shimmer {
+		background: none;
+	}
 	.sf-blurred .sf-progress.indeterminate .fill {
-		animation-play-state: paused;
+		animation: none !important;
+		width: 100%;
+		opacity: 0.35;
 	}
 	/* a wave meter (kinds/meter.rs) holds its swing and draws its level at once */
 	.sf-still .sf-mt-wave,

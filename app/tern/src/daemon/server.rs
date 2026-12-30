@@ -875,13 +875,14 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		daemon.sqlites.stage_in_cache();
 	}
 	// Panes started before any window says (restored ones, scripts') follow
-	// the settings.
+	// the settings. Take the settings file stamp before reading so a save
+	// racing startup is still picked up on the next `scan_idle`.
+	daemon.defaults.hibernate_stamp = daemon.settings_file_stamp();
 	let settings = Settings::load();
 	daemon.defaults.looks.surfaces = surfaces_of(&settings);
 	daemon.defaults.looks.scrollback = settings.scrollback_lines;
 	daemon.defaults.lenses.set_off(&settings.lenses_disabled);
 	daemon.defaults.hibernate = settings.hibernate.clone();
-	daemon.defaults.hibernate_stamp = daemon.settings_file_stamp();
 	daemon.defaults.looks.prompt = settings.prompt_config();
 	// Control files of panes an earlier daemon ran: those handed over or
 	// restored below get theirs again.
