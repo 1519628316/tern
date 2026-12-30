@@ -2004,10 +2004,11 @@ fn a_host_halfs_widget_shows_in_a_remote_windows_bar_and_follows_the_host() {
 	authorize(&dir, &[&me]);
 	let plugin = dir.join("server/plugins/kata");
 	std::fs::create_dir_all(&plugin).expect("the plugin's directory");
-	let manifest =
-		"schema = 1\nid = \"kata\"\nname = \"Kata\"\nversion = \"1\"\nhost = \"host.luau\"\n";
+	let manifest = "schema = 1\nid = \"kata\"\nname = \"Kata\"\nversion = \"1\"\nhost = \
+	                \"host.luau\"\nwidget_styles = [\"widget.css\"]\n";
 	std::fs::write(plugin.join("plugin.toml"), manifest).expect("a manifest");
 	std::fs::write(plugin.join("host.luau"), KATA).expect("a host entry");
+	std::fs::write(plugin.join("widget.css"), ".wg-v { background-color: red }").unwrap();
 	let (server, _home) = serve_home(&dir);
 
 	let settings =
@@ -2037,8 +2038,22 @@ fn a_host_halfs_widget_shows_in_a_remote_windows_bar_and_follows_the_host() {
 	view_until(&mut app, "the widget after the host held a run", |app| {
 		bar(app).filter(|text| text.contains("1 held"))
 	});
-	let view = tern::plugins::widget(&app, "kata", "held", None).expect("a view");
-	assert_eq!(view.tone.as_deref(), Some("accent"));
+	let render = tern::plugins::widget(&app, "kata", "held", None).expect("a view");
+	assert_eq!(render.view.tone.as_deref(), Some("accent"));
+	app.ui.update(0.0);
+	let label = app
+		.ui
+		.query_all("#widgetbar [data-widget='kata/held'] .wg-v")
+		.unwrap()[0];
+	assert_eq!(
+		app.ui
+			.node(label)
+			.style()
+			.computed
+			.color(stencil_ui::css::Property::BackgroundColor),
+		stencil_ui::color::Rgba::from_u32(0xff0000),
+		"the live renderer gets its stylesheet from the daemon",
+	);
 }
 
 #[test]

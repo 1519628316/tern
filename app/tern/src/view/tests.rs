@@ -102,6 +102,186 @@ fn probe_window(entry: &str) -> (super::Tern, tempfile::TempDir) {
 	(app, dir)
 }
 
+#[cfg(desktop)]
+#[test]
+fn widget_styles_follow_the_renderer_through_focus_and_reload() {
+	use std::fs;
+
+	use stencil_ui::{color::Rgba, css::Property};
+	use tern_plugins::{
+		catalog::{Catalog, Entry},
+		widget::{HostWidget, WidgetView, style_revision},
+	};
+
+	use crate::{
+		daemon::{
+			client::{Client, Welcome},
+			identity::Identity,
+			wire::{self, Reply},
+		},
+		plugins,
+		session::{
+			Session,
+			hosts::{LOCAL, host_of},
+		},
+		settings::{Settings, ThemePref},
+		widgets::Placed,
+	};
+
+	const LOCAL_CSS: &str = ":scope .wg-v { color: #3399ff !important }";
+	const OLD_CSS: &str = ".wg-v { background-color: red }";
+	const NEW_CSS: &str = ".wg-v { background-color: green }";
+
+	let dir = tempfile::tempdir().unwrap();
+	let package = dir.path().join("css-probe");
+	fs::create_dir(&package).unwrap();
+	fs::write(
+		package.join("plugin.toml"),
+		"schema = 1\nid = \"css-probe\"\nname = \"CSS Probe\"\nversion = \"2\"\nhost = \
+		 \"host.luau\"\nwidget_styles = [\"widget.css\"]\n",
+	)
+	.unwrap();
+	fs::write(package.join("host.luau"), "").unwrap();
+	fs::write(package.join("widget.css"), LOCAL_CSS).unwrap();
+	plugins::use_dir_here(dir.path().to_path_buf());
+	let settings = Settings {
+		widgets: vec![Placed::new("css-probe/sample"), Placed::new("css-probe/remote-only")],
+		..Settings::default()
+	};
+	let mut app = super::Tern::new(Session::new(settings, dir.path().to_path_buf(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let welcome = |plugins| Welcome {
+		ids: 1 << 20,
+		layout: None,
+		identity: Identity::local(),
+		conn: 1,
+		build: None,
+		version: wire::VERSION,
+		plugins,
+		window: Some(String::from("1")),
+	};
+	let catalog = |css: &str| {
+		Catalog {
+			plugins: vec![Entry {
+				id: "css-probe".into(),
+				name: "CSS Probe".into(),
+				css: "html { --probe-global: red }".into(),
+				widget_css: css.into(),
+				..Entry::default()
+			}],
+			..Catalog::default()
+		}
+		.to_json()
+	};
+	let widgets = |client: &Client, text: &str, css: &str, ids: &[&str]| {
+		let widgets: Vec<_> = ids
+			.iter()
+			.map(|id| HostWidget {
+				plugin: "css-probe".into(),
+				id: (*id).into(),
+				name: (*id).into(),
+				styles: vec!["text".into()],
+				style_revision: style_revision(css),
+				view: Some(WidgetView { text: text.into(), ..WidgetView::default() }),
+				..HostWidget::default()
+			})
+			.collect();
+		client.replay(Reply::Widgets { widgets: serde_json::to_string(&widgets).unwrap() });
+	};
+	let local = Client::replaying(wire::VERSION);
+	app.session.attach(local.clone(), welcome(None));
+	widgets(&local, "v2", LOCAL_CSS, &["sample"]);
+	plugins::reload(&mut app);
+	let remote = Client::replaying(wire::VERSION);
+	let host = app
+		.session
+		.attach_client("box", remote.clone(), welcome(Some(catalog(OLD_CSS))))
+		.unwrap();
+	widgets(&remote, "v1", OLD_CSS, &["sample", "remote-only"]);
+
+	let frame = |app: &mut super::Tern| {
+		app.poll();
+		super::plugins::sync_css(app);
+		super::widgets::sync(app);
+		app.ui.update(0.0);
+	};
+	#[track_caller]
+	fn check(app: &super::Tern, id: &str, text: &str, bg: stencil_ui::color::Rgba8) {
+		let node = app
+			.ui
+			.query_all(&format!("#widgetbar [data-widget='css-probe/{id}'] .wg-v"))
+			.unwrap()[0];
+		assert_eq!(
+			app.ui.text_content(node),
+			text,
+			"{id}, focused pane: {:?}",
+			app.session.focused().map(|pane| pane.id),
+		);
+		let style = &app.ui.node(node).style().computed;
+		assert_eq!(style.color(Property::BackgroundColor).to_rgba8(), bg, "{id} {text}");
+		if text == "v2" {
+			assert_eq!(style.color(Property::Color).to_rgba8(), Rgba::from_u32(0x3399ff).to_rgba8());
+		}
+	}
+	let focus = |app: &mut super::Tern, host| {
+		app.session.switch_host(host);
+		frame(app);
+		assert_eq!(app.session.focused().map(|pane| host_of(pane.id)), Some(host));
+	};
+	let clear = Rgba::TRANSPARENT.to_rgba8();
+	let red = Rgba::from_u32(0xff0000).to_rgba8();
+	let green = Rgba::from_u32(0x008000).to_rgba8();
+	for appearance in [ThemePref::Light, ThemePref::Dark] {
+		app.session.set_appearance(appearance);
+		focus(&mut app, LOCAL);
+		check(&app, "sample", "v2", clear);
+		check(&app, "remote-only", "v1", red);
+		assert_eq!(
+			app.ui
+				.node(app.ui.root())
+				.style()
+				.computed
+				.var_color("--probe-global"),
+			Some(Rgba::from_u32(0xff0000)),
+			"remote global CSS still applies"
+		);
+		focus(&mut app, host);
+		check(&app, "sample", "v1", red);
+	}
+
+	// Catalog and render replies can reach the window in either order. The
+	// intervening frame must not paint v1 with v3's CSS, or vice versa.
+	let update_catalog = |css| {
+		remote.replay(Reply::Plugins {
+			id:      0,
+			catalog: catalog(css),
+			plugin:  "css-probe".into(),
+		})
+	};
+	update_catalog(NEW_CSS);
+	frame(&mut app);
+	check(&app, "sample", "v1", clear);
+	widgets(&remote, "v3", NEW_CSS, &["sample", "remote-only"]);
+	frame(&mut app);
+	check(&app, "sample", "v3", green);
+	widgets(&remote, "v1", OLD_CSS, &["sample", "remote-only"]);
+	frame(&mut app);
+	check(&app, "sample", "v1", clear);
+	update_catalog(OLD_CSS);
+	frame(&mut app);
+	check(&app, "sample", "v1", red);
+	focus(&mut app, LOCAL);
+	check(&app, "sample", "v2", clear);
+	check(&app, "remote-only", "v1", red);
+
+	// Reinstall local after remote, reversing their registration order.
+	plugins::reload_one(&mut app, "css-probe");
+	frame(&mut app);
+	check(&app, "sample", "v2", clear);
+	focus(&mut app, host);
+	check(&app, "sample", "v1", red);
+}
+
 /// What a headless frame does to the plugins at app time `ms`: moves their
 /// clock, runs the document's timers and delivers what the services
 /// published. It never polls the plugins itself, so only a poll the window

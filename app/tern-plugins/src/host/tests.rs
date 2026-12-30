@@ -1577,13 +1577,14 @@ end)
 	let widgets = rt.widgets();
 	assert_eq!(widgets.len(), 2, "{widgets:?}");
 	assert_eq!(widgets[0], HostWidget {
-		plugin:      "kata".into(),
-		id:          "held".into(),
-		name:        "Held runs".into(),
-		description: String::new(),
-		icon:        Some("pause".into()),
-		styles:      vec!["ring".into(), "text".into()],
-		view:        Some(crate::widget::WidgetView {
+		plugin:         "kata".into(),
+		id:             "held".into(),
+		name:           "Held runs".into(),
+		description:    String::new(),
+		icon:           Some("pause".into()),
+		styles:         vec!["ring".into(), "text".into()],
+		style_revision: None,
+		view:           Some(crate::widget::WidgetView {
 			text: "2 held".into(),
 			value: Some(0.5),
 			..crate::widget::WidgetView::default()

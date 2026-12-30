@@ -3,6 +3,25 @@
 
 use std::{borrow::Cow, collections::HashSet, path::Path};
 
+use crate::session::hosts::HostId;
+
+/// The selector key shared by a widget and the sheet from its renderer.
+pub(crate) fn widget_source(host: HostId, plugin: &str, revision: u64) -> String {
+	format!("{host}/{plugin}/{revision:x}")
+}
+
+/// The scoped sheet for one package instance, if it has widget styles.
+pub(crate) fn widget_styles(
+	css: &str,
+	plugin: &str,
+	host: HostId,
+	dir: Option<&Path>,
+) -> Option<String> {
+	let revision = tern_plugins::widget::style_revision(css)?;
+	let source = widget_source(host, plugin, revision);
+	Some(tern_plugins::widget::scoped_styles(&resolve_urls(css, plugin, dir), &source))
+}
+
 /// What an unresolvable `url()` becomes: CSS's invalid URL, which loads
 /// nothing (the reason was logged here).
 const INVALID: &str = "about:invalid";

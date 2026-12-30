@@ -300,21 +300,23 @@ struct Host {
 /// One loaded plugin's window half.
 struct WindowPlugin {
 	/// An unfinished batch, in VM order. Drop its Lua handles before the VM.
-	pending:  std::vec::IntoIter<vm::Ready>,
+	pending:        std::vec::IntoIter<vm::Ready>,
 	/// Events still in the session when this VM replaced another. Other
 	/// plugins and non-Lua observers still need that prefix.
-	skip:     usize,
+	skip:           usize,
 	/// Its VM.
-	vm:       Vm,
+	vm:             Vm,
 	/// Its package directory (its sheets' `url()`s resolve there).
-	dir:      PathBuf,
+	dir:            PathBuf,
+	/// The revision of its widget sheet, carried by its rendered widgets.
+	style_revision: Option<u64>,
 	/// What its entry registered.
-	handlers: Rc<RefCell<Handlers>>,
+	handlers:       Rc<RefCell<Handlers>>,
 	/// Its `[ui.<name>]` entries, which `tern.ui.mount` mounts by name.
-	ui:       Vec<Rc<tern_plugins::catalog::UiBundle>>,
+	ui:             Vec<Rc<tern_plugins::catalog::UiBundle>>,
 	/// Its package's own icons, which its commands and widgets name.
 	/// Held for its drop, which lets them go.
-	_icons:   tern_surface::icons::PackageIcons,
+	_icons:         tern_surface::icons::PackageIcons,
 }
 
 /// What a plugin's window entry registered.
@@ -638,6 +640,16 @@ impl Window {
 		view
 	}
 
+	/// The widget sheet revision loaded by the current window renderer.
+	pub(super) fn widget_style_revision(&self, plugin: &str) -> Option<u64> {
+		self
+			.registry
+			.plugins
+			.iter()
+			.find(|p| p.vm.id() == plugin)?
+			.style_revision
+	}
+
 	/// Runs plugin `plugin`'s widget `widget`'s `render` for `pane`.
 	fn render(&self, plugin: &str, widget: &str, pane: Option<&PaneInput>) -> Option<WidgetView> {
 		let p = self.registry.plugins.iter().find(|p| p.vm.id() == plugin)?;
@@ -839,6 +851,7 @@ impl WindowPlugin {
 			skip: 0,
 			vm,
 			dir: package.dir.clone(),
+			style_revision: widget::style_revision(&package.widget_css),
 			handlers,
 			ui: package.ui.iter().cloned().map(Rc::new).collect(),
 			_icons: icons,
@@ -1913,6 +1926,19 @@ fn start_package(
 			&mut window.registry.sheets,
 			&format!("plugin:local:{id}:styles"),
 			&super::css::resolve_urls(&sheet, id, Some(&package.dir)),
+		);
+	}
+	if let Some(sheet) = super::css::widget_styles(
+		&package.widget_css,
+		id,
+		crate::session::hosts::LOCAL,
+		Some(&package.dir),
+	) {
+		install_sheet(
+			&mut app.ui,
+			&mut window.registry.sheets,
+			&format!("plugin:local:{id}:widget:styles"),
+			&sheet,
 		);
 	}
 	let mut catalog = package.entry(Status::Ready);

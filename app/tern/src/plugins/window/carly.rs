@@ -654,6 +654,7 @@ mod tests {
 				skip: 0,
 				vm: plugin,
 				dir: dir.0.clone(),
+				style_revision: None,
 				handlers,
 				ui: Vec::new(),
 				_icons: tern_surface::icons::PackageIcons::default(),
