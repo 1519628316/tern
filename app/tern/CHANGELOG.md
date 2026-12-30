@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 - Long chats whose replies name many files that are not there could freeze the window
+- A message with thousands of links, code spans or bold words in one paragraph could freeze the window
 
 ## 1.0.7
 

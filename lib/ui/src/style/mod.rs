@@ -131,6 +131,10 @@ pub struct NodeStyle {
 	/// An element child was inserted, removed or marked since the last
 	/// sibling hash ([`sign_children`]).
 	children_marked:     bool,
+	/// Where the node stood in its parent's child list when the walk or a
+	/// selector last reached it there. It may have moved since: a reader
+	/// checks the list ([`matching`]'s `sibling_index`).
+	index_hint:          Cell<usize>,
 	/// Sibling-anchor index revision for `has_anchor_children`.
 	has_anchor_revision: Cell<u32>,
 	/// A child may have a matching key at that revision.
@@ -152,6 +156,7 @@ impl Default for NodeStyle {
 			svg_path_hint:       OnceCell::new(),
 			subtree_classes:     0,
 			children_marked:     false,
+			index_hint:          Cell::default(),
 			has_anchor_revision: Cell::default(),
 			has_anchor_children: Cell::default(),
 			styled:              false,
@@ -2953,6 +2958,7 @@ fn visit(doc: &mut Document, root: NodeId, pass: Pass, walk: &mut Walk) {
 		if let Some((child, pass)) = frame.next_child(doc) {
 			frame.entered = !untouched(doc, child, &pass, walk);
 			if frame.entered {
+				doc.nodes[child].style.index_hint.set(frame.next - 1);
 				frames.extend(enter(doc, child, pass, walk));
 			}
 		} else if let Some(frame) = frames.pop() {
