@@ -40,6 +40,7 @@ versions (`src/changelog.rs`).
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+- Undoing edits back to the saved text no longer leaves the unsaved dot or asks you to save when closing the file
 
 #### omp & agent chats
 

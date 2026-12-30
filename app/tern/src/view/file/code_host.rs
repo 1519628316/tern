@@ -118,8 +118,7 @@ pub(in crate::view) fn edited(app: &mut Tern, id: u64, tx: &Transaction) {
 	app.files.client.edit(doc, &tx.changes);
 	predict::on_edited(app, id);
 	nav::remap_doc(app, doc, &tx.changes);
-	// A note is never dirty (its hub saves it by itself).
-	let dirty = app.files.client.dirty(doc);
+	let dirty = events::observe_text(&mut app.files, doc);
 	edited_for_auto_save(app, doc, dirty);
 	let already = app
 		.session
