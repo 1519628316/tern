@@ -2734,7 +2734,8 @@ fn invalidate_has(doc: &mut Document, node: NodeId, event: HasEvent, index: Opti
 	let seen = n.style.cache.has_seen;
 	let epoch = doc.styles.has_epoch;
 	let (generation, groups) = doc.styles.deps.has_groups(doc, node);
-	let came = event == HasEvent::Entered || seen.parent != parent;
+	// One never observed did not come: what it matched here is not known.
+	let came = event == HasEvent::Entered || seen.parent.is_some_and(|p| Some(p) != parent);
 	// A sheet may introduce the first `:has()` after the tree was built.
 	// Without a previous observation, only an actual insertion is known
 	// to have matched nothing at this position.

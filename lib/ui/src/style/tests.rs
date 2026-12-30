@@ -6336,6 +6336,29 @@ fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
 	}
 }
 
+/// A sheet may bring the first `:has()` after the tree was built: the first
+/// change of a sibling that was hovered already ends the match it made.
+#[test]
+fn a_state_older_than_the_first_has_rule_still_clears_it() {
+	let mut doc = doc_with(".row{color:rgb(1,0,0)}");
+	let body = doc.body();
+	let row = el(&mut doc, body, Tag::Div, "row");
+	let hot = el(&mut doc, body, Tag::Div, "");
+	el(&mut doc, hot, Tag::Div, "");
+	let hover = |doc: &mut Document, on| {
+		doc.node_mut(hot).element_state.set(ElementState::HOVER, on);
+		doc.mark_style(hot);
+	};
+	hover(&mut doc, true);
+	restyle(&mut doc);
+	doc.add_sheet("late.css", ".row:has(~ :hover){color:rgb(2,0,0)}");
+	restyle(&mut doc);
+	assert_eq!(red(&mut doc, row), 2);
+	hover(&mut doc, false);
+	restyle(&mut doc);
+	assert_eq!(red(&mut doc, row), 1);
+}
+
 /// `+ *` is tested on every element, so finding the sibling before one must
 /// not read the child list again for each: a paragraph of many inline runs
 /// restyles in time linear in them.
