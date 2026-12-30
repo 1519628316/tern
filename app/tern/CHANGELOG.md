@@ -100,6 +100,7 @@ versions (`src/changelog.rs`).
 - Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
 - The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, and no longer runs past the bottom of the window
 - DevTools panel tabs have one underline and Sources file tabs have none; Elements menu shortcuts align on the right, with a symbol for Backspace
+- File block menu items no longer flash back into view after you choose an action
 
 #### omp & agent chats
 
