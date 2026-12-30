@@ -98,6 +98,7 @@ versions (`src/changelog.rs`).
 ### Breaking Changes
 
 - `tern.fs.write` returns an awaitable so slow writes no longer freeze the window; handle errors and dependent work in `:next`
+- A message with thousands of links, code spans or bold words in one paragraph could freeze the window
 
 ## 1.0.7
 

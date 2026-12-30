@@ -2446,7 +2446,7 @@ impl AncestorDeps {
 							{
 								None
 							} else {
-								siblings.iter().rposition(|&c| c == x)
+								sibling_index(nodes, siblings, x)
 							}
 						})
 				};
@@ -3737,36 +3737,30 @@ impl SelectorTree for MatchCx<'_> {
 
 	fn children(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
 		let visible = self.host.is_none() || self.host == Some(id) || !self.is_component_host(id);
-		self.doc.nodes[id]
-			.children
-			.iter()
-			.copied()
-			.filter(move |&c| visible && is_element_sibling(&self.doc.nodes[c]))
+		let children = if visible {
+			self.doc.nodes[id].children.as_slice()
+		} else {
+			&[]
+		};
+		element_siblings(&self.doc.nodes, children, 0)
 	}
 
 	fn preceding(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
 		let before = if self.host == Some(id) {
-			&[][..]
+			&[]
 		} else {
 			sibling_ranges(self.doc, id).0
 		};
-		before
-			.iter()
-			.rev()
-			.copied()
-			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+		element_siblings(&self.doc.nodes, before, 0).rev()
 	}
 
 	fn following(&self, id: NodeId) -> impl Iterator<Item = NodeId> + Clone {
-		let after = if self.host == Some(id) {
-			&[][..]
+		let (before, after) = if self.host == Some(id) {
+			(&[][..], &[][..])
 		} else {
-			sibling_ranges(self.doc, id).1
+			sibling_ranges(self.doc, id)
 		};
-		after
-			.iter()
-			.copied()
-			.filter(|&c| is_element_sibling(&self.doc.nodes[c]))
+		element_siblings(&self.doc.nodes, after, before.len() + 1)
 	}
 
 	fn count_prior_siblings(
@@ -4042,14 +4036,57 @@ const fn is_element_sibling(node: &Node) -> bool {
 	node.pseudo.is_none() && !node.is_text()
 }
 
-/// Raw sibling slices, split at `id`, which is looked up from the end
-/// where streamed children are added.
+#[cfg(test)]
+thread_local! {
+	/// Child list entries [`sibling_index`] scanned on this thread.
+	pub(super) static SIBLINGS_SCANNED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The elements of `siblings`, the part of a child list from index `start`
+/// on. Each one read keeps its index for a sibling step from it
+/// ([`sibling_index`]).
+fn element_siblings<'a>(
+	nodes: &'a Nodes,
+	siblings: &'a [NodeId],
+	start: usize,
+) -> impl DoubleEndedIterator<Item = NodeId> + Clone + 'a {
+	siblings.iter().enumerate().filter_map(move |(i, &id)| {
+		let node = &nodes[id];
+		is_element_sibling(node).then(|| {
+			node.style.index_hint.set(start + i);
+			id
+		})
+	})
+}
+
+/// The index of `id` in `siblings`, its parent's child list. The style walk
+/// and [`element_siblings`] leave the index of each child they reach
+/// ([`NodeStyle::index_hint`]), so the sibling steps of a rule tested on
+/// every element (`.a + *`) do not read a long list again for each.
+/// Otherwise it is looked up from the end, where streamed children are added.
+///
+/// [`NodeStyle::index_hint`]: super::NodeStyle::index_hint
+fn sibling_index(nodes: &Nodes, siblings: &[NodeId], id: NodeId) -> Option<usize> {
+	let hint = &nodes[id].style.index_hint;
+	if siblings.get(hint.get()) == Some(&id) {
+		return Some(hint.get());
+	}
+	let at = siblings.iter().rposition(|&c| c == id);
+	#[cfg(test)]
+	SIBLINGS_SCANNED.with(|n| n.set(n.get() + siblings.len() - at.unwrap_or(0)));
+	if let Some(at) = at {
+		hint.set(at);
+	}
+	at
+}
+
+/// Raw sibling slices, split at `id`.
 fn sibling_ranges(doc: &Document, id: NodeId) -> (&[NodeId], &[NodeId]) {
 	let Some(parent) = doc.nodes[id].parent else {
 		return (&[], &[]);
 	};
 	let children = &doc.nodes[parent].children;
-	let Some(at) = children.iter().rposition(|&c| c == id) else {
+	let Some(at) = sibling_index(&doc.nodes, children, id) else {
 		return (&[], &[]);
 	};
 	(&children[..at], &children[at + 1..])

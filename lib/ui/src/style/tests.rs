@@ -6335,3 +6335,73 @@ fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
 		assert_eq!(margins(leaf), [last, 0.0, 0.0]);
 	}
 }
+
+/// `+ *` is tested on every element, so finding the sibling before one must
+/// not read the child list again for each: a paragraph of many inline runs
+/// restyles in time linear in them.
+#[test]
+fn finding_the_previous_sibling_does_not_scan_a_long_child_list() {
+	const COUNT: usize = 400;
+	let mut doc = doc_with(
+		".mark + * { margin-left: 3px }
+		.i:has(+ .mark) { margin-top: 4px }",
+	);
+	let body = doc.body();
+	let list = el(&mut doc, body, Tag::Div, "");
+	let mut items: Vec<NodeId> = (0..COUNT)
+		.map(|i| el(&mut doc, list, Tag::Span, if i % 7 == 0 { "i mark" } else { "i" }))
+		.collect();
+	let scanned = || super::matching::SIBLINGS_SCANNED.with(std::cell::Cell::take);
+	let check = |doc: &mut Document, items: &[NodeId]| {
+		let marked = |i: usize| items.get(i).is_some_and(|&n| doc.has_class(n, "mark"));
+		let want: Vec<_> = (0..items.len())
+			.map(|i| {
+				let after = i > 0 && marked(i - 1);
+				[if after { 3.0 } else { 0.0 }, if marked(i + 1) { 4.0 } else { 0.0 }]
+			})
+			.collect();
+		let got: Vec<_> = items
+			.iter()
+			.map(|&n| {
+				[Property::MarginLeft, Property::MarginTop].map(|p| px(&doc.nodes[n].style.computed, p))
+			})
+			.collect();
+		assert_eq!(got, want);
+	};
+
+	scanned();
+	restyle(&mut doc);
+	let first = scanned();
+	assert!(first <= 4 * COUNT, "{COUNT} siblings: compared {first} entries on the first style");
+	check(&mut doc, &items);
+
+	doc.styles.invalidate_all();
+	doc.mark_style(body);
+	restyle(&mut doc);
+	let again = scanned();
+	assert!(again <= 4 * COUNT, "{COUNT} siblings: compared {again} entries on a full restyle");
+	check(&mut doc, &items);
+
+	// Every index an earlier walk saw is off after changes at the front, in
+	// the middle and across lists.
+	let front = el(&mut doc, body, Tag::Span, "i mark");
+	doc.insert_before(list, front, Some(items[0]));
+	items.insert(0, front);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let gone = items.remove(COUNT / 2);
+	doc.remove(gone);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let moved = items.remove(8);
+	doc.insert_before(list, moved, Some(items[1]));
+	items.insert(1, moved);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	let other = el(&mut doc, body, Tag::Div, "");
+	let left = items.remove(3);
+	doc.append(other, left);
+	restyle(&mut doc);
+	check(&mut doc, &items);
+	check(&mut doc, &[left]);
+}
