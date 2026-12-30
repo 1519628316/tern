@@ -1609,6 +1609,20 @@ const INLINE_BLOCKS: &str = concat!(
 	".over{position:absolute;left:0;right:0;top:0;width:30px;height:10px}",
 );
 
+/// A document with [`INLINE_BLOCKS`]. Without a platform monospace font (the
+/// portable backend resolves the generics through aliases) `monospace` is the
+/// Ioskeley Mono fixture, so lines wrap at the same places everywhere.
+fn inline_blocks() -> Document {
+	let mut doc = doc(INLINE_BLOCKS);
+	let face = std::path::Path::new("../text/tests/fixtures/IoskeleyMonoTerm-Regular.ttf");
+	doc.fonts
+		.add_face("Ioskeley Mono Term", face, (400.0, 400.0), false)
+		.expect("the fixture face");
+	doc.fonts
+		.alias(crate::text::Family::Named("monospace".to_owned()), "Ioskeley Mono Term");
+	doc
+}
+
 /// The first and last fragment of inline element `node`, relative to the body.
 fn ends(d: &Document, node: NodeId) -> [gfx::Rect; 2] {
 	let (owner, lines) = super::inline_layout(d, node).expect("an inline element");
@@ -1638,7 +1652,7 @@ fn assert_painted(d: &Document, node: NodeId, at: gfx::Rect, what: &str) {
 #[test]
 fn absolute_box_in_a_positioned_inline_element_follows_its_fragment() {
 	for class in ["p pad", "p pad rel"] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, class);
 		let before = d.append_text(p, "one two ");
@@ -1668,7 +1682,7 @@ fn absolute_box_in_a_positioned_inline_element_follows_its_fragment() {
 
 #[test]
 fn absolute_box_follows_an_inline_element_that_becomes_positioned() {
-	let mut d = doc(INLINE_BLOCKS);
+	let mut d = inline_blocks();
 	let body = d.body();
 	let p = el(&mut d, body, Tag::Div, "p rel");
 	d.append_text(p, "one two ");
@@ -1689,7 +1703,7 @@ fn absolute_box_follows_an_inline_element_that_becomes_positioned() {
 #[test]
 fn a_wrapped_inline_element_contains_from_its_first_start_to_its_last_end() {
 	for rtl in [false, true] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, if rtl { "p rtl" } else { "p" });
 		let code = el(&mut d, p, Tag::Code, "c");
@@ -1712,7 +1726,7 @@ fn a_wrapped_inline_element_contains_from_its_first_start_to_its_last_end() {
 
 #[test]
 fn an_inline_element_ending_left_of_its_start_contains_an_empty_width() {
-	let mut d = doc(INLINE_BLOCKS);
+	let mut d = inline_blocks();
 	let body = d.body();
 	let p = el(&mut d, body, Tag::Div, "p");
 	d.append_text(p, "twenty letters or so ");
@@ -1728,7 +1742,7 @@ fn an_inline_element_ending_left_of_its_start_contains_an_empty_width() {
 
 #[test]
 fn absolute_box_in_an_inline_block_waits_for_the_lines_around_it() {
-	let mut d = doc(INLINE_BLOCKS);
+	let mut d = inline_blocks();
 	let body = d.body();
 	let p = el(&mut d, body, Tag::Div, "p pad");
 	let before = d.append_text(p, "one two ");
@@ -1755,7 +1769,7 @@ fn absolute_box_in_an_inline_block_waits_for_the_lines_around_it() {
 #[test]
 fn absolute_box_in_an_inline_element_scrolls_with_the_box_holding_its_lines() {
 	for nested in [false, true] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, "p pre port");
 		d.append_text(p, "1\n2\n3\nfour ");
@@ -1783,7 +1797,7 @@ fn absolute_box_in_an_inline_element_scrolls_with_the_box_holding_its_lines() {
 #[test]
 fn an_inline_element_contains_along_its_own_direction() {
 	for (para, inline) in [(false, true), (true, false), (true, true), (false, false)] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, if para { "p rtl" } else { "p" });
 		let code = el(&mut d, p, Tag::Code, "c iso");
@@ -1825,7 +1839,7 @@ fn an_inline_element_contains_along_its_own_direction() {
 #[test]
 fn a_boxless_wrapper_in_an_inline_element_contains_nothing() {
 	for class in ["p pad", "p pad rel"] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, class);
 		d.append_text(p, "one two ");
@@ -1844,7 +1858,7 @@ fn a_boxless_wrapper_in_an_inline_element_contains_nothing() {
 #[test]
 fn an_empty_inline_element_contains_where_it_stands() {
 	for class in ["p", "p rel"] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, class);
 		let text = d.append_text(p, "one two");
@@ -1869,7 +1883,7 @@ fn an_empty_inline_element_stands_at_the_line_start_after_a_break() {
 		("p", "twenty letters or so and ", "unbreakable", [0.0, 20.0]),
 		("p pad", "", "", [40.0, 30.0]),
 	] {
-		let mut d = doc(INLINE_BLOCKS);
+		let mut d = inline_blocks();
 		let body = d.body();
 		let p = el(&mut d, body, Tag::Div, class);
 		if !before.is_empty() {
@@ -1889,7 +1903,7 @@ fn an_empty_inline_element_stands_at_the_line_start_after_a_break() {
 
 #[test]
 fn a_transform_on_an_inline_element_contains_nothing() {
-	let mut d = doc(INLINE_BLOCKS);
+	let mut d = inline_blocks();
 	let body = d.body();
 	let p = el(&mut d, body, Tag::Div, "p rel");
 	d.append_text(p, "one ");
