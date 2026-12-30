@@ -2057,7 +2057,7 @@ impl Document {
 		style::moving(self, id);
 		if let Some(parent) = self.unlink(id, true) {
 			crate::extension::unlinked(self, id, parent, true);
-			anim::lifted(self, id);
+			anim::lifted(self, id, parent);
 		}
 	}
 
