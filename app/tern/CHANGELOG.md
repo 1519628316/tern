@@ -88,6 +88,7 @@ versions (`src/changelog.rs`).
 - Previewing or opening a code file could freeze the window on Linux while the system started a syntax parser
 - Opening or restarting a pane without a session daemon could freeze the window while plugins started
 - Opening a link to a file on a disk or network share that was slow to answer could freeze the window
+- `tern remote setup` and `tern remote doctor --host` now use the running Linux user service’s key file, and login refusals point to the right logs
 
 #### omp & agent chats
 
