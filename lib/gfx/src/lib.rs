@@ -77,6 +77,7 @@ mod damage;
 mod deferred;
 #[cfg(native)]
 mod device_use;
+mod discard;
 #[cfg(target_os = "macos")]
 mod external;
 mod filter_graph;

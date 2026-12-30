@@ -1017,7 +1017,7 @@ impl Fragments {
 	fn drop_hidden(&mut self, sh: &Shared, keep: usize, now: Instant) {
 		let Self { map, views, hidden, scheduling, .. } = self;
 		for h in &hidden[keep..] {
-			if let Some(mut f) = map.remove(&h.id) {
+			if let Some(f) = map.remove(&h.id) {
 				views.remove(h.id);
 				// The window graph schedules its nodes' canvases by their
 				// edges without looking each up again (a host may trim before
@@ -1098,7 +1098,7 @@ impl Fragments {
 		if graph.nodes.contains_key(&id) {
 			graph.frame = None;
 		}
-		if let Some(mut f) = self.map.remove(&id) {
+		if let Some(f) = self.map.remove(&id) {
 			self.views.remove(id);
 			tracing::debug!(?id, bytes = f.canvas.resident_bytes(), "fragment canvas removed");
 			f.canvas.recycle_into(&sh.recycler, Instant::now());
