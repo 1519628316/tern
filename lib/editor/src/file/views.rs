@@ -92,6 +92,13 @@ impl FileView {
 		{
 			self.feed_git(ui, doc);
 		}
+		if editing_changed && self.touch.on && self.mode == Mode::Rendered {
+			self.sync_touch(ui);
+		}
+	}
+
+	pub(super) fn markdown_editing(&self) -> bool {
+		self.prefs.as_ref().is_none_or(|p| p.markdown_editing)
 	}
 
 	/// Shows `doc` (text kinds; `None` until its metadata arrived) in the
@@ -158,7 +165,8 @@ impl FileView {
 				} else {
 					None
 				};
-				let prefs = self.prefs.clone();
+				let prefs = self.prefs.as_ref();
+				let editable = self.markdown_editing() && !doc.read_only();
 				let touch_on = self.touch.on;
 				let pending = self.fed.pending_anchor.take();
 				md.with_view(ui, |ui, md| {

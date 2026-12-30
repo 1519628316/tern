@@ -58,6 +58,7 @@ fn saves_only_values_off_their_defaults() {
 	settings.sqlite.drop.quoted = false;
 	settings.files.auto_save = AutoSave::AfterDelay(1200);
 	settings.files.wrap_indent = WrapIndentSetting::Same;
+	settings.files.markdown_editing = false;
 	settings.prompt_parts.icons = Some(false);
 	settings
 		.keybinds
@@ -69,7 +70,11 @@ fn saves_only_values_off_their_defaults() {
 			"font_size": 15,
 			"cursor": {"glide": 120},
 			"sqlite": {"drop": {"quoted": false}},
-			"files": {"auto_save": {"after_delay": 1200}, "wrap_indent": "same"},
+			"files": {
+				"auto_save": {"after_delay": 1200},
+				"wrap_indent": "same",
+				"markdown_editing": false,
+			},
 			"prompt_parts": {"icons": false},
 			"keybinds": {"ctrl+a": "new_tab"},
 		})

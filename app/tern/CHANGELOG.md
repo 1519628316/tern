@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Turn off **Settings › Files & Editor › Edit rendered Markdown** to read without making changes, open links with one click, and edit in Source
+
 ## 1.0.8
 
 ### Breaking Changes
