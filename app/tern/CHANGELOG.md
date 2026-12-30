@@ -56,6 +56,7 @@ versions (`src/changelog.rs`).
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 - Opening a file could freeze the window while the disk was slow to answer
+- The window could freeze while reconnecting to a remote host with Git author pictures waiting to display
 
 #### omp & agent chats
 
