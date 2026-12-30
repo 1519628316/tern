@@ -98,6 +98,18 @@ const SHOW_AHEAD: bool = cfg!(any(
 	target_os = "windows",
 	target_os = "linux"
 ));
+/// Window frames before the last one drawn that the GPU may still run while
+/// another is drawn ([`Renderer::gpu_behind`]).
+///
+/// macOS and iOS: none, so the frame rate settles at what the GPU sustains.
+/// Elsewhere as many as a swapchain has images to draw ahead into, so the gate
+/// never paces a window whose GPU keeps up, yet well before a Vulkan stream
+/// runs out of regions and its write waits for the GPU.
+const FRAMES_BEHIND: usize = if cfg!(any(target_os = "macos", target_os = "ios")) {
+	0
+} else {
+	2
+};
 /// The primitive shader's source up to its `paint_main`, which follows: the
 /// built-in paints' (`prim_paint.wgsl`) or a registered paint kind's.
 const PRIM_SOURCE: &str = concat!(
@@ -1170,11 +1182,10 @@ pub struct Renderer {
 	pub(crate) held:          Option<Held>,
 	/// Time (ms) this thread waited for such frames since the last present.
 	waited_ms:                f64,
-	/// The last command buffer committed as the latest window frame began
-	/// drawing: every earlier window frame's work is at or below it
-	/// ([`Self::gpu_behind`]).
-	#[cfg(any(target_os = "macos", target_os = "ios"))]
-	frames_before:            u64,
+	/// The last submission made as each of the latest window frames began
+	/// drawing, oldest first: every window frame before that one is at or
+	/// below it ([`Self::gpu_behind`]).
+	frames_before:            [u64; FRAMES_BEHIND + 1],
 	/// `Warm::ready_epoch` observed when the last window frame skipped an
 	/// effect still compiling in phase 2; `Some(_)` causes
 	/// [`Self::pipelines_landed`] to report once a background shader lands.
@@ -3627,8 +3638,7 @@ impl Renderer {
 			#[cfg(any(windows, target_os = "linux"))]
 			held: None,
 			waited_ms: 0.0,
-			#[cfg(any(target_os = "macos", target_os = "ios"))]
-			frames_before: 0,
+			frames_before: [0; FRAMES_BEHIND + 1],
 			#[cfg(native)]
 			pending_pipeline_epoch: None,
 			#[cfg(native)]
@@ -4208,7 +4218,7 @@ impl Renderer {
 		if self.submitting() {
 			return false;
 		}
-		self.begin_window_frame(gpu);
+		self.drop_drawn(gpu);
 		let Some(placement) = Placement::of(surface) else {
 			return false;
 		};
@@ -4235,7 +4245,7 @@ impl Renderer {
 		scale: f32,
 		clear: Rgba,
 	) -> Presented {
-		self.begin_window_frame(gpu);
+		self.drop_drawn(gpu);
 		let Some(placement) = Placement::of(surface) else {
 			return Presented::Hidden;
 		};
@@ -4502,14 +4512,16 @@ impl Renderer {
 	}
 
 	/// Whether the GPU still runs a window frame older than the last one
-	/// drawn ([`Self::draw`], [`Self::render_surface`]). Another frame drawn
-	/// now would queue behind both: with frames heavier on the GPU than a
-	/// refresh, a window drawing every refresh grows a backlog that delays
-	/// every present and readback more and more, so it draws none while
-	/// this holds and the frame rate settles at what the GPU sustains.
-	#[cfg(any(target_os = "macos", target_os = "ios"))]
+	/// drawn ([`Self::draw`], [`Self::render_surface`]) and the
+	/// [`FRAMES_BEHIND`] before it. Another frame drawn now would queue behind
+	/// them all: with frames heavier on the GPU than a refresh, a window
+	/// drawing every refresh grows a backlog that delays every present and
+	/// readback more and more, and one drawing while the GPU is stuck ends up
+	/// waiting for it on this thread (a Vulkan stream whose every region is
+	/// still read). So it draws none while this holds. Never blocks; always
+	/// false where the backend counts no submissions.
 	pub fn gpu_behind(&self, gpu: &Gpu) -> bool {
-		gpu.device.completed() < self.frames_before
+		gpu.device.completed() < self.frames_before[0]
 	}
 
 	/// Whether the next window frame is shown ahead ([`SHOW_AHEAD`]): not a
@@ -4585,16 +4597,6 @@ impl Renderer {
 			&& let Some(Work { rendered, commands }) = drawn.work.take()
 		{
 			rendered.submit(&gpu.device, commands, None);
-		}
-	}
-
-	/// Ends the window frame drawn before, if any ([`Self::drop_drawn`]),
-	/// and notes the work committed up to here for [`Self::gpu_behind`].
-	fn begin_window_frame(&mut self, gpu: &Gpu) {
-		self.drop_drawn(gpu);
-		#[cfg(any(target_os = "macos", target_os = "ios"))]
-		{
-			self.frames_before = gpu.device.committed();
 		}
 	}
 
@@ -4764,7 +4766,9 @@ impl Renderer {
 		out
 	}
 
-	/// Plans the window frame and records every pass not needing the drawable.
+	/// Plans the window frame and records every pass not needing the drawable,
+	/// once the frame before was submitted ([`Self::drop_drawn`]). Notes what
+	/// was submitted up to here for [`Self::gpu_behind`].
 	fn draw_frame(
 		&mut self,
 		gpu: &Gpu,
@@ -4777,6 +4781,8 @@ impl Renderer {
 		encoding: Encoding,
 	) {
 		let Placement { size: [w, h], origin, format, .. } = placement;
+		self.frames_before.rotate_left(1);
+		self.frames_before[FRAMES_BEHIND] = gpu.device.committed();
 		#[cfg(native)]
 		if placement.opaque.is_some()
 			&& let Some(window) = self.window_msaa.get_mut()

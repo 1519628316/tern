@@ -552,6 +552,14 @@ impl<A: Pairable, B: Pairable> Device<Either<A, B>> for EitherDevice<A::Device, 
 		each!(&self.raw, device => device.retire_completed(), device.retire_completed());
 	}
 
+	fn committed(&self) -> u64 {
+		each!(&self.raw, device => device.committed(), device.committed())
+	}
+
+	fn completed(&self) -> u64 {
+		each!(&self.raw, device => device.completed(), device.completed())
+	}
+
 	#[cfg(native)]
 	fn wait(&self) {
 		each!(&self.raw, device => device.wait(), device.wait());
