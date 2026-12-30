@@ -1663,6 +1663,10 @@ pub(super) const HELP: stencil_harness::Help = stencil_harness::Help {
 			"core.help.open",
 		),
 		(
+			"tern review [--base REF] [--name NAME] [--focus] [DIR]",
+			"core.help.review",
+		),
+		(
 			"tern ls|inspect|new|split|run|move|pip|dock|rename|focus|close|kill|wait|keep-open|send|\
 			 capture|process|events|browser ...",
 			"core.help.scripting",
