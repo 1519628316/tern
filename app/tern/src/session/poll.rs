@@ -635,6 +635,7 @@ impl Session {
 		let git_changed = self.wakes.bus.is_none() && self.poll_git();
 		changed |= git_changed;
 		changed |= self.themes.poll();
+		changed |= self.follow_relay_switch();
 		#[cfg(desktop)]
 		{
 			changed |= self.agents.poll();

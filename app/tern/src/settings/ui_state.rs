@@ -160,7 +160,7 @@ pub(super) fn restore(dir: &Path, values: &mut Object) -> io::Result<()> {
 /// the settings did not read ([`super::keep_unread`]). A file whose content
 /// would not change is not written, so moving a pane neither rewrites nor
 /// reformats a hand-edited `settings.json`.
-pub(super) fn save(dir: &Path, mut changes: Object) -> io::Result<()> {
+pub(super) fn save(dir: &Path, mut changes: Object, relay: Option<bool>) -> io::Result<()> {
 	let local = take(&mut changes);
 	let state_path = path(dir);
 	let mut state = read(&state_path)?;
@@ -169,10 +169,14 @@ pub(super) fn save(dir: &Path, mut changes: Object) -> io::Result<()> {
 		replace(&state_path, &state)?;
 	}
 	let config = dir.join(FILE);
+	let relay = super::relay_entry(&config, relay);
 	let mut old = read(&config)?;
 	let previous = old.clone();
 	take(&mut old);
+	old.remove("relay");
+	changes.remove("relay");
 	super::keep_unread(&mut changes, old, &[], &Settings::default());
+	changes.extend(relay.map(|relay| (String::from("relay"), relay)));
 	if previous != changes {
 		replace(&config, &changes)?;
 	}

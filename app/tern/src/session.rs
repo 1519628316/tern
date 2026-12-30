@@ -210,6 +210,12 @@ pub struct Session {
 	pub version:           u64,
 	/// Settings stay in memory (headless sessions).
 	ephemeral:             bool,
+	/// The relay switch as this window last had it from `settings.json` or
+	/// wrote it there: a save writes it only once it differs.
+	relay_saved:           bool,
+	/// Watches `settings.json`, whose relay switch the window follows.
+	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	relay_switch:          Option<crate::daemon::remote::RelaySwitch>,
 	/// The window saves of this process ([`crate::settings::publish`]) its
 	/// settings include: those up to its own last save or the last it took
 	/// on ([`Self::follow_saved`]).
@@ -661,6 +667,7 @@ impl Session {
 	pub fn new(settings: Settings, dir: PathBuf, ephemeral: bool) -> Self {
 		let _span = tracing::debug_span!("session_create", ephemeral).entered();
 		tracing::info!(ephemeral, "session started");
+		let relay_saved = settings.relay;
 		// Current before anything asks for the home or builds the
 		// environment programs start from.
 		#[cfg(unix)]
@@ -806,6 +813,9 @@ impl Session {
 			prompts: prompt::Prompts::default(),
 			version: 0,
 			ephemeral,
+			relay_saved,
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			relay_switch: None,
 			saves_seen: crate::settings::saves(),
 			#[cfg(unix)]
 			private_home: home,
@@ -1017,6 +1027,7 @@ impl Session {
 			}
 		}
 		self.themes.watch(self.wakes.wake.clone());
+		self.watch_relay_switch();
 		// Headless sessions list no agents, so their output does not depend
 		// on this machine.
 		#[cfg(desktop)]
@@ -4574,8 +4585,33 @@ impl Session {
 		Some(old)
 	}
 
+	/// Has the window's relay switch follow `settings.json` from here on,
+	/// whoever writes it (never for ephemeral sessions; where the file cannot
+	/// be watched, only this app writes it).
+	fn watch_relay_switch(&mut self) {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if !self.ephemeral && self.relay_switch.is_none() {
+			self.relay_switch = Some(crate::daemon::remote::RelaySwitch::new(self.wakes.wake.clone()));
+		}
+	}
+
+	/// Takes the relay switch `settings.json` now says, and nothing else of
+	/// it; whether that changed the window's.
+	pub(super) fn follow_relay_switch(&mut self) -> bool {
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		if let Some(on) = self.relay_switch.as_ref().and_then(|switch| switch.moved())
+			&& on != self.relay_saved
+		{
+			self.settings.relay = on;
+			self.relay_saved = on;
+			return true;
+		}
+		false
+	}
+
 	/// Puts settings just read or taken on in effect.
 	fn apply_reloaded(&mut self) {
+		self.relay_saved = self.settings.relay;
 		self.repos.configure(&self.settings.git);
 		#[cfg(desktop)]
 		self.agents.configure(&self.settings.agents);
@@ -4651,7 +4687,9 @@ impl Session {
 		if self.ephemeral {
 			return;
 		}
-		if let Err(error) = self.settings.save(self.wakes.wake.clone()) {
+		let switched = (self.settings.relay != self.relay_saved).then_some(self.settings.relay);
+		self.relay_saved = self.settings.relay;
+		if let Err(error) = self.settings.save(self.wakes.wake.clone(), switched) {
 			tracing::error!(error = %error, "cannot save session settings");
 			self.out.toasts.push(unsaved_toast(error.to_string()));
 		}

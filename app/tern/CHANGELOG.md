@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 
 - **Archive viewer**: use the arrow keys to browse entries and Return to open a file; closing its tab returns you to the archive
 - **Find and Replace**: click the chevron in a file or note’s Find box to replace text; on Mac, ⌥⌘F opens Replace instead of a Files block while editing
+- **Use Stencil's relay**: turn it off in Settings › Hosts to connect only over your own network or VPN, never through the relay or outside servers
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser, or have every click do it in Settings › Hosts › Port forwarding, which lists the forwarded ports (macOS, Windows and Linux)
 - **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full

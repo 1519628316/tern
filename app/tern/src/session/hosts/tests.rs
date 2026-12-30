@@ -7,9 +7,10 @@ fn restoring_a_host_is_silent_but_an_explicit_connection_always_reports_failure(
 		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
 	let unreachable = || {
 		ConnectError::Unreachable(remote::Unreachable {
-			ways:    Vec::new(),
-			timeout: Some(Duration::from_secs(10)),
-			why:     String::from("timed out"),
+			ways:      Vec::new(),
+			timeout:   Some(Duration::from_secs(10)),
+			why:       String::from("timed out"),
+			relay_off: false,
 		})
 	};
 	// Returns whether a failed attempt on `host` left a notice.
@@ -457,9 +458,10 @@ fn a_pairing_failure_blames_the_code_only_when_the_host_took_no_key() {
 		(
 			"you@three.example",
 			ConnectError::Unreachable(remote::Unreachable {
-				ways:    Vec::new(),
-				timeout: Some(Duration::from_secs(10)),
-				why:     String::from("timed out"),
+				ways:      Vec::new(),
+				timeout:   Some(Duration::from_secs(10)),
+				why:       String::from("timed out"),
+				relay_off: false,
 			}),
 			"Could not connect to ",
 		),
@@ -499,4 +501,90 @@ fn host_names_match_ignoring_case_and_domain() {
 	assert!(same_host("box.lan", "BOX"));
 	assert!(!same_host("box.lan", "box.home"));
 	assert!(!same_host("boxer", "box"));
+}
+
+/// With the relay off no cloud machine is woken: refused before a provider or
+/// a credential is asked anything.
+#[test]
+#[cfg(hosts)]
+fn a_cloud_machine_is_not_woken_while_the_relay_is_off() {
+	use crate::cloud::{
+		machines::{Machine, ProviderId, SentTab, Store},
+		tab::Layout,
+	};
+
+	let dir = tempfile::tempdir().expect("a config directory");
+	// SAFETY: nextest runs each test in a process of its own; nothing
+	// else reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+	std::fs::write(dir.path().join("settings.json"), r#"{"relay":false}"#).expect("settings");
+	let host = "me@cloud";
+	// A provider the settings do not name: should the refusal be lost, it
+	// stops at that mismatch, still asking nobody.
+	Store::load()
+		.expect("store")
+		.upsert(Machine {
+			provider:  ProviderId::SelfHosted { api: String::from("http://127.0.0.1:9") },
+			sandbox:   String::from("sandbox"),
+			host:      host.to_owned(),
+			name:      String::from("project"),
+			checkouts: Vec::new(),
+			tab:       SentTab {
+				name:   None,
+				color:  None,
+				layout: Layout::Pane(0),
+				focus:  0,
+				panes:  Vec::new(),
+			},
+		})
+		.expect("machine");
+	let refused = cloud_recovery(host, stencil_secrets::secrets()).map(|found| found.is_some());
+	assert_eq!(refused, Err(remote::cloud_gate().expect_err("off")));
+}
+
+/// A cloud machine's first connect, its relay way not taken, says that the
+/// setting keeps cloud machines off.
+#[test]
+#[cfg(hosts)]
+fn connecting_a_cloud_host_while_the_relay_is_off_says_cloud_needs_it() {
+	use crate::cloud::{
+		machines::{Machine, ProviderId, SentTab, Store},
+		tab::Layout,
+	};
+
+	let dir = tempfile::tempdir().expect("a config directory");
+	// SAFETY: nextest runs each test in a process of its own; nothing
+	// else reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir.path()) };
+	std::fs::write(dir.path().join("settings.json"), r#"{"relay":false}"#).expect("settings");
+	let host = stencil_net::NodeId::from_seed(&[7; 32]).to_string();
+	Store::load()
+		.expect("store")
+		.upsert(Machine {
+			provider:  ProviderId::SelfHosted { api: String::from("http://127.0.0.1:9") },
+			sandbox:   String::from("sandbox"),
+			host:      host.clone(),
+			name:      String::from("project"),
+			checkouts: Vec::new(),
+			tab:       SentTab {
+				name:   None,
+				color:  None,
+				layout: Layout::Pane(0),
+				focus:  0,
+				panes:  Vec::new(),
+			},
+		})
+		.expect("machine");
+	let mut s =
+		Session::new(crate::settings::Settings::default(), std::path::PathBuf::from("/tmp"), true);
+	let id = s.stage_host(&host).expect("a host");
+	s.connect_host(id, ConnectReason::Explicit);
+	let deadline = std::time::Instant::now() + Duration::from_secs(30);
+	while !s.poll_attempts() {
+		assert!(std::time::Instant::now() < deadline, "the attempt never landed");
+		std::thread::sleep(Duration::from_millis(10));
+	}
+	let why = remote::cloud_gate().expect_err("off");
+	let state = &s.host(id).expect("the host").link.state;
+	assert!(matches!(state, HostState::Failed(said) if said.contains(&why)), "{state:?}");
 }

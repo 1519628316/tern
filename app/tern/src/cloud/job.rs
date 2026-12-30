@@ -609,6 +609,9 @@ fn send_tab(
 	answers: &Receiver<Answer>,
 ) -> Result<Ready, Halt> {
 	watch.check()?;
+	// The machine would be reached through the relay alone: none is made
+	// while the setting is off.
+	remote::cloud_gate()?;
 	let builds = builds()?;
 	watch.check()?;
 	let primary = primary_root(&order.plan);

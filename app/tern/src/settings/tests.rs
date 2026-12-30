@@ -302,7 +302,7 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		..Settings::default()
 	};
 	let changes = settings.changes().expect("json");
-	write(&dir, changes).expect("save");
+	write(&dir, changes, None).expect("save");
 	assert_eq!(Settings::load_from(&dir), settings);
 	let saved = std::fs::read_to_string(dir.join(FILE)).expect("read");
 	assert!(saved.contains(r#""prompt_style": "starship""#), "{saved}");
@@ -341,7 +341,8 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	let odd: Settings = serde_json::from_str(r#"{"prompt_parts":"classic"}"#).expect("parse");
 	assert_eq!(odd.prompt_parts, Parts::default());
 	std::fs::write(dir.join(FILE), b"not json").expect("write");
-	assert_eq!(Settings::load_from(&dir), Settings::default());
+	// Whether the relay is allowed is not known, so it is not.
+	assert_eq!(Settings::load_from(&dir), Settings { relay: false, ..Settings::default() });
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -382,7 +383,7 @@ fn an_unreadable_value_defaults_alone_and_saves_keep_what_did_not_read() {
 	assert_eq!((loaded.cursor.blink, loaded.cursor.glide), (false, 0));
 	loaded.font_size = 16;
 	loaded.widgets.clear();
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let saved: Value =
 		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
 	let _ = std::fs::remove_dir_all(&dir);
@@ -421,12 +422,12 @@ fn a_shown_status_bar_migrates_to_the_classic_widgets_once() {
 	std::fs::write(dir.join(FILE), br#"{"status_bar": true}"#).expect("write");
 	let mut loaded = Settings::load_from(&dir);
 	assert_eq!(loaded.widgets, crate::widgets::classic());
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let saved: Value =
 		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
 	assert!(saved.get("widgets").is_some() && saved.get("status_bar").is_none(), "{saved}");
 	loaded.widgets.clear();
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let emptied = Settings::load_from(&dir);
 	std::fs::write(dir.join(FILE), br#"{"status_bar": true, "widgets": []}"#).expect("write");
 	let both = Settings::load_from(&dir);
@@ -449,7 +450,7 @@ fn dimming_turned_off_stays_off_until_changed() {
 	// Back to the default, which a save leaves out: the retired key
 	// must go with it, or the next load turns dimming off again.
 	loaded.unfocused_dim = DEFAULT_DIM;
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let reset = Settings::load_from(&dir);
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(off, 0);
@@ -470,7 +471,7 @@ fn a_bell_ripple_turned_on_becomes_full_ripples_once() {
 	// Back to the default, which a save leaves out: the retired key must
 	// go with it, or the next load turns Full on again.
 	loaded.ripples = Ripples::default();
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let reset = Settings::load_from(&dir);
 	let _ = std::fs::remove_dir_all(&dir);
 	assert_eq!(migrated, Ripples::Full);
@@ -614,7 +615,7 @@ fn a_first_run_answer_survives_a_save_that_has_not_answered() {
 	loaded.agents.auto_acp = None;
 	loaded.agents.feedback_mcp = None;
 	loaded.font_size = 16;
-	write(&dir, loaded.changes().expect("json")).expect("save");
+	write(&dir, loaded.changes().expect("json"), None).expect("save");
 	let saved: Value =
 		serde_json::from_slice(&std::fs::read(dir.join(FILE)).expect("read")).expect("json");
 	let _ = std::fs::remove_dir_all(&dir);
@@ -686,7 +687,7 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	let before = std::fs::read(&config).unwrap();
 	settings.tabs_width = None;
 	settings.file_tree.width = 352;
-	write(dir.path(), settings.changes().unwrap()).unwrap();
+	write(dir.path(), settings.changes().unwrap(), None).unwrap();
 	assert_eq!(std::fs::read(&config).unwrap(), before);
 	assert_eq!(json(&state)["future"], 42);
 	assert!(json(&state).get("tabs_width").is_none());
@@ -702,7 +703,7 @@ fn toggling_git_changes_returns_to_the_quieter_view_last_used() {
 	let toggled = |settings: &mut Settings| {
 		settings.files.toggle_git_changes();
 		// Every step survives a restart.
-		write(dir.path(), settings.changes().unwrap()).unwrap();
+		write(dir.path(), settings.changes().unwrap(), None).unwrap();
 		*settings = Settings::load_from(dir.path());
 		settings.files.git_changes
 	};
@@ -737,7 +738,7 @@ fn local_state_changes_leave_a_linked_dotfile_untouched_after_migration() {
 	let custom = "{ \"font_size\":17 }\n";
 	std::fs::write(&target, custom).unwrap();
 	settings.tabs_width = Some(370);
-	write(dir.path(), settings.changes().unwrap()).unwrap();
+	write(dir.path(), settings.changes().unwrap(), None).unwrap();
 	assert_eq!(std::fs::read_to_string(&target).unwrap(), custom);
 	assert_eq!(Settings::load_from(dir.path()).tabs_width, Some(370));
 }
@@ -771,7 +772,7 @@ fn model_roles_keep_their_case_across_settings_saves() {
 		settings.files.edit_prediction_model = "@Prediction".into();
 	}
 	settings.carly.model = "@Carly".into();
-	write(dir.path(), settings.changes().unwrap()).unwrap();
+	write(dir.path(), settings.changes().unwrap(), None).unwrap();
 	let saved = Settings::load_from(dir.path());
 	assert_eq!(saved.files.edit_prediction_model, "@Prediction");
 	assert_eq!(saved.carly.model(), "@Carly");
@@ -784,7 +785,7 @@ fn saving_creates_the_target_of_a_dangling_settings_link() {
 	let link = dir.path().join(FILE);
 	std::os::unix::fs::symlink("dotfile.json", &link).unwrap();
 	let settings = Settings { font_size: 17, ..Settings::default() };
-	write(dir.path(), settings.changes().unwrap()).unwrap();
+	write(dir.path(), settings.changes().unwrap(), None).unwrap();
 	assert_eq!(std::fs::read_link(link).unwrap(), Path::new("dotfile.json"));
 	assert_eq!(Settings::load_from(dir.path()).font_size, 17);
 }
@@ -801,7 +802,7 @@ fn saving_keeps_a_symlinked_file_a_link() {
 	std::fs::write(&real, b"{}").expect("write");
 	std::os::unix::fs::symlink(&real, dir.join(FILE)).expect("link");
 	let settings = Settings { font_size: 17, ..Settings::default() };
-	write(&dir, settings.changes().expect("json")).expect("save");
+	write(&dir, settings.changes().expect("json"), None).expect("save");
 	assert!(
 		std::fs::symlink_metadata(dir.join(FILE))
 			.expect("meta")
@@ -825,4 +826,37 @@ fn hibernate_settings_route_host_and_viewer_sides() {
 	assert_eq!(side::of("hibernate.min_rss_mb"), Some(Side::HOST));
 	assert_eq!(side::of("hibernate.lazy_restore"), Some(Side::HOST));
 	assert_eq!(side::of("hibernate.wake_on_type"), Some(Side::VIEWER));
+}
+
+/// The relay setting fails closed, and what a dial reads is what the
+/// settings screen loads.
+#[test]
+fn the_relay_is_on_without_a_say_and_off_when_the_file_cannot_tell() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let file = dir.path().join(FILE);
+	let relay = || {
+		let loaded = Settings::load_from(dir.path()).relay;
+		assert_eq!(Settings::saved_relay_in(dir.path()), loaded, "load and light read agree");
+		loaded
+	};
+	assert!(relay(), "no file");
+	for (text, on) in [
+		(r#"{"font_size": 17}"#, true),
+		(r#"{"relay": true}"#, true),
+		(r#"{"relay": false}"#, false),
+		(r#"{"relay": "false"}"#, false),
+		(r#"{"relay": null}"#, false),
+		(r#"{"relay": 1}"#, false),
+		(r#"{"relay": true"#, false),
+		("[]", false),
+		("", false),
+	] {
+		std::fs::write(&file, text).expect("write");
+		assert_eq!(relay(), on, "{text:?}");
+	}
+	// A directory where the file goes: it exists and reading it fails,
+	// whoever runs the test.
+	std::fs::remove_file(&file).expect("remove");
+	std::fs::create_dir(&file).expect("dir");
+	assert!(!relay(), "unreadable");
 }

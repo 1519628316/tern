@@ -17,6 +17,8 @@ pub(super) struct Save {
 	pub dir:     PathBuf,
 	/// The settings off their defaults (`Settings::changes`).
 	pub changes: Value,
+	/// The relay switch, when the saver turned it.
+	pub relay:   Option<bool>,
 	/// Woken when the write fails.
 	pub wake:    Wake,
 }
@@ -26,6 +28,12 @@ pub(super) struct Save {
 struct State {
 	/// The newest save the thread has not taken yet.
 	queued:  Option<Save>,
+	/// The relay switch no write has put in the file yet: a save that takes
+	/// the place of the one that turned it, or follows its failed write,
+	/// carries it.
+	relay:   Option<bool>,
+	/// How many saves turned the relay switch.
+	turns:   u64,
 	/// The thread is writing a save it took.
 	writing: bool,
 	/// Why the last write failed, until a window takes it.
@@ -46,12 +54,19 @@ static STARTED: LazyLock<bool> = LazyLock::new(|| {
 
 /// Hands `save` to the thread.
 pub(super) fn queue(save: Save) {
+	if save.relay.is_some() {
+		let mut state = STATE.0.lock();
+		state.relay = save.relay;
+		state.turns += 1;
+	}
 	if !*STARTED {
 		write(save);
 		return;
 	}
 	let (state, signal) = &*STATE;
-	state.lock().queued = Some(save);
+	let mut state = state.lock();
+	state.queued = Some(save);
+	drop(state);
 	signal.notify_all();
 }
 
@@ -62,6 +77,14 @@ pub(super) fn flush() {
 	while state.queued.is_some() || state.writing {
 		signal.wait(&mut state);
 	}
+}
+
+/// How many saves turned the relay switch, while the file holds them all
+/// (`None`: one is not written yet). The same count before and after a read
+/// of the file means no switch of this process's own outdates it.
+pub(super) fn relay_turns() -> Option<u64> {
+	let state = STATE.0.lock();
+	state.relay.is_none().then_some(state.turns)
 }
 
 /// Why the last write failed, once.
@@ -87,7 +110,13 @@ fn run() {
 
 /// Writes `save`, keeping and reporting a failure.
 fn write(save: Save) {
-	let Err(error) = super::write(&save.dir, save.changes) else {
+	let relay = STATE.0.lock().relay;
+	let Err(error) = super::write(&save.dir, save.changes, relay) else {
+		let mut state = STATE.0.lock();
+		// Turned again during the write: the next save's to write.
+		if state.relay == relay {
+			state.relay = None;
+		}
 		return;
 	};
 	tracing::error!(%error, "cannot save settings");

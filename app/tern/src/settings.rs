@@ -1021,6 +1021,17 @@ pub struct Settings {
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
 	#[side(host)]
 	pub share_sessions:          bool = true,
+	/// This machine may use Stencil's relay, to serve this user's sessions
+	/// and to reach other hosts. Off, its Tern contacts neither the relay
+	/// nor public STUN servers and asks the router for no port, so devices
+	/// connect only over a network both are on; `tern remote serve --user`
+	/// refuses a `--relay` URL, and nothing that needs the relay (a cloud
+	/// machine) is made. A running service starts again to follow a change,
+	/// and a running app drops its relay link. It is this machine's alone,
+	/// changed only here: no other machine reads or sets it, and `tern
+	/// remote serve` as root does not read it. A file that cannot be read
+	/// turns it off (`crate::daemon::remote` decides).
+	pub relay:                   bool = true,
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
@@ -1887,6 +1898,15 @@ impl Settings {
 		saved::<Saved>().share_sessions
 	}
 
+	/// The [`Settings::relay`] the settings in `dir` give, as
+	/// [`Self::load_from`] loads it: what every dial and the running service
+	/// ask again and again, without building every setting.
+	#[cfg(native)]
+	pub fn saved_relay_in(dir: &Path) -> bool {
+		let path = dir.join(FILE);
+		relay_in(&path, &std::fs::read(&path))
+	}
+
 	/// The settings the page's local storage keeps, or the defaults.
 	#[cfg(wasm)]
 	pub fn load() -> Self {
@@ -1899,7 +1919,9 @@ impl Settings {
 	pub fn load_from(dir: &Path) -> Self {
 		let _span = tracing::debug_span!("settings_load", path = %dir.display()).entered();
 		let path = dir.join(FILE);
-		let text = std::fs::read(&path).unwrap_or_else(|error| {
+		let read = std::fs::read(&path);
+		let relay = relay_in(&path, &read);
+		let text = read.unwrap_or_else(|error| {
 			if error.kind() != io::ErrorKind::NotFound {
 				tracing::warn!(path = %path.display(), error = %error, "cannot read settings");
 			}
@@ -1915,6 +1937,7 @@ impl Settings {
 		};
 		#[cfg(wasm)]
 		let settings = Self::parse(&text);
+		let settings = Self { relay, ..settings };
 		tracing::info!(path = %path.display(), "settings loaded");
 		settings
 	}
@@ -2123,7 +2146,7 @@ impl Settings {
 	/// No configuration directory, or the settings do not serialize. A failed
 	/// write comes later from [`save_failure`], waking `wake`.
 	#[cfg(native)]
-	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
+	pub fn save(&self, wake: stencil_thread::Wake, relay: Option<bool>) -> io::Result<()> {
 		let dir = config_dir().ok_or_else(|| {
 			io::Error::new(
 				io::ErrorKind::NotFound,
@@ -2131,7 +2154,7 @@ impl Settings {
 			)
 		})?;
 		let changes = self.changes().map_err(io::Error::other)?;
-		writer::queue(writer::Save { dir, changes, wake });
+		writer::queue(writer::Save { dir, changes, relay, wake });
 		Ok(())
 	}
 
@@ -2151,7 +2174,7 @@ impl Settings {
 			)
 		})?;
 		flush();
-		write(&dir, self.changes().map_err(io::Error::other)?)
+		write(&dir, self.changes().map_err(io::Error::other)?, None)
 	}
 
 	/// Writes the settings to the page's local storage (`wake` is unused: the
@@ -2160,8 +2183,8 @@ impl Settings {
 	/// # Errors
 	/// No local storage, or the browser refused the write.
 	#[cfg(wasm)]
-	pub fn save(&self, wake: stencil_thread::Wake) -> io::Result<()> {
-		let _ = wake;
+	pub fn save(&self, wake: stencil_thread::Wake, relay: Option<bool>) -> io::Result<()> {
+		let _ = (wake, relay);
 		let storage = local_storage().ok_or_else(|| {
 			io::Error::new(
 				io::ErrorKind::NotFound,
@@ -2175,6 +2198,21 @@ impl Settings {
 		storage.set_item(FILE, &text).map_err(|_| {
 			io::Error::other(stencil_i18n::tr!("core.settings_io.browser_refused").into_owned())
 		})
+	}
+}
+
+/// What reading `settings.json` at `path` says of [`Settings::relay`], which
+/// fails closed: on when there is no file or it has no `relay`; off when it
+/// cannot be read (a symlink to nothing among these), is not a JSON object,
+/// or `relay` is no boolean.
+fn relay_in(path: &Path, read: &io::Result<Vec<u8>>) -> bool {
+	match read {
+		Ok(text) => serde_json::from_slice::<Map<String, Value>>(text).is_ok_and(|values| {
+			values
+				.get("relay")
+				.is_none_or(|relay| relay.as_bool() == Some(true))
+		}),
+		Err(error) => error.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err(),
 	}
 }
 
@@ -2308,14 +2346,38 @@ fn prune(values: &mut Map<String, Value>, defaults: &Map<String, Value>, path: &
 	});
 }
 
-/// Write both parts of the snapshot, leaving unchanged files alone.
+/// Write both parts of the snapshot, leaving unchanged files alone. The
+/// relay switch is written only when this process turned it (`relay`), else
+/// the file's stands ([`relay_entry`]).
 #[cfg(native)]
-fn write(dir: &Path, changes: Value) -> io::Result<()> {
+fn write(dir: &Path, changes: Value, relay: Option<bool>) -> io::Result<()> {
 	let _span = tracing::debug_span!("settings_save", path = %dir.display()).entered();
 	let Value::Object(changes) = changes else {
 		unreachable!("settings serialize as an object")
 	};
-	ui_state::save(dir, changes)
+	ui_state::save(dir, changes, relay)?;
+	// What follows the relay switch looks once it is on disk.
+	crate::daemon::remote::settings_changed();
+	Ok(())
+}
+
+/// The `relay` entry a save leaves in the `settings.json` at `path`: what
+/// this process switched it to (`switched`; on is the default, left out),
+/// else what the file says, which is off when it cannot tell. So a window
+/// that has not yet seen another writer turn it off does not turn it on.
+#[cfg(native)]
+fn relay_entry(path: &Path, switched: Option<bool>) -> Option<Value> {
+	if let Some(on) = switched {
+		return (!on).then_some(Value::Bool(false));
+	}
+	let read = std::fs::read(path);
+	match read
+		.as_deref()
+		.map(serde_json::from_slice::<Map<String, Value>>)
+	{
+		Ok(Ok(mut values)) => values.remove("relay"),
+		_ => (!relay_in(path, &read)).then_some(Value::Bool(false)),
+	}
 }
 
 /// The window's own settings a plugin UI's `settings` capability reads
@@ -2335,6 +2397,13 @@ pub fn viewer_projection(settings: &Settings) -> serde_json::Value {
 #[cfg(native)]
 pub fn save_failure() -> Option<String> {
 	writer::take_failure()
+}
+
+/// How many saves turned the relay switch, `None` while one is not written
+/// yet: what a read of the file is checked against.
+#[cfg(native)]
+pub(crate) fn relay_turns() -> Option<u64> {
+	writer::relay_turns()
 }
 
 /// Waits until this process's queued saves are on disk: before reading

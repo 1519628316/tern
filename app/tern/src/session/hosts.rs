@@ -2093,7 +2093,7 @@ impl Session {
 				)]
 				let mut result = remote::connect_with(&spec, &options);
 				#[cfg(hosts)]
-				if matches!(&result, Err(ConnectError::Unreachable(_))) {
+				if matches!(&result, Err(ConnectError::Unreachable(_) | ConnectError::RelayOff)) {
 					match resume_cloud(
 						&spec.to_string(),
 						secrets,
@@ -2759,6 +2759,9 @@ fn cloud_recovery(
 	let Some(machine) = store.host(host) else {
 		return Ok(None);
 	};
+	// A cloud machine is reached through the relay alone: none is woken
+	// while the setting is off.
+	remote::cloud_gate()?;
 	let settings = crate::settings::Settings::load().cloud;
 	// Compare identities before accessing credentials or making provider calls.
 	let matches = match (&machine.provider, settings.provider) {
