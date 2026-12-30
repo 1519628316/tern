@@ -65,10 +65,6 @@
 		color: var(--t2);
 		text-wrap: balance;
 	}
-	.wgc-load-word {
-		font-weight: 550;
-		color: var(--t1);
-	}
 	.wgc-load-span {
 		font: 400 11px var(--sans);
 		font-variant-numeric: tabular-nums;

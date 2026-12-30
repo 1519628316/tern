@@ -121,10 +121,7 @@ fn title([one, five, fifteen]: [f64; 3], cores: usize) -> String {
 		"down" => tr!("widgets.cards_load.falling"),
 		_ => tr!("widgets.cards_load.steady"),
 	};
-	let label = tr!(
-		"widgets.face.load_average_over_1_5_and_15_minutes_on_cores",
-		value = stencil_i18n::Arg::display(&cores),
-	);
+	let label = crate::view::widgets::face::load_title(cores);
 	let ratio = tr!("widgets.cards_load.per_cpu", value = format!("{:.2}", one / cores as f64));
 	format!("{label}: {} · {} · {}\n{ratio} · {heading}", figure(one), figure(five), figure(fifteen))
 }

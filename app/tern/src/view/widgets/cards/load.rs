@@ -30,7 +30,10 @@ use tern_icons::Icon;
 
 use super::Card;
 use crate::{
-	view::widgets::{draw::SPAN, face::Cx},
+	view::widgets::{
+		draw::SPAN,
+		face::{Cx, logical_cpus},
+	},
 	widgets::Builtin,
 };
 
@@ -229,11 +232,7 @@ impl Card for LoadCard {
 					<span class="wgc-title">{tr!("widgets.cards_load.load_average")}</span>
 					<span class="wgc-meta">
 						if let Model::Ready(r) = model {
-							{if r.cores == 1 {
-								tr!("widgets.cards_load.label_1_core").into_owned()
-							} else {
-								tr!("widgets.cards_load.cores", value = stencil_i18n::Arg::display(&r.cores))
-							}}
+							{logical_cpus(r.cores)}
 						}
 					</span>
 				</div>
@@ -341,7 +340,7 @@ fn hero(doc: &mut Document, parent: NodeId, r: &Ready) -> NodeId {
 				<span class="wgc-cap">{tr!("widgets.cards_load.per_cpu", value = format!("{share:.2}"))}</span>
 			</div>
 			<p class="wgc-load-say">
-				<span class="wgc-load-word">"1×"</span>" "<span>{tr!("widgets.cards_load.one_times")}</span>
+				<span>{tr!("widgets.cards_load.one_times")}</span>
 			</p>
 		</div>
 	)
