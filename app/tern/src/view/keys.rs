@@ -46,7 +46,7 @@
 //! | ⌘K | palette |
 //! | ⌘ ⌘ (⌘ tapped twice) | ask Carly; again while she has the keys: close her |
 //! | ⇧⌘P | the palette's commands alone (its Commands scope; `>` in the palette lists them too, ⌫ on the empty query goes to Files) |
-//! | ⌘T | new browser tab in a focused browser block; otherwise a new Tern tab |
+//! | ⌘T | new browser tab in a focused browser block (PCs: Ctrl+T); otherwise a new Tern tab in the focused pane's directory (a shell or an agent, per Settings › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |
