@@ -904,6 +904,9 @@ struct Cache {
 	inks:     Inks,
 	/// The base text style and the `font-family` value it was built from.
 	style:    Option<(TextStyle, Value, f32)>,
+	/// The [`text::FontSystem::cascade_generation`] the clusters were shaped
+	/// at: one shaped before a fallback font was found shows a missing glyph.
+	cascade:  u64,
 	/// The baseline within a row.
 	baseline: f32,
 	/// A paragraph to call `glyph_key` on.
@@ -931,16 +934,19 @@ impl Painted for TextPainted {
 	}
 }
 
-/// Brings the base text style up to date (font family or size changed):
-/// true when it changed.
+/// Brings the base text style up to date (font family or size changed, or
+/// the fonts characters fall back to): true when it changed.
 fn update_style(cache: &mut Cache, cx: &mut PaintCx<'_>, m: Metrics) -> bool {
 	let family = cx.style.get(Property::FontFamily);
+	let cascade = cx.fonts.cascade_generation();
 	if let Some((_, f, size)) = &cache.style
 		&& f == family
 		&& *size == m.font
+		&& cache.cascade == cascade
 	{
 		return false;
 	}
+	cache.cascade = cascade;
 	let mut style = text_style(cx.style);
 	style.size = m.font;
 	style.line_height = LineHeight::Px(m.h);
