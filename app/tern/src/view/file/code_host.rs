@@ -177,24 +177,26 @@ pub(in crate::view) fn open(app: &mut Tern, id: u64, target: &OpenTarget, mods: 
 				Where::Replace(id)
 			};
 			let open = Open { file, line: *line, col: *col, how };
-			let opened = open_from(app, open, plugins::Origin::Link);
-			// A Markdown file scrolls to the heading its text names once
-			// that arrives; a scene's viewpoint binds once its model view
-			// parsed it.
-			if let (Some(name), Some(block)) = (
-				fragment,
-				opened
-					.block()
-					.and_then(|b| app.session.pane_mut(b))
-					.and_then(Pane::file_mut),
-			) {
-				if block.kind == Kind::Markdown {
-					block.heading = Some(name.clone());
-				} else {
-					block.viewpoint = Some(name.clone());
+			let fragment = fragment.clone();
+			open_linked(app, open, move |app, opened| {
+				// A Markdown file scrolls to the heading its text names once
+				// that arrives; a scene's viewpoint binds once its model view
+				// parsed it.
+				if let (Some(name), Some(block)) = (
+					fragment,
+					opened
+						.block()
+						.and_then(|b| app.session.pane_mut(b))
+						.and_then(Pane::file_mut),
+				) {
+					if block.kind == Kind::Markdown {
+						block.heading = Some(name);
+					} else {
+						block.viewpoint = Some(name);
+					}
+					app.render();
 				}
-				app.render();
-			}
+			});
 		},
 		OpenTarget::Url(url) => {
 			if crate::view::routed_link(app, id, url, mods)
@@ -392,7 +394,7 @@ pub(in crate::view) fn vim_ex(app: &mut Tern, id: u64, cmd: stencil_vim::ExComma
 		},
 		ExCommand::Edit(path) => {
 			if let Some(file) = linked_file(app, id, &path) {
-				open_from(app, Open::new(file, Where::Replace(id)), plugins::Origin::Link);
+				open_linked(app, Open::new(file, Where::Replace(id)), |_, _| {});
 			}
 		},
 		ExCommand::Split { vertical, path } => {
@@ -411,7 +413,9 @@ pub(in crate::view) fn vim_ex(app: &mut Tern, id: u64, cmd: stencil_vim::ExComma
 				} else {
 					Where::Below
 				};
-				super::open(app, Open::new(file, how));
+				look_up(app, file, move |app, file, _| {
+					open_resolved(app, Open::new(file, how), false);
+				});
 			}
 		},
 		ExCommand::SetOption(_) | ExCommand::NoHlSearch => {},
