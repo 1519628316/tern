@@ -69,6 +69,7 @@ versions (`src/changelog.rs`).
 ### Breaking Changes
 
 - `tern.fs.remove` returns an awaitable so slow deletes no longer freeze the window; handle errors and dependent work in `:next`
+- Chats whose subagents made thousands of tool calls no longer stutter with every update
 
 ## 1.0.7
 
