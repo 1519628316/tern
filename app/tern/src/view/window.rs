@@ -1838,7 +1838,10 @@ impl Doc for Tern {
 		#[cfg(target_os = "macos")]
 		super::permissions::tick(self);
 		#[cfg(native)]
-		if !self.plugins.settled() && self.session.local_settled() {
+		if !self.plugins.settled()
+			&& self.session.local_settled()
+			&& !self.session.loading_local_plugins()
+		{
 			crate::plugins::window_start(self);
 		}
 		// Output past the last poll's parse budget: parse the next share now,

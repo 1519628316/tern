@@ -1397,6 +1397,37 @@ fn a_queued_event_drains_and_returns_to_idle_without_listeners() {
 	}
 }
 
+/// `window_start` may message a host half (`cx.hosts:send`), so it waits for
+/// the ones this window is still loading.
+#[test]
+fn window_start_waits_for_the_host_halves_loading_here() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("window_start", function() table.insert(heard, "started") end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	app.plugins.registry.settled = false;
+	let loading = app.session.hold_local_plugins();
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	let frame = |app: &mut Tern, t| {
+		app.session.waker().wake();
+		let _ = stencil_window::Doc::tick(app, t);
+		stencil_window::update(app, t);
+	};
+	frame(&mut app, 16.0);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty(), "started before the host halves");
+	drop(loading);
+	frame(&mut app, 32.0);
+	frame(&mut app, 48.0);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["started"]);
+}
+
 /// A program that exits without a final shell integration mark.
 struct Exited(i32);
 

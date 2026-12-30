@@ -878,6 +878,25 @@ impl Session {
 		self.plugin.loading = Some(LocalLoad { ready, starts, _claim: claim });
 	}
 
+	/// Whether this machine's host halves are still loading here: until then
+	/// a window half's `cx.hosts:send` finds no one to answer it.
+	#[cfg(native)]
+	pub const fn loading_local_plugins(&self) -> bool {
+		cfg_select! {
+			desktop => self.plugin.loading.is_some(),
+			_ => false,
+		}
+	}
+
+	/// Leaves the local host halves loading until the returned guard drops.
+	#[cfg(all(test, desktop))]
+	pub(crate) fn hold_local_plugins(&mut self) -> impl Sized + use<> {
+		let (report, ready) = flume::bounded(1);
+		let (claim, _) = flume::bounded(0);
+		self.plugin.loading = Some(LocalLoad { ready, starts: IndexMap::new(), _claim: claim });
+		report
+	}
+
 	/// Installs a loaded runtime before starting the panes that need it.
 	#[cfg(desktop)]
 	fn poll_local_plugins(&mut self) -> bool {
