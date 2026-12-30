@@ -65,6 +65,10 @@ versions (`src/changelog.rs`).
 
 - The context meter in Claude Code chats fills toward the point where Claude auto-compacts, not the model's full window, once Claude's ACP adapter reports it
 
+#### macOS
+
+- Tern draws its first text sooner after launch
+
 ### Fixed
 
 - Moving blocks with attached decorations during a view update could freeze the window
