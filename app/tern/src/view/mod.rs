@@ -1897,7 +1897,9 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 				.and_then(|h| crate::plugins::how(&h, app.session.focus_id()))
 				.unwrap_or(how);
 			let file = file::FileRef { host, path: std::path::PathBuf::from(path) };
-			file::open(app, file::Open::new(file, how));
+			file::look_up(app, file, move |app, file, _| {
+				file::open_resolved(app, file::Open::new(file, how), false);
+			});
 		},
 		Some(Decision::Block { kind, args }) => {
 			let (host, cwd) = match app.session.pane(id) {
@@ -1919,7 +1921,8 @@ pub(crate) fn routed_link(app: &mut Tern, id: u64, url: &str, mods: stencil_ui::
 /// heading it names ([`reveal_heading`]), a file in a file block
 /// (`routes`: through the plugins' `tern.route.open` handlers first), a
 /// folder in the Files pane, a web link in a browser block or the browser,
-/// anything else but a [`plugin_scheme`] through the system.
+/// anything else but a [`plugin_scheme`] through the system. A file or
+/// folder on this machine opens once its disk answered ([`file::look_up`]).
 pub(crate) fn follow_link(
 	app: &mut Tern,
 	id: u64,
@@ -1944,33 +1947,35 @@ pub(crate) fn follow_link(
 		None => (file::link_path(app, id, url), true),
 	};
 	if let Some((path, line, col)) = target {
-		if written && crate::session::hosts::on_this_machine(host) && !path.exists() {
-			app.session.out.toast(crate::session::Toast {
-				level: stencil_kit::ToastLevel::Error,
-				text:  stencil_i18n::tr!("core.view.file_not_found").into_owned(),
-				sub:   path.display().to_string(),
-				pane:  Some(id),
-			});
-			app.render();
-			return;
-		}
-		app.session.focus(id);
-		#[cfg(native)]
-		if host == crate::session::hosts::LOCAL && path.is_dir() {
-			files::open_dir(app, &file::FileRef { host, path });
-			return;
-		}
-		let how = if mods.alt {
-			file::Where::Beside
-		} else {
-			file::Where::Default
-		};
-		let open = file::Open { file: file::FileRef { host, path }, line, col, how };
-		if routes {
-			file::open_from(app, open, crate::plugins::Origin::Link);
-		} else {
-			file::open_link(app, open);
-		}
+		let named = file::FileRef { host, path };
+		file::look_up(app, named.clone(), move |app, file, kind| {
+			if written && kind == crate::pathlink::Kind::Missing {
+				app.session.out.toast(crate::session::Toast {
+					level: stencil_kit::ToastLevel::Error,
+					text:  stencil_i18n::tr!("core.view.file_not_found").into_owned(),
+					sub:   named.path.display().to_string(),
+					pane:  Some(id),
+				});
+				app.render();
+				return;
+			}
+			app.session.focus(id);
+			if kind == crate::pathlink::Kind::Dir {
+				files::open_dir(app, &named);
+				return;
+			}
+			let how = if mods.alt {
+				file::Where::Beside
+			} else {
+				file::Where::Default
+			};
+			let open = file::Open { file, line, col, how };
+			if routes {
+				file::open_found(app, open, |_, _| {});
+			} else {
+				file::open_resolved(app, open, true);
+			}
+		});
 		return;
 	}
 	// A GitHub page opens in a GitHub block; ⌥ opens it as a web page,

@@ -72,6 +72,7 @@ versions (`src/changelog.rs`).
 - Settings › Agents could freeze the window while a settings save was in progress
 - Previewing or opening a code file could freeze the window on Linux while the system started a syntax parser
 - Opening or restarting a pane without a session daemon could freeze the window while plugins started
+- Opening a link to a file on a disk or network share that was slow to answer could freeze the window
 
 #### omp & agent chats
 

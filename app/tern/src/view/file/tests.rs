@@ -1058,6 +1058,52 @@ fn a_slow_editorconfig_does_not_hold_the_window() {
 	});
 }
 
+/// A followed link's file is looked up off the window's thread, so a disk or
+/// mount slow to answer leaves the window running, and what it names is
+/// opened from the link's pane once the answer lands.
+#[cfg(all(desktop, unix))]
+#[test]
+fn a_followed_link_does_not_wait_for_the_disk() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let root = dir.path().canonicalize().expect("dir");
+	let (mut app, block) = window_on(&hub(), &root);
+	let follow = |app: &mut Tern, target: &Path| {
+		let target = target.to_string_lossy();
+		let asked = Instant::now();
+		crate::view::follow_link(app, block, &target, Modifiers::default(), true);
+		asked.elapsed()
+	};
+	let shown = |app: &Tern, file: &FileRef| !app.session.blocks_showing(file).is_empty();
+
+	let file = file_in(&root, "linked.txt", "linked");
+	let alias = root.join("alias.txt");
+	std::os::unix::fs::symlink(&file.path, &alias).expect("alias");
+	let took = follow(&mut app, &alias);
+	assert!(!shown(&app, &file), "looked up on the window's thread, which took {took:?}");
+	until(&mut app, "the linked file", |app| shown(app, &file));
+
+	let elsewhere = tempfile::tempdir().expect("tmp");
+	let folder = elsewhere.path().canonicalize().expect("folder");
+	follow(&mut app, &folder);
+	until(&mut app, "the linked folder in the Files pane", |app| {
+		app.session
+			.files
+			.root()
+			.is_some_and(|r| r.key.path == folder)
+	});
+
+	let panes = app.session.panes.len();
+	follow(&mut app, &root.join("gone.txt"));
+	let missing = stencil_i18n::tr!("core.view.file_not_found");
+	until(&mut app, "the missing file's toast", |app| {
+		let ui = &app.ui;
+		ui.children(ui.body())
+			.iter()
+			.any(|&n| ui.has_class(n, "toast") && ui.text_content(n).contains(missing.as_ref()))
+	});
+	assert_eq!(app.session.panes.len(), panes, "a missing file opens nothing");
+}
+
 /// A function that calls itself, one nobody calls and a call from outside,
 /// where the mock language server expects them.
 const TWICE: &str =

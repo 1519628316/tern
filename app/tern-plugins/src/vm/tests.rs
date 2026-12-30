@@ -1005,6 +1005,7 @@ fn remove_result(vm: &Vm, path: &str) -> Result<Value, String> {
 		thread::sleep(Duration::from_millis(5));
 	}
 }
+
 fn write_result(vm: &Vm, path: &str, bytes: &str) -> Result<(), String> {
 	let fs: Table = vm.api().get("fs").unwrap();
 	let write: Function = fs.get("write").unwrap();
