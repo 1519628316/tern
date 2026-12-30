@@ -1268,6 +1268,7 @@ const fn topic(command: Command) -> usize {
 		| Command::MissionControl
 		| Command::ToggleTabOrientation
 		| Command::Tabs(_)
+		| Command::GroupTabs(_)
 		| Command::Sidebar
 		| Command::SwitchHost
 		| Command::AddRemoteHost
