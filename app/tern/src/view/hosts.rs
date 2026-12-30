@@ -265,7 +265,8 @@ fn user_input(ui: &Document, card: NodeId) -> Option<NodeId> {
 		.and_then(|nodes| nodes.into_iter().next())
 }
 
-/// The remote button leads the bar; the account and peers follow the bell.
+/// The remote button leads the bar. The account follows the bell except in
+/// Rail's column, where it sits between the host and session rows.
 /// Both keep their own identity as the active session changes.
 pub fn mount(app: &mut Tern) {
 	let lead = tabbar::lead(app);
@@ -274,7 +275,10 @@ pub fn mount(app: &mut Tern) {
 		<button id="tn-host-tab" class="tn-host-tab" aria-haspopup="dialog" aria-expanded="false" on:click={ToggleHost}/>
 	);
 	app.ui.insert_before(lead, bar, Some(before));
-	let peers = render_stack(app);
+	let strip = tabbar::strip(app);
+	let peers = ui!(retain &mut app.ui, strip =>
+		<button id="tn-peers" class="tn-peers" hidden aria-haspopup="dialog" aria-expanded="false" on:click={ToggleHost}/>
+	);
 	for button in [bar, peers] {
 		app.ui.on_action::<ToggleHost>(button, move |doc, _| {
 			super::defer(doc, move |app| toggle_popover(app, button));
@@ -286,7 +290,11 @@ pub fn mount(app: &mut Tern) {
 
 pub(in crate::view) fn install(app: &mut Tern) {
 	let bar = bar_button(&app.ui);
-	reactive::install::<Hosts>(&mut app.ui, bar, ());
+	let peers = app
+		.ui
+		.get_element_by_id("tn-peers")
+		.expect("mounted peer stack");
+	reactive::install::<Hosts>(&mut app.ui, bar, peers);
 	#[cfg(native)]
 	app.subscribe(app.stage.root(), &[Capability::Hosts], poll);
 }
@@ -319,12 +327,12 @@ fn host_title(host: &Host, action: &str) -> String {
 }
 
 impl Reaction for Hosts {
-	type Props = ();
+	type Props = NodeId;
 
 	const PHASE: Phase = Phase::Layout;
 	const SHEET: Option<(&'static str, &'static stencil_ui::Sheet)> = Some(("tn-hosts", &HOSTS));
 
-	fn react(app: &mut Tern, bar: NodeId, _: &(), _: Change) {
+	fn react(app: &mut Tern, bar: NodeId, &peers: &NodeId, _: Change) {
 		let s = &app.session;
 		let current = s.host(s.current_host()).filter(|h| !h.is_local());
 		let title = current.map_or_default(|h| host_title(h, &tr!("stage.hosts.host_details")));
@@ -337,12 +345,18 @@ impl Reaction for Hosts {
 				}
 			</button>
 		);
-		render_stack(app);
+		render_stack(app, peers);
 		if let Some(pop) = app.hosts.popover {
-			if app.session.host(pop.host).is_some() {
-				render_popover(app);
-			} else {
+			if pop
+				.invoker
+				.is_some_and(|node| app.ui.attr(node, "hidden").is_some())
+			{
+				// The exit animation would follow the hidden anchor to the origin.
+				dismiss_popover(app, false);
+			} else if app.session.host(pop.host).is_none() {
 				close_popover(app);
+			} else {
+				render_popover(app);
 			}
 		}
 		sync_dialog(app);
@@ -453,9 +467,19 @@ pub(super) fn initial(name: &str) -> String {
 /// Most initials a peer stack shows before `+N`.
 const STACK: usize = 3;
 
-/// Keeps the account at the end of the strip as other clients come and go.
-fn render_stack(app: &mut Tern) -> NodeId {
-	let strip = tabbar::strip(app);
+/// Move the button itself so keyboard order follows the visible rows.
+fn render_stack(app: &mut Tern, stack: NodeId) {
+	let rail = super::shell::layout(app) == Some(crate::settings::Layout::Rail)
+		&& !super::vtabs::vertical(app);
+	let parent = if rail {
+		tabbar::lead(app)
+	} else {
+		tabbar::strip(app)
+	};
+	if app.ui.parent(stack) != Some(parent) {
+		let before = rail.then(|| sessions::bar(app));
+		app.ui.insert_before(parent, stack, before);
+	}
 	let me = account::signed_in_as(app).map(str::to_owned);
 	let next = others(app, app.session.current_host());
 	let names: Vec<&str> = next.iter().map(|o| o.name.as_str()).collect();
@@ -476,9 +500,8 @@ fn render_stack(app: &mut Tern) -> NodeId {
 		),
 	};
 	let mut avatar = None;
-	let stack = ui!(retain &mut app.ui, strip =>
-		<button id="tn-peers" class="tn-peers" hidden={me.is_none() && next.is_empty()} title={&title}
-			aria-label={&title} aria-haspopup="dialog" aria-expanded="false" on:click={ToggleHost}>
+	ui!(patch &mut app.ui, stack =>
+		<button hidden={me.is_none() && next.is_empty()} title={&title} aria-label={&title}>
 			for other in next.iter().take(STACK), key = other.chain.clone() {
 				<span class={tint(other.conn)} aria-hidden="true">{initial(&other.name)}</span>
 			}
@@ -494,7 +517,6 @@ fn render_stack(app: &mut Tern) -> NodeId {
 	if let Some(node) = avatar {
 		paint_avatar(&mut app.ui, node, &app.picture);
 	}
-	stack
 }
 
 fn paint_avatar(doc: &mut Document, node: NodeId, picture: &Picture) {
@@ -632,19 +654,27 @@ fn place_popover(app: &mut Tern) {
 
 /// Closes the host popover.
 pub fn close_popover(app: &mut Tern) {
+	dismiss_popover(app, true);
+}
+
+fn dismiss_popover(app: &mut Tern, animate: bool) {
 	if let Some(pop) = app.hosts.popover.take()
 		&& app.ui.contains(pop.back)
 	{
-		// A seated card drains back into the dock first (`dock.css`).
 		let back = pop.back;
-		let card = app.ui.children(back).first().copied().unwrap_or(back);
-		app.ui.retire_top_layer(back);
-		app.ui.set_attr(back, "inert", true);
-		stencil_kit::motion::leave(&mut app.ui, card, move |ui| {
-			if ui.contains(back) {
-				ui.remove(back);
-			}
-		});
+		if animate {
+			// A seated card drains back into the dock first (`dock.css`).
+			let card = app.ui.children(back).first().copied().unwrap_or(back);
+			app.ui.retire_top_layer(back);
+			app.ui.set_attr(back, "inert", true);
+			stencil_kit::motion::leave(&mut app.ui, card, move |ui| {
+				if ui.contains(back) {
+					ui.remove(back);
+				}
+			});
+		} else {
+			app.ui.remove(back);
+		}
 		if let Some(button) = pop.invoker {
 			app.ui.set_attr(button, "aria-expanded", "false");
 		}
@@ -2691,6 +2721,68 @@ mod tests {
 			assert!(button.x >= app.ui.rect(bell).raw().right());
 			assert!(card.x <= button.center().x && card.right() >= button.center().x);
 			assert!(card.right() <= width && card.y >= button.bottom());
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn losing_the_last_peer_only_dismisses_the_menu_opened_from_the_stack() {
+		use super::super::remoteworld::Remote;
+		use crate::{session::Session, settings::Settings};
+
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let host = app.session.stage_host("me@devbox").unwrap();
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.new_space_on(host, None);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let stack = app.ui.get_element_by_id("tn-peers").unwrap();
+		for button in [stack, bar_button(&app.ui)] {
+			Remote::PeerJoin("studio".into(), "alice@github".into())
+				.run(&mut app)
+				.unwrap();
+			stencil_window::update(&mut app, 1000.0);
+			assert!(app.ui.rendered(stack));
+			toggle_popover(&mut app, button);
+			assert!(popover_open(&app));
+			Remote::PeerLeave("studio".into()).run(&mut app).unwrap();
+			assert_eq!(popover_open(&app), button != stack);
+			assert_eq!(app.ui.query_all(".tn-hp").unwrap().is_empty(), button == stack);
+		}
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn rail_keeps_the_host_before_the_account_in_both_visual_and_keyboard_order() {
+		use crate::{
+			session::Session,
+			settings::{Layout, Settings, TabOrientation},
+		};
+
+		let settings = Settings { tabs: TabOrientation::Horizontal, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let host = app.session.stage_host("me@devbox").unwrap();
+		app.session.set_host_state(host, HostState::Connected);
+		app.session.new_space_on(host, None);
+		account::Script::SignedIn { name: None, picture: None }
+			.run(&mut app)
+			.unwrap();
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let account = app.ui.get_element_by_id("tn-peers").unwrap();
+		let host = bar_button(&app.ui);
+		for (time, layout) in [(1000.0, Layout::Rail), (2000.0, Layout::Tiles)] {
+			app.session.set_layout(layout);
+			app.render();
+			stencil_window::update(&mut app, time);
+			let stops = app.ui.tab_stops(tabbar::strip(&app));
+			let index = |button| stops.iter().position(|&node| node == button).unwrap();
+			if layout == Layout::Rail {
+				assert_eq!(index(account), index(host) + 1);
+				assert!(app.ui.rect(host).raw().bottom() <= app.ui.rect(account).raw().y);
+			} else {
+				let bell = super::super::inbox::badge_button(&app).unwrap();
+				assert!(index(account) > index(bell));
+				assert!(app.ui.rect(account).raw().x >= app.ui.rect(bell).raw().right());
+			}
 		}
 	}
 

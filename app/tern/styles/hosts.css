@@ -213,7 +213,6 @@
    others at the end (tabs.css keeps the bare stack in the head row of
    vertical tabs) */
 	html.lay-rail.tabs-h :scope.tn-peers {
-		order: -1;
 		justify-content: flex-start;
 		width: 100%;
 		margin: 0 0 4px;
