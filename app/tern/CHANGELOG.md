@@ -40,6 +40,7 @@ versions (`src/changelog.rs`).
 - Closing or switching away from a video or audio file could freeze the window
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+- Settings › Agents could freeze the window while a settings save was in progress
 
 #### omp & agent chats
 

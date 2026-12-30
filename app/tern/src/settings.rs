@@ -1829,6 +1829,25 @@ impl Settings {
 		saved::<Saved>().tray_icon
 	}
 
+	/// Reads a pane's first-run ACP answer without waiting for queued window
+	/// saves.
+	#[cfg(desktop)]
+	pub(crate) fn saved_auto_acp() -> Option<bool> {
+		#[derive(Default, Deserialize)]
+		#[serde(default)]
+		struct Saved {
+			agents: Agents,
+		}
+
+		#[derive(Default, Deserialize)]
+		#[serde(default)]
+		struct Agents {
+			auto_acp: Option<bool>,
+		}
+
+		saved::<Saved>().agents.auto_acp
+	}
+
 	/// The saved [`Settings::share_sessions`] alone, or the default: what
 	/// the tray's Share Sessions row checks each time the file changes,
 	/// without building every setting.

@@ -609,21 +609,60 @@ pub fn push_line(app: &crate::view::Tern) -> Option<String> {
 	crate::view::phone::client(app).then(|| crate::view::push::status(app).line())
 }
 
+/// Reads the local pane's first-run answer off the UI thread. The sheet owns
+/// the read so rebuilding the page or searching does not start another one.
+#[cfg(desktop)]
+fn read_acp_answer(doc: &mut Document, prefs: kit::Prefs, model: &TernPrefsModel) {
+	use stencil_thread::{Qos, blocking};
+
+	struct Reading;
+
+	let root = prefs.root();
+	if model.ephemeral
+		|| model.remote_host.is_some()
+		|| model.settings.agents.auto_acp.is_some()
+		|| doc.state::<Reading>(root).is_some()
+	{
+		return;
+	}
+	doc.set_state(root, Reading);
+	let (tx, rx) = flume::bounded(1);
+	let wake = doc.receive(root, rx, move |doc, answer: Option<bool>| {
+		doc.take_state::<Reading>(root);
+		let Some(answer) = answer else { return };
+		let changed = super::with_model(doc, prefs, |model| {
+			let local = &mut model.settings.agents.auto_acp;
+			if local.is_some() {
+				return false;
+			}
+			*local = Some(answer);
+			answer && model.remote_host.is_none()
+		});
+		if changed
+			&& (prefs.page::<super::Page>(doc) == Some(super::Page::Agents)
+				|| !prefs.query(doc).is_empty())
+		{
+			kit::refresh(doc, prefs);
+			kit::sync(doc, prefs);
+		}
+	});
+	if let Err(error) = blocking::run(Qos::User, move || {
+		if tx.send(crate::settings::Settings::saved_auto_acp()).is_ok() {
+			wake.wake();
+		}
+	}) {
+		doc.take_state::<Reading>(root);
+		tracing::warn!(%error, "could not read the pane's ACP chat answer");
+	}
+}
+
 /// ACP chats: typed agent CLIs open as ACP chats (`auto_acp`); then a group
 /// per built-in agent under its name: its CLI, adapter and install, whether
 /// it opens as an ACP chat (`keep_tui`) and whether it uses its own tools
 /// (`own_tools`), each on its own labeled row.
 #[cfg(desktop)]
 fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
-	// A pane may have answered the first-run question when an agent CLI was
-	// typed; show what it saved (the answer is the host's) while this window
-	// has not answered itself.
-	if model.remote_host.is_none()
-		&& host_agents(model).auto_acp.is_none()
-		&& let Some(saved) = crate::settings::Settings::load().agents.auto_acp
-	{
-		host_agents(model).auto_acp = Some(saved);
-	}
+	read_acp_answer(doc, prefs, model);
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.acp_chats"));
 	switch(
 		doc,
