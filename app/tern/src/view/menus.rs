@@ -1177,7 +1177,8 @@ fn correct(app: &mut Tern, id: u64, typo: &Misspelling, guess: &str) {
 
 /// The pane menu's items for `url`, the link under the press in pane `id`,
 /// then a separator: a web link opens in a Tern browser block or the
-/// default browser (`target` first), a `file://` link in a file block (as
+/// default browser (`target` first; one to a remote host's `localhost` also
+/// through a forwarded port, [`browser::open_forwarded`]), a `file://` link in a file block (as
 /// a click does; so is a link that is a path), anything else in its default
 /// app; the link (a file's path) copies. A file on this machine also opens
 /// in its default app and shows in Finder / Explorer. A `hyperlink` (OSC 8)
@@ -1253,6 +1254,17 @@ pub(super) fn link_items(
 		match target {
 			LinkTarget::Tern => items.extend([inside, outside]),
 			LinkTarget::Browser => items.extend([outside, inside]),
+		}
+		// The default browser cannot reach the host's `localhost` by itself.
+		#[cfg(desktop)]
+		if app.session.forwards_page(host, &url) {
+			items.push(open_item(
+				stencil_i18n::tr!("core.menus.forward_port_and_open"),
+				Icon::Forward,
+				&url,
+				hyperlink,
+				move |app, url| browser::open_forwarded(app, host, &url),
+			));
 		}
 		copy_item(&stencil_i18n::tr!("core.menus.copy_link"), url)
 	} else {

@@ -805,3 +805,57 @@ fn lens_bar_selected_option_stays_legible_when_backdrop_flips() {
 		 {mdl_ic_bg:?}"
 	);
 }
+
+/// Only a link to the `localhost` of a remote host that forwards
+/// connections offers its page to the default browser through a port here.
+#[cfg(desktop)]
+#[test]
+fn a_remote_localhost_link_offers_to_forward_its_port() {
+	use crate::{
+		daemon::{
+			client::{self, Welcome},
+			identity::Identity,
+			remote::Service,
+			wire,
+		},
+		session::{
+			Session,
+			hosts::{LOCAL, tagged},
+		},
+		settings::{LinkTarget, Settings},
+	};
+
+	let mut app = super::Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	let (client, _) = client::recording(wire::VERSION, None);
+	let welcome = Welcome {
+		ids:      1 << 20,
+		layout:   None,
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  wire::VERSION,
+		plugins:  None,
+		window:   None,
+	};
+	let host = app
+		.session
+		.attach_client("box", client, welcome)
+		.expect("a host");
+	let offered = |app: &super::Tern, host, url: &str| {
+		let id = tagged(host, 1);
+		super::menus::link_items(app, id, url.to_owned(), false, LinkTarget::Tern)
+			.iter()
+			.any(|item| item.label == "Forward port and open in default browser")
+	};
+	let page = "http://localhost:5173/app?x=1";
+	let service = |forward| Service { forward, ..Service::default() };
+	app.session.set_host_service(host, service(false));
+	assert!(!offered(&app, host, page), "the host forwards nothing for this login");
+	app.session.set_host_service(host, service(true));
+	for url in [page, "http://127.0.0.1:5173", "http://[::1]:5173/"] {
+		assert!(offered(&app, host, url), "{url}");
+		assert!(!offered(&app, LOCAL, url), "{url} is this machine's");
+	}
+	assert!(!offered(&app, host, "http://example.com:5173/"));
+	assert!(!offered(&app, host, "https://localhost:5173/"));
+}

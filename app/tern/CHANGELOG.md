@@ -16,6 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
+- **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser (macOS, Windows and Linux)
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 
 ### Changed

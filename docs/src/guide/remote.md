@@ -67,6 +67,21 @@ can't be reached or drops. **Remote panes reach localhost on** picks whose
 default) or this machine's. Settings › Sessions › At launch › Reconnect to
 remote hosts attaches the hosts the last window used when Tern starts.
 
+### Opening a remote dev server in your own browser
+
+Right-click an `http://localhost`, `127.0.0.1` or `[::1]` link in a remote
+pane and pick **Forward port and open in default browser**. Tern forwards
+that port from the pane's host to your computer, on the same port number
+when it is free and on another one otherwise, and opens the page there.
+Picking the same port again reuses the forward, which lasts until you
+disconnect the host.
+
+Only your computer can reach the forwarded port, and only the browser Tern
+opened gets through: another browser, or `curl`, gets `403 Forbidden`. After
+restarting the browser, open the link from Tern again. `https://` links
+can't be forwarded, and the item is missing when the host's access policy
+forwards nothing for your login.
+
 ## Starting an unattended Mac at boot
 
 To host **your own account** after a reboot *before any login*, run this on

@@ -64,6 +64,20 @@ pub(in crate::daemon) trait Transport: Send + Sync {
 	) -> Option<stencil_webview::WebAddresses> {
 		None
 	}
+	/// Readies page `url` of a network link's host's `localhost` for this
+	/// machine's default browser ([`Client::forward_page`]); `wake` as for
+	/// [`Self::page_addresses`].
+	///
+	/// # Errors
+	/// It is a local socket, or the page cannot be forwarded.
+	#[cfg(desktop)]
+	fn forward_page(
+		&self,
+		_url: &str,
+		_wake: &dyn Fn() -> stencil_thread::Wake,
+	) -> io::Result<crate::daemon::remote::LocalPage> {
+		Err(io::ErrorKind::Unsupported.into())
+	}
 	/// The files the link's pages asked for since the last call
 	/// ([`Client::page_asks`]).
 	#[cfg(native)]
