@@ -57,6 +57,12 @@ clipboard or pick where downloads go.
 ink, arrows, text and images that saves with the session. **Open canvas
 file…** opens one from a file. Carly can read and draw on canvases.
 
+With the Select tool, ⌘-click (Ctrl-click on Windows and Linux) to add an
+object to the selection. Click it again with the same key held to remove
+it. This works inside groups, too. Shift-click still toggles whole groups.
+Release ⌘ or Ctrl before double-clicking to edit text, crop an image or
+remove a line point. Otherwise the second click toggles the object again.
+
 **Bold** in the style panel applies to the words you select while editing a
 text box or a label, and to all of the text when the box itself is selected.
 The Sketch look's handwriting font has no bold; use the Clean or Mono look to
