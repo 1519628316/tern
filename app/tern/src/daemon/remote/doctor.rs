@@ -1472,7 +1472,10 @@ mod host {
 	fn paired_check(keys: &UserKeys) -> Option<Check> {
 		if let Err(error) = keys.paired() {
 			return Some(
-				Check::fail("paired", format!("the paired devices' keys do not count: {error}")).fix("make it a regular file of yours that nobody else can write"),
+				Check::fail("paired", format!("the paired devices' keys do not count: {error}")).fix(
+					"make it a regular file of yours, under 1 MiB and with no other hard link, that \
+					 nobody else can write",
+				),
 			);
 		}
 		let over_ssh = keys.over_ssh();
@@ -1486,8 +1489,8 @@ mod host {
 				),
 			)
 			.fix(format!(
-				"pair each device again (tern remote pair), then delete the lines ending in \
-				 `tern-paired` and a date from {authorized}"
+				"delete the lines ending in `tern-paired` and a date from {authorized}, then pair \
+				 each device again (tern remote pair)"
 			))
 		})
 	}

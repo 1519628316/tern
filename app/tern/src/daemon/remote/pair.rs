@@ -384,8 +384,8 @@ fn private(file: &std::fs::File) -> io::Result<bool> {
 	Ok(file.metadata()?.is_file() && stencil_os::fs::owned_by_me(file)?)
 }
 
-/// How long [`rewrite`] waits for another holder of the offers lock
-/// (briefly in tests, which hold it on purpose).
+/// How long [`lock`] waits for another holder (briefly in tests, which hold
+/// a lock on purpose).
 #[cfg(desktop)]
 const LOCK_WAIT: std::time::Duration = if cfg!(test) {
 	std::time::Duration::from_millis(200)
@@ -393,14 +393,17 @@ const LOCK_WAIT: std::time::Duration = if cfg!(test) {
 	std::time::Duration::from_secs(2)
 };
 
-/// Rewrites the offers file in `dir` with what `change` makes of its
-/// live offers (expired ones dropped first), holding the lock beside it
-/// throughout; returns what `change` returned.
+/// Locks the file `name` in `dir` (made if missing) for a change to it,
+/// against other threads and processes, until the returned file is dropped.
+/// The lock is on a file beside it, so readers never wait.
+///
+/// # Errors
+/// When another holder keeps it for [`LOCK_WAIT`], or it cannot be made.
 #[cfg(desktop)]
-fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
+pub(super) fn lock(dir: &Path, name: &str) -> io::Result<std::fs::File> {
 	use stencil_os::fs::{open_no_follow, private_files};
 	stencil_os::fs::private_dirs().recursive(true).create(dir)?;
-	let path = dir.join(format!(".{OFFERS}.lock"));
+	let path = dir.join(format!(".{name}.lock"));
 	let lock = open_no_follow(
 		&path,
 		private_files()
@@ -412,7 +415,7 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 	let deadline = std::time::Instant::now() + LOCK_WAIT;
 	loop {
 		match lock.try_lock() {
-			Ok(()) => break,
+			Ok(()) => return Ok(lock),
 			Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
 				std::thread::sleep(std::time::Duration::from_millis(20));
 			},
@@ -430,6 +433,15 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 			},
 		}
 	}
+}
+
+/// Rewrites the offers file in `dir` with what `change` makes of its
+/// live offers (expired ones dropped first), holding its lock throughout;
+/// returns what `change` returned.
+#[cfg(desktop)]
+fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
+	use stencil_os::fs::{open_no_follow, private_files};
+	let _held = lock(dir, OFFERS)?;
 	let mut live: Vec<Entry> = read(dir).into_iter().filter(|e| e.expires > now).collect();
 	let out = change(&mut live);
 	let text = live.iter().fold(String::new(), |mut text, e| {
@@ -448,7 +460,6 @@ fn rewrite<T>(dir: &Path, now: i64, change: impl FnOnce(&mut Vec<Entry>) -> T) -
 	if written.is_err() {
 		let _ = std::fs::remove_file(&tmp);
 	}
-	drop(lock);
 	written.map(|()| out)
 }
 

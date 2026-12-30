@@ -16,6 +16,7 @@
 //! [`pair`]: super::pair
 
 use std::{
+	collections::HashSet,
 	fs::{File, OpenOptions},
 	io::{self, Read as _, Write as _},
 	path::{Path, PathBuf},
@@ -24,6 +25,8 @@ use std::{
 use stencil_net::proof;
 use stencil_os::fs::{open_no_follow, private_dirs, private_files};
 use stencil_sshkey::{self as sshkey, AuthorizedKey, PublicKey};
+
+use super::pair;
 
 /// The paired keys' file in the service's state directory, in the format of
 /// `authorized_keys`.
@@ -80,10 +83,10 @@ impl UserKeys {
 				return Vec::new();
 			},
 		};
-		for listed in sshkey::authorized_keys(&text) {
-			paired.retain(|entry| entry.key.blob() != listed.key.blob());
-		}
-		let mut entries = proof::ssh::parse_authorized_keys(&text);
+		let mut entries: Vec<_> = sshkey::authorized_keys(&text).collect();
+		let listed: HashSet<_> = entries.iter().map(|entry| entry.key.blob()).collect();
+		paired.retain(|entry| !listed.contains(entry.key.blob()));
+		entries.retain(proof::ssh::honorable);
 		entries.append(&mut paired);
 		entries
 	}
@@ -104,15 +107,16 @@ impl UserKeys {
 	}
 
 	/// How many keys an older Tern's pairing left in `~/.ssh/authorized_keys`,
-	/// which an SSH server takes too: its lines as pairing wrote them, without
-	/// options.
+	/// which an SSH server takes too: the lines with pairing's comment, those
+	/// given options since included, as options limit an SSH login and do not
+	/// prevent it.
 	pub(super) fn over_ssh(&self) -> usize {
 		if self.paired.is_none() {
 			return 0;
 		}
 		read(&self.authorized).map_or(0, |text| {
 			sshkey::authorized_keys(&text)
-				.filter(|entry| entry.options.is_empty() && entry.key.comment().starts_with(COMMENT))
+				.filter(|entry| entry.key.comment().starts_with(COMMENT))
 				.count()
 		})
 	}
@@ -121,11 +125,12 @@ impl UserKeys {
 	/// <today>`; returns whether it added one. A key the file lists already
 	/// is not added again, nor is one `authorized_keys` lists with options:
 	/// that line decides. Creates the file (0600 on Unix) and its directory
-	/// (0700) when missing.
+	/// (0700) when missing. Blocks on another pairing.
 	///
 	/// # Errors
 	/// Not an Ed25519 key ([`io::ErrorKind::InvalidInput`]), a paired keys
-	/// file that does not count, or a file that cannot be read or written.
+	/// file that does not count or has no room, or a file that cannot be read
+	/// or written.
 	pub(super) fn pair(&self, key: &PublicKey, today: &str) -> io::Result<bool> {
 		if !matches!(key.key(), sshkey::Key::Ed25519(_)) {
 			return Err(io::Error::new(
@@ -144,9 +149,15 @@ impl UserKeys {
 			return Ok(false);
 		}
 		let path = self.paired.as_deref().unwrap_or(&self.authorized);
-		if let Some(dir) = path.parent().filter(|d| !d.is_empty()) {
+		let dir = path.parent().filter(|d| !d.is_empty());
+		if let Some(dir) = dir {
 			private_dirs().recursive(true).create(dir)?;
 		}
+		// Held from reading the paired keys to the end of the append, so that
+		// pairings at once neither outgrow the file nor list a key twice.
+		let _held = own
+			.then(|| pair::lock(dir.unwrap_or_else(|| Path::new(".")), PAIRED))
+			.transpose()?;
 		let mut options = private_files();
 		options.append(true).create(true);
 		let (mut file, existing) = if own {
@@ -169,6 +180,13 @@ impl UserKeys {
 		entry.set_comment(format!("{COMMENT}{today}"));
 		line.push_str(&entry.to_openssh());
 		line.push('\n');
+		// Past the limit no key in the file would count.
+		if own && (existing.len() + line.len()) as u64 > MAX_PAIRED {
+			return Err(io::Error::new(
+				io::ErrorKind::FileTooLarge,
+				format!("{} is full: delete the lines of devices no longer used", path.display()),
+			));
+		}
 		file.write_all(line.as_bytes())?;
 		file.sync_all()?;
 		Ok(true)
@@ -184,11 +202,12 @@ fn read(path: &Path) -> io::Result<String> {
 }
 
 /// Opens the paired keys file with `options` (to read it, at least) if only
-/// this user (or root; on Windows an administrator) could have written it.
+/// this user (or root; on Windows an administrator) could have written it,
+/// under this name alone: by another, SSH could be reading it.
 ///
 /// # Errors
-/// When it is a link, no regular file or someone else could have written
-/// it, or it cannot be opened.
+/// When it is a symbolic or hard link, no regular file or someone else could
+/// have written it, or it cannot be opened.
 fn open_paired(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 	let file = open_no_follow(path, options)?;
 	let meta = file.metadata()?;
@@ -196,13 +215,16 @@ fn open_paired(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
 	if !meta.is_file() {
 		return refused(String::from("not a regular file"));
 	}
+	if stencil_os::fs::links(&file)? > 1 {
+		return refused(String::from("it has another hard link"));
+	}
 	#[cfg(unix)]
 	if let Some(why) = stencil_os::strict::foreign_writers(&meta, stencil_os::user::uid()) {
 		return refused(why);
 	}
 	#[cfg(windows)]
-	if !stencil_os::fs::owned_by_me(&file)? {
-		return refused(String::from("another user made it"));
+	if !stencil_os::fs::written_only_by_me(&file)? {
+		return refused(String::from("another user made it or can write it"));
 	}
 	Ok(file)
 }
@@ -318,7 +340,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_device_an_older_tern_paired_stays_and_can_leave_ssh_in_either_order() {
+	fn a_device_an_older_tern_paired_stays_and_can_leave_ssh() {
 		let home = Home::new();
 		let (first, second) = (device(), device());
 		home.ssh_lists(&(old_line(&first) + &old_line(&second)));
@@ -334,6 +356,15 @@ mod tests {
 		assert!(home.entry(&first).is_some());
 		home.ssh_lists("");
 		assert!(home.entry(&first).is_some());
+		assert_eq!(home.keys.over_ssh(), 0);
+		// One given options since still logs in to SSH, and leaves it the way
+		// doctor says: its line deleted, then paired.
+		let third = device();
+		home.ssh_lists(&format!("no-port-forwarding {}", old_line(&third)));
+		assert_eq!(home.keys.over_ssh(), 1);
+		home.ssh_lists("");
+		assert!(home.keys.pair(&third, TODAY).expect("pairs"));
+		assert!(home.entry(&third).is_some());
 		assert_eq!(home.keys.over_ssh(), 0);
 	}
 
@@ -353,7 +384,6 @@ mod tests {
 		assert!(home.entry(&phone).is_some_and(|e| !e.port_forwarding()));
 		home.ssh_lists(&format!("from=\"10.0.0.0/8\" {line}\n"));
 		assert!(home.entry(&phone).is_none());
-		assert_eq!(home.keys.over_ssh(), 0, "a line its user changed is theirs");
 	}
 
 	#[test]
@@ -388,6 +418,76 @@ mod tests {
 		assert!(home.keys.pair(&device(), TODAY).is_err());
 		assert!(home.entry(&phone).is_none());
 		assert!(home.entry(&laptop).is_some(), "authorized_keys still counts");
+	}
+
+	#[test]
+	fn a_key_with_no_room_left_is_refused_and_the_paired_ones_stay() {
+		let home = Home::new();
+		let (phone, next) = (device(), device());
+		assert!(home.keys.pair(&phone, TODAY).expect("pairs"));
+		let text = std::fs::read_to_string(&home.tern).expect("read");
+		let line = text.lines().last().expect("a line").len() + 1;
+		let max = usize::try_from(MAX_PAIRED).expect("fits");
+		let fill = |room: usize| {
+			let padding = "#".repeat(max - text.len() - room - 1);
+			std::fs::write(&home.tern, format!("{text}{padding}\n")).expect("write");
+		};
+		fill(line - 1);
+		let full = home.keys.pair(&next, TODAY).expect_err("a byte short");
+		assert_eq!(full.kind(), io::ErrorKind::FileTooLarge);
+		assert!(home.entry(&phone).is_some(), "still connects");
+		assert!(home.entry(&next).is_none());
+		fill(line);
+		assert!(home.keys.pair(&next, TODAY).expect("fits exactly"));
+		assert!(home.entry(&phone).is_some() && home.entry(&next).is_some());
+	}
+
+	#[test]
+	fn pairing_waits_for_another_to_finish() {
+		let home = Home::new();
+		let phone = device();
+		let held = pair::lock(home.tern.parent().expect("a directory"), PAIRED).expect("lock");
+		let busy = home.keys.pair(&phone, TODAY).expect_err("another is at it");
+		assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
+		assert!(!home.tern.exists());
+		drop(held);
+		assert!(home.keys.pair(&phone, TODAY).expect("pairs"));
+	}
+
+	#[test]
+	fn a_paired_keys_file_ssh_reads_by_another_name_takes_no_key() {
+		let home = Home::new();
+		let (laptop, phone) = (device(), device());
+		let ssh = laptop.to_openssh() + "\n";
+		home.ssh_lists(&ssh);
+		std::fs::create_dir(home.tern.parent().expect("a directory")).expect("mkdir");
+		std::fs::hard_link(&home.ssh, &home.tern).expect("link");
+		assert!(home.keys.pair(&phone, TODAY).is_err());
+		assert_eq!(std::fs::read_to_string(&home.ssh).expect("read"), ssh);
+		assert!(home.keys.paired().is_err());
+		assert!(home.entry(&laptop).is_some(), "authorized_keys still counts");
+	}
+
+	#[cfg(windows)]
+	#[test]
+	fn a_paired_keys_file_others_can_write_counts_for_nothing() {
+		let home = Home::new();
+		let phone = device();
+		assert!(home.keys.pair(&phone, TODAY).expect("pairs"));
+		let grant = |rights: &str| {
+			let done = std::process::Command::new("icacls")
+				.arg(&home.tern)
+				.args(["/grant", &format!("*S-1-1-0:({rights})")])
+				.output()
+				.expect("icacls");
+			assert!(done.status.success(), "{done:?}");
+		};
+		grant("R");
+		assert!(home.entry(&phone).is_some(), "public keys are no secret");
+		grant("W");
+		assert!(home.keys.paired().is_err());
+		assert!(home.entry(&phone).is_none());
+		assert!(home.keys.pair(&device(), TODAY).is_err());
 	}
 
 	#[cfg(unix)]
