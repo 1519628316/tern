@@ -1145,7 +1145,7 @@ impl ArchiveView {
 						class:encrypted={node.encrypted} class:busy={busy_path == Some(node.path.as_str())}
 						type="button" role="treeitem" tabindex="-1"
 						aria-expanded={is_dir.then_some(if row.expanded { "true" } else { "false" })}
-						style:padding-left={BASE_PAD_PX + row.depth * INDENT_PX}
+						style:padding-left={BASE_PAD_PX + row.depth.min(MAX_INDENT) * INDENT_PX}
 						on:click={move |ui, ev| {
 							with_state::<ArchiveView, _>(ui, root, |ui, archive| {
 								archive.remember_row(ui, ev.current);
