@@ -503,7 +503,9 @@ pub(super) fn up(doc: &mut Document, hit: Option<NodeId>, mut p: PointerInput) -
 		doc.input.press = None;
 		doc.input.drag = None;
 		if let Some(release) = doc.input.mouse_release.take() {
-			if p.pos != press.origin
+			// A layer may open under the pointer, so a click's jitter must not
+			// choose from it.
+			if p.pos.distance(press.origin) > doc.host.tuning.touch_slop
 				&& let Some(hit) = hit
 				&& doc.inclusive_ancestors(hit).any(|n| n == press.capture)
 			{
@@ -804,7 +806,8 @@ pub(super) fn update_cursor(doc: &mut Document, pos: Vec2) {
 impl Document {
 	/// Hands the held primary or secondary mouse press to a new layer.
 	/// Cancels its old target and replaces its release and click with `choose`
-	/// only if the pointer releases away from the press point inside `owner`.
+	/// only if the pointer releases inside `owner`, farther than
+	/// [`crate::InputTuning::touch_slop`] from the press point.
 	pub fn track_mouse_release(
 		&mut self,
 		owner: NodeId,

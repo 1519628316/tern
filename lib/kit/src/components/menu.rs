@@ -1587,6 +1587,22 @@ mod tests {
 		}
 	}
 
+	/// A menu too tall for either side of the press opens over it: the few px
+	/// a click wanders are no drag to the row under the pointer.
+	#[test]
+	fn a_jittery_click_under_a_tall_menu_chooses_nothing() {
+		let log = Rc::default();
+		let button = PointerButton::Secondary;
+		let (mut doc, menu, origin) = held(rows(40, "Copy", &log), &log, button);
+		// Past the menu's padding, within the slop.
+		let at = origin + Vec2::new(8.0, 0.0);
+		let hit = doc.hit_test(at.x, at.y).expect("the menu");
+		assert!(doc.closest(hit, ".mi").is_some(), "a row is under the pointer");
+		mouse_up(&mut doc, at, button);
+		assert!(log.borrow().is_empty());
+		assert!(menu.is_open(&doc));
+	}
+
 	/// A document with a `viewport` and a button at (`x`, `y`) opening `menu`
 	/// below it.
 	fn open_under(menu: Menu, viewport: Vec2, x: f32, y: f32) -> (Document, NodeId, NodeId) {
