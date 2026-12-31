@@ -5058,9 +5058,13 @@ impl Session {
 	/// the window's ([`Self::hold_host`]): what its programs print waits
 	/// unparsed until it is let through.
 	pub fn release_screens(&mut self) {
-		let held = self.held_hosts();
+		let held = if self.hosts.iter().any(|h| h.link.held.is_some()) {
+			self.held_hosts()
+		} else {
+			Vec::new()
+		};
 		for pane in &mut self.panes {
-			if held.contains(&hosts::host_of(pane.id)) {
+			if !held.is_empty() && held.contains(&hosts::host_of(pane.id)) {
 				continue;
 			}
 			let mirrors = pane.tmux.iter_mut().flat_map(|t| &mut t.mirrors);
