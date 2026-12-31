@@ -65,11 +65,13 @@ impl Snippet {
 				for SendPath { file, folder } in paths.iter() {
 					let path = shown(&file.path, file.host, host, cwd).to_string_lossy();
 					// A raw newline can act as Enter without bracketed paste.
-					let quote = path.contains(|c: char| {
-						c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '\'')
-					});
+					// Any other name stays as it is on disk, backslashes and all.
+					let escape = path.contains(|c: char| c.is_control() || c == '"');
+					let quote = escape || path.contains(char::is_whitespace);
 					if quote {
 						text.push('"');
+					}
+					if escape {
 						text.extend(path.escape_debug());
 					} else {
 						text.push_str(&path);
@@ -362,7 +364,8 @@ mod tests {
 		assert_eq!(prompt(&["a b", "c"]), r#""a b" c "#);
 		assert_eq!(prompt(&["\"a", "b\"", "c"]), r#""\"a" "b\"" c "#);
 		assert_eq!(prompt(&["a b"]), r#""a b" "#);
-		assert_eq!(prompt(&["a\r\nb\t\u{1b}", r"a\nb"]), r#""a\r\nb\t\u{1b}" "a\\nb" "#);
+		assert_eq!(prompt(&["a\r\nb\t\u{1b}", r"a\nb"]), r#""a\r\nb\t\u{1b}" a\nb "#);
+		assert_eq!(prompt(&["a\u{202f}b", "it's"]), "\"a\u{202f}b\" it's ");
 	}
 
 	#[test]

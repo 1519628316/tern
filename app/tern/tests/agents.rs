@@ -130,11 +130,7 @@ fn files_menu_sends_the_mixed_selection_only_to_the_chosen_agent() {
 	run(&mut session, &format!("click {} {}", at.x, at.y));
 
 	// B is most recent. Pick A instead, then check both live prompts.
-	let child = if cfg!(windows) {
-		r#""src\\x""#
-	} else {
-		"src/x"
-	};
+	let child = if cfg!(windows) { r"src\x" } else { "src/x" };
 	let draft = format!("Draft:Asrc/ {child} a !");
 	for line in [
 		"picker down",
