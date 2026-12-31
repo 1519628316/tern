@@ -1009,6 +1009,10 @@
 		gap: 1px;
 	}
 
+	.da-side-rows {
+		flex: none;
+	}
+
 	.da-side-list .da-row,
 	.da-srow {
 		flex: none;
@@ -1031,6 +1035,10 @@
 			background: var(--fill-2);
 			color: var(--t1);
 			transition: none;
+		}
+		&.is-current {
+			background: var(--da-row-cur);
+			color: var(--t1);
 		}
 		&.on {
 			background: var(--fill-3);
@@ -1058,6 +1066,19 @@
 		&.is-warn {
 			color: var(--warn-ink);
 		}
+	}
+
+	.da-srow-fold .ico {
+		transition: transform 0.15s var(--ease);
+	}
+
+	.da-srow-fold.open .ico {
+		transform: rotate(90deg);
+	}
+
+	.da-srow-folder {
+		gap: 4px;
+		color: var(--t1);
 	}
 
 	.da-srow-dot {

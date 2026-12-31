@@ -23,6 +23,7 @@ mod cli;
 mod cloud;
 mod cross_session;
 mod daemon;
+mod disasm_navigator;
 mod disconnect_host;
 mod dock_ask;
 mod draft;
