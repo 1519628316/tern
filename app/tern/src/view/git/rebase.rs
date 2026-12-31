@@ -51,9 +51,12 @@ struct RebaseDrag {
 }
 
 /// Pending non-HEAD interactive rebase waiting for `Op::Checkout(source)` to
-/// succeed before opening the interactive rebase plan onto `target`.
+/// succeed, and for the snapshot that shows it, before opening the interactive
+/// rebase plan onto `target`.
 struct PendingRebaseStart {
 	rx:           flume::Receiver<Result<String, String>>,
+	/// The checkout succeeded.
+	checked_out:  bool,
 	source:       String,
 	target:       String,
 	target_label: String,
@@ -116,46 +119,38 @@ pub fn mount(app: &mut Tern, id: u64) {
 /// Polls any pending non-HEAD checkout waiting to open Interactive Rebase on
 /// block `id`.
 fn poll_pending_start(app: &mut Tern, id: u64) {
-	let ready = {
-		let Some(pending) = super::view_mut(app, id).and_then(|v| v.rebase.pending_start.take())
-		else {
-			return;
-		};
-		match pending.rx.try_recv() {
-			Ok(Ok(_)) => Some((pending.source, pending.target, pending.target_label)),
-			Ok(Err(_)) | Err(flume::TryRecvError::Disconnected) => None,
-			Err(flume::TryRecvError::Empty) => {
-				if let Some(view) = super::view_mut(app, id) {
-					view.rebase.pending_start = Some(pending);
-				}
-				return;
-			},
-		}
+	let Some(mut pending) = super::view_mut(app, id).and_then(|v| v.rebase.pending_start.take())
+	else {
+		return;
 	};
-	if let Some((source, target, target_label)) = ready {
-		if crate::view::phone::on(app) {
-			return;
+	if !pending.checked_out {
+		match pending.rx.try_recv() {
+			Ok(Ok(_)) => pending.checked_out = true,
+			Ok(Err(_)) | Err(flume::TryRecvError::Disconnected) => return,
+			Err(flume::TryRecvError::Empty) => {},
 		}
-		cancel_drag(app, id);
-		let auto_stash = app.session.settings.git.auto_stash_on_rebase;
-		super::with_repo(app, id, |repo, _| {
-			let source_lane = repo
-				.snap
-				.branches
-				.iter()
-				.find(|b| b.remote.is_none() && b.name == source)
-				.and_then(|b| repo.snap.commits.iter().position(|c| c.id == b.target))
-				.and_then(|i| repo.snap.layout.rows.get(i))
-				.map(|r| r.color);
-			repo.start_interactive_rebase(Some(target), target_label, auto_stash);
-			if let Some(session) = &mut repo.rebase {
-				session.head_branch = Some(source);
-				if let Some(lane) = source_lane {
-					session.head_lane = lane;
-				}
-			}
-		});
 	}
+	// A plan is made for the HEAD it starts from and closes when that moves:
+	// one made before the snapshot of the checkout would close right away.
+	let landed = pending.checked_out
+		&& super::repo(app, id)
+			.is_some_and(|r| r.snap.head.branch() == Some(pending.source.as_str()));
+	if !landed {
+		if let Some(view) = super::view_mut(app, id) {
+			view.rebase.pending_start = Some(pending);
+		}
+		return;
+	}
+	if crate::view::phone::on(app) {
+		return;
+	}
+	cancel_drag(app, id);
+	let auto_stash = app.session.settings.git.auto_stash_on_rebase;
+	super::with_repo(app, id, |repo, notes| {
+		if !keeps_open_plan(repo, notes) {
+			repo.start_interactive_rebase(Some(pending.target), pending.target_label, auto_stash);
+		}
+	});
 }
 
 /// Whether the user changed anything in `session`'s plan.
@@ -1181,8 +1176,13 @@ pub fn start_interactive_branch(
 	if let (Some(id), Some(rx)) = (id, rx)
 		&& let Some(view) = super::view_mut(app, id)
 	{
-		view.rebase.pending_start =
-			Some(PendingRebaseStart { rx, source: source.to_owned(), target, target_label });
+		view.rebase.pending_start = Some(PendingRebaseStart {
+			rx,
+			checked_out: false,
+			source: source.to_owned(),
+			target,
+			target_label,
+		});
 	}
 	app.render();
 }
