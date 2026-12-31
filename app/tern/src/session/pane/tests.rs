@@ -1,5 +1,8 @@
 use super::*;
-use crate::session::attach::tests::failures::{Host, window};
+use crate::{
+	daemon::wire::Reply,
+	session::attach::tests::failures::{Host, Watched, window},
+};
 
 /// Pane `id` holds a prompt sent while its program slept: in the composer
 /// of a chat on its screen, or with none there.
@@ -120,4 +123,61 @@ fn a_lost_draft_stays_due_when_its_host_is_lost_again() {
 	again.lost(&mut s);
 	assert!(s.pane(id).is_some_and(|p| p.keeps_text()));
 	shows_prompt(&s, id, false);
+}
+
+/// A prompt sent to a chat whose pane turns out to be gone stays as an
+/// unsent draft in its last text, also while a Retry waits or fails. It is
+/// due in the editor once a program took the place of that text, which does
+/// not hear it, and at once when the text has no composer to show it.
+#[test]
+fn a_prompt_waiting_for_a_gone_pane_stays_a_draft() {
+	for dropped in [None, Some(true), Some(false)] {
+		let mut w = Watched::synced();
+		holds_prompt(&mut w.s, w.id, true);
+		w.host.client.drops();
+		w.reconnects_without_it();
+		w.answer(true);
+		w.s.poll();
+		w.ended_with_text();
+		shows_prompt(&w.s, w.id, true);
+
+		let mut restart = w.restarts();
+		w.s.poll();
+		shows_prompt(&w.s, w.id, true);
+		if let Some(dropped) = dropped {
+			if dropped {
+				w.host.client.drops();
+			} else {
+				w.host.client.hear(Reply::Failed {
+					pane:       w.host.pane,
+					error:      String::from("no such program"),
+					terminal:   false,
+					restart_id: restart,
+				});
+			}
+			w.s.poll();
+			w.keeps_its_text();
+			shows_prompt(&w.s, w.id, true);
+			if dropped {
+				w.reconnects_without_it();
+			}
+			w.answer(true);
+			w.s.poll();
+			shows_prompt(&w.s, w.id, true);
+			w.asked();
+			restart = w.restarts();
+		}
+		w.restarted(restart);
+		assert!(w.pane().term.is_some());
+		shows_prompt(&w.s, w.id, false);
+	}
+
+	let mut w = Watched::synced();
+	holds_prompt(&mut w.s, w.id, false);
+	w.host.client.drops();
+	w.reconnects_without_it();
+	w.answer(true);
+	w.s.poll();
+	w.ended_with_text();
+	shows_prompt(&w.s, w.id, false);
 }

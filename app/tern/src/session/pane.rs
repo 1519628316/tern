@@ -729,6 +729,58 @@ impl Pane {
 		handles.handle
 	}
 
+	/// Ends the terminal its daemon fed, which runs it no more or is gone
+	/// itself: `error` shows until a daemon sends its screen again. A remote
+	/// host's text stays to be read meanwhile, its clocks stopped at `clock`
+	/// ([`Self::keep_text`]), but not a plugin block's: the block goes on
+	/// showing its last view. Nor does a chat's a phone had not loaded
+	/// ([`Self::unloaded`]): its text was not here. Input waiting for a remote
+	/// pane's wake ends too: its text becomes an unsent draft
+	/// ([`Self::keep_lost_draft`]).
+	pub(super) fn drop_terminal(&mut self, error: &str, clock: SurfaceClock) {
+		self.cancel_restart();
+		let local = super::hosts::host_of(self.id) == super::hosts::LOCAL;
+		let draft = if local { None } else { self.take_lost_draft() };
+		// The next daemon counts screens from 1 again.
+		self.instance = 0;
+		// Its sleep went with the daemon that kept it; a reattach says
+		// again whether it sleeps.
+		if std::mem::take(&mut self.hibernated) {
+			self.waking = false;
+			self.wake_error = None;
+			self.hibernate_meta = None;
+			self.cold_search = None;
+			self.pending_chunks.clear();
+			if self.term.is_none() {
+				self.lose_program(error.to_owned());
+			}
+		}
+		if self.term.as_ref().is_some_and(Terminal::is_remote) {
+			if local || self.plugin.is_some() || self.unloaded() {
+				self.term = None;
+			} else {
+				self.keep_text(clock);
+			}
+			self.commands.running = None;
+			self.signals.progress = None;
+			self.lose_program(error.to_owned());
+		}
+		if let Some(draft) = draft {
+			self.keep_lost_draft(draft);
+		}
+		// The daemon watching its tmux client is gone with its mirrors.
+		self.tmux = None;
+	}
+
+	/// Its program ended: nothing it ran or said it was doing goes on. A
+	/// status wait the inbox lists is the session's to resolve
+	/// ([`Session::resolve_status_wait`]).
+	pub(super) fn program_ended(&mut self) {
+		self.commands.running = None;
+		self.signals.progress = None;
+		self.title.clear();
+	}
+
 	/// Keep orphaned text in the pane's local draft editor. Neither a shell
 	/// nor a later, unrelated chat inherits its queued Returns.
 	pub(super) fn recover_wake_input(&mut self) {
@@ -875,9 +927,7 @@ impl Pane {
 		self.agent.carly_turn = false;
 		self.exited = None;
 		self.error = None;
-		self.commands.running = None;
-		self.signals.progress = None;
-		self.title.clear();
+		self.program_ended();
 		self.surfaced = false;
 	}
 
@@ -2166,9 +2216,9 @@ impl Pane {
 		self.term.as_mut().or(kept)
 	}
 
-	/// Keeps the screen of a program whose host was lost to be read: it
-	/// says nothing of what the program does now, its clocks stop at `clock`,
-	/// and input goes nowhere.
+	/// Keeps the screen of a program whose host was lost, or runs it no more,
+	/// to be read: it says nothing of what the program does now, its clocks
+	/// stop at `clock`, and input goes nowhere.
 	pub(super) fn keep_text(&mut self, clock: SurfaceClock) {
 		let Some(mut lost) = self.term.take() else {
 			return;

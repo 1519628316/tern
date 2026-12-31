@@ -30,7 +30,18 @@ fn held_completion_replies_are_not_merged_with_typing() {
 	]);
 }
 
+/// The link as window tests move it.
 impl Client {
+	/// The link drops.
+	pub(crate) fn drops(&self) {
+		self.shared.end_pending("the connection dropped");
+	}
+
+	/// The dropped link reaches a daemon of protocol `level`.
+	pub(crate) fn reconnects(&self, level: u32) {
+		self.shared.welcomed(2, level, None);
+	}
+
 	/// The daemon is gone for good (window tests).
 	pub(crate) fn lose(&self) {
 		self.shared.push(Update::Lost);

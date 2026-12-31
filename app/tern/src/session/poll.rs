@@ -491,9 +491,7 @@ impl Session {
 					pane.recover_wake_input();
 				}
 				pane.ended = pane.term.take();
-				pane.commands.running = None;
-				pane.title.clear();
-				pane.signals.progress = None;
+				pane.program_ended();
 				alerts.push(AlertChange::ResolveStatusWait(pane.id));
 				changed = true;
 			} else {

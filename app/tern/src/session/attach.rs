@@ -3163,6 +3163,7 @@ impl Session {
 					Update::LayoutSwapped { .. } => "layout_swapped",
 					Update::Failed { .. } => "failed",
 					Update::Resync { .. } => "resync",
+					Update::Gone { .. } => "gone",
 					Update::Link(_) => "link",
 					Update::Lost => "lost",
 					Update::BrowserCall { .. } => "browser_call",
@@ -3263,7 +3264,6 @@ impl Session {
 					if terminal && let Some(run) = daemon.run() {
 						self.exits.forget(run, pane);
 					}
-					let mut what = "shell";
 					if let Some(p) = self.pane_mut(tag(pane)) {
 						// A plugin is keyed by pane id; launching its replacement
 						// already retired the old block, even if startup failed.
@@ -3274,22 +3274,14 @@ impl Session {
 							&& (p.term.is_some() || p.hibernated);
 						if !survived {
 							p.term = None;
-							p.ended = None;
+							// Nothing replaced the text of a program that is gone.
+							if !p.keeps_text() {
+								p.ended = None;
+							}
 							p.fail_start(error.clone());
 						}
-						if p.plugin.is_some() {
-							what = "block";
-						}
 					}
-					self.out.toasts.push(Toast {
-						level: ToastLevel::Error,
-						text:  stencil_i18n::tr!(
-							"cli.session_attach.could_not_start_the",
-							what = stencil_i18n::Arg::display(&what),
-						),
-						sub:   error,
-						pane:  Some(tag(pane)),
-					});
+					self.tell_not_started(tag(pane), error);
 				},
 				Update::Resync { pane } => {
 					// The link came back: the daemon re-sent the screen, and
@@ -3310,6 +3302,51 @@ impl Session {
 						}
 					} else if self.pane(tag(pane)).is_some() && daemon.screen_waits(pane) {
 						self.attached.resyncs.insert(tag(pane));
+					}
+				},
+				// This computer's panes stay as they are.
+				Update::Gone { .. } if host == LOCAL => {},
+				Update::Gone { pane, restart } => {
+					let id = tag(pane);
+					let clock = self.surface_clock();
+					let gone = stencil_i18n::tr!("stage.session_link.the_session_is_gone");
+					// Also in a pane that has nothing to end: one gone before, or
+					// started again since, whose new program says later what it can.
+					if let Some(p) = self.pane_mut(id) {
+						p.can_sleep = false;
+						if restart.is_some() && p.restart_id == restart && p.cancel_restart() {
+							self.tell_not_started(id, gone.clone().into_owned());
+						}
+					}
+					let ended = daemon.take_gone(pane);
+					if ended && let Some(run) = daemon.run() {
+						self.exits.forget(run, pane);
+					}
+					if ended
+						&& let Some(p) = self.pane_mut(id)
+						&& (p.hibernated || p.term.is_some() || p.alive())
+					{
+						tracing::info!(host, id = pane, "daemon runs no such pane; ending it");
+						// Its terminal or its sleep can be the only sign of one.
+						let agent = p.is_agent();
+						p.drop_terminal(&gone, clock);
+						p.program_ended();
+						// One whose screen still waited had no terminal to end.
+						p.lose_program(gone.into_owned());
+						self.attached.histories.retain(|(of, ..)| *of != id);
+						self.attached.resyncs.remove(&id);
+						// It ran there: a new program is the user's to start.
+						self.attached.deferred.remove(&id);
+						self.resolve_status_wait(id);
+						if agent {
+							self
+								.plugin
+								.events
+								.push(crate::plugins::Event::AgentFinished {
+									pane: id,
+									end:  crate::plugins::TurnEnd::Exited,
+								});
+						}
 					}
 				},
 				Update::Link(link) => {
@@ -3715,45 +3752,7 @@ impl Session {
 		self.attached.resyncs.retain(|id| host_of(*id) != host);
 		let clock = self.surface_clock();
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
-			pane.cancel_restart();
-			let draft = if host == LOCAL {
-				None
-			} else {
-				pane.take_lost_draft()
-			};
-			// The next daemon counts screens from 1 again.
-			pane.instance = 0;
-			// Its sleep went with the daemon that kept it; a reattach says
-			// again whether it sleeps.
-			if std::mem::take(&mut pane.hibernated) {
-				pane.waking = false;
-				pane.wake_error = None;
-				pane.hibernate_meta = None;
-				pane.cold_search = None;
-				pane.pending_chunks.clear();
-				if pane.term.is_none() {
-					pane.lose_program(error.to_owned());
-				}
-			}
-			if pane
-				.term
-				.as_ref()
-				.is_some_and(stencil_term::Terminal::is_remote)
-			{
-				if host == LOCAL || pane.plugin.is_some() || pane.unloaded() {
-					pane.term = None;
-				} else {
-					pane.keep_text(clock);
-				}
-				pane.commands.running = None;
-				pane.signals.progress = None;
-				pane.lose_program(error.to_owned());
-			}
-			if let Some(draft) = draft {
-				pane.keep_lost_draft(draft);
-			}
-			// The daemon watching its tmux client is gone with its mirrors.
-			pane.tmux = None;
+			pane.drop_terminal(error, clock);
 		}
 	}
 
@@ -3899,6 +3898,21 @@ impl Session {
 			p.stale = true;
 			p.relisted = relisted;
 		}
+	}
+
+	/// Says in a toast that the program of pane `id` did not start, and why.
+	fn tell_not_started(&mut self, id: u64, why: String) {
+		let block = self.pane(id).is_some_and(|p| p.plugin.is_some());
+		let what = if block { "block" } else { "shell" };
+		self.out.toasts.push(Toast {
+			level: ToastLevel::Error,
+			text:  stencil_i18n::tr!(
+				"cli.session_attach.could_not_start_the",
+				what = stencil_i18n::Arg::display(&what),
+			),
+			sub:   why,
+			pane:  Some(id),
+		});
 	}
 
 	/// A streamed sleep update outranks the inspection already on its way.
