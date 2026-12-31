@@ -659,6 +659,7 @@ versions (`src/changelog.rs`).
 
 - Plugin panes can update visible rows while you scroll instead of waiting for you to stop
 - Open a context menu with the mouse, drag to an item, and release to choose it without a second click.
+- Pinch to zoom into slides and drag to pan; switching slides fits the new slide to the view.
 
 ## 1.0.6
 
