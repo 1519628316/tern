@@ -105,6 +105,16 @@ versions (`src/changelog.rs`).
 - Deep nesting in GitHub Actions workflows, archives, Rust files' symbol outlines, and MP4 or QuickTime audio metadata could crash Tern
 - Some diagrams with a very large grid, TikZ drawings and SVGs could crash or hang Tern or use up memory; a single TikZ arc now accepts up to ten turns
 - A Chrome trace with many events ending at the same time, or empty or non-English headings in `dig` or `helm status` output, could crash Tern
+- Bold and light text in Chinese, Japanese, Korean and other scripts your font lacks no longer draws at regular weight
+
+#### omp & agent chats
+
+- Text typed while an omp chat wakes no longer disappears briefly from the composer
+- An omp chat keeps your place in the conversation when it goes to sleep or wakes up
+### Changed
+
+- Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
+### Changed
 
 #### omp & agent chats
 
