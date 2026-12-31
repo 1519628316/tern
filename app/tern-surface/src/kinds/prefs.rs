@@ -680,7 +680,7 @@ fn draw_doc(ui: &mut UiDoc, pf: &mut Pf, p: Props<'_>, query: &str, fresh: bool)
 	// them back.
 	for slot in pf.previews.values().copied() {
 		for child in ui.children(slot).to_vec() {
-			ui.detach(child);
+			ui.lift(child);
 		}
 	}
 	let sections = p.arr("sections");

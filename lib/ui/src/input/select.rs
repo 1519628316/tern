@@ -616,8 +616,10 @@ fn contains_end(doc: &Document, root: NodeId, a: TextPos, b: TextPos) -> bool {
 		.any(|at| doc.inclusive_ancestors(at.node).any(|n| n == root))
 }
 
-/// A move has finished, or the subtree was explicitly detached. If both
-/// ends were lifted separately, wait until the second is back as well.
+/// The subtree was inserted, or explicitly detached (`root` has no parent),
+/// which clears the selection. After an insert, wait until both ends are
+/// attached again: the other may still be lifted, or the new parent not
+/// attached yet.
 pub(super) fn relinked(doc: &mut Document, root: NodeId) {
 	if doc.input.ordered.is_some() {
 		return;
@@ -628,7 +630,7 @@ pub(super) fn relinked(doc: &mut Document, root: NodeId) {
 	if !contains_end(doc, root, selection.anchor, selection.focus) {
 		return;
 	}
-	if !doc.is_attached(root) {
+	if doc.parent(root).is_none() {
 		if matches!(doc.input.drag, Some(Drag::Text { .. })) {
 			doc.input.drag = None;
 		}
