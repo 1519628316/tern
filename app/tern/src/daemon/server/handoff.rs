@@ -309,6 +309,7 @@ impl Daemon {
 		}
 		self.defaults.looks.scrollback = usize::try_from(scrollback).unwrap_or(usize::MAX);
 		self.windows.layouts = state.layouts;
+		self.windows.showing = state.showing;
 		// The image before saved its state file too.
 		self.saves.hold();
 		let mut held: HashMap<u64, HandoffPane> = panes.into_iter().map(|p| (p.pane, p)).collect();

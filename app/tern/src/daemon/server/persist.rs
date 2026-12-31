@@ -188,6 +188,7 @@ impl Daemon {
 						theme:      self.defaults.looks.theme,
 						surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
 						panes:      Vec::new(),
+						showing:    self.windows.showing.clone(),
 					},
 					retire,
 				));
@@ -234,6 +235,7 @@ impl Daemon {
 				layouts: self.windows.layouts.clone(),
 				theme: self.defaults.looks.theme,
 				surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
+				showing: self.windows.showing.clone(),
 				live_ids,
 				dirty_panes,
 			},
@@ -267,6 +269,7 @@ impl Daemon {
 			theme:      self.defaults.looks.theme,
 			surfaces:   self.defaults.told.then_some(self.defaults.looks.surfaces),
 			panes:      Vec::new(),
+			showing:    self.windows.showing.clone(),
 		})
 	}
 
@@ -355,6 +358,7 @@ impl Daemon {
 			theme: self.defaults.looks.theme,
 			surfaces: self.defaults.told.then_some(self.defaults.looks.surfaces),
 			panes,
+			showing: self.windows.showing.clone(),
 		}
 	}
 
@@ -445,6 +449,7 @@ impl Daemon {
 				(window.clone(), without_panes(&marked, &lost))
 			})
 			.collect();
+		self.windows.showing = saved.showing;
 		self.windows.revise_all();
 		self.tell_notes();
 	}

@@ -433,6 +433,8 @@ versions (`src/changelog.rs`).
 
 - Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
 - Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
+- Reopening Tern on a phone could show the computer's session instead of the one you left, after the computer's Tern restarted or `tern focus` ran there
+- Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
 
 ## 1.0.7
 

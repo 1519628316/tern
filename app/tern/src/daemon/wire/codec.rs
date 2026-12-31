@@ -1504,6 +1504,18 @@ impl From<&State> for pb::State {
 			theme:      Some(pb::Theme::from(&state.theme)),
 			surfaces:   state.surfaces.map(pb::SurfaceEnv::from),
 			panes:      state.panes.iter().map(pb::PaneState::from).collect(),
+			showing:    state
+				.showing
+				.iter()
+				.map(|(who, showing)| pb::Showing {
+					principal: who.principal.clone(),
+					method:    pb::Method::from(who.method) as i32,
+					user:      who.user.clone(),
+					space:     showing.space,
+					active:    showing.active,
+					recent:    showing.recent.iter().copied().collect(),
+				})
+				.collect(),
 		}
 	}
 }
@@ -1524,6 +1536,16 @@ impl TryFrom<pb::State> for State {
 				.into_iter()
 				.map(PaneState::try_from)
 				.collect::<Result<_, _>>()?,
+			showing:    pb
+				.showing
+				.into_iter()
+				.map(|s| {
+					let method = method_of(s.method)?;
+					let who = Actor { principal: s.principal, method, user: s.user };
+					let recent = s.recent.into_iter().collect();
+					Ok((who, Showing { space: s.space, active: s.active, recent }))
+				})
+				.collect::<Result<_, DecodeError>>()?,
 		})
 	}
 }
