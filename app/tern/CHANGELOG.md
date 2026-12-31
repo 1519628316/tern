@@ -231,6 +231,10 @@ versions (`src/changelog.rs`).
 
 - Console chats no longer show triple-backtick fences around commands, code cells, code blocks and diagrams
 
+#### iOS & Android
+
+- The key row above the keyboard can stay out of chats, where **+** then has New line and Escape, or hide everywhere: Settings › Keyboard › Key row › Show key row
+
 ### Fixed
 
 #### omp & agent chats
