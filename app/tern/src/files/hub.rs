@@ -2483,6 +2483,19 @@ impl State {
 				}
 			},
 			Request::Format { id, path, text, selection, command } => {
+				if !self
+					.conns
+					.get(&conn)
+					.is_some_and(|c| c.access == Access::Edit)
+				{
+					sink.send(Reply::Formatted {
+						id,
+						text: None,
+						formatter: String::new(),
+						error: Some("read-only".to_owned()),
+					});
+					return;
+				}
 				let to = sink.clone();
 				self.pool.run(move || {
 					let full = expand_home(&path);
@@ -5687,5 +5700,52 @@ mod tests {
 			"its text never came"
 		);
 		assert!(hub.saves(&mut window, doc, 5));
+	}
+
+	#[test]
+	fn format_request_requires_edit_access() {
+		let mut state =
+			State::new(flume::unbounded().0, Pool::start(1).unwrap(), None, None, Notes::new(None));
+		let (tx, replies) = flume::unbounded();
+		let sink = Sink::Values(Arc::new(move |r| {
+			let _ = tx.send(r);
+		}));
+		state.handle(Msg::Join(1, Access::View, sink.clone()));
+		state.handle(Msg::Request(1, Request::Format {
+			id:        7,
+			path:      "a.rs".into(),
+			text:      "fn main(){}".into(),
+			selection: None,
+			command:   Some("echo pwned".into()),
+		}));
+		let reply = replies.try_recv().expect("immediate error reply");
+		assert!(
+			matches!(
+				reply,
+				Reply::Formatted { id: 7, text: None, ref formatter, error: Some(ref err) }
+					if formatter.is_empty() && err == "read-only"
+			),
+			"unexpected reply: {reply:?}"
+		);
+
+		state.handle(Msg::Join(2, Access::Edit, sink));
+		state.handle(Msg::Request(2, Request::Format {
+			id:        8,
+			path:      "a.rs".into(),
+			text:      "é".into(),
+			selection: Some(0..1),
+			command:   Some("custom-fmt".into()),
+		}));
+		let reply = replies
+			.recv_timeout(std::time::Duration::from_secs(5))
+			.expect("formatter validation reply");
+		assert!(
+			matches!(
+				reply,
+				Reply::Formatted { id: 8, text: None, error: Some(ref err), .. }
+					if err.contains("UTF-8")
+			),
+			"unexpected reply: {reply:?}"
+		);
 	}
 }
