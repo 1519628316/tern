@@ -561,6 +561,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Text typed in a remote plugin block as the connection dropped could disappear after reconnecting
+### Fixed
+
+- On iPad, iPhone and Android, plugin blocks ignored a hardware keyboard after you tapped them
 
 ## 1.0.6
 
