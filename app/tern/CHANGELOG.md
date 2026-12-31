@@ -483,6 +483,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Input methods could append committed text instead of replacing selected text in the chat composer
+### Fixed
+
+#### iOS & Android
+
+- On narrow screens, the draft comment box could stay off-screen when the keyboard opened
 
 ## 1.0.6
 
