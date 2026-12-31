@@ -260,6 +260,22 @@ tern.chrome.widget("greeting", {
 	end,
 })
 
+tern.chrome.tab_item({
+	id = "greet",
+	title = "Say hello to tabs",
+	icon = "wave",
+	available = function(info)
+		return #info.selection > 1
+	end,
+	run = function(info, cx)
+		local names = {}
+		for _, tab in info.selection do
+			table.insert(names, tab.name or tab.title)
+		end
+		cx:toast("info", "Hello from " .. (info.tab.name or info.tab.title), table.concat(names, ", "))
+	end,
+})
+
 tern.files.button({
 	id = "greet",
 	title = "Hello files",

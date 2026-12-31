@@ -1486,9 +1486,9 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	}
 	// Close tab closes the tabs picked together ([`super::tabbar::picked`]).
 	let mut close = item(Command::CloseTab);
-	let picked = super::tabbar::picked(app).len();
-	if picked > 0 {
-		close.label = stencil_i18n::tr!("core.menus.close_tabs", count = picked);
+	let picked = tabbar::picked(app);
+	if !picked.is_empty() {
+		close.label = stencil_i18n::tr!("core.menus.close_tabs", count = picked.len());
 	}
 	items.push(close);
 	if inactive {
@@ -1533,6 +1533,22 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 		super::defer(doc, move |app| super::commands::copy_tab_id(app, id));
 	}));
 	items.insert(id_at, copy);
+	// Outside `opening`: plugins get the pressed tab, not a focus change.
+	#[cfg(native)]
+	{
+		let extra = app.plugins.tab_items(&app.session, id, &picked);
+		if !extra.is_empty() {
+			items.push(MenuItem::separator());
+			items.extend(extra.into_iter().map(|(title, icon, action)| {
+				MenuItem::new(title)
+					.lead(icon)
+					.on_click(move |doc: &mut Document| {
+						let action = action.clone();
+						super::defer(doc, move |app| action.run(app));
+					})
+			}));
+		}
+	}
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);
@@ -3116,6 +3132,105 @@ mod tests {
 		super::open_at(&mut app, 100.0, 300.0, vec![MenuItem::new("Rename")]);
 		assert!(!super::pressed_input(&mut app));
 		assert!(super::is_open(&app), "a menu no right-click opened stays");
+	}
+
+	/// Pick two more tabs out of order and right-click an inactive one.
+	/// Pressing outside the pick instead targets just the pressed tab.
+	#[test]
+	#[cfg(native)]
+	fn plugin_tab_items_follow_real_picks_without_activating_the_target() {
+		use super::super::{tabbar, vtabs};
+		use crate::{plugins, settings::TabOrientation};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		for tabs in [TabOrientation::Horizontal, TabOrientation::Vertical] {
+			let settings = Settings { tabs, ..Settings::default() };
+			let mut app = Tern::new(Session::new(settings, dir.path().into(), true));
+			app.ui.set_viewport(1280.0, 800.0, 1.0);
+			for _ in 0..3 {
+				app.session.new_tab();
+			}
+			let active = app.session.focus_id();
+			plugins::load_entry(
+				&mut app,
+				dir.path(),
+				"probe",
+				r#"
+				local tern = require("tern")
+				heard = {}
+				local function hear(info, cx)
+					local positions = {}
+					for _, tab in info.selection do
+						table.insert(positions, tostring(tab.position))
+					end
+					assert(cx.session:focused() ~= info.tab.pane)
+					table.insert(heard, info.tab.position .. ":" .. table.concat(positions, ","))
+				end
+				tern.chrome.tab_item({ id = "one", title = "Single", run = hear,
+					available = function(info) return #info.selection == 1 end })
+				tern.chrome.tab_item({ id = "many", title = "Multiple", run = hear,
+					available = function(info) return #info.selection > 1 end })
+			"#,
+			);
+			app.render();
+			let mut now = 0.0;
+			let mut press = |app: &mut Tern, index: usize, button, mods| {
+				now += 1000.0;
+				app.ui.update(now);
+				let id = app.session.tabs[index].id;
+				let node = if vtabs::vertical(app) {
+					vtabs::row(app, id).expect("sidebar row")
+				} else {
+					tabbar::tab_nodes(app)
+						.into_iter()
+						.find(|&(t, _)| t == id)
+						.expect("tab")
+						.1
+				};
+				let c = app.ui.rect(node).raw().center();
+				let pointer = Pointer::MOUSE;
+				app.ui.handle_input(InputEvent::PointerDown {
+					x: c.x,
+					y: c.y,
+					button,
+					clicks: 1,
+					pointer,
+					mods,
+				});
+				app.drain_deferred();
+				app.ui
+					.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+				app.drain_deferred();
+				app.render();
+			};
+			let toggle = Modifiers {
+				primary: cfg!(target_os = "macos"),
+				secondary: !cfg!(target_os = "macos"),
+				..Modifiers::default()
+			};
+			let choose = |app: &mut Tern, expected: &str| {
+				// The previous menu can still be fading out.
+				let rows = app.ui.children(app.menus.root().expect("open menu"));
+				let last = *rows.last().expect("plugin item");
+				assert_eq!(app.ui.text_content(last), expected);
+				let offered = rows
+					.iter()
+					.filter(|&&n| matches!(app.ui.text_content(n).as_str(), "Single" | "Multiple"))
+					.count();
+				assert_eq!(offered, 1);
+				assert!(app.ui.click(last));
+				app.drain_deferred();
+				assert_eq!(active, app.session.focus_id());
+			};
+			press(&mut app, 2, PointerButton::Primary, toggle);
+			press(&mut app, 0, PointerButton::Primary, toggle);
+			press(&mut app, 2, PointerButton::Secondary, Modifiers::default());
+			choose(&mut app, "Multiple");
+			assert_eq!(plugins::plugin_strings(&app, "heard"), ["3:1,3,4"]);
+			press(&mut app, 1, PointerButton::Secondary, Modifiers::default());
+			choose(&mut app, "Single");
+			assert_eq!(plugins::plugin_strings(&app, "heard"), ["3:1,3,4", "2:2"]);
+		}
 	}
 
 	#[test]

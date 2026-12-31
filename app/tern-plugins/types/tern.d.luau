@@ -1784,6 +1784,29 @@ export type TabInfo = {
 	busy: boolean,
 }
 
+--- The tab menu when it opened, not the window's current focus.
+export type TabMenuInfo = {
+	--- The tab the user pressed.
+	tab: TabInfo,
+	--- Tabs picked together in session order, or just `tab`. Always includes `tab`.
+	selection: { TabInfo },
+	--- Display name of their host.
+	host: string,
+}
+
+--- Window only: an item after Tern's own in a tab's context menu.
+export type TabItemDef = {
+	--- Id within the plugin (letters, digits, `_` and `-`).
+	id: string,
+	title: string,
+	--- Named icon (default and unknown: `puzzle`).
+	icon: string?,
+	--- Called when the menu opens, without a cx (4 ms). False or an error hides the item.
+	available: ((info: TabMenuInfo) -> boolean)?,
+	--- Runs without activating the pressed tab (50 ms).
+	run: (info: TabMenuInfo, cx: WindowCx) -> (),
+}
+
 --- Window only: the window being titled, as a table of its state.
 export type WindowInfo = { [string]: any }
 
@@ -3493,6 +3516,8 @@ declare tern: {
 	chrome: {
 		--- Window only: a tab's title; nil keeps the default.
 		tab_title: (fn: (tab: TabInfo) -> string?) -> (),
+		--- Window only: adds an action to tab context menus. Reusing an id replaces it in place; unloading removes it.
+		tab_item: (def: TabItemDef) -> (),
 		--- Window only: the window's title; nil keeps the default.
 		window_title: (fn: (win: WindowInfo) -> string?) -> (),
 		--- Window only: segments for the focused pane, shown in the widget bar's "Plugin segments" widget; nil
