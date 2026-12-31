@@ -609,6 +609,9 @@ versions (`src/changelog.rs`).
 
 - In Files, symbols on folders such as `apps` and `images` overlapped the folder outline
 - Settings › Carly › Voice can hide the voice transcript card without hiding the orb or changing the conversation in the Carly block
+#### Tabs
+
+- Right-click a session heading, a tab or empty space in the sidebar to start a new session
 
 ## 1.0.4
 
