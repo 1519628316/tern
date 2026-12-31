@@ -162,6 +162,7 @@ versions (`src/changelog.rs`).
 
 - `focus = true` on a pane in a `cx.layout:tab` spec gives that pane the focus, instead of the last one opened
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
+- **Tern for localhost**: Settings › General › Links › Open web links in can open `localhost` links in Tern and every other site in your default browser
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Screen blocks control a host running Hyprland, not just show it, when a whole monitor is shared
 - Custom language server commands can start with `~/` to run a server installed in your home folder on the file’s host

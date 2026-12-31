@@ -103,6 +103,7 @@ pub mod layout;
 pub mod limits;
 #[cfg(desktop)]
 pub mod live_audio;
+pub mod loopback;
 #[cfg(desktop)]
 pub mod managed;
 #[cfg(desktop)]

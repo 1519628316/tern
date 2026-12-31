@@ -69,9 +69,10 @@ or, if none is set, the system's default app for text files.
 
 Links in terminal output open with a click, or with ⌘-click (Ctrl-click)
 only: Settings › General › Links › Open links with. ⌘-click always opens
-one. **Open web links in** picks Tern (a browser block) or your default
-browser; ⌥ (Alt) with the click opens the other. File links always open in
-Tern.
+one. **Open web links in** picks Tern (a browser block), your default
+browser, or Tern for localhost: a browser block for `localhost`, `127.0.0.1`
+and `[::1]`, the default browser for every other site. ⌥ (Alt) with the click
+opens a link in the other place. File links always open in Tern.
 
 A file path needs a folder (`src/main.rs`, `./notes.txt`), a line
 (`main.rs:12`) or quotes to open with a click alone; ⌘-click also opens a

@@ -612,7 +612,7 @@
 //! over the block `owner` names (as `TERN_PANE` does) without taking focus
 //! (or, with `how`, docks a focused browser block beside, below or over it,
 //! refused as `unsupported` for a web page of a pane on this machine while
-//! web links open in the default browser),
+//! links to it open in the default browser),
 //! `blocks` lists every browser block of the window (the user's too), and
 //! the rest drive the page of the `block` they name, any browser block.
 //!

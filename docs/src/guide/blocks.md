@@ -15,8 +15,12 @@ inspector. **New browser picture in picture** ⌥⇧⌘B (Ctrl+Alt+Shift+B) floa
 a page over your blocks, and **Open URL in split** opens an address beside
 the focused block.
 
-Web links in terminal output open in a browser block unless Settings ›
-General › Links › Open web links in says Default browser.
+Web links in terminal output, Markdown and agent chats open in a browser
+block unless Settings › General › Links › Open web links in says Default
+browser. Tern for localhost opens only links to `localhost`, `127.0.0.1` and
+`[::1]` in a block, and other sites in the default browser. The setting is for
+links outside pages: one you click inside a browser block stays in browser
+blocks, whatever site it goes to.
 
 On macOS and Linux, a block's profile chip, in the address bar, picks where
 it keeps cookies, logins and caches. Settings › General › Browser › Website

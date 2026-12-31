@@ -690,6 +690,55 @@ fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
 	]);
 }
 
+/// With "Tern for localhost" a click opens loopback links in a browser block
+/// and other sites in the default browser, ⌥ in the other place each; the
+/// two plain choices send every site to one place.
+#[test]
+fn web_links_open_where_the_setting_sends_their_host() {
+	use stencil_ui::Modifiers;
+
+	use crate::{
+		session::Session,
+		settings::{LinkTarget, Settings},
+	};
+
+	const LOCAL: [&str; 3] =
+		["http://localhost:5173/", "http://127.0.0.1:8080/callback?code=1", "http://[::1]:3000/"];
+	const OTHER: [&str; 2] =
+		["https://vitejs.dev/guide/", "https://example.com/?to=http://localhost"];
+
+	// Whether a click on `url` opened a browser block, not the browser.
+	let in_tern = |link_target: LinkTarget, url: &str, alt: bool| {
+		let settings =
+			Settings { shell: String::from("/bin/sh"), link_target, ..Settings::default() };
+		let mut app = super::Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let pane = app.session.focus_id().expect("a terminal");
+		let mods = Modifiers { alt, ..Modifiers::default() };
+		super::follow_link(&mut app, pane, url, mods, true, super::LinkOrigin::InApp);
+		let block = app.session.focused().is_some_and(|p| p.page().is_some());
+		let system = app.system.json();
+		let browser = system["log"]
+			.as_array()
+			.expect("the shell calls")
+			.iter()
+			.any(|call| call["op"] == "open-url" && call["url"] == url);
+		assert_ne!(block, browser, "{url} opens in one place");
+		block
+	};
+	for url in LOCAL {
+		assert!(in_tern(LinkTarget::Localhost, url, false), "{url}");
+		assert!(!in_tern(LinkTarget::Localhost, url, true), "⌥ {url}");
+	}
+	for url in OTHER {
+		assert!(!in_tern(LinkTarget::Localhost, url, false), "{url}");
+		assert!(in_tern(LinkTarget::Localhost, url, true), "⌥ {url}");
+	}
+	for url in LOCAL.into_iter().chain(OTHER) {
+		assert!(in_tern(LinkTarget::Tern, url, false), "{url}");
+		assert!(!in_tern(LinkTarget::Browser, url, false), "{url}");
+	}
+}
+
 /// Live edits parse without errors, whether the source parser reads
 /// declarations with their rules or separately.
 #[test]
