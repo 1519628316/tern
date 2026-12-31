@@ -369,7 +369,7 @@ function darwinEnvironment(): DarwinEnvironment {
 		gpu = `${sp.sppci_model}, ${sp.sppci_cores}-core GPU, ${String(sp.spdisplays_mtlgpufamilysupport).replace('spdisplays_', '')}`;
 		displays = sp.spdisplays_ndrvs ?? [];
 	} catch {
-		// system_profiler failed: the fields stay unknown and refreshHz 0.
+		// system_profiler failed: the displays stay empty and the scale check below throws.
 	}
 	const describe = (d: SpDisplay) =>
 		`${d._name}: ${d._spdisplays_resolution} (${d._spdisplays_pixels} pixels)`;
@@ -378,7 +378,7 @@ function darwinEnvironment(): DarwinEnvironment {
 	const scale = width(main?._spdisplays_pixels) / width(main?._spdisplays_resolution);
 	if (!Number.isFinite(scale) || scale <= 0) {
 		throw new Error(
-			"cannot read the main display's scale from system_profiler SPDisplaysDataType, which every run is checked against",
+			"cannot read the main display's scale from system_profiler SPDisplaysDataType, which every run is checked against"
 		);
 	}
 	const lowPower = /lowpowermode\s+(\d)/.exec(sh('pmset', ['-g']))?.[1] ?? '?';
