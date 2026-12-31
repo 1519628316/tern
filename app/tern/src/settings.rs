@@ -391,10 +391,8 @@ pub enum ConfirmClose {
 	/// Never: closing is immediate.
 	#[op("never")]
 	Never,
-	/// When a program other than an idle shell would end (a command running,
-	/// an agent mid-turn, an editor), as Terminal.app and iTerm2 do by
-	/// default: idle shells and agents between turns close at once, so only a
-	/// stray ⌘W over real work asks.
+	/// When a program is busy (a command running, an agent mid-turn, an
+	/// editor). Idle shells and agents between turns close at once.
 	#[default]
 	#[op("running")]
 	RunningPrograms,
@@ -619,6 +617,9 @@ pub struct Settings {
 	pub paste:                   PasteSettings,
 	/// When closing asks first.
 	pub confirm_close:           ConfirmClose,
+	/// Apply `confirm_close` to desktop Quit and closing the last window
+	/// when the daemon keeps programs running (Settings › Sessions › Closing).
+	pub confirm_quit:            bool = true,
 	/// A session closes once it has no tabs or parked blocks left (Settings
 	/// › Sessions › Closing; [`crate::session::Session::close_empty_spaces`]).
 	pub close_empty_sessions:    bool = true,

@@ -125,6 +125,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
+- Choose Don't ask again when quitting or closing the last window, or turn off Settings › Sessions › Confirm before quitting
 
 ### Changed
 
