@@ -687,7 +687,7 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 			.pane_mut(pane)
 			.and_then(|p| p.term.as_mut())
 			.zip(stage.surfaces_only_mut(pane))
-			.is_some_and(|(term, views)| views.redraft(ui, term, &composer.node, &text, caret));
+			.is_some_and(|(term, views)| views.redraft(ui, term, &composer.node, &text, 0, caret));
 		if told {
 			super::composer::keep_draft(app, pane, app.session.settings.hibernate.wake_on_type);
 		} else {

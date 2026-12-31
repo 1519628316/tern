@@ -570,14 +570,17 @@ impl View {
 	}
 
 	/// The `edit` event (its `sf` set) putting `text` in composer editor
-	/// `node` ([`Draft::node`]) in place of all it holds now, the caret at
-	/// byte `cursor` of `text`, for the host to send the program. `None`
-	/// when that editor is gone or native editing steps aside from it.
+	/// `node` ([`Draft::node`]) in place of what it holds now, the caret at
+	/// byte `cursor` of `text`, for the host to send the program. What it
+	/// holds stays where it ends in the last `kept` bytes of `text`, with the
+	/// attachments there. `None` when that editor is gone or native editing
+	/// steps aside from it.
 	pub fn redraft(
 		&mut self,
 		ui: &mut stencil_ui::Document,
 		node: &str,
 		text: &str,
+		kept: usize,
 		cursor: usize,
 	) -> Option<Value> {
 		let mut st = self.st.borrow_mut();
@@ -587,7 +590,7 @@ impl View {
 			.get_mut(node)
 			.filter(|m| m.kind == Kind::Editor && ui.contains(m.el))?;
 		let cursor = byte_to_utf16(text, cursor.min(text.len()));
-		let mut event = kinds::editor::rewrite(ui, m, node, text, cursor)?;
+		let mut event = kinds::editor::rewrite(ui, m, node, text, kept, cursor)?;
 		if let Value::Object(ev) = &mut event {
 			ev.insert("sf".into(), Value::String(st.sf.clone()));
 		}

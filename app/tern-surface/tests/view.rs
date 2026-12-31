@@ -40,7 +40,7 @@ fn phone_select_text_closes_on_the_first_outside_touch() {
 	pane.lift(at);
 	pane.sync();
 	pane.pass(600.0);
-	let row = all(&pane, ".sf-hold-row")[0];
+	let row = *all(&pane, ".sf-hold-row").last().expect("Select text…");
 	let at = pane.app.ui.rect(row).raw().center();
 	pane.tap_at(at);
 	pane.sync();
@@ -6343,7 +6343,9 @@ fn a_redraft_replaces_the_whole_draft_and_places_the_caret() {
 	);
 	let text = "📷 #1 look here\nand there";
 	let at = text.find("here").expect("in the text");
-	let ev = pane.view.redraft(&mut pane.app.ui, &draft.node, text, at);
+	let ev = pane
+		.view
+		.redraft(&mut pane.app.ui, &draft.node, text, 0, at);
 	assert_eq!(
 		ev,
 		Some(json!({
@@ -6351,6 +6353,27 @@ fn a_redraft_replaces_the_whole_draft_and_places_the_caret() {
 			"sf": "s1",
 		})),
 		"UTF-16 on the wire, the whole draft replaced"
+	);
+	let kept = " here\nand there".len();
+	let text = "\u{1f4f7} here\nand there";
+	let ev = pane
+		.view
+		.redraft(&mut pane.app.ui, &draft.node, text, kept, 0);
+	assert_eq!(
+		ev,
+		Some(json!({
+			"ev": "edit", "id": "ed", "from": 0, "to": 10, "text": "\u{1f4f7}", "cursor": 0,
+			"len": 25, "sf": "s1",
+		})),
+		"the edit stops ahead of what stays"
+	);
+	let ev = pane
+		.view
+		.redraft(&mut pane.app.ui, &draft.node, "all else", 4, 0);
+	assert_eq!(
+		ev.map(|ev| (ev["to"].clone(), ev["text"].clone())),
+		Some((json!(17), json!("all else"))),
+		"a draft that ends in something else is replaced whole"
 	);
 
 	let mut plain = Pane::for_program(&[]);
@@ -12787,6 +12810,25 @@ mod find {
 		let marks = marks(&mut pane);
 		assert_eq!(marks.len(), 1, "one line");
 		assert!(text_at(&pane, marks[0]).starts_with("needle."), "the second occurrence");
+	}
+
+	/// The phone's text menu finds a selection by its Markdown source, so a
+	/// match crossing markup is marked over its text there; elsewhere its
+	/// node is ringed.
+	#[test]
+	fn a_match_crossing_markup_is_marked_on_the_phone_and_ringed_elsewhere() {
+		for phone in [false, true] {
+			let mut pane = Pane::new();
+			pane.phone = phone;
+			pane.main(&[json!({"id": "a", "k": "md", "p": {"text": "Run **both** jobs"}})]);
+			pane.sync();
+			pane
+				.view
+				.set_hit(&mut pane.app.ui, Some(hit("a", "**both** jobs", 0)));
+			pane.sync();
+			let ringed = !all(&pane, ".sf-hit").is_empty();
+			assert_eq!((ringed, marks(&mut pane).is_empty()), (!phone, !phone), "phone: {phone}");
+		}
 	}
 
 	#[test]

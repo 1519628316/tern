@@ -517,7 +517,7 @@ fn sleeping_return(app: &mut Tern, press: &KeyPress) -> Option<bool> {
 	let submit = term.screen().surfaces().active_inline()?.id() != "acp"
 		|| draft.text.is_empty()
 		|| !draft.text.trim().is_empty();
-	if submit && !views.redraft(&mut app.ui, term, &draft.node, "", 0) {
+	if submit && !views.redraft(&mut app.ui, term, &draft.node, "", 0, 0) {
 		return None;
 	}
 	pane.wake_queue().push(WakeInput::Draft {
@@ -876,7 +876,7 @@ pub fn release(app: &mut Tern) {
 /// It asks in plain shells too: the composer check comes first, as reading
 /// the screen locks its parser for the rest of the turn.
 pub(super) fn can_reply(app: &Tern, id: u64) -> bool {
-	let Some(term) = app.session.pane(id).and_then(|pane| pane.term.as_ref()) else {
+	let Some(term) = app.session.term_or_mirror(id) else {
 		return false;
 	};
 	let Some(grid) = app.stage.grid(&app.ui, id) else {
@@ -900,6 +900,7 @@ pub(super) fn can_reply(app: &Tern, id: u64) -> bool {
 }
 
 /// Pane `id`'s selected transcript text as a Markdown reply, unless blank.
+/// `id` may be a tmux pane mirror's.
 pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 	if !can_reply(app, id) {
 		return None;
@@ -913,15 +914,18 @@ pub fn reply_quote(app: &Tern, id: u64) -> Option<String> {
 /// its own undo) without sending it, and gives the pane's grid the keys.
 /// A sleeping pane takes it into its draft here and wakes to take it over;
 /// one without a composer to edit gets the paste, which its daemon holds.
+/// For a tmux pane mirror `id` its host pane, whose tmux client takes the
+/// keys, gets them.
 pub fn reply(app: &mut Tern, id: u64, quoted: &str) {
-	if app.session.focus_id() != Some(id) {
-		app.session.focus(id);
+	let keys = app.session.mirror_host(id).unwrap_or(id);
+	if app.session.focus_id() != Some(keys) {
+		app.session.focus(keys);
 	}
 	let asleep = sleeping(app, id);
 	if !asleep {
 		app.paste_into(id, quoted, Vec::new());
 	}
-	if let Some(handle) = app.stage.grid_handle(id) {
+	if let Some(handle) = app.stage.grid_handle(keys) {
 		handle.focus(&mut app.ui);
 	}
 	if asleep {
@@ -936,7 +940,7 @@ pub fn reply(app: &mut Tern, id: u64, quoted: &str) {
 /// `text` as a Markdown quote to reply under: `> ` before each line, `>`
 /// alone for a blank one, then a blank line; trailing spaces and the blank
 /// lines around the text dropped. Empty for blank text.
-fn quote(text: &str) -> String {
+pub(super) fn quote(text: &str) -> String {
 	let mut out = String::with_capacity(text.len() + text.len() / 8 + 4);
 	let mut blanks = 0;
 	for line in text.lines().map(str::trim_end) {

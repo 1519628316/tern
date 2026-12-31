@@ -2464,14 +2464,19 @@ fn editable<'m>(ui: &Document, m: &'m Mounted) -> Option<(&'m str, usize)> {
 	ed.state(ui.now)
 }
 
-/// The `edit` event putting `with` in editor `m` (node `id`) in place of all
-/// its text, the caret at `cursor` (UTF-16 into `with`), and expects the
-/// program to show it. `None` where [`content`] is.
+/// The `edit` event putting `with` in editor `m` (node `id`) in place of its
+/// text, the caret at `cursor` (UTF-16 into `with`), and expects the program
+/// to show it. `None` where [`content`] is.
+///
+/// The last `kept` bytes of `with` are text the editor ends in already: the
+/// edit stops ahead of them, so the program keeps the pasted texts and
+/// pictures it has there.
 pub fn rewrite(
 	ui: &mut Document,
 	m: &mut Mounted,
 	id: &str,
 	with: &str,
+	kept: usize,
 	cursor: usize,
 ) -> Option<Value> {
 	let el = m.el;
@@ -2482,9 +2487,13 @@ pub fn rewrite(
 	ed.expire_prediction(now);
 	ed.sel = None;
 	ed.goal = None;
-	let len = len16(&text);
-	let event = edit_event(id, &text, (0, len), with, cursor);
-	ed.expect_edit(Echo { text: with.to_owned(), cursor }, 0, len, len16(with));
+	let (head, tail) = with.split_at(with.len() - kept);
+	let (head, to) = match text.strip_suffix(tail) {
+		Some(replaced) => (head, len16(replaced)),
+		None => (with, len16(&text)),
+	};
+	let event = edit_event(id, &text, (0, to), head, cursor);
+	ed.expect_edit(Echo { text: with.to_owned(), cursor }, 0, to, len16(head));
 	ed.reselect(ui, el);
 	Some(event)
 }

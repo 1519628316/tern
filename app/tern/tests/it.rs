@@ -19,6 +19,7 @@ mod browser;
 mod browser_pinch;
 mod bundle;
 mod cancel_add_host;
+mod chat_select;
 mod cli;
 mod cloud;
 mod cross_session;

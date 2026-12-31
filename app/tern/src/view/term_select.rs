@@ -108,7 +108,7 @@ pub fn state(app: &Tern) -> Value {
 }
 
 /// Removes the menu.
-fn close(app: &mut Tern) {
+pub(super) fn close(app: &mut Tern) {
 	if let Some(menu) = app.phone_ui.term_select.menu.take()
 		&& app.ui.contains(menu.root)
 	{
@@ -129,6 +129,7 @@ fn end(app: &mut Tern, id: u64) {
 /// Shows the menu's first page over grid `id`'s touch selection.
 fn show(app: &mut Tern, id: u64) {
 	close(app);
+	super::chat_select::close(app);
 	let Some(anchor) = app
 		.stage
 		.grid(&app.ui, id)
@@ -250,7 +251,7 @@ const STEPS: [&str; 3] = ["1", "2", "3"];
 /// Sizes menu `root`'s shown page to the terminal: its labels in one line at
 /// full size where they fit, else the first of [`STEPS`] that holds them
 /// within a row's height, else the last.
-fn fit(ui: &mut Document, root: NodeId) {
+pub(super) fn fit(ui: &mut Document, root: NodeId) {
 	let Some(&pill) = ui.children(root).first() else {
 		return;
 	};
@@ -269,11 +270,17 @@ fn fit(ui: &mut Document, root: NodeId) {
 
 /// Whether the system can share text here (`System::share` does nothing
 /// on Android and Linux yet).
-const SHARES: bool = !cfg!(any(target_os = "android", target_os = "linux"));
+pub(super) const SHARES: bool = !cfg!(any(target_os = "android", target_os = "linux"));
 
 /// Adds a menu item labelled `label` with class `class` (`ts-more`: the
 /// ⋯ glyph instead of the label) to page `page`, running `run`.
-fn item(app: &mut Tern, page: NodeId, label: &str, class: &str, run: impl Fn(&mut Tern) + 'static) {
+pub(super) fn item(
+	app: &mut Tern,
+	page: NodeId,
+	label: &str,
+	class: &str,
+	run: impl Fn(&mut Tern) + 'static,
+) {
 	let ui = &mut app.ui;
 	let run = Rc::new(run);
 	let node = ui.create(Tag::Button);

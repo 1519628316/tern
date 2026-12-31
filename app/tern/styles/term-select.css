@@ -1,4 +1,5 @@
-/* The phone's edit menu over a terminal's touch selection (view/term_select.rs):
+/* The phone's edit menu over a terminal's touch selection (view/term_select.rs) and a chat
+   message's selected text (view/chat_select.rs):
    a glass pill in iOS's edit-menu shape hung from the selected rows' band
    (termview's .tv-tsel-anchor: above it, .below under it, .inside at its
    top), paged with ▸ / ◂. Pops in over .2s (.96→1 + fade); pages slide in
@@ -70,6 +71,11 @@
 		& .ts-arrow.prev svg {
 			transform: rotate(180deg);
 		}
+	}
+	/* over a chat's prose the labels need the composer's denser face, frosted */
+	:scope .tv-tsel.chat {
+		--pop-fill: var(--composer-face);
+		--pop-filter: var(--pop-filter-dense);
 	}
 	/* a page whose labels don't fit the terminal in one line at full size
 	   steps down until they do (view/term_select.rs measures it), so its

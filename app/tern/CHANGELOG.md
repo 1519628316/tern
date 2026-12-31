@@ -237,6 +237,10 @@ versions (`src/changelog.rs`).
 - On Android, scrolling and dragging follow your finger more closely
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
 
+#### iOS & Android
+
+- **Select text in chats**: hold a word in a message on a phone to select it, with Copy, Select Paragraph and Select Message; ⋯ opens the message menu, now also with Quote, Ask Aside, Find and more for the selected text
+
 ### Fixed
 
 - The Load average widget confused load per logical CPU with CPU usage and could report saturation while CPUs were idle

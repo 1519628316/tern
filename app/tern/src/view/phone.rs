@@ -918,6 +918,9 @@ pub fn apply(app: &mut Tern) {
 	app.ui.take_state::<MenuMotion>(menu);
 	let html = app.ui.root();
 	app.ui.toggle_class(html, "tn-phone", on);
+	if on {
+		super::chat_select::entered(&mut app.ui);
+	}
 	// The panes join the window card, under its top bar, or go back to their
 	// place in `<body>` (before the ambient band).
 	let panel = app.regions.panel;
@@ -2250,6 +2253,10 @@ pub enum Script {
 	/// at any width.
 	#[op("phone unfolded [{on}]")]
 	Unfolded(Option<OnOff>),
+	/// Shows iOS's drag handles at the ends of text a finger selects, as the
+	/// iOS app does.
+	#[op("phone handles")]
+	Handles,
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -2287,6 +2294,12 @@ impl Script {
 			},
 			Self::Large(on) => app.phone_ui.bar.large = on.is_none_or(OnOff::on),
 			Self::Unfolded(on) => app.phone_ui.bar.unfolded = on.is_none_or(OnOff::on),
+			Self::Handles => {
+				let mut host = *app.ui.host_config();
+				host.caps.selection_handles = stencil_ui::SelectionHandles::Lollipop;
+				host.caps.edit_menus = true;
+				app.ui.set_host_config(host);
+			},
 			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}
 		app.render();

@@ -2291,14 +2291,16 @@ impl Views {
 	}
 
 	/// Puts `text` in the live view's composer editor `node` in place of its
-	/// draft, the caret at byte `cursor`, telling the program
-	/// ([`View::redraft`]); false when that editor is gone.
+	/// draft, the caret at byte `cursor`, telling the program; the last
+	/// `kept` bytes of `text` are the draft's own and stay
+	/// ([`View::redraft`]). False when that editor is gone.
 	pub fn redraft(
 		&mut self,
 		ui: &mut Document,
 		term: &mut Terminal,
 		node: &str,
 		text: &str,
+		kept: usize,
 		cursor: usize,
 	) -> bool {
 		// Asleep, the draft stays here and on the screen until the wake
@@ -2309,7 +2311,7 @@ impl Views {
 			};
 			let redrafted = self
 				.active_inline_mut(term)
-				.and_then(|view| view.redraft(ui, node, text, cursor))
+				.and_then(|view| view.redraft(ui, node, text, kept, cursor))
 				.is_some();
 			if redrafted {
 				let decor = text.is_empty().then_some(Value::Null);
@@ -2321,7 +2323,7 @@ impl Views {
 		}
 		let Some(event) = self
 			.live_mut(term)
-			.and_then(|view| view.redraft(ui, node, text, cursor))
+			.and_then(|view| view.redraft(ui, node, text, kept, cursor))
 		else {
 			return false;
 		};
@@ -2727,6 +2729,38 @@ impl Views {
 			m.view.set_notes(ui, notes.list.clone());
 		}
 		self.request_fit();
+	}
+
+	/// The chat message shown that `at` is in, and its surface.
+	pub fn held(
+		&self,
+		ui: &Document,
+		term: &Terminal,
+		at: NodeId,
+	) -> Option<(SurfaceId, tern_surface::select::Held)> {
+		self.mounted.iter().filter(|m| !m.under).find_map(|m| {
+			let surface = term.screen().surfaces().get(m.key)?;
+			let main = m.view.main_region();
+			ui.ancestors(at)
+				.any(|n| n == main)
+				.then(|| m.view.held(ui, surface, at))
+				.flatten()
+				.map(|held| (m.key, held))
+		})
+	}
+
+	/// The view drawing surface `key`.
+	pub fn view(&self, key: SurfaceId) -> Option<&View> {
+		self.mounted.iter().find(|m| m.key == key).map(|m| &m.view)
+	}
+
+	/// [`Self::view`], mutably.
+	pub fn view_mut(&mut self, key: SurfaceId) -> Option<&mut View> {
+		self
+			.mounted
+			.iter_mut()
+			.find(|m| m.key == key)
+			.map(|m| &mut m.view)
 	}
 
 	/// Where the window's text selection lies in the pane's surfaces
