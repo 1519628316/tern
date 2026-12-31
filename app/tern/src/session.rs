@@ -2553,10 +2553,15 @@ impl Session {
 		self.open_agent(cwd, Some(command), placement)
 	}
 
-	/// Opens an agent block running `command` (`tern acp <id>`) in the
-	/// focused pane's directory, where agent blocks go.
+	/// Opens an agent in the focused pane's directory. A destination picked
+	/// on the New tab strip takes precedence over automatic agent placement.
 	pub fn new_agent_block(&mut self, command: String) -> u64 {
-		self.open_agent(self.start_dir(), Some(command), None)
+		let cwd = self.start_dir();
+		if self.nav.landing == Landing::Beside {
+			self.open_agent(cwd, Some(command), None)
+		} else {
+			self.open_block(cwd, Some(command), AgentPlacement::Split)
+		}
 	}
 
 	/// Opens an agent block where agent blocks go: on the plane, as a sheet

@@ -122,6 +122,10 @@ versions (`src/changelog.rs`).
 - **Wake on focus**: optionally wake a hibernated pane once you've stayed on it for a second (Settings › Agents › Wake on focus)
 - Drag a link from another app onto a browser block to open it in the current tab
 
+#### Tabs
+
+- Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct

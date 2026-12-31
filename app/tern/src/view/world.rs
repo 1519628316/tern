@@ -2568,7 +2568,7 @@ impl Tern {
 			"pane_drag": self.pane_drag.dragging().map(|dragged| json!({
 				"pane": dragged.pane(),
 				"block": match dragged {
-					super::panedrag::Dragged::Block(command) => Some(command.id()),
+					super::panedrag::Dragged::Block(block) => Some(block.id()),
 					super::panedrag::Dragged::Pane(_) => None,
 				},
 				"over": self.pane_drag.hover().map(|h| format!("{} {:?}", h.pane, h.place)),

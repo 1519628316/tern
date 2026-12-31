@@ -67,7 +67,7 @@ use tern_icons::Icon;
 #[derive(Clone, Copy, Default)]
 struct ActiveDrag(Option<Dragged>);
 
-use super::{Tern, commands::Command, workplane};
+use super::{Tern, addstrip::Block, workplane};
 use crate::{
 	layout::{Dir, Place, Rect},
 	session::hosts::host_of,
@@ -94,9 +94,8 @@ const CORNER_ZONE: f32 = 0.2;
 pub enum Dragged {
 	/// A pane, moving to a new place.
 	Pane(u64),
-	/// A new block out of the New tab button's strip, `Command` opening it
-	/// where it lands ([`super::addstrip`]).
-	Block(Command),
+	/// A new block from the New tab button's strip ([`super::addstrip`]).
+	Block(Block),
 }
 
 impl Dragged {
@@ -466,7 +465,7 @@ pub fn start(app: &mut Tern, dragged: Dragged) {
 	begin(app, dragged);
 	let text = match dragged {
 		Dragged::Pane(pane) => format!("{PAYLOAD}{pane}"),
-		Dragged::Block(command) => format!("{BLOCK_PAYLOAD}{}", command.id()),
+		Dragged::Block(block) => format!("{BLOCK_PAYLOAD}{}", block.id()),
 	};
 	let data = DragData { text: Some(text), ..DragData::default() };
 	app.ui.start_drag(data, None, DragOps::from(dragged.op()));
@@ -521,10 +520,7 @@ fn dropped(ev: &Event) -> Option<Dragged> {
 		return id.trim().parse().ok().map(Dragged::Pane);
 	}
 	let id = text.strip_prefix(BLOCK_PAYLOAD)?.trim();
-	super::addstrip::BLOCKS
-		.iter()
-		.find(|(_, command)| command.id() == id)
-		.map(|&(_, command)| Dragged::Block(command))
+	Block::from_id(id).map(Dragged::Block)
 }
 
 /// Where a pointer at (`fx`, `fy`), in fractions of a pane, lands: a
@@ -655,8 +651,8 @@ fn finish_pane(app: &mut Tern, outcome: drag::Finish<Option<(Dragged, u64, Place
 fn commit_pane(app: &mut Tern, dropped: Dragged, pane: u64, place: Place) {
 	let moved = match (dropped, place) {
 		(Dragged::Pane(moved), _) => moved,
-		(Dragged::Block(command), Place::Edge(dir)) => {
-			super::addstrip::land(app, command, pane, dir);
+		(Dragged::Block(block), Place::Edge(dir)) => {
+			super::addstrip::land(app, block, pane, dir);
 			return;
 		},
 		(Dragged::Block(_), _) => return,
