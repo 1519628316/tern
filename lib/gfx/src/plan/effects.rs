@@ -437,9 +437,18 @@ impl Canvas {
 		// window's page), the unfiltered content must not show through it.
 		// The punch clears what the composite leaves of them (see mode 3 in
 		// `composite.wgsl`); over an opaque result it clears nothing.
+		let mut pending_punch = false;
 		if !opaque {
 			let punch = Comp { params: [opacity, 3.0, parent.packed_clip(), mask_kind], ..comp };
-			self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+			let mut probe = punch;
+			if self.narrow_backdrop(parent, &mut probe)
+				|| sh.pipes.comp_state(BlendMode::DestinationOut) == EffectState::Ready
+			{
+				self.push_comp(parent, punch, Pipe::Comp(BlendMode::DestinationOut), out);
+			} else {
+				self.skip_effect(EffectState::Pending);
+				pending_punch = true;
+			}
 		}
 		// Seeding glass draws the result into its own raster instead.
 		if !seed {
@@ -455,16 +464,17 @@ impl Canvas {
 		// If any filter in this backdrop chain is still compiling in phase-2
 		// background warming, give the backdrop's parent item a frame-unique
 		// hash so tile damage redraws this region once the shader lands.
-		let pending = sh.pipes.warming()
-			&& filters.iter().any(|f| {
-				let state = match f {
-					Filter::Glass(_) => sh.pipes.glass_state(cx.device),
-					Filter::Graph(_) => sh.pipes.graph_state(cx.device),
-					Filter::Custom { kind, .. } => sh.pipes.filter_state(cx.device, *kind),
-					_ => return false,
-				};
-				state == EffectState::Pending
-			});
+		let pending = pending_punch
+			|| (sh.pipes.warming()
+				&& filters.iter().any(|f| {
+					let state = match f {
+						Filter::Glass(_) => sh.pipes.glass_state(cx.device),
+						Filter::Graph(_) => sh.pipes.graph_state(cx.device),
+						Filter::Custom { kind, .. } => sh.pipes.filter_state(cx.device, *kind),
+						_ => return false,
+					};
+					state == EffectState::Pending
+				}));
 		if pending {
 			how = mix(how, frame);
 		}

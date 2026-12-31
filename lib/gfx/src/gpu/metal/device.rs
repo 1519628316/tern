@@ -49,7 +49,9 @@ use crate::gpu::{
 /// past it Metal makes a new one wait for one to complete, which never
 /// comes if the waiting thread holds the uncommitted ones. The backend
 /// refuses a command buffer past it instead ([`Shared::command_buffer`]).
-const MAX_COMMAND_BUFFERS: usize = 4096;
+/// 256 is 4× Apple's default (64) and far above concurrent in-flight frames
+/// while trimming Metal command queue reservation.
+const MAX_COMMAND_BUFFERS: usize = 256;
 
 /// Most bytes of readback staging a device keeps for the next readback.
 const READBACK_KEEP: usize = 16 << 20;
@@ -96,8 +98,15 @@ pub(super) struct Hardware {
 	pub(super) cpu_textures: bool,
 	/// The work of every lane that a CPU write in place could race.
 	pub(super) quiet:        Arc<Quiet>,
-	/// The MSL version shaders are written in and compiled with.
-	pub(super) msl:          MTLLanguageVersion,
+	/// The MSL version shaders are written in and compiled with. Stored
+	/// atomically so a stale disk-cached version can be invalidated and
+	/// re-probed once if Metal rejects it.
+	msl:                     AtomicUsize,
+	/// Whether [`Self::msl`] came from the disk cache without probing the
+	/// live compiler yet.
+	msl_from_cache:          AtomicBool,
+	/// Serializes one-shot MSL re-probing after a compiler rejection.
+	msl_reprobe:             Mutex<()>,
 	pub(super) faults:       Arc<Faults>,
 	failures:                AtomicU64,
 	hangs:                   AtomicU64,
@@ -389,7 +398,7 @@ impl Device {
 			// one is lost. Its buffers stay coherent.
 			let cpu_textures =
 				memoryless && !cfg!(target_abi = "sim") && !name.contains("Paravirtual");
-			let msl = pipeline::newest_msl(&raw);
+			let (msl, msl_from_cache) = pipeline::newest_msl(&raw);
 			let archive = Archive::open(&raw, msl);
 			let samples = [2, 4, 8]
 				.into_iter()
@@ -443,7 +452,9 @@ impl Device {
 				memoryless,
 				cpu_textures,
 				quiet: Arc::default(),
-				msl,
+				msl: AtomicUsize::new(msl.0),
+				msl_from_cache: AtomicBool::new(msl_from_cache),
+				msl_reprobe: Mutex::new(()),
 				faults,
 				failures: AtomicU64::new(0),
 				hangs: AtomicU64::new(0),
@@ -456,6 +467,38 @@ impl Device {
 			});
 			Ok(Self::on_queue(hardware, queue))
 		})
+	}
+}
+
+impl Hardware {
+	/// Current MSL language version used for shader translation and
+	/// compilation.
+	pub(super) fn msl(&self) -> MTLLanguageVersion {
+		MTLLanguageVersion(self.msl.load(Ordering::Acquire))
+	}
+
+	/// Invalidates a disk-cached MSL version and re-probes the live compiler
+	/// once when a shader compiled with `attempted` is rejected (e.g. a
+	/// root-patched Mac whose driver/compiler changed without changing the OS
+	/// build string or GPU name). Returns `true` if the active MSL version
+	/// changed and callers should retry with [`Self::msl`].
+	pub(super) fn reprobe_msl(&self, attempted: MTLLanguageVersion) -> bool {
+		if self.msl() != attempted {
+			return true;
+		}
+		if !self.msl_from_cache.load(Ordering::Acquire) {
+			return false;
+		}
+		let _guard = self.msl_reprobe.lock();
+		if self.msl() != attempted {
+			return true;
+		}
+		if !self.msl_from_cache.swap(false, Ordering::AcqRel) {
+			return false;
+		}
+		let reprobed = pipeline::reprobe_msl(&self.raw);
+		self.msl.store(reprobed.0, Ordering::Release);
+		reprobed != attempted
 	}
 }
 
@@ -684,6 +727,10 @@ impl backend::Device<Metal> for Device {
 		autoreleasepool(|_| resources::texture(&self.shared, desc))
 	}
 
+	fn cpu_texture(&self, desc: &TextureDesc<'_>, texels: &[u8]) -> Result<Option<Texture>, Error> {
+		autoreleasepool(|_| resources::cpu_texture(&self.shared, desc, texels))
+	}
+
 	fn sampler(&self, desc: &SamplerDesc<'_>) -> Result<Sampler, Error> {
 		autoreleasepool(|_| resources::sampler(&self.shared, desc))
 	}
@@ -727,6 +774,9 @@ impl backend::Device<Metal> for Device {
 		to: &TextureWrite,
 		texels: &[u8],
 	) -> Result<(), Error> {
+		if let Some(result) = Uploads::try_write_texture_in_place(&self.shared, texture, to, texels) {
+			return result;
+		}
 		autoreleasepool(|_| {
 			self
 				.shared
@@ -737,6 +787,10 @@ impl backend::Device<Metal> for Device {
 	}
 
 	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
+		if let Some(result) = Uploads::try_write_buffer_in_place(&self.shared, buffer, offset, bytes)
+		{
+			return result;
+		}
 		autoreleasepool(|_| {
 			self
 				.shared
@@ -1095,6 +1149,33 @@ mod tests {
 				device.write_texture(&texture, &to, &texels).unwrap();
 				let read = device.read_texture(&texture, [1, 0, 1, 3]).unwrap();
 				assert_eq!(read, [7, 8, 9], "rows {stride} bytes apart");
+			}
+		});
+	}
+
+	#[test]
+	fn cpu_texture_initializes_directly_even_while_gpu_is_busy() {
+		autoreleasepool(|_| {
+			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
+			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
+			let desc =
+				TextureDesc::new("cpu init", Format::Rgba8, [1, 1], Uses::SAMPLED | Uses::COPY_SRC);
+			let pixel = [11, 22, 33, 44];
+			// Simulate another window having frames in flight (`*quiet > 0`).
+			let in_flight = device.shared.quiet.busy();
+			let before_commits = crate::gpu::metal::committed_command_buffers();
+			let made = device.cpu_texture(&desc, &pixel).unwrap();
+			assert_eq!(
+				crate::gpu::metal::committed_command_buffers() - before_commits,
+				0,
+				"cpu_texture must never commit a command buffer"
+			);
+			drop(in_flight);
+			if device.shared.cpu_textures {
+				let texture = made.expect("Apple Silicon supports direct CPU texture init");
+				assert_eq!(device.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixel);
+			} else {
+				assert!(made.is_none(), "non-cpu_textures device must decline cpu_texture");
 			}
 		});
 	}
