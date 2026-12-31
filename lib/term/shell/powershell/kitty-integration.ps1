@@ -657,7 +657,7 @@ if ($global:__ksi.resumeFile) {
 				$esc = [char]27
 				$head = ''
 				if ($global:__ksi.marks) { $head += __ksi_osc ('133;C;cmdline_url=' + [Uri]::EscapeDataString($line)) }
-				$head += __ksi_title $line
+				# Keep the restored title until the resumed program sets its own.
 				if ($global:__ksi.cursor) { $head += "$esc[2 q" }
 				if ($head) { [Console]::Write($head) }
 				& $resumeCmd.Source @resumeRest

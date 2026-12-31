@@ -601,6 +601,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The context share and window hung off the bottom of an omp chat's message box, onto the keys under it; they stand over its top edge again
+### Fixed
+
+#### Windows
+
+- After the session daemon restarted, PowerShell could replace a chat’s title with its resume command
 
 ## 1.0.5
 

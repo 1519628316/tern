@@ -3422,6 +3422,38 @@ exit
 		let _ = fs::remove_dir_all(&integration);
 	}
 
+	#[cfg(windows)]
+	#[test]
+	fn powershell_keeps_the_saved_title_until_the_resumed_program_sets_one() {
+		let dir = scratch("powershell-resume");
+		install(&dir).expect("install");
+		let file = dir.join("resume.args");
+		fs::write(&file, "cmd.exe\n/d\n/c\necho\nresumed\n").expect("resume file");
+		let output = std::process::Command::new("powershell.exe")
+			.args(["-NoProfile", "-NonInteractive", "-Command", POWERSHELL_COMMAND])
+			.env(POWERSHELL_SCRIPT, dir.join("powershell/kitty-integration.ps1"))
+			.env(crate::resume::RESUME_FILE_ENV, &file)
+			.env(FLAGS, "enabled")
+			.output()
+			.expect("run PowerShell");
+		let _ = fs::remove_dir_all(&dir);
+		let stdout = String::from_utf8_lossy(&output.stdout);
+		let (running, finished) = stdout
+			.split_once("\x1b]133;D;0\x07")
+			.expect("command succeeded");
+		assert!(running.contains("resumed\r\n"), "{stdout:?}");
+		let mut screen = crate::Screen::new(80, 24);
+		screen.feed(b"\x1b]2;Design notes\x07");
+		screen.feed(running.as_bytes());
+		assert!(screen.command_running());
+		assert_eq!(screen.command_line(), Some("cmd.exe /d /c echo resumed"));
+		assert_eq!(screen.title(), "Design notes");
+		screen.feed(b"\x1b]133;D;0\x07");
+		screen.feed(finished.as_bytes());
+		assert!(!screen.command_running());
+		assert_ne!(screen.title(), "Design notes", "back to the prompt directory");
+	}
+
 	#[test]
 	fn powershell_reports_its_prompts_and_commands() {
 		let Some(pwsh) = which("pwsh") else {
