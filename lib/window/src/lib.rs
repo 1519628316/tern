@@ -951,6 +951,8 @@ trait PushHost {
 	#[cfg(target_os = "macos")]
 	fn set_pc_keys(&mut self, pc_keys: bool);
 	#[cfg(target_os = "macos")]
+	fn set_right_option_as_control(&mut self, on: bool);
+	#[cfg(target_os = "macos")]
 	fn set_key_repeat(&mut self, on: bool);
 	fn set_ime(&mut self, enabled: bool);
 	fn set_text_input(&mut self, input: Option<&platform::TextInput>);
@@ -974,6 +976,11 @@ impl PushHost for Host {
 	#[cfg(target_os = "macos")]
 	fn set_pc_keys(&mut self, pc_keys: bool) {
 		Self::set_pc_keys(self, pc_keys);
+	}
+
+	#[cfg(target_os = "macos")]
+	fn set_right_option_as_control(&mut self, on: bool) {
+		Self::set_right_option_as_control(self, on);
 	}
 
 	#[cfg(target_os = "macos")]
@@ -1528,6 +1535,9 @@ mod frame_tests {
 
 			#[cfg(target_os = "macos")]
 			fn set_pc_keys(&mut self, _: bool) {}
+
+			#[cfg(target_os = "macos")]
+			fn set_right_option_as_control(&mut self, _: bool) {}
 
 			#[cfg(target_os = "macos")]
 			fn set_key_repeat(&mut self, _: bool) {}
