@@ -134,7 +134,7 @@ versions (`src/changelog.rs`).
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
 - Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
 - Newly opened windows use less video memory at many sizes until enlarged, and idle windows on macOS use less memory, most noticeably after scrolling or animations
-- Lower GPU memory use and smoother animations and scrolling
+- Windows open with less graphics memory and fewer threads, and parts of a window that fade or slide take less work to repaint
 - Terminal notifications sent in many pieces use less memory, especially when they include a large icon
 - Colored terminal output, accented, Greek and Cyrillic text, and programs that redraw the whole screen take less CPU
 
@@ -343,6 +343,7 @@ versions (`src/changelog.rs`).
 - Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
 - Remote service logs no longer grow without limit in a second file (for an older service, run `tern remote install --user`, or `sudo tern remote install` for the system one, then the restart command it prints)
 - On a Mac whose graphics driver can't run Tern, it stayed in the Dock with no window instead of saying why in a dialog
+- After quitting Tern while it was saving its compiled graphics, soon after a first launch or an update, each launch was slower until the next macOS update
 - The menu bar icon no longer shows a tooltip, which could get stuck on top of other apps on macOS 27; its menu still starts with what is running
 - Control-clicking an image in an omp chat also opened the viewer over the context menu
 
