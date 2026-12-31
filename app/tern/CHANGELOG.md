@@ -345,6 +345,12 @@ versions (`src/changelog.rs`).
 
 - The native prompt stayed invisible after an SSH connection dropped while a full-screen program ran on the host
 
+### Fixed
+
+#### iOS & Android
+
+- Going back from Hosts on Android left an accent-colored line down the drawer's edge
+
 ## 1.0.7
 
 ### Changed

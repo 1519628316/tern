@@ -8,7 +8,7 @@
 use serde_json::json;
 use stencil_harness::{Session, Viewport};
 use stencil_math::{Rect, Vec2};
-use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType};
+use stencil_ui::{InputEvent, Modifiers, Pointer, PointerButton, PointerType, css::Property};
 use stencil_window::{Doc, Json};
 use tern::{session, settings::Settings, view::Tern};
 
@@ -1889,6 +1889,33 @@ fn pages_with_an_end_button_keep_it_at_the_file_bars_end() {
 			assert_tappable(&mut session, button);
 		}
 	}
+}
+
+/// Android's Back reaches Hosts as Escape, a key that lets focus show: the
+/// drawer it brings back looks as one a finger opened, with no focus ring
+/// down its edge.
+#[test]
+fn back_from_hosts_shows_the_phone_drawer_without_a_focus_ring() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = phone(&dir);
+	let ring = |session: &mut Session<Tern>| {
+		let ui = &session.app().ui;
+		let drawer = ui.query_all("#tn-drawer.tn-dw").unwrap()[0];
+		assert_eq!(ui.focused(), Some(drawer), "the open drawer holds the keyboard");
+		ui.node(drawer)
+			.style()
+			.computed
+			.get(Property::BoxShadow)
+			.clone()
+	};
+	for line in ["click .ph-menu", "wait 600"] {
+		run(&mut session, line);
+	}
+	let tapped = ring(&mut session);
+	for line in ["click .dw-card", "wait 600", "key Escape", "wait 600"] {
+		run(&mut session, line);
+	}
+	assert_eq!(ring(&mut session), tapped);
 }
 
 /// The open drawer slides the panel off screen: a question about closing one
