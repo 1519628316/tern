@@ -32,7 +32,7 @@ use super::{
 	discover,
 	mux::{Mux, UdpHandle},
 	portmap::{self, Mapping, Protocol},
-	probe::{self, ProbeInbox, PunchDemux, attempt_tag},
+	probe::{self, ProbeInbox, PunchDemux, Target, attempt_tag},
 	seal::{self, EphemeralKey, KnockKey, SealError},
 	types::{
 		HostInfo, Method, MethodOutcome, Nat, Offer, ProbeReport, PunchConfig, PunchError,
@@ -498,10 +498,42 @@ struct Guessing {
 	_slot: OwnedSemaphorePermit,
 }
 
+/// What backs a peer's claimed addresses, along with the IP the relay saw
+/// its WebSocket come from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Vouch {
+	/// Host side before login: only the relay's observation backs claims.
+	Relay(IpAddr),
+	/// Client side: the host's pinned key sealed the answer, so public
+	/// offered addresses are trusted even when the relay saw another family.
+	Key(IpAddr),
+}
+
+impl Vouch {
+	/// The IP the relay saw the peer's WebSocket come from.
+	const fn observed(self) -> IpAddr {
+		match self {
+			Self::Relay(ip) | Self::Key(ip) => ip,
+		}
+	}
+}
+
+/// How strongly a peer's claimed address is backed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Claim {
+	/// Backed by the relay's observation or the peer's pinned key.
+	Vouched,
+	/// Claimed in another address family than the relay observed: cannot be
+	/// checked, so only a small probe budget is allowed.
+	Unvouched,
+	/// Contradicted by the relay's observation or not a routable address.
+	Refused,
+}
+
 /// UDP punching toward a peer, ready to run.
 struct Punching {
 	/// Where to send probes.
-	targets: Vec<SocketAddr>,
+	targets: Vec<Target>,
 	/// The probes that come back.
 	inbox:   ProbeInbox,
 }
@@ -923,7 +955,9 @@ impl Shared {
 		}
 		if let Some(punching) = &run.punching {
 			for &target in &punching.targets {
-				self.udp.permit(target, PERMIT_FOR);
+				if target.is_vouched() {
+					self.udp.permit(target.addr(), PERMIT_FOR);
+				}
 			}
 		}
 		self.active.lock().insert((client, attempt), envelope);
@@ -939,7 +973,8 @@ impl Shared {
 	/// This host's part in a knock: punching toward the client's validated
 	/// candidates and port guessing when the NATs call for it.
 	fn knock_run(&self, host: &Offer, client: &Offer, observed: IpAddr, tag: &str) -> Run {
-		let targets = knock_targets(host, client, observed);
+		let vouch = Vouch::Relay(observed);
+		let targets = knock_targets(host, client, vouch);
 		// A client offering nothing may still reach this host's own
 		// candidates; answer its peer-reflexive probes even with no targets.
 		let direct = !host.fixed.is_empty()
@@ -951,7 +986,7 @@ impl Shared {
 			targets,
 			inbox: self.demux.register(attempt_tag(tag, Method::UdpPunch)),
 		});
-		let guessing = port_guess(host, client, observed).and_then(|role| self.guessing(role, tag));
+		let guessing = port_guess(host, client, vouch).and_then(|role| self.guessing(role, tag));
 		Run { punching, guessing }
 	}
 
@@ -964,6 +999,7 @@ impl Shared {
 		observed: IpAddr,
 		tag: &str,
 	) -> Result<Run, &'static str> {
+		let vouch = Vouch::Relay(observed);
 		match method {
 			Method::Upnp | Method::NatPmp | Method::Pcp => host
 				.mapped
@@ -971,7 +1007,7 @@ impl Shared {
 				.then(Run::default)
 				.ok_or("no router mapping of this kind"),
 			Method::PortGuess => {
-				let role = port_guess(host, client, observed).ok_or(NO_GUESS)?;
+				let role = port_guess(host, client, vouch).ok_or(NO_GUESS)?;
 				let guessing = self.guessing(role, tag).ok_or(BUSY)?;
 				Ok(Run { punching: None, guessing: Some(guessing) })
 			},
@@ -982,7 +1018,7 @@ impl Shared {
 			| Method::UdpPunch
 			| Method::QuicPunch
 			| Method::Relay => {
-				let targets = match reach(method, host, client, observed) {
+				let targets = match reach(method, host, client, vouch) {
 					Ok(targets) => targets,
 					Err(_)
 						if matches!(method, Method::Lan | Method::Ipv6 | Method::UdpPunch)
@@ -1101,7 +1137,7 @@ impl Dial {
 		if busy {
 			return self.fallback(BUSY).await;
 		}
-		let plan = plan(&ours, &theirs, reply.observed.ip().to_canonical());
+		let plan = plan(&ours, &theirs, Vouch::Key(reply.observed.ip().to_canonical()));
 		let guessing = plan.guess.and_then(|role| {
 			let slot = Arc::clone(&shared.guess_slots).try_acquire_owned().ok()?;
 			Some(Guessing { role, tag: guess_tag, inbox: guess_inbox, _slot: slot })
@@ -1238,7 +1274,10 @@ impl Dial {
 		let first = targets
 			.first()
 			.map_or(Method::UdpPunch, |&(_, method)| method);
-		let addrs = targets.iter().map(|&(addr, _)| addr).collect();
+		let addrs = targets
+			.iter()
+			.map(|&(addr, _)| Target::Vouched(addr))
+			.collect();
 		let confirmed = probe::punch_shared(&self.shared.udp, inbox, addrs, self.deadline)
 			.await
 			.map_err(lost(first))?;
@@ -1337,11 +1376,11 @@ impl Dial {
 		if acked != method {
 			return failed(&"the peer acknowledged another method");
 		}
-		let observed = reply.observed.ip().to_canonical();
+		let vouch = Vouch::Key(reply.observed.ip().to_canonical());
 		let started = Instant::now();
 		let result = match method {
 			Method::PortGuess => {
-				let Some(role) = port_guess(ours, &theirs, observed) else {
+				let Some(role) = port_guess(ours, &theirs, vouch) else {
 					return skipped(NO_GUESS);
 				};
 				let Ok(slot) = Arc::clone(&self.shared.guess_slots).try_acquire_owned() else {
@@ -1352,15 +1391,18 @@ impl Dial {
 					.await
 			},
 			Method::Upnp | Method::NatPmp | Method::Pcp | Method::QuicPunch => {
-				match reach(method, ours, &theirs, observed) {
-					Ok(addrs) => self.direct(addrs[0], method).await,
+				match reach(method, ours, &theirs, vouch) {
+					Ok(addrs) => self.direct(addrs[0].addr(), method).await,
 					Err(reason) => return skipped(reason),
 				}
 			},
 			Method::Lan | Method::Hairpin | Method::Ipv6 | Method::UdpPunch | Method::Relay => {
-				match reach(method, ours, &theirs, observed) {
+				match reach(method, ours, &theirs, vouch) {
 					Ok(addrs) => {
-						let targets: Vec<_> = addrs.into_iter().map(|addr| (addr, method)).collect();
+						let targets: Vec<_> = addrs
+							.into_iter()
+							.map(|target| (target.addr(), method))
+							.collect();
 						self.punch(&targets, inbox).await
 					},
 					Err(reason) => return skipped(reason),
@@ -1511,13 +1553,13 @@ fn skipped(reason: &str) -> MethodOutcome {
 	MethodOutcome::Skipped { reason: String::from(reason) }
 }
 
-/// The direct ways a client tries toward the host offering `theirs`, seen
-/// by the relay at `observed`.
+/// The direct ways a client tries toward the host offering `theirs`,
+/// backed by `vouch`.
 ///
 /// Fixed, router-mapped and open addresses take a dial at once; LAN,
 /// `IPv6`, hairpin and reflexive ones are punched first (only LAN and
 /// `IPv6` when a NAT is hard: port guessing is its way).
-fn plan(ours: &Offer, theirs: &Offer, observed: IpAddr) -> Plan {
+fn plan(ours: &Offer, theirs: &Offer, vouch: Vouch) -> Plan {
 	let mut inbound: Vec<_> = theirs
 		.fixed
 		.iter()
@@ -1529,32 +1571,33 @@ fn plan(ours: &Offer, theirs: &Offer, observed: IpAddr) -> Plan {
 		.into_iter()
 		.chain(open)
 	{
-		if let Ok(addrs) = reach(method, ours, theirs, observed) {
-			inbound.extend(addrs.into_iter().map(|addr| (addr, method)));
+		if let Ok(addrs) = reach(method, ours, theirs, vouch) {
+			inbound.extend(addrs.into_iter().map(|target| (target.addr(), method)));
 		}
 	}
 	for &method in punch_methods(ours, theirs) {
-		if let Ok(addrs) = reach(method, ours, theirs, observed) {
-			punch.extend(addrs.into_iter().map(|addr| (addr, method)));
+		if let Ok(addrs) = reach(method, ours, theirs, vouch) {
+			punch.extend(addrs.into_iter().map(|target| (target.addr(), method)));
 		}
 	}
 	dedup_by_addr(&mut inbound, |&(addr, _)| addr);
 	dedup_by_addr(&mut punch, |&(addr, _)| addr);
-	Plan { inbound, punch, guess: port_guess(ours, theirs, observed) }
+	Plan { inbound, punch, guess: port_guess(ours, theirs, vouch) }
 }
 
-/// Where a host punches toward the client offering `client`, seen by the
-/// relay at `observed`: its fixed addresses, LAN ones on the same network,
-/// `IPv6` ones when both ends have it, and its reflexive address when it
-/// matches what the relay sees and no NAT is hard.
-fn knock_targets(host: &Offer, client: &Offer, observed: IpAddr) -> Vec<SocketAddr> {
-	let mut targets = client.fixed.clone();
+/// Where a host punches toward the client offering `client`, backed by
+/// `vouch`: its fixed addresses, LAN ones on the same network, `IPv6` ones
+/// when both ends have it, and its reflexive address when no NAT is hard
+/// (vouched if the relay saw it, unvouched on an address-family mismatch,
+/// refused on a same-family mismatch).
+fn knock_targets(host: &Offer, client: &Offer, vouch: Vouch) -> Vec<Target> {
+	let mut targets: Vec<_> = client.fixed.iter().copied().map(Target::Vouched).collect();
 	for &method in punch_methods(host, client) {
-		if let Ok(addrs) = reach(method, host, client, observed) {
+		if let Ok(addrs) = reach(method, host, client, vouch) {
 			targets.extend(addrs);
 		}
 	}
-	dedup_by_addr(&mut targets, |&addr| addr);
+	dedup_by_addr(&mut targets, |target| target.addr());
 	targets
 }
 
@@ -1568,8 +1611,8 @@ fn punch_methods(a: &Offer, b: &Offer) -> &'static [Method] {
 	}
 }
 
-/// Where `method` reaches the end offering `theirs` (seen by the relay at
-/// `observed`) from the end offering `ours`, or why it cannot.
+/// Where `method` reaches the end offering `theirs` (backed by `vouch`)
+/// from the end offering `ours`, or why it cannot.
 ///
 /// Its fixed addresses of `method`'s kind join the LAN, `IPv6` and
 /// reflexive ones.
@@ -1577,9 +1620,9 @@ fn reach(
 	method: Method,
 	ours: &Offer,
 	theirs: &Offer,
-	observed: IpAddr,
-) -> Result<Vec<SocketAddr>, &'static str> {
-	let offered = reach_offered(method, ours, theirs, observed);
+	vouch: Vouch,
+) -> Result<Vec<Target>, &'static str> {
+	let offered = reach_offered(method, ours, theirs, vouch);
 	if !matches!(method, Method::Lan | Method::Ipv6 | Method::UdpPunch) {
 		return offered;
 	}
@@ -1588,6 +1631,7 @@ fn reach(
 		.iter()
 		.copied()
 		.filter(|&addr| fixed_method(addr) == method)
+		.map(Target::Vouched)
 		.collect();
 	if fixed.is_empty() {
 		return offered;
@@ -1595,74 +1639,81 @@ fn reach(
 	if let Ok(addrs) = offered {
 		fixed.extend(addrs);
 	}
-	dedup_by_addr(&mut fixed, |&addr| addr);
+	dedup_by_addr(&mut fixed, |target| target.addr());
 	Ok(fixed)
 }
 
 /// Where `method` reaches the discovered addresses of the end offering
 /// `theirs`, or why it cannot.
 ///
-/// Addresses the peer claims for itself must match what the relay sees,
-/// unless the relay sees it on loopback: no end makes another probe a third
-/// party.
+/// Claimed reflexive addresses are graded by [`seen_at`]: vouched under a
+/// pinned key or a matching relay observation, unvouched on a cross-family
+/// relay observation (budgeted probes only), and refused on a contradiction
+/// or non-public claim.
 fn reach_offered(
 	method: Method,
 	ours: &Offer,
 	theirs: &Offer,
-	observed: IpAddr,
-) -> Result<Vec<SocketAddr>, &'static str> {
+	vouch: Vouch,
+) -> Result<Vec<Target>, &'static str> {
 	let ours_v4 = ours.public_v4();
-	let theirs_v4 = public_seen(theirs, observed);
-	let reflexive = theirs
-		.reflexive
-		.filter(|reflexive| seen_at(reflexive.ip(), observed));
+	let theirs_v4 = public_seen(theirs, vouch);
+	let reflexive = theirs.reflexive.and_then(|addr| match seen_at(addr.ip(), vouch) {
+		Claim::Vouched => Some(Target::Vouched(addr)),
+		Claim::Unvouched => Some(Target::Unvouched(addr)),
+		Claim::Refused => None,
+	});
 	let no_reflexive = "the peer offers no public address";
 	match method {
 		Method::Lan => match (ours_v4, theirs_v4) {
 			(Some(a), Some(b)) if a != b => Err("the ends are on different networks"),
 			_ if theirs.lan.is_empty() => Err("the peer offers no LAN address"),
-			_ => Ok(theirs.lan.clone()),
+			_ => Ok(theirs.lan.iter().copied().map(Target::Vouched).collect()),
 		},
 		Method::Hairpin => match (ours_v4, theirs_v4) {
-			(Some(a), Some(b)) if a == b => reflexive.map(|addr| vec![addr]).ok_or(no_reflexive),
+			(Some(a), Some(b)) if a == b => reflexive.map(|target| vec![target]).ok_or(no_reflexive),
 			(Some(_), Some(_)) => Err("the ends are behind different NATs"),
 			_ => Err("the public address of an end is unknown"),
 		},
 		Method::Ipv6 if ours.ipv6.is_empty() => Err("no local IPv6 address"),
 		Method::Ipv6 if theirs.ipv6.is_empty() => Err("the peer offers no IPv6 address"),
-		Method::Ipv6 => Ok(theirs.ipv6.clone()),
+		Method::Ipv6 => Ok(theirs.ipv6.iter().copied().map(Target::Vouched).collect()),
 		Method::Upnp | Method::NatPmp | Method::Pcp => theirs
 			.mapped
 			.filter(|mapped| !mapped.private_wan && mapped_by(mapped.protocol) == method)
-			.map(|mapped| vec![SocketAddr::V4(mapped.external)])
+			.map(|mapped| vec![Target::Vouched(SocketAddr::V4(mapped.external))])
 			.ok_or("the peer has no router mapping of this kind"),
 		Method::UdpPunch | Method::QuicPunch => match (ours_v4, theirs_v4) {
 			(Some(a), Some(b)) if a == b => Err("the ends share a public address"),
-			_ => reflexive.map(|addr| vec![addr]).ok_or(no_reflexive),
+			_ => reflexive.map(|target| vec![target]).ok_or(no_reflexive),
 		},
 		Method::PortGuess | Method::Relay => Err("not an address method"),
 	}
 }
 
-/// This end's role in port guessing with the end offering `theirs` (seen
-/// by the relay at `observed`), when the NATs call for it.
+/// This end's role in port guessing with the end offering `theirs` (backed
+/// by `vouch`), when the NATs call for it.
 ///
 /// One NAT must be hard and the other easy or open, both ends support it,
-/// the easy end has a reflexive `IPv4` address, the hard end a public `IPv4`
-/// one that matches what the relay sees, and the two differ (unless on
-/// loopback).
-fn port_guess(ours: &Offer, theirs: &Offer, observed: IpAddr) -> Option<Guess> {
+/// the target address must be vouched for (never unvouched, since port
+/// guessing sprays hundreds of packets per second), and the two public
+/// `IPv4` addresses must differ (unless on loopback).
+fn port_guess(ours: &Offer, theirs: &Offer, vouch: Vouch) -> Option<Guess> {
 	if !(ours.port_guess && theirs.port_guess) {
 		return None;
 	}
 	let easy = |nat: Nat| matches!(nat, Nat::Easy | Nat::Open);
 	if ours.nat == Nat::Hard && easy(theirs.nat) {
-		let target = reflexive_v4(theirs.reflexive.filter(|r| seen_at(r.ip(), observed)))?;
+		let target = reflexive_v4(
+			theirs
+				.reflexive
+				.filter(|r| seen_at(r.ip(), vouch) == Claim::Vouched),
+		)?;
 		distinct(ours.public_v4(), *target.ip()).then_some(Guess::Hard { target: target.into() })
 	} else if easy(ours.nat) && theirs.nat == Nat::Hard {
 		let reflexive = reflexive_v4(ours.reflexive)?;
-		let target = match (theirs.public_v4(), observed) {
-			(Some(ip), _) => seen_at(IpAddr::V4(ip), observed).then_some(ip)?,
+		let target = match (theirs.public_v4(), vouch.observed().to_canonical()) {
+			(Some(ip), _) => (seen_at(IpAddr::V4(ip), vouch) == Claim::Vouched).then_some(ip)?,
 			(None, IpAddr::V4(ip)) if !ip.is_unspecified() => ip,
 			(None, _) => return None,
 		};
@@ -1686,18 +1737,78 @@ const fn reflexive_v4(addr: Option<SocketAddr>) -> Option<SocketAddrV4> {
 }
 
 /// The public `IPv4` address of the end offering `offer`: where the relay
-/// sees it when that is public, else what it claims.
-fn public_seen(offer: &Offer, observed: IpAddr) -> Option<Ipv4Addr> {
-	match observed {
+/// sees it when that is a public `IPv4`, else what `offer` claims when
+/// public (or loopback, for local tests).
+fn public_seen(offer: &Offer, vouch: Vouch) -> Option<Ipv4Addr> {
+	match vouch.observed().to_canonical() {
 		IpAddr::V4(ip) if is_public_v4(ip) => Some(ip),
-		_ => offer.public_v4(),
+		_ => offer
+			.public_v4()
+			.filter(|&ip| is_public_v4(ip) || ip.is_loopback()),
 	}
 }
 
-/// Whether an end's claimed `ip` matches where the relay sees it at
-/// `observed` (anything goes on loopback or when unknown).
-fn seen_at(ip: IpAddr, observed: IpAddr) -> bool {
-	observed.is_loopback() || observed.is_unspecified() || ip.to_canonical() == observed
+/// How strongly a peer's claimed `ip` is backed by `vouch`.
+///
+/// Under [`Vouch::Key`], any public address (or loopback, for local tests)
+/// is vouched. Under [`Vouch::Relay`], an address matching `observed` (or
+/// any public/loopback address when the relay saw loopback or unspecified)
+/// is vouched; a different address in the same family contradicts the relay
+/// and is refused; a public address in the other family cannot be checked
+/// and is unvouched.
+const fn seen_at(ip: IpAddr, vouch: Vouch) -> Claim {
+	let ip = ip.to_canonical();
+	match vouch {
+		Vouch::Key(_) => {
+			if is_public_or_loopback(ip) {
+				Claim::Vouched
+			} else {
+				Claim::Refused
+			}
+		},
+		Vouch::Relay(observed) => {
+			let observed = observed.to_canonical();
+			if observed.is_loopback() || observed.is_unspecified() {
+				if is_public_or_loopback(ip) {
+					Claim::Vouched
+				} else {
+					Claim::Refused
+				}
+			} else if ip.is_ipv4() == observed.is_ipv4() {
+				if same_ip(ip, observed) {
+					Claim::Vouched
+				} else {
+					Claim::Refused
+				}
+			} else if is_public(ip) {
+				Claim::Unvouched
+			} else {
+				Claim::Refused
+			}
+		},
+	}
+}
+
+/// `const`-usable equality on two canonical [`IpAddr`]s.
+const fn same_ip(a: IpAddr, b: IpAddr) -> bool {
+	match (a, b) {
+		(IpAddr::V4(a), IpAddr::V4(b)) => a.to_bits() == b.to_bits(),
+		(IpAddr::V6(a), IpAddr::V6(b)) => a.to_bits() == b.to_bits(),
+		_ => false,
+	}
+}
+
+/// Whether `ip` is a public `IPv4` or global unicast `IPv6` address.
+const fn is_public(ip: IpAddr) -> bool {
+	match ip {
+		IpAddr::V4(ip) => is_public_v4(ip),
+		IpAddr::V6(ip) => is_global_v6(ip),
+	}
+}
+
+/// Whether `ip` is public or loopback (for local tests).
+const fn is_public_or_loopback(ip: IpAddr) -> bool {
+	is_public(ip) || ip.is_loopback()
 }
 
 /// Whether `ip` is a public `IPv4` address.
@@ -1806,28 +1917,122 @@ mod tests {
 			fixed: vec![addr("192.0.2.9:4000")],
 			..offer(Nat::Easy, "203.0.113.7:6000")
 		};
-		let seen = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+		let seen = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
 		assert_eq!(knock_targets(&host, &client, seen), [
-			addr("192.0.2.9:4000"),
-			addr("[2001:db8::2]:4000"),
-			addr("203.0.113.7:6000"),
+			Target::Vouched(addr("192.0.2.9:4000")),
+			Target::Vouched(addr("[2001:db8::2]:4000")),
+			Target::Vouched(addr("203.0.113.7:6000")),
 		]);
-		// A client claiming a reflexive address the relay does not see it at
-		// gets neither it nor its LAN probed.
-		let spoofer = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99));
+		// Same-family mismatch: a client claiming a different IPv4 than the
+		// relay sees gets neither its reflexive nor its LAN probed.
+		let spoofer = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99)));
 		assert_eq!(knock_targets(&host, &client, spoofer), [
-			addr("192.0.2.9:4000"),
-			addr("[2001:db8::2]:4000"),
+			Target::Vouched(addr("192.0.2.9:4000")),
+			Target::Vouched(addr("[2001:db8::2]:4000")),
 		]);
+		// Same-family IPv6 mismatch is also refused.
+		let v6_client = offer(Nat::Easy, "[2001:db8::2]:6000");
+		let v6_spoofer = Vouch::Relay("2001:db8::99".parse().unwrap());
+		assert!(knock_targets(&host, &v6_client, v6_spoofer).is_empty());
 		// Behind the host's NAT, its LAN is probed and its public mapping
 		// hairpinned.
 		let neighbour =
 			Offer { lan: vec![addr("192.168.1.20:4000")], ..offer(Nat::Easy, "198.51.100.1:6000") };
-		let seen = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
+		let seen = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)));
 		assert_eq!(knock_targets(&host, &neighbour, seen), [
-			addr("192.168.1.20:4000"),
-			addr("198.51.100.1:6000"),
+			Target::Vouched(addr("192.168.1.20:4000")),
+			Target::Vouched(addr("198.51.100.1:6000")),
 		]);
+	}
+
+	#[test]
+	fn client_plans_udp_punch_and_hairpin_when_host_relays_over_ipv6() {
+		let client = offer(Nat::Easy, "198.51.100.1:5000");
+		let host = Offer {
+			lan: vec![addr("192.168.1.20:4000")],
+			..offer(Nat::Easy, "203.0.113.7:6000")
+		};
+		let host_v6 = Vouch::Key("2001:db8::1".parse().unwrap());
+		let planned = plan(&client, &host, host_v6);
+		assert_eq!(planned.punch, [(addr("203.0.113.7:6000"), Method::UdpPunch)]);
+
+		// Same NAT behind an IPv6 relay link: compares offered public IPv4s
+		// and plans LAN + hairpin.
+		let same_nat = Offer {
+			lan: vec![addr("192.168.1.20:4000")],
+			..offer(Nat::Easy, "198.51.100.1:6000")
+		};
+		let planned = plan(&client, &same_nat, host_v6);
+		assert_eq!(planned.punch, [
+			(addr("192.168.1.20:4000"), Method::Lan),
+			(addr("198.51.100.1:6000"), Method::Hairpin),
+		]);
+
+		// Non-public reflexive claims are still refused even under a pinned key.
+		let private = offer(Nat::Easy, "192.168.1.20:6000");
+		let cgnat = offer(Nat::Easy, "100.64.0.1:6000");
+		assert!(plan(&client, &private, host_v6).punch.is_empty());
+		assert!(plan(&client, &cgnat, host_v6).punch.is_empty());
+
+		// Client can port-guess toward a host whose relay link is IPv6.
+		let hard_host = offer(Nat::Hard, "203.0.113.7:6000");
+		assert!(matches!(
+			plan(&client, &hard_host, host_v6).guess,
+			Some(Guess::Easy { target }) if target == Ipv4Addr::new(203, 0, 113, 7)
+		));
+		let hard_client = offer(Nat::Hard, "198.51.100.1:5000");
+		assert!(matches!(
+			plan(&hard_client, &host, host_v6).guess,
+			Some(Guess::Hard { target }) if target == addr("203.0.113.7:6000")
+		));
+	}
+
+	#[test]
+	fn host_budgets_cross_family_claims_and_refuses_unvouched_port_guess() {
+		let host = offer(Nat::Easy, "198.51.100.1:5000");
+		let client = Offer {
+			lan: vec![addr("192.168.1.20:4000")],
+			..offer(Nat::Easy, "203.0.113.7:6000")
+		};
+		let client_v6 = Vouch::Relay("2001:db8::2".parse().unwrap());
+		// Different offered public IPv4s: skips LAN, budgets reflexive IPv4.
+		assert_eq!(knock_targets(&host, &client, client_v6), [Target::Unvouched(addr(
+			"203.0.113.7:6000"
+		))]);
+
+		// Reverse family mismatch (IPv4 observed, global IPv6 reflexive).
+		let v6_reflexive = offer(Nat::Easy, "[2001:db8::2]:6000");
+		let client_v4 = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
+		assert_eq!(knock_targets(&host, &v6_reflexive, client_v4), [Target::Unvouched(addr(
+			"[2001:db8::2]:6000"
+		))]);
+
+		// Same NAT over IPv6 relay: compares offered public IPv4s for LAN and
+		// budgets the hairpin target.
+		let neighbour = Offer {
+			lan: vec![addr("192.168.1.20:4000")],
+			..offer(Nat::Easy, "198.51.100.1:6000")
+		};
+		assert_eq!(knock_targets(&host, &neighbour, client_v6), [
+			Target::Vouched(addr("192.168.1.20:4000")),
+			Target::Unvouched(addr("198.51.100.1:6000")),
+		]);
+
+		// Cross-family non-public claims are refused outright.
+		let private = offer(Nat::Easy, "192.168.1.20:6000");
+		let local = offer(Nat::Easy, "127.0.0.1:6000");
+		assert!(knock_targets(&host, &private, client_v6).is_empty());
+		assert!(knock_targets(&host, &local, client_v6).is_empty());
+
+		// A host never port-guesses toward an unvouched or mismatched client.
+		let hard_client = offer(Nat::Hard, "203.0.113.7:6000");
+		let hard_host = offer(Nat::Hard, "198.51.100.1:5000");
+		assert!(port_guess(&host, &hard_client, client_v6).is_none(), "easy host, IPv6 client");
+		assert!(port_guess(&hard_host, &client, client_v6).is_none(), "hard host, IPv6 client");
+		let bare_hard = Offer { reflexive: None, ..hard_client.clone() };
+		assert!(port_guess(&host, &bare_hard, client_v6).is_none(), "no IPv4 observed");
+		let wrong_v4 = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99)));
+		assert!(port_guess(&host, &hard_client, wrong_v4).is_none(), "same-family mismatch");
 	}
 
 	#[test]
@@ -1835,22 +2040,22 @@ mod tests {
 		let hard = offer(Nat::Hard, "127.0.0.1:5000");
 		let easy = offer(Nat::Easy, "127.0.0.1:6000");
 		let loopback = IpAddr::V4(Ipv4Addr::LOCALHOST);
-		let plan = plan(&easy, &hard, loopback);
+		let plan = plan(&easy, &hard, Vouch::Key(loopback));
 		assert!(plan.inbound.is_empty() && plan.punch.is_empty());
 		assert!(matches!(plan.guess, Some(Guess::Easy { target }) if target.is_loopback()));
 		assert!(matches!(
-			port_guess(&hard, &easy, loopback),
+			port_guess(&hard, &easy, Vouch::Relay(loopback)),
 			Some(Guess::Hard { target }) if target == addr("127.0.0.1:6000")
 		));
-		assert!(knock_targets(&hard, &easy, loopback).is_empty());
+		assert!(knock_targets(&hard, &easy, Vouch::Relay(loopback)).is_empty());
 
 		let public_hard = offer(Nat::Hard, "198.51.100.1:5000");
 		let public_easy = offer(Nat::Easy, "198.51.100.1:6000");
-		let seen = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
+		let seen = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)));
 		assert!(port_guess(&public_easy, &public_hard, seen).is_none(), "one NAT");
-		assert!(port_guess(&hard, &hard, loopback).is_none());
+		assert!(port_guess(&hard, &hard, Vouch::Relay(loopback)).is_none());
 		let no_guess = Offer { port_guess: false, ..easy };
-		assert!(port_guess(&no_guess, &hard, loopback).is_none());
+		assert!(port_guess(&no_guess, &hard, Vouch::Relay(loopback)).is_none());
 	}
 
 	#[test]
