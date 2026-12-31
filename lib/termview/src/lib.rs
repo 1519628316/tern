@@ -236,7 +236,7 @@ pub use self::{
 	rail::Scrub,
 	surfaces::Cover,
 	track::bar_down,
-	typing::{keydown, press_unfocused, release_held, release_ready},
+	typing::{keydown, keyup, press_unfocused, release_held, release_ready},
 	wheel::coasting,
 };
 use self::{
@@ -1175,6 +1175,10 @@ struct Typing {
 	selection: Option<typing::InputSelection>,
 	/// Predictive local echo for a far-away program ([`predict`]).
 	predict:   predict::Predictor,
+	/// The keys the program was told are down, whose releases it hears.
+	down:      Vec<typing::Down>,
+	/// The key press whose text the text input is about to commit.
+	struck:    Option<typing::Struck>,
 }
 
 /// What fits the cells to the element: font, cell and box.
@@ -1425,8 +1429,9 @@ struct Mouse {
 	pointer:       Option<Vec2>,
 	/// An auto-scroll tick is scheduled.
 	auto:          bool,
-	/// The button reported to the program as held (mouse tracking).
-	held:          Option<MouseButton>,
+	/// The buttons reported to the program as held (mouse tracking), in the
+	/// order they went down.
+	held:          Vec<MouseButton>,
 }
 
 /// Fingers on the grid: pans, flicks, touch selection and controls.
@@ -1799,6 +1804,7 @@ impl Grid {
 		doc.on_event(root, EventKind::PointerUp, move |doc, ev| pointerup(doc, root, ev));
 		doc.on_event(root, EventKind::Wheel, move |doc, ev| wheel(doc, root, ev));
 		doc.on_event(input, EventKind::KeyDown, move |doc, ev| keydown(doc, root, ev));
+		doc.on_event(input, EventKind::KeyUp, move |doc, ev| keyup(doc, root, ev));
 		doc.on_event(input, EventKind::Input, move |doc, ev| typing::input(doc, root, ev));
 		// A finger on the pill catches a coasting flick, as one on the cells
 		// does ([`pointerdown`]), which this press never reaches.
