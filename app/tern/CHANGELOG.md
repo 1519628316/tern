@@ -25,6 +25,11 @@ versions (`src/changelog.rs`).
 
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
+### Fixed
+
+#### Git & Review changes
+
+- Staging or unstaging part of a file could clear Git's record of unresolved conflicts in other files
 
 ## 1.0.8
 
