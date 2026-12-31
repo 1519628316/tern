@@ -2080,11 +2080,11 @@ fn sync_pill(app: &mut Tern) {
 	let mic_hidden = !thinks_here(app);
 	let dictation_phase = app.carly.dictation.phase(input).map(str::to_owned);
 	let voice_transcript = app.session.settings.carly.show_voice_transcript;
-	let last_turn = app
-		.carly
-		.turns
-		.last()
-		.filter(|t| !t.past && (voice_transcript || t.kind != Kind::Spoken));
+	// A failed spoken turn shows either way: its card is the only place that
+	// says so.
+	let last_turn = app.carly.turns.last().filter(|t| {
+		!t.past && (voice_transcript || t.kind != Kind::Spoken || t.error.is_some())
+	});
 	let answers = last_turn.is_some_and(Turn::shows);
 	let shows_card = answers || notice.is_some() || link.is_some();
 	let turn_props = last_turn.map(|t| PillTurnProps {
