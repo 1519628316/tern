@@ -281,6 +281,10 @@ versions (`src/changelog.rs`).
 
 - On macOS, a page kept sliding after you put your fingers back on the trackpad to catch it, and jumped ahead when you lifted them
 
+#### macOS
+
+- Windows open with their content already drawn, instead of showing up empty first
+
 ## 1.0.7
 
 ### Changed
