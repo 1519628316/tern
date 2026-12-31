@@ -151,9 +151,9 @@ system's default app for text files.
 Open a source file to start an installed language server on **the host that owns the file**.
 Tern looks on that host’s PATH, then among the servers Zed downloaded on that host; it does
 not download servers itself. For example, Go uses `gopls`, Rust uses `rust-analyzer`, C and
-C++ use `clangd`, C# uses `csharp-ls`, and shell scripts use `bash-language-server`. A script
-without an extension is read by its `#!` line, so `#!/usr/bin/env bash` gets Bash highlighting
-and the shell server.
+C++ use `clangd`, C# uses `csharp-ls`, Elixir uses `elixir-ls`, and shell scripts use
+`bash-language-server`. A script without an extension is read by its `#!` line, so
+`#!/usr/bin/env bash` gets Bash highlighting and the shell server.
 
 For C#, run `dotnet tool install -g csharp-ls` on that host. Tern needs version 0.30.0 or newer,
 which requires the .NET 11 SDK; on Linux and macOS, `~/.dotnet/tools` must also be on your login

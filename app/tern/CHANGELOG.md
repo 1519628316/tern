@@ -889,6 +889,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `cx.agents:list()` names the session of each agent chat (Antigravity, Claude, Codex and others) as `acp_session`, so a plugin can reopen the same conversation
+- **Elixir language server**: with elixir-ls installed, Elixir files get completion, go to definition, hover and diagnostics, Dialyzer's included
 
 ## 1.0.4
 
