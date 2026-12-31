@@ -2515,7 +2515,9 @@ fn select(ui: &mut UiDocument, t: &mut Tray, i: usize, reveal: Reveal) {
 	let to = match reveal {
 		Reveal::Nearest | Reveal::Step => {
 			let l = i as f32 * t.cw;
-			let r = l + ui.box_size(c.el).w;
+			// The widths `size` chose: the card's own box may be in the floating
+			// card, or not laid out yet.
+			let r = l + if t.bar > 0.0 && i + 1 == t.cards.len() { t.bar } else { t.cw };
 			if l < s + 1.0 {
 				l
 			} else if r > s + w - 1.0 {
