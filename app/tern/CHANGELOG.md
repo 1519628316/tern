@@ -498,6 +498,11 @@ versions (`src/changelog.rs`).
 #### Plugins & SDK
 
 - Tern SDK programs on Windows no longer crash reading non-ASCII input into small buffers
+### Fixed
+
+#### omp & agent chats
+
+- After an update, agent chats could reopen in the previous version of Tern, or not at all, when each version installs to its own folder (such as with Nix)
 
 ## 1.0.6
 

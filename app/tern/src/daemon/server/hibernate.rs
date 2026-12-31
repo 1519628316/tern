@@ -2464,7 +2464,9 @@ impl Daemon {
 		};
 		let meta = &w.hibernated.meta;
 		let resumed = match &meta.resume_recipe {
-			ResumeRecipe::Osc7577(record, _) => matches_osc7577_program(&record.argv, &argv),
+			ResumeRecipe::Osc7577(record, _) => {
+				matches_osc7577_program(&state::resume_argv(&record.argv), &argv)
+			},
 			ResumeRecipe::OmpSession(expected) => {
 				state::runs_omp(&argv) && screen_has_omp_session(w.staging.screen(), expected)
 			},
