@@ -1094,21 +1094,26 @@ pub fn dirty_block_for(app: &Tern, root: &stencil_git::repos::Place) -> Option<(
 	found
 }
 
+/// The unsaved inline edits block `id` holds: the shown file's, else the
+/// latest put aside (their repository and path in it). Save and Don't Save
+/// act on these.
+pub fn unsaved(app: &Tern, id: u64) -> Option<(Place, String)> {
+	let e = editors(app, id)?;
+	let edit = if is_dirty(app, id) {
+		e.edit.as_ref()?
+	} else {
+		&e.kept.last()?.edit
+	};
+	Some((edit.root.clone(), edit.path.clone()))
+}
+
 /// Asks Save / Don't Save / Cancel before closing `target` loses unsaved
 /// inline edits in any git block it covers, those put aside too. Returns
 /// `true` while asking.
 pub fn guard_close(app: &mut Tern, target: crate::view::guard::Target) -> bool {
-	let Some((block, root, path)) = crate::view::guard::blocks(app, target)
+	let Some((block, (root, path))) = crate::view::guard::blocks(app, target)
 		.into_iter()
-		.find_map(|id| {
-			let e = editors(app, id)?;
-			let edit = if is_dirty(app, id) {
-				e.edit.as_ref()?
-			} else {
-				&e.kept.last()?.edit
-			};
-			Some((id, edit.root.clone(), edit.path.clone()))
-		})
+		.find_map(|id| Some((id, unsaved(app, id)?)))
 	else {
 		return false;
 	};
