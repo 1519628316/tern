@@ -124,8 +124,10 @@ fn a_model_picked_at_a_level_replaces_the_level_picked_before() {
 	chat.reply(|p| matches!(p, Pending::SetLegacyModel { .. }), Ok(json!({})));
 	assert_eq!(kept(&chat), picks(Some("gemini-4-neon-xhigh"), None));
 
-	let next = starting(Preset { picks: kept(&chat), configured: None }, |_| {});
-	assert_eq!(next.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
+	let mut next = starting(Preset { picks: kept(&chat), configured: None }, |_| {});
+	assert_eq!(set(&next, 1), ["gemini-4-neon"]);
+	agrees(&mut next, &neon());
+	assert_eq!(set(&next, 2)[1], "xhigh");
 }
 
 #[test]
@@ -140,9 +142,12 @@ fn a_new_session_falls_back_where_the_picks_dont_fit() {
 	);
 	assert!(!settling(&on_it));
 
-	// A model the agent dropped leaves its settings in charge.
-	let mut retired =
-		starting(Preset { picks: picks(Some("retired"), None), configured: configured() }, |_| {});
+	// A model the agent dropped leaves its settings in charge, of the level
+	// too.
+	let mut retired = starting(
+		Preset { picks: picks(Some("retired"), Some("high")), configured: configured() },
+		|_| {},
+	);
 	assert_eq!(set(&retired, 1), ["gemini-4-carbon"]);
 	agrees(&mut retired, &carbon("high"));
 	assert_eq!(set(&retired, 2)[1], "low");

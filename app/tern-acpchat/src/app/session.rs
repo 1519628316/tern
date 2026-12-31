@@ -893,20 +893,30 @@ impl App {
 		}
 	}
 
-	/// Sets the picked model when the agent still has it, else the configured
-	/// one, then the picked thinking level, else the configured model's. The
-	/// launch's `--effort` goes before either level.
+	/// Sets the picked model and thinking level when the agent still has the
+	/// model, else the configured one at its own level. The launch's
+	/// `--effort` goes before either level.
 	fn apply_preset(&mut self, Preset { picks, configured }: Preset, effort: Option<Effort>) {
+		let picked = picks
+			.model
+			.as_deref()
+			.and_then(|model| self.find_model(model));
+		// The level was picked for the model: it goes when the agent drops it.
+		let retired = picks.model.is_some() && picked.is_none();
 		let effort = effort.or_else(|| {
 			picks
 				.effort
+				.filter(|_| !retired)
 				.map(|level| Effort::preset(acp::SessionConfigValueId::new(level)))
 		});
-		let switch = match picks.model.and_then(|model| self.find_model(&model)) {
+		let named =
+			|name: &str| saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), name);
+		let switch = match picked {
+			// Set through the options where they name the model too: their
+			// answer tells the level a picked one is matched against.
+			Some((overlay::ModelChoice::Legacy(id), _)) => named(&id),
 			Some((model, current)) => (!current).then_some((model, None)),
-			None => configured.and_then(|saved| {
-				saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), &saved)
-			}),
+			None => configured.as_deref().and_then(named),
 		};
 		if let Some((model, own)) = switch {
 			self.switch_model(model, effort.or_else(|| own.map(Effort::preset)), By::Preset);
