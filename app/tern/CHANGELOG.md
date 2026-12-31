@@ -164,6 +164,7 @@ versions (`src/changelog.rs`).
 - Loading a stylesheet with very large groups of nested selectors could crash Tern
 - Deeply nested `light-dark()` colors in a stylesheet could stall or crash Tern
 - A TikZ drawing could crash Tern when a label style kept adding labels to itself
+- Opening a USD model with instances that referred back to themselves could crash the viewer
 
 #### omp & agent chats
 
