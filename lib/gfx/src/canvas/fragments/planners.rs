@@ -317,13 +317,15 @@ pub(in crate::canvas) trait Cargo: Send + 'static {
 
 /// A frame's passes to submit ([`Fragments::submit_ahead`]) and, for a frame
 /// whose last pass copied into a drawable, that drawable to present with
-/// them ([`Fragments::show_ahead`]).
+/// them ([`Fragments::show_ahead`]), or for a side render whose pixels are
+/// wanted, the read that follows them ([`Fragments::read_ahead`]).
 #[cfg(native)]
 pub(in crate::canvas) struct Outgoing {
 	pub(in crate::canvas) device:   gpu::Device,
 	pub(in crate::canvas) rendered: Rendered,
 	pub(in crate::canvas) commands: gpu::Commands,
 	pub(in crate::canvas) show:     Option<gpu::Drawable>,
+	pub(in crate::canvas) read:     Option<Readback>,
 }
 
 #[cfg(native)]
@@ -331,10 +333,36 @@ impl Cargo for Outgoing {
 	type Out = ();
 
 	fn run(self) {
-		let Self { device, rendered, commands, show } = self;
+		let Self { device, rendered, commands, show, read } = self;
 		// The system may hold this thread until the GPU finished the frame
 		// before (Android's buffer queue does).
 		rendered.submit(&device, commands, show);
+		if let Some(read) = read {
+			read.run(&device);
+		}
+	}
+}
+
+/// Pixels to read back from a rendered texture, and who waits for them.
+#[cfg(native)]
+pub struct Readback {
+	/// What to read.
+	pub(crate) texture: gpu::Texture,
+	/// Its texels wanted, from its top left corner.
+	pub(crate) size:    [u32; 2],
+	/// Takes the texels; `None` when the GPU could not render or read them.
+	pub(crate) into:    flume::Sender<Option<Vec<u8>>>,
+}
+
+#[cfg(native)]
+impl Readback {
+	/// Reads the texels once the GPU ran everything submitted, which it waits
+	/// for.
+	pub(crate) fn run(self, device: &gpu::Device) {
+		let Self { texture, size: [w, h], into } = self;
+		let _span = tracing::trace_span!("readback").entered();
+		// The asker may have given up on them.
+		let _ = into.send(device.try_read_texture(&texture, [0, 0, w, h]));
 	}
 }
 
@@ -359,6 +387,28 @@ impl Showing {
 	pub(crate) fn busy(&self) -> bool {
 		!self.0.is_done()
 	}
+
+	/// Whether the courier finished presenting this frame, giving it up to
+	/// `patience`. Unlike [`Self::wait`], never presents it here.
+	#[cfg(any(windows, target_os = "linux"))]
+	pub(crate) fn presented_within(&self, patience: Duration) -> bool {
+		self.0.done_within(patience)
+	}
+
+	/// A frame the courier is presenting, and what ends that present.
+	#[cfg(all(test, any(windows, target_os = "linux")))]
+	pub(crate) fn flying() -> (Self, impl FnOnce() + Send) {
+		let flight = Arc::new(Flight {
+			state:  Mutex::new(FlightState::Flying),
+			landed: Condvar::new(),
+			done:   Mutex::new(None),
+		});
+		let shown = Self(Arc::clone(&flight));
+		(shown, move || {
+			*flight.state.lock() = FlightState::Landed(Some(()));
+			flight.landed.notify_all();
+		})
+	}
 }
 
 /// A [`Flight`] as the courier thread sees it.
@@ -373,9 +423,11 @@ pub(in crate::canvas) trait Fly: Send + Sync {
 /// what it yields ([`Self::land`]).
 #[cfg(native)]
 pub(in crate::canvas) struct Flight<C: Cargo> {
-	pub(in crate::canvas) state:  Mutex<FlightState<C>>,
+	pub(in crate::canvas) state: Mutex<FlightState<C>>,
 	/// Signalled when the courier is done with it.
 	pub(in crate::canvas) landed: Condvar,
+	/// Runs once the cargo ran ([`Self::when_done`]).
+	done: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 /// Where a [`Flight`]'s cargo is.
@@ -394,7 +446,11 @@ pub(in crate::canvas) enum FlightState<C: Cargo> {
 #[cfg(native)]
 impl<C: Cargo> Flight<C> {
 	pub(in crate::canvas) fn new(cargo: C) -> Arc<Self> {
-		Arc::new(Self { state: Mutex::new(FlightState::Queued(cargo)), landed: Condvar::new() })
+		Arc::new(Self {
+			state:  Mutex::new(FlightState::Queued(cargo)),
+			landed: Condvar::new(),
+			done:   Mutex::new(None),
+		})
 	}
 
 	/// What the cargo yields, once: runs it here when the courier has not
@@ -406,7 +462,9 @@ impl<C: Cargo> Flight<C> {
 			match std::mem::replace(&mut *state, FlightState::Taken) {
 				FlightState::Queued(cargo) => {
 					drop(state);
-					return Some(cargo.run());
+					let out = cargo.run();
+					self.tell_done();
+					return Some(out);
 				},
 				FlightState::Flying => {
 					*state = FlightState::Flying;
@@ -429,10 +487,47 @@ impl<C: Cargo> Flight<C> {
 		}
 	}
 
+	/// Has `wake` run once the cargo ran, on the thread that ran it, in
+	/// place of the one asked for before. False, dropping `wake`, when it
+	/// already ran. Never blocks on the cargo.
+	pub(in crate::canvas) fn when_done(&self, wake: impl FnOnce() + Send + 'static) -> bool {
+		let state = self.state.lock();
+		let pending = matches!(*state, FlightState::Queued(_) | FlightState::Flying);
+		if pending {
+			// Under the state's lock: the cargo cannot be done in between and
+			// miss it.
+			*self.done.lock() = Some(Box::new(wake));
+		}
+		pending
+	}
+
+	/// Runs what [`Self::when_done`] was given.
+	fn tell_done(&self) {
+		let wake = self.done.lock().take();
+		if let Some(wake) = wake {
+			wake();
+		}
+	}
+
 	/// Whether the cargo already ran (`Landed` or `Taken`), without blocking.
 	#[cfg(any(windows, target_os = "linux", test))]
 	pub(in crate::canvas) fn is_done(&self) -> bool {
 		matches!(*self.state.lock(), FlightState::Landed(_) | FlightState::Taken)
+	}
+
+	/// Whether the cargo ran by the end of `patience`, parked until then.
+	/// Never runs it here.
+	#[cfg(any(windows, target_os = "linux"))]
+	fn done_within(&self, patience: Duration) -> bool {
+		let mut state = self.state.lock();
+		!self
+			.landed
+			.wait_while_for(
+				&mut state,
+				|state| matches!(state, FlightState::Queued(_) | FlightState::Flying),
+				patience,
+			)
+			.timed_out()
 	}
 }
 
@@ -452,6 +547,7 @@ impl<C: Cargo> Fly for Flight<C> {
 		let out = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || cargo.run()));
 		*self.state.lock() = FlightState::Landed(out.ok());
 		self.landed.notify_all();
+		self.tell_done();
 	}
 }
 

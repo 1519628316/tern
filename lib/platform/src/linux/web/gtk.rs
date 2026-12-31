@@ -15,6 +15,11 @@
 //! Accelerated compositing is off: an offscreen window has no GL context,
 //! and WebKit's DMA-BUF renderer aborts the process when it cannot make one
 //! (NVIDIA on Wayland), so pages paint with cairo and WebGL is unavailable.
+//! Where WebKitGTK exposes the switches (2.52.6, but not 2.54.6), we
+//! also disable view transitions (`ViewTransitions`,
+//! `CrossDocumentViewTransitions`): starting one forces WebKit into
+//! accelerated compositing despite `ACCELERATION_NEVER`, which asks GDK for a
+//! GL context on the offscreen window and aborts the process.
 //! For the same reason WebKit is kept off GBM ([`NO_GBM`]): it never hands
 //! this host GPU buffers, yet it opens an EGL display on GBM for them and
 //! aborts when that fails to initialize.
@@ -168,6 +173,15 @@ api! {
 		fn webkit_web_inspector_show(*mut c_void);
 		fn webkit_web_inspector_detach(*mut c_void);
 	}
+}
+
+/// WebKitGTK's library, as the loader knows it.
+const LIBRARY: &CStr = c"libwebkit2gtk-4.1.so.0";
+
+/// Loads WebKitGTK's library and reads it from the disk, on any thread and
+/// ahead of [`Engine::load`]; returns whether there is one.
+pub fn preload() -> bool {
+	Library::preload(LIBRARY)
 }
 
 /// `g_object_new`.
@@ -417,30 +431,33 @@ struct FocusEvent {
 /// WebKitGTK, loaded.
 pub struct Engine {
 	/// GLib.
-	glib:     Glib,
+	glib:             Glib,
 	/// The shared WebKit API.
-	webkit:   webkit::Api,
+	webkit:           webkit::Api,
 	/// GTK, GDK, cairo and the GTK-only WebKit functions.
-	gtk:      Gtk,
+	gtk:              Gtk,
 	/// `g_object_new`.
-	new:      ObjectNew,
+	new:              ObjectNew,
 	/// `g_object_get`.
-	get:      ObjectGet,
+	get:              ObjectGet,
 	/// `g_object_set`.
-	set:      ObjectSet,
+	set:              ObjectSet,
 	/// Web contexts of the persistent stores, by directory ([`store_dir`];
 	/// kept for the process's life).
-	contexts: RefCell<HashMap<String, usize>>,
+	contexts:         RefCell<HashMap<String, usize>>,
 	/// Web processes run in WebKit's bubblewrap sandbox ([`sandboxed`]),
 	/// which WebKitGTK 4.1 leaves to each context to turn on.
-	sandbox:  bool,
+	sandbox:          bool,
 	/// GTK's dark preference before pages were given an appearance.
-	dark:     Cell<Option<c_int>>,
+	dark:             Cell<Option<c_int>>,
 	/// WebKitGTK steps a mouse's wheel tick by the view's size, not
 	/// [`LINE_STEP`] (2.42 and later): see [`wheel_ticks`].
-	steps:    bool,
+	steps:            bool,
 	/// Its network proxy settings, when it has them.
-	proxy:    Option<(webkit::ProxyApi, GtkProxy)>,
+	proxy:            Option<(webkit::ProxyApi, GtkProxy)>,
+	/// View-transition features to keep off on every view (`ViewTransitions`,
+	/// `CrossDocumentViewTransitions`).
+	view_transitions: Option<webkit::FeatureSet>,
 }
 
 impl Engine {
@@ -448,8 +465,8 @@ impl Engine {
 	/// `display`'s server; fails when the library is missing or the display
 	/// does not open.
 	pub fn load(display: Display) -> Result<Self, String> {
-		let lib =
-			Library::open(&[c"libwebkit2gtk-4.1.so.0"]).ok_or("libwebkit2gtk-4.1.so.0 not found")?;
+		let lib = Library::open(&[LIBRARY])
+			.ok_or_else(|| format!("{} not found", LIBRARY.to_string_lossy()))?;
 		let gtk = Gtk::load(lib)?;
 		let webkit = webkit::Api::load(lib)?;
 		let new = lib.symbol(c"g_object_new").ok_or("missing g_object_new")?;
@@ -510,6 +527,10 @@ impl Engine {
 				.and_then(|settings| Ok((settings, GtkProxy::load(lib)?)))
 				.inspect_err(|why| tracing::debug!(error = %why, "WebKitGTK proxies no page"))
 				.ok(),
+			view_transitions: webkit::FeatureSet::load(lib, &[
+				c"ViewTransitions",
+				c"CrossDocumentViewTransitions",
+			]),
 		})
 	}
 
@@ -804,6 +825,9 @@ impl Engine {
 			let raw = (self.glib.api.g_object_ref_sink)(raw);
 			let settings = (self.webkit.webkit_web_view_get_settings)(raw);
 			(gtk.webkit_settings_set_hardware_acceleration_policy)(settings, ACCELERATION_NEVER);
+			if let Some(features) = &self.view_transitions {
+				features.set_enabled(settings, false);
+			}
 			let extras = i32::from(crate::webview_policy().inspectable);
 			(self.webkit.webkit_settings_set_enable_developer_extras)(settings, extras);
 			raw

@@ -312,18 +312,6 @@ impl Device {
 		autoreleasepool(|_| resources::iosurface_texture(&self.shared, label, surface, size))
 	}
 
-	/// The serial of the last command buffer committed: the order they were
-	/// committed in, from 1 (0: none yet).
-	pub(in crate::gpu) fn committed(&self) -> u64 {
-		self.shared.flight.committed()
-	}
-
-	/// The highest serial ([`Self::committed`]) up to which every command
-	/// buffer completed.
-	pub(in crate::gpu) fn completed(&self) -> u64 {
-		self.shared.flight.completed()
-	}
-
 	fn queue(
 		raw: &ProtocolObject<dyn MTLDevice>,
 	) -> Option<Retained<ProtocolObject<dyn MTLCommandQueue>>> {
@@ -407,8 +395,14 @@ impl Device {
 				depth_samples: samples,
 				transient_free: memoryless,
 				max_anisotropy: 16,
-				// Storage arrays are buffers of the stage's argument table.
-				fragment_storage: u32::from(pipeline::MAX_BUFFERS),
+				fragment_storage: if picks_between_buffers(&raw) {
+					// Storage arrays are buffers of the stage's argument table.
+					u32::from(pipeline::MAX_BUFFERS)
+				} else {
+					// The per-frame arrays alone: paths then read their rows
+					// from one buffer (`path_inline.wgsl`).
+					3
+				},
 				timestamps: timestamps.is_some(),
 				parallel_pipelines: true,
 				parallel_recording: true,
@@ -446,6 +440,14 @@ impl Device {
 			Ok(Self::on_queue(hardware, queue))
 		})
 	}
+}
+
+/// Whether a shader of `raw` can choose at run time which of two buffers it
+/// reads. Intel's driver for GPUs before the Mac2 family (seen on Haswell's
+/// Iris 5100, on an OCLP Mac) reads the same one whatever the condition, so
+/// paths kept in the path store vanished.
+fn picks_between_buffers(raw: &ProtocolObject<dyn MTLDevice>) -> bool {
+	!raw.name().to_string().starts_with("Intel") || family(raw, MTLGPUFamily::Mac2)
 }
 
 /// The timestamp counter set of `raw`, where passes can sample it at their
@@ -843,6 +845,14 @@ impl backend::Device<Metal> for Device {
 		autoreleasepool(|_| Stopwatch::new(&self.shared, set, laps))
 			.map_err(|error| self.shared.faults.raise(error))
 			.ok()
+	}
+
+	fn committed(&self) -> u64 {
+		self.shared.flight.committed()
+	}
+
+	fn completed(&self) -> u64 {
+		self.shared.flight.completed()
 	}
 
 	fn wait(&self) {
