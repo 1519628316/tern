@@ -11,6 +11,9 @@
 //! `tern download` and `tern upload` in a remote host's pane come the same
 //! way and go to [`super::transfer`], which answers once the files are in
 //! place; the files of this machine's own panes are here already.
+//!
+//! So does the feedback an agent drafts with `tern mcp`, which opens in the
+//! report dialog ([`super::report`]) for the user to send or discard.
 
 use std::path::PathBuf;
 
@@ -24,7 +27,9 @@ use super::{
 	services::Capability,
 };
 use crate::{
-	daemon::open::{Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch},
+	daemon::open::{
+		Feedback, Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch,
+	},
 	plugins::Origin,
 	session::{
 		Pane,
@@ -115,6 +120,13 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 	}
 	if let Some(review) = &request.review {
 		start_review(app, host, &request, review.clone(), reply);
+		return;
+	}
+	if let Some(feedback) = request.feedback {
+		reply.send(&match draft(app, feedback) {
+			Ok(()) => Reply::Drafted,
+			Err(error) => Reply::Failed { error },
+		});
 		return;
 	}
 	let watches = match open(app, &request, host) {
@@ -238,6 +250,20 @@ fn advance_review(app: &mut Tern, pending: &mut PendingReview) -> bool {
 	}
 	pending.reply.send(&Reply::Opened { blocks: vec![id] });
 	true
+}
+
+/// Opens the feedback an agent drafted in the report dialog, which only a
+/// desktop has.
+fn draft(app: &mut Tern, feedback: Feedback) -> Result<(), String> {
+	#[cfg(desktop)]
+	{
+		super::report::draft(app, feedback)
+	}
+	#[cfg(not(desktop))]
+	{
+		let _ = (app, feedback);
+		Err("Tern on a phone or tablet can't draft feedback".into())
+	}
 }
 
 /// Opens `request`'s files on host `host`: the first beside the pane that
@@ -442,6 +468,7 @@ mod tests {
 			crash: None,
 			transfer: None,
 			review: None,
+			feedback: None,
 			activation_token: None,
 		}
 	}

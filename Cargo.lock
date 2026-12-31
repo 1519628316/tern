@@ -8668,6 +8668,7 @@ dependencies = [
  "futures-sink",
  "getrandom 0.4.3",
  "http",
+ "jiff",
  "libc",
  "ml-dsa",
  "noq",
@@ -9173,6 +9174,7 @@ name = "stencil-text"
 version = "0.1.0"
 dependencies = [
  "block2",
+ "flume",
  "fontconfig-parser",
  "fontdb",
  "harfrust",
@@ -9315,6 +9317,7 @@ dependencies = [
  "bytemuck",
  "flume",
  "hashbrown 0.17.1",
+ "indexmap 2.14.2",
  "parking_lot",
  "serde",
  "slotmap",
@@ -10273,7 +10276,7 @@ dependencies = [
 
 [[package]]
 name = "tern-sdk"
-version = "1.0.7"
+version = "1.0.8"
 dependencies = [
  "base64 0.23.1",
  "libc",

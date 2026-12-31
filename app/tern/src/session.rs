@@ -606,6 +606,9 @@ pub struct PluginState {
 	/// here).
 	#[cfg(desktop)]
 	local:               Option<plugin::Local>,
+	/// The first load of the local host runtime, if still in flight.
+	#[cfg(desktop)]
+	loading:             Option<plugin::LocalLoad>,
 	/// The plugin lens routes shared by panes running in this process.
 	#[cfg(desktop)]
 	lenses:              tern_plugins::lens::HostLenses,
@@ -853,23 +856,25 @@ impl Session {
 			agents: crate::agents::Agents::default(),
 			checkout_epoch: 0,
 			plugin: PluginState {
-				ui_models:              Default::default(),
-				cap_answers:            Vec::new(),
-				message_answers:        Vec::new(),
-				events:                 Vec::new(),
-				focus:                  None,
-				zoomed:                 Vec::new(),
-				version:                0,
-				icons:                  Vec::new(),
-				pending_views:          Vec::new(),
-				pending_canvas:         Vec::new(),
-				locale:                 stencil_i18n::active_locale(),
+				ui_models:               Default::default(),
+				cap_answers:             Vec::new(),
+				message_answers:         Vec::new(),
+				events:                  Vec::new(),
+				focus:                   None,
+				zoomed:                  Vec::new(),
+				version:                 0,
+				icons:                   Vec::new(),
+				pending_views:           Vec::new(),
+				pending_canvas:          Vec::new(),
+				locale:                  stencil_i18n::active_locale(),
 				#[cfg(desktop)]
-				local:                  None,
+				local:                   None,
 				#[cfg(desktop)]
-				lenses:                 Default::default(),
+				loading:                 None,
 				#[cfg(desktop)]
-				clock:                  if ephemeral {
+				lenses:                  Default::default(),
+				#[cfg(desktop)]
+				clock:                   if ephemeral {
 					Clock::manual()
 				} else {
 					Clock::default()
@@ -1725,6 +1730,20 @@ impl Session {
 				.as_ref()
 				.is_some_and(|wait| wait.launch.contains(&id))
 		{
+			return;
+		}
+		// A local pane must see its spawn filters and lens routes from its
+		// first command, but startup must not hold up the window.
+		#[cfg(desktop)]
+		if here
+			&& self.plugin.local.is_none()
+			&& self.client_of(id).is_none()
+			&& self.pane(id).is_some()
+			&& let Some(loading) = self.starting_local_plugins()
+		{
+			loading
+				.starts
+				.insert(id, plugin::LocalStart { limits, replace });
 			return;
 		}
 		let daemon = self
@@ -2766,13 +2785,21 @@ impl Session {
 		let covering = self.uncover_tab(index);
 		self.end(&covering);
 		self.keep_closed(index);
-		self.drop_tab(index);
+		let return_focus = self
+			.tab()
+			.filter(|_| index == self.nav.active)
+			.and_then(|tab| tab.return_focus);
+		self.drop_tab_returning_to(index, return_focus);
 	}
 
 	/// Closes tab `index` and ends its programs, for good: it went to
 	/// another machine, or its session closed. The panes blocks opened over
 	/// its panes had parked end with it ([`Self::uncover_tab`]).
 	pub fn drop_tab(&mut self, index: usize) {
+		self.drop_tab_returning_to(index, None);
+	}
+
+	fn drop_tab_returning_to(&mut self, index: usize, return_focus: Option<u64>) {
 		if index >= self.tabs.len() {
 			return;
 		}
@@ -2780,7 +2807,11 @@ impl Session {
 		let tab = self.remove_tab(index);
 		ended.extend(tab.blocks());
 		self.end(&ended);
-		self.touch();
+		if let Some(pane) = return_focus.filter(|&id| self.tab_of(id).is_some()) {
+			self.focus(pane);
+		} else {
+			self.touch();
+		}
 	}
 
 	/// Remember the terminal we are leaving, not a background tab that
@@ -4554,6 +4585,7 @@ impl Session {
 		self.apply_prompt_config();
 		self.apply_omp_dir();
 		self.apply_background_profiling();
+		self.apply_stun_servers();
 		self.touch();
 	}
 
@@ -4568,6 +4600,16 @@ impl Session {
 				self.settings.background_profiling,
 				&self.settings.profile_digest_url,
 			);
+		}
+	}
+
+	/// Has connections to remote hosts ask the STUN servers
+	/// [`crate::settings::Settings::stun_servers`] names (a headless
+	/// session's settings never reach them).
+	fn apply_stun_servers(&self) {
+		#[cfg(native)]
+		if !self.ephemeral {
+			crate::daemon::remote::use_stun_servers(&self.settings);
 		}
 	}
 
@@ -4616,6 +4658,7 @@ impl Session {
 		self.apply_prompt_config();
 		self.apply_omp_dir();
 		self.apply_background_profiling();
+		self.apply_stun_servers();
 		self.tell_viewer_settings();
 		if self.ephemeral {
 			return;

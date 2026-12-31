@@ -395,6 +395,9 @@ pub(super) struct HostSnapshot {
 	pub(super) update_status:  Option<crate::view::hosts::update::Status>,
 	#[cfg(desktop)]
 	pub(super) update_offered: Option<crate::daemon::remote::Upgrade>,
+	/// Its ports forwarded for the default browser.
+	#[cfg(desktop)]
+	pub(super) forwards:       Vec<crate::daemon::remote::ForwardedPort>,
 }
 
 /// Snapshot of a theme catalog look stored in [`TernPrefsModel`].
@@ -713,6 +716,7 @@ fn discrete(settings: &Settings) -> Settings {
 		font_family_bold: String::new(),
 		font_family_italic: String::new(),
 		font_family_bold_italic: String::new(),
+		stun_servers: settings.stun_servers.as_ref().map(|_| Vec::new()),
 		code_font: String::new(),
 		ui_font: String::new(),
 		program_icons: std::collections::BTreeMap::new(),
@@ -925,6 +929,7 @@ impl PrefsModel for TernPrefsModel {
 				|| old.files.math_input != next.files.math_input
 				|| old.hibernate.enabled != next.hibernate.enabled
 				|| old.renderer != next.renderer
+				|| old.stun_servers.is_some() != next.stun_servers.is_some()
 				|| old.tabs != next.tabs;
 			let old_chrome = old.window_chrome();
 			let new_chrome = next.window_chrome();
@@ -1116,6 +1121,11 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 			update_status: super::hosts::update::status(app, h.id),
 			#[cfg(desktop)]
 			update_offered: super::hosts::update::offered(app, h.id),
+			#[cfg(desktop)]
+			forwards: h
+				.link
+				.client()
+				.map_or_default(crate::daemon::client::Client::forwarded_ports),
 		})
 		.collect();
 	let ssh_suggestions = if stacked {
