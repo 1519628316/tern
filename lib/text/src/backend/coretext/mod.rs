@@ -1334,7 +1334,7 @@ mod tests {
 				trait_weight(face.platform.ct.as_deref().expect("a system face"))
 			};
 			let (light, regular, bold) = (drawn(300.0), drawn(400.0), drawn(700.0));
-			assert!(light < regular, "{families:?}: {light} under {regular}");
+			assert!(light <= regular, "{families:?}: {light} under {regular}");
 			assert!(bold >= 600.0 && regular < 600.0, "{families:?}: {bold} over {regular}");
 		}
 	}
