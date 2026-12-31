@@ -125,6 +125,7 @@ versions (`src/changelog.rs`).
 - Restoring many panes after a daemon restart could leave early omp chats falling back to plain terminal output
 - omp's `/git` view had no room for the changed files in narrow panes; on phones and tablets they sat behind the commit box, unscrollable, and toolbar buttons overlapped
 - Text committed by an input method was added to a chat draft instead of replacing the selected text
+- Typing right after answering a question could crash an ACP chat when a shorter question was waiting behind it
 - The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
 - Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
 - Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
