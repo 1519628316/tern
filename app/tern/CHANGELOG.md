@@ -402,6 +402,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Pictures still loading when the connection to a chat's host dropped stayed blank until you reopened the app
+### Fixed
+
+- PowerPoint tables show their text in rows of the right height, where rows were squeezed or, on phones, empty
+- PowerPoint charts saved with a fallback picture show the picture instead of an empty space
+- PowerPoint slides show the background of their layout or master, so white titles on dark covers are readable
 
 ## 1.0.6
 
