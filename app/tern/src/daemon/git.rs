@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use stencil_git::{
 	Encoding, GitConfig,
 	model::RefVisibility,
+	ops::{Op, StashVerb},
 	worker::{Event, Job},
 };
 
@@ -92,28 +93,37 @@ pub enum GitRequest {
 
 impl GitRequest {
 	/// `self` as daemons below [`super::wire::GIT_DESKTOP_LEVEL`] read it, when
-	/// they do not read it as it is: they know two text encodings, and drop
-	/// a request whose settings name another.
+	/// they would drop it as it is: they know two text encodings, and a stash
+	/// by its place in the list.
 	pub fn for_early(&self) -> Option<Self> {
-		let (Self::Find { config, .. }
-		| Self::Open { config, .. }
-		| Self::Create { config, .. }
-		| Self::Job { job: Job::Configure(config), .. }) = self
-		else {
-			return None;
+		let mut request = match self {
+			Self::Find { config, .. }
+			| Self::Open { config, .. }
+			| Self::Create { config, .. }
+			| Self::Job { job: Job::Configure(config), .. }
+				if !matches!(config.encoding, Encoding::Utf8 | Encoding::Latin1) =>
+			{
+				self.clone()
+			},
+			Self::Job { ticket, job: Job::Op(Op::StashEntry { verb, index, .. }) } => {
+				let op = match verb {
+					StashVerb::Pop => Op::StashPop(*index),
+					StashVerb::Apply => Op::StashApply(*index),
+					StashVerb::Drop => Op::StashDrop(*index),
+				};
+				return Some(Self::Job { ticket: *ticket, job: Job::Op(op) });
+			},
+			_ => return None,
 		};
-		let known = match config.encoding {
-			Encoding::Utf8 | Encoding::Latin1 => return None,
-			Encoding::Windows1252 => Encoding::Latin1,
-			Encoding::Utf16Le | Encoding::Utf16Be => Encoding::Utf8,
-		};
-		let mut request = self.clone();
 		if let Self::Find { config, .. }
 		| Self::Open { config, .. }
 		| Self::Create { config, .. }
 		| Self::Job { job: Job::Configure(config), .. } = &mut request
 		{
-			config.encoding = known;
+			config.encoding = match config.encoding {
+				Encoding::Windows1252 => Encoding::Latin1,
+				_ => Encoding::Utf8,
+			};
 		}
 		Some(request)
 	}

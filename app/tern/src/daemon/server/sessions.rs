@@ -395,11 +395,12 @@ pub(super) fn git_json(
 	let event = match event {
 		Event::Done { op, .. } => {
 			let op = match op {
-				stencil_git::ops::Op::SaveConflictResolution { path, stage, .. } => {
+				stencil_git::ops::Op::SaveConflictResolution { path, stage, expected, .. } => {
 					stencil_git::ops::Op::SaveConflictResolution {
-						path:    path.clone(),
-						content: Vec::new(),
-						stage:   *stage,
+						path:     path.clone(),
+						content:  Vec::new(),
+						stage:    *stage,
+						expected: expected.clone(),
 					}
 				},
 				other => other.clone(),

@@ -1779,7 +1779,7 @@ fn desktop_git_jobs() -> Vec<Job> {
 	use std::path::PathBuf;
 
 	use stencil_git::{
-		merge::ConflictSide,
+		merge::{ConflictSide, ConflictStamp},
 		model::{PullMode, Record, Rev},
 		ops::{AuthInput, AuthPromptKind},
 		rebase::{RebaseMode, RebasePlanStep},
@@ -1799,7 +1799,7 @@ fn desktop_git_jobs() -> Vec<Job> {
 		commit(false, Some(false)),
 		Op::Pull(PullMode::Merge),
 		Op::StashFiles { paths: vec![s("a.rs")], message: Some(s("wip")) },
-		Op::StashDropMany(vec![0, 1]),
+		Op::StashDropMany(vec![s("aaaa"), s("bbbb")]),
 		Op::RewordCommit { sha: s("aaaa"), summary: s("fix"), body: String::new() },
 		Op::InteractiveRebase {
 			base:          Some(s("main")),
@@ -1817,7 +1817,12 @@ fn desktop_git_jobs() -> Vec<Job> {
 		},
 		Op::DropCommits(vec![s("aaaa")]),
 		Op::Skip,
-		Op::SaveConflictResolution { path: s("a.rs"), content: b"ok\n".to_vec(), stage: true },
+		Op::SaveConflictResolution {
+			path:     s("a.rs"),
+			content:  b"ok\n".to_vec(),
+			stage:    true,
+			expected: ConflictStamp::default(),
+		},
 		Op::TakeConflictSide { path: s("a.rs"), side: ConflictSide::Ours },
 		Op::MarkAllResolved,
 		Op::MarkConflicted(vec![s("a.rs")]),
@@ -1843,8 +1848,8 @@ fn desktop_git_jobs() -> Vec<Job> {
 		Op::DeleteTagRemote { remote: s("origin"), name: s("v1.0") },
 		Op::DeleteTagAllRemotes(s("v1.0")),
 		Op::AnnotateTag { name: s("v1.0"), message: s("Release 1.0") },
-		Op::EditStashMessage { index: 0, message: s("wip") },
-		Op::CreateBranchFromStash { index: 0, name: s("from-stash") },
+		Op::EditStashMessage { target: s("aaaa"), message: s("wip") },
+		Op::CreateBranchFromStash { target: s("aaaa"), name: s("from-stash") },
 		Op::ApplyPatch(PathBuf::from("/srv/fix.patch")),
 		Op::DeleteFiles(vec![s("a.rs")]),
 		Op::IgnoreMany(vec![s("*.log")]),
@@ -1905,7 +1910,9 @@ fn desktop_git_jobs() -> Vec<Job> {
 /// naming the host to update, and nothing goes out; from it on they go out.
 #[test]
 fn a_daemon_too_old_for_the_desktop_git_views_is_sent_none_of_their_jobs() {
-	use super::super::git::GitRequest;
+	use stencil_git::ops::StashVerb;
+
+	use super::super::git::{GitReply, GitRequest};
 
 	let sent = Arc::new(Mutex::new(Vec::new()));
 	let shared = Arc::new(Shared::new(Recorder(Arc::clone(&sent))));
@@ -1928,6 +1935,30 @@ fn a_daemon_too_old_for_the_desktop_git_views_is_sent_none_of_their_jobs() {
 		}
 	}
 	assert!(git_sent(&sent).is_empty(), "{:?}", git_sent(&sent));
+	// It takes a stash by its place, and the answer names what was asked.
+	let pop = Op::StashEntry { verb: StashVerb::Pop, index: 2, target: String::from("aaaa") };
+	let popped = engine.submit(Job::Op(pop.clone()));
+	assert!(
+		matches!(&git_sent(&sent)[..], [GitRequest::Job { job: Job::Op(Op::StashPop(2)), .. }]),
+		"{:?}",
+		git_sent(&sent)
+	);
+	let id = *shared
+		.git_line()
+		.state
+		.lock()
+		.tracks
+		.keys()
+		.next()
+		.expect("a session");
+	let event = Event::Done { op: Op::StashPop(2), result: Err(String::from("no")) };
+	let json = serde_json::to_string(&GitReply::Event { ticket: popped, event }).expect("json");
+	shared.git_line().reply(id, &json);
+	assert!(
+		matches!(&engine.drain()[..], [(t, Event::Done { op, .. })] if *t == popped && *op == pop),
+		"the operation asked for ends"
+	);
+	sent.lock().clear();
 	let plain = engine.submit(Job::Op(Op::StageAll));
 	assert!(
 		matches!(&git_sent(&sent)[..], [GitRequest::Job { ticket, .. }] if *ticket == plain),

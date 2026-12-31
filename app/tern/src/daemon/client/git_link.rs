@@ -99,6 +99,7 @@ fn early_op(op: &Op) -> bool {
 		| Op::StashPop(_)
 		| Op::StashApply(_)
 		| Op::StashDrop(_)
+		| Op::StashEntry { .. }
 		| Op::Fetch { .. }
 		| Op::Push { .. }
 		| Op::AddRemote { .. }
@@ -429,12 +430,18 @@ impl GitLine {
 					done(found.map(std::path::PathBuf::from));
 				}
 			},
-			Ok(GitReply::Event { ticket, event }) => {
+			Ok(GitReply::Event { ticket, mut event }) => {
 				let track = self.state.lock().tracks.get(&id).cloned();
 				if let Some(track) = track {
 					let mut state = track.state.lock();
-					match event {
-						Event::Done { .. } => drop(state.ops.remove(&ticket)),
+					match &mut event {
+						// An older daemon ran it in its own terms
+						// ([`GitRequest::for_early`]).
+						Event::Done { op, .. } => {
+							if let Some(asked) = state.ops.remove(&ticket) {
+								*op = asked;
+							}
+						},
 						// More of the diff follows.
 						Event::DiffStream(_) => {},
 						_ => drop(state.reads.remove(&ticket)),
