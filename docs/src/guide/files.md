@@ -136,9 +136,10 @@ note, which every tab of the session reaches.
 
 On desktop, **Settings › Files & Editor › External editor › Editor** takes
 a command that opens its own window, such as `code --wait`. Tern appends the
-path as the last argument. Git's **Open in external editor**, the terminal's
-**Open scrollback in editor** and opening a command's full output from its
-marker in the terminal use this setting.
+path as the last argument. Git's **Open in external editor** and opening a
+command's full output from its marker in the terminal use this setting, as
+does the terminal's **Open scrollback in editor** when Settings › Terminal ›
+Scrolling › Open scrollback in is **External editor**.
 
 Tern does not open a terminal pane for this command. Terminal editors such
 as `nvim` and `vim` can wait without showing a window, even when started

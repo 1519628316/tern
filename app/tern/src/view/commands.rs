@@ -3416,7 +3416,13 @@ fn open_scrollback(app: &mut Tern) {
 	};
 	let origin = pane.id;
 	let text = term.screen().scrollback_text();
-	let target = app.session.settings.scrollback_target;
+	// A client without a session of its own shows no local blocks: opening
+	// one there would leave the remote terminal for the welcome page.
+	let target = if super::phone::hostless(app) {
+		settings::ScrollbackTarget::External
+	} else {
+		app.session.settings.scrollback_target
+	};
 	let open_files: stencil_hash::HashSet<_> = app
 		.session
 		.panes
@@ -3442,11 +3448,23 @@ fn open_scrollback(app: &mut Tern) {
 			);
 		});
 	});
-	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+	if let Err(error) = stencil_thread::blocking::run(stencil_thread::Qos::User, move || {
 		if tx.send(scrollback_snapshot(&text, &open_files)).is_ok() {
 			wake.wake();
 		}
-	});
+	}) {
+		scrollback_failed(app, &error);
+	}
+}
+
+#[cfg(native)]
+fn scrollback_failed(app: &mut Tern, error: &std::io::Error) {
+	stencil_kit::toast_level(
+		&mut app.ui,
+		stencil_kit::ToastLevel::Error,
+		&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
+		&error.to_string(),
+	);
 }
 
 #[cfg(native)]
@@ -3461,21 +3479,13 @@ fn finish_scrollback(
 
 	let path = match result {
 		Ok(path) => path,
-		Err(error) => {
-			stencil_kit::toast_level(
-				&mut app.ui,
-				stencil_kit::ToastLevel::Error,
-				&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
-				&error.to_string(),
-			);
-			return;
-		},
+		Err(error) => return scrollback_failed(app, &error),
 	};
 	if target == settings::ScrollbackTarget::Tern {
 		let here = app.session.focus_id() == Some(origin);
 		let phone = super::phone::on(app);
 		let file = FileRef::local(path);
-		let how = if !here || (phone && file.host != app.session.current_host()) {
+		let how = if !here || file.host != app.session.current_host() {
 			Where::Tab
 		} else if phone {
 			Where::Over(origin)
@@ -3517,7 +3527,8 @@ fn scrollback_snapshot(
 	stencil_os::fs::private_dirs()
 		.recursive(true)
 		.create(&dir)?;
-	let dir = dir.canonicalize()?;
+	// Without the `\\?\` prefix std adds, which Windows' shell can't open.
+	let dir = dunce::canonicalize(&dir)?;
 	prune_scrollback_snapshots(&dir, open_files, std::time::SystemTime::now());
 	let mut file = tempfile::Builder::new()
 		.prefix("tern-scrollback-")

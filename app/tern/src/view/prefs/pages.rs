@@ -902,7 +902,7 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s, v| s.scrollback_lines = usize::try_from(v).unwrap_or(profile::SCROLLBACK_LINES),
 		Steps::new(1_000, 10_000_000, 10_000).unit(stencil_i18n::tr!("prefs.units.lines")),
 	);
-	#[cfg(native)]
+	#[cfg(hosts)]
 	segmented(
 		doc,
 		prefs,
