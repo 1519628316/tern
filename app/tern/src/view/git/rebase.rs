@@ -10,11 +10,13 @@ use std::time::Duration;
 
 use stencil_git::{
 	model::short,
+	notes::{Level, Notes},
 	ops::Op,
 	rebase::{
 		REBASE_DRAG_DISTANCE, REBASE_ROW_HEIGHT, RebaseMode, RebaseOperation, RebaseSession,
 		available_operations, reword_chars_left, update_message_enabled, visual_to_chronological,
 	},
+	repo::RepoSession,
 };
 use stencil_i18n::tr;
 use stencil_kit::{
@@ -156,6 +158,29 @@ fn poll_pending_start(app: &mut Tern, id: u64) {
 	}
 }
 
+/// Whether the user changed anything in `session`'s plan.
+fn worked_on(session: &RebaseSession) -> bool {
+	session.is_modified() || session.rewording_sha.is_some()
+}
+
+/// Whether `repo` has a plan the user worked on, which a new one must not
+/// replace; says so in `notes`.
+fn keeps_open_plan(repo: &RepoSession, notes: &mut Notes) -> bool {
+	let kept = repo.rebase.as_ref().is_some_and(worked_on);
+	if kept {
+		notes.push(Level::Info, tr!("git.rebase.plan_open"), tr!("git.rebase.plan_open_detail"));
+	}
+	kept
+}
+
+/// Takes the message being typed in an open reword popover into the plan,
+/// before something else closes the popover.
+fn settle_reword(session: &mut RebaseSession) {
+	if session.rewording_sha.is_some() && !session.confirm_reword() {
+		session.cancel_reword();
+	}
+}
+
 /// Syncs block `id`'s interactive rebase panel with its repository session.
 pub fn sync(app: &mut Tern, id: u64) {
 	poll_pending_start(app, id);
@@ -163,8 +188,13 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 	let phone = crate::view::phone::on(app);
-	if phone && super::repo(app, id).is_some_and(|r| r.rebase.is_some()) {
-		cancel_drag(app, id);
+	// A phone has no planner: a plan the user worked on waits for the wide
+	// layout (a tablet turned back).
+	if phone
+		&& super::repo(app, id)
+			.and_then(|r| r.rebase.as_ref())
+			.is_some_and(|s| !worked_on(s))
+	{
 		super::with_repo(app, id, |repo, _| repo.cancel_rebase());
 	}
 	let (has_session, session_id, version) = if phone {
@@ -655,7 +685,10 @@ fn handle_action(app: &mut Tern, act: &RebaseAction) {
 		},
 		RebaseAction::Start(id) => {
 			cancel_drag(app, *id);
-			super::with_repo(app, *id, |repo, notes| repo.commit_rebase(notes));
+			super::with_repo(app, *id, |repo, notes| {
+				repo.edit_rebase(settle_reword);
+				repo.commit_rebase(notes);
+			});
 			app.render();
 			super::graph::focus(app, *id);
 		},
@@ -689,7 +722,7 @@ fn handle_action(app: &mut Tern, act: &RebaseAction) {
 				}
 				let res = repo.edit_rebase(|r| r.change_operation(*chron, RebaseOperation::Reword));
 				if matches!(res, Some(Err(_))) {
-					notes.push(stencil_git::notes::Level::Error, tr!("git.rebase.update_failed"), "");
+					notes.push(Level::Error, tr!("git.rebase.update_failed"), "");
 				}
 			});
 			app.render();
@@ -849,7 +882,10 @@ fn open_row_menu(app: &mut Tern, id: u64, vis: usize, chron: usize, x: f32, y: f
 					.on_click(move |doc| {
 						crate::view::defer(doc, move |app| {
 							super::with_repo(app, id, |repo, _| {
-								repo.edit_rebase(|r| r.move_visual(vis, vis - 1));
+								repo.edit_rebase(|r| {
+									settle_reword(r);
+									r.move_visual(vis, vis - 1);
+								});
 							});
 							app.render();
 						});
@@ -863,7 +899,10 @@ fn open_row_menu(app: &mut Tern, id: u64, vis: usize, chron: usize, x: f32, y: f
 					.on_click(move |doc| {
 						crate::view::defer(doc, move |app| {
 							super::with_repo(app, id, |repo, _| {
-								repo.edit_rebase(|r| r.move_visual(vis, vis + 1));
+								repo.edit_rebase(|r| {
+									settle_reword(r);
+									r.move_visual(vis, vis + 1);
+								});
 							});
 							app.render();
 						});
@@ -876,6 +915,7 @@ fn open_row_menu(app: &mut Tern, id: u64, vis: usize, chron: usize, x: f32, y: f
 
 fn apply_step_op(app: &mut Tern, id: u64, chron: usize, op: RebaseOperation) {
 	super::with_repo(app, id, |repo, notes| {
+		repo.edit_rebase(settle_reword);
 		if op == RebaseOperation::Reword
 			&& let Some(sha) = repo
 				.rebase
@@ -887,7 +927,7 @@ fn apply_step_op(app: &mut Tern, id: u64, chron: usize, op: RebaseOperation) {
 		}
 		let res = repo.edit_rebase(|r| r.change_operation(chron, op));
 		if matches!(res, Some(Err(_))) {
-			notes.push(stencil_git::notes::Level::Error, tr!("git.rebase.update_failed"), "");
+			notes.push(Level::Error, tr!("git.rebase.update_failed"), "");
 		}
 	});
 	app.render();
@@ -1135,7 +1175,7 @@ pub fn start_interactive_branch(
 	app.session.repos.with(&origin.root, |repo, notes| {
 		match repo.run_observed(Op::Checkout(source.to_owned())) {
 			Ok(receiver) => rx = Some(receiver),
-			Err(err) => notes.push(stencil_git::notes::Level::Info, err, String::new()),
+			Err(err) => notes.push(Level::Info, err, String::new()),
 		}
 	});
 	if let (Some(id), Some(rx)) = (id, rx)
@@ -1166,8 +1206,10 @@ pub fn start_interactive(
 	if let Some(id) = id {
 		cancel_drag(app, id);
 	}
-	app.session.repos.with(&origin.root, |repo, _| {
-		repo.start_interactive_rebase(base, base_label, auto_stash);
+	app.session.repos.with(&origin.root, |repo, notes| {
+		if !keeps_open_plan(repo, notes) {
+			repo.start_interactive_rebase(base, base_label, auto_stash);
+		}
 	});
 	app.render();
 	if let Some(id) = id {
@@ -1187,8 +1229,10 @@ pub fn start_cherry_pick(app: &mut Tern, origin: &Origin, shas: Vec<String>) {
 	if let Some(id) = id {
 		cancel_drag(app, id);
 	}
-	app.session.repos.with(&origin.root, |repo, _| {
-		repo.start_interactive_cherry_pick(shas);
+	app.session.repos.with(&origin.root, |repo, notes| {
+		if !keeps_open_plan(repo, notes) {
+			repo.start_interactive_cherry_pick(shas);
+		}
 	});
 	app.render();
 	if let Some(id) = id {

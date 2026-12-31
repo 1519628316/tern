@@ -48234,6 +48234,12 @@ en = "Squash"
 [git.rebase.rebasing]
 en = "Rebasing"
 
+[git.rebase.plan_open]
+en = "A rebase plan is still open"
+
+[git.rebase.plan_open_detail]
+en = "Start or cancel it first."
+
 [git.rebase.rebasing_count_onto]
 en = "Rebasing {count, plural, one {# commit} other {# commits}} onto {base}"
 
