@@ -88,8 +88,12 @@ use std::{any::Any, borrow::Cow, cell::RefCell, fmt, rc::Rc};
 use stencil_hash::HashMap;
 use stencil_icons::{AnyIcon, Icon, IconHandle, IconSet};
 use stencil_ui::{
-	Document, Event, EventKind, Flip, Key, KeyPress, Modifiers, NodeId, RetainedComponent,
-	ScrollBehavior, ScrollBlock, Sheet, Shortcut, Tag, sheet,
+	Document, Event, EventKind, Flip, FlipTravel, Key, KeyPress, Modifiers, NodeId,
+	RetainedComponent, ScrollBehavior, ScrollBlock, Sheet, Shortcut, Tag,
+	anim::{AnimId, Keyframe},
+	css::{InsetRect, Length, Property, Value},
+	gfx::Rect,
+	sheet,
 	text::FamilyInfo,
 	top_layer::{InputTrap, LayerTier},
 	ui,
@@ -261,7 +265,7 @@ pub struct Options {
 }
 
 /// Type-erased page descriptor passed between [`Prefs`] and [`PrefsData`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PageMeta {
 	/// Opaque page identifier assigned by [`PrefsData`].
 	pub id:       u64,
@@ -664,8 +668,13 @@ struct PrefsInner {
 	groups:         NodeId,
 	/// The open page's card in a vertical nav ([`place_plate`]).
 	plate:          NodeId,
+	/// The clicked row's tint while the plate is on its way ([`wipe`]).
+	wake:           NodeId,
 	/// Generation counter for `nav` group reconciliation.
 	nav_gen:        u64,
+	/// The groups the nav's rows were built from and whether they were built
+	/// as a wide sheet's column (`None` for a stacked list, always rebuilt).
+	nav_built:      Option<(Vec<Group<PageMeta>>, bool)>,
 	/// The search field, when the page has one.
 	search:         Option<NodeId>,
 	/// The search field's wrapper and clear control.
@@ -1085,10 +1094,11 @@ fn mount_dom(
 	let mut name = NodeId::default();
 	let mut groups = NodeId::default();
 	let mut plate = NodeId::default();
+	let mut wake = NodeId::default();
 	let mut scroll = NodeId::default();
 	let mut doc_node = NodeId::default();
-	// The plate is the groups' one unmanaged child: [`nav`]'s groups go
-	// before it, so it paints under their rows.
+	// The wake and the plate are the groups' unmanaged children: [`nav`]'s
+	// groups go before them, so they paint under their rows.
 	ui!(patch doc, root =>
 		<div class="pf" class:sheet={form == Form::Sheet}>
 			<nav ref={&mut nav} class="pf-nav" part="nav" aria-label={title.clone()}>
@@ -1097,6 +1107,7 @@ fn mount_dom(
 					<span ref={&mut name} class="pf-name"/>
 				</div>
 				<div ref={&mut groups} class="pf-groups">
+					<i ref={&mut wake} class="pf-wake" aria-hidden="true"/>
 					<i ref={&mut plate} class="pf-plate" aria-hidden="true"/>
 				</div>
 			</nav>
@@ -1109,6 +1120,14 @@ fn mount_dom(
 	IconHandle::mount(Icon::Sliders, doc, mark);
 	doc.set_text(name, &title);
 	doc.set_attr(groups, "role", "tablist");
+	let mut wiping = None;
+	doc.on_flip_travel(plate, move |doc, travel| {
+		// A new travel ends the last one's wipe: the wake has moved on.
+		if let Some(last) = wiping.take() {
+			doc.anim_cancel(last);
+		}
+		wiping = wipe(doc, groups, wake, travel);
+	});
 	doc.set_attr(groups, "aria-orientation", match form {
 		Form::Page => "vertical",
 		Form::Sheet => "horizontal",
@@ -1211,7 +1230,9 @@ fn mount_dom(
 		held: false,
 		groups,
 		plate,
+		wake,
 		nav_gen: 0,
+		nav_built: None,
 		search: search.map(|s| s.input),
 		search_field: search,
 		scroll,
@@ -1889,7 +1910,9 @@ fn rebuild(doc: &mut Document, root: NodeId, page: u64) {
 	if let Some(land) = land {
 		land_on(doc, root, &land);
 	}
-	if focused.is_some_and(|f| !doc.contains(f)) {
+	// Rows kept across pages keep their focus too: it follows the open page.
+	let groups = doc.state::<PrefsInner>(root).map(|p| p.groups);
+	if focused.is_some_and(|f| !doc.contains(f) || groups.is_some_and(|g| within(doc, f, g))) {
 		match spot {
 			Some(spot) => restore(doc, root, &spot),
 			None => refocus(doc, root),
@@ -1908,16 +1931,22 @@ fn reveal_tab(doc: &mut Document, root: NodeId) {
 	else {
 		return;
 	};
-	// `.pf-groups > .pf-group > .pf-items > .nav-row`
-	let on = doc
-		.children(groups)
-		.iter()
-		.filter_map(|&g| doc.children(g).last().copied())
-		.flat_map(|items| doc.children(items).to_vec())
+	let on = nav_rows(doc, groups)
+		.into_iter()
 		.find(|&n| doc.has_class(n, "on"));
 	if let Some(on) = on {
 		doc.scroll_into_view(on, ScrollBlock::Nearest);
 	}
+}
+
+/// The nav's page rows in order
+/// (`.pf-groups > .pf-group > .pf-items > .nav-row`).
+fn nav_rows(doc: &Document, groups: NodeId) -> Vec<NodeId> {
+	doc.children(groups)
+		.iter()
+		.filter_map(|&g| doc.children(g).last().copied())
+		.flat_map(|items| doc.children(items).to_vec())
+		.collect()
 }
 
 /// How long a landed-on row's flash lasts (ms; `pfFlash` in `prefs.css`).
@@ -1973,13 +2002,7 @@ fn refocus(doc: &mut Document, root: NodeId) {
 	else {
 		return;
 	};
-	// `.pf-groups > .pf-group > .pf-items > .nav-row`
-	let rows: Vec<NodeId> = doc
-		.children(groups)
-		.iter()
-		.filter_map(|&g| doc.children(g).last().copied())
-		.flat_map(|items| doc.children(items).to_vec())
-		.collect();
+	let rows = nav_rows(doc, groups);
 	let target = match face {
 		None => rows
 			.into_iter()
@@ -2397,12 +2420,53 @@ fn page_key(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	ev.stop();
 }
 
-/// Rebuilds the nav's groups with `page` highlighted.
+/// Highlights `page` in the nav, rebuilding its groups when they changed.
+/// Rows that stay keep their state, so the inks of both rows ease while the
+/// plate travels.
 fn nav(doc: &mut Document, root: NodeId, page: Option<u64>) {
 	let Some(src) = doc.state::<PrefsSource>(root).cloned() else {
 		return;
 	};
 	let groups = src.groups();
+	let Some((into, sheet, wide, same)) = doc.state_mut::<PrefsInner>(root).map(|p| {
+		let wide = p.wide && !p.stacked;
+		// The app adds to a stacked list's rows as they are built.
+		let same = !p.stacked
+			&& p
+				.nav_built
+				.as_ref()
+				.is_some_and(|(built, was_wide)| *was_wide == wide && *built == groups);
+		if !same {
+			p.nav_built = (!p.stacked).then(|| (groups.clone(), wide));
+		}
+		(p.groups, p.form == Form::Sheet, wide, same)
+	}) else {
+		return;
+	};
+	if same {
+		let pages = groups.iter().flat_map(|g| &g.pages);
+		for (row, meta) in nav_rows(doc, into).into_iter().zip(pages) {
+			let on = Some(meta.id) == page;
+			doc.toggle_class(row, "on", on);
+			doc.set_attr(row, "aria-selected", on.to_string());
+		}
+	} else {
+		build_nav(doc, root, &src, groups, page);
+	}
+	// The strip underlines its open tab and the stacked list marks none.
+	let on = (!sheet || wide).then(|| find(doc, into, "on")).flatten();
+	place_plate(doc, root, on);
+	focus::rove(doc, into);
+}
+
+/// Builds the nav's `groups` anew with `page` highlighted.
+fn build_nav(
+	doc: &mut Document,
+	root: NodeId,
+	src: &PrefsSource,
+	groups: Vec<Group<PageMeta>>,
+	page: Option<u64>,
+) {
 	let Some((into, sheet, stacked, wide, nav_gen)) = doc.state_mut::<PrefsInner>(root).map(|p| {
 		p.nav_gen += 1;
 		(p.groups, p.form == Form::Sheet, p.stacked, p.wide && !p.stacked, p.nav_gen)
@@ -2505,10 +2569,6 @@ fn nav(doc: &mut Document, root: NodeId, page: Option<u64>) {
 		},
 		|_, _, _, _| {},
 	);
-	// The strip underlines its open tab and the stacked list marks none.
-	let on = (!sheet || wide).then(|| find(doc, into, "on")).flatten();
-	place_plate(doc, root, on);
-	focus::rove(doc, into);
 }
 
 /// Glides the nav's plate (`.pf-plate`, the open page's card) to `row` on
@@ -2519,11 +2579,53 @@ fn nav(doc: &mut Document, root: NodeId, page: Option<u64>) {
 /// macOS 27's own sidebars move their selection in one frame; this follows
 /// its segmented controls and tab bars, whose selection travels.
 fn place_plate(doc: &mut Document, root: NodeId, row: Option<NodeId>) {
-	let Some((groups, plate)) = doc.state::<PrefsInner>(root).map(|p| (p.groups, p.plate)) else {
+	let Some((groups, plate, wake)) = doc
+		.state::<PrefsInner>(root)
+		.map(|p| (p.groups, p.plate, p.wake))
+	else {
 		return;
 	};
 	doc.toggle_class(groups, "plated", row.is_some());
+	doc.glide_to(wake, row, Flip::spring(0.0, 0.0));
 	doc.glide_to(plate, row, Flip::spring(500.0, 0.15));
+}
+
+/// Keeps the pointer's tint on the row the plate sets off to, and lets the
+/// plate's leading edge wipe it away as it passes: `wake`, over that row, is
+/// cropped at the edge on the plate's own spring, so the two never overlap
+/// and the row is never bare, however far the plate comes from. A page
+/// chosen from the keyboard had no tint to keep.
+fn wipe(doc: &mut Document, groups: NodeId, wake: NodeId, travel: FlipTravel) -> Option<AnimId> {
+	let FlipTravel { from, to, flip, .. } = travel;
+	let clicked = find(doc, groups, "on").is_some_and(|row| doc.hovered_within(row).is_some());
+	if !clicked || from.y == to.y {
+		return None;
+	}
+	let zoom = doc.node(wake).style().computed.zoom();
+	let down = to.y > from.y;
+	// Negative while the plate is still short of the row.
+	let crop = |plate: Rect| {
+		let cut = if down {
+			plate.bottom() - to.y
+		} else {
+			to.bottom() - plate.y
+		};
+		let cut = Length::Px(cut / zoom);
+		let (top, bottom) = if down {
+			(cut, Length::ZERO)
+		} else {
+			(Length::ZERO, cut)
+		};
+		let clip = InsetRect {
+			top,
+			right: Length::ZERO,
+			bottom,
+			left: Length::ZERO,
+			radii: InsetRect::SQUARE,
+		};
+		Keyframe::new().set(Property::ClipPath, Value::from(clip))
+	};
+	Some(doc.animate(wake, vec![crop(from), crop(to)], flip.timing()))
 }
 
 /// Builds `page` ([`PrefsModel::build`]) into `into`, an element off the
@@ -5440,12 +5542,15 @@ mod tests {
 
 		use stencil_i18n::{Locale, active_locale, pseudo_localize, with_locale};
 		use stencil_icons::Icon;
-		use stencil_ui::{Document, InputEvent, Key, Modifiers, NodeId, ScrollBehavior, Tag};
+		use stencil_ui::{
+			Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
+			css::{ClipShape, Length, Property, Value},
+		};
 
 		use super::super::{
 			Form, Group, Options, Page, Prefs, PrefsAction, PrefsModel, PrefsPolicy, Steps, back,
-			find, font, list, mount_model, section, segmented, set_query, set_stacked, set_wide, show,
-			stepper_input, switch, switch_input, sync,
+			find, font, list, mount_model, nav_rows, section, segmented, set_query, set_stacked,
+			set_wide, show, stepper_input, switch, switch_input, sync,
 		};
 		use crate::components::{FontKind, FontPicker};
 
@@ -5866,6 +5971,94 @@ mod tests {
 			doc.update(0.0);
 			assert!(!prefs.wide(&doc), "a stacked sheet is never wide");
 			assert!(!doc.has_class(prefs.root(), "wide"));
+		}
+
+		/// A wide sheet whose second page was just clicked, with the first
+		/// open.
+		fn second_page_clicked() -> (Document, Prefs) {
+			let (mut doc, prefs, ..) = open();
+			set_wide(&mut doc, prefs, true);
+			sync(&mut doc, prefs);
+			doc.update(0.0);
+			let row = nav_rows(&doc, prefs.groups(&doc))[1];
+			let (x, y) = doc.rect(row).raw().center().into();
+			let (pointer, mods) = (Pointer::MOUSE, Modifiers::default());
+			let button = PointerButton::Primary;
+			doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+			doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			doc.update(0.0);
+			doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+			doc.update(0.0);
+			assert_eq!(prefs.page::<P>(&doc), Some(P::Two));
+			(doc, prefs)
+		}
+
+		#[test]
+		fn the_plates_edge_wipes_a_clicked_pages_tint_away() {
+			let (mut doc, prefs) = second_page_clicked();
+			let groups = prefs.groups(&doc);
+			let plate = find(&doc, groups, "pf-plate").expect("the plate");
+			let wake = find(&doc, groups, "pf-wake").expect("the tint");
+			let row = doc.rect(nav_rows(&doc, groups)[1]).raw();
+			assert_eq!(doc.rect(wake).raw(), row, "over the clicked row at once");
+			for ms in [20.0, 80.0, 160.0] {
+				doc.update(ms);
+				let style = doc.node(wake).style();
+				let Value::ClipPath(clip) = style.computed.get(Property::ClipPath) else {
+					panic!("the tint is cropped");
+				};
+				let Some(ClipShape::Inset(inset)) = &clip.shape else {
+					panic!("by an inset");
+				};
+				let Length::Px(top) = inset.top else {
+					panic!("in px");
+				};
+				let edge = doc.rect_now(plate).raw().bottom();
+				assert!((row.y + top - edge).abs() < 0.5, "{ms} ms: tint from {top}, plate to {edge}");
+				assert!(top < row.h, "{ms} ms: some of it still shows");
+			}
+		}
+
+		#[test]
+		fn an_arrow_key_mid_travel_takes_no_tint_along() {
+			let (mut doc, prefs) = second_page_clicked();
+			let wake = find(&doc, prefs.groups(&doc), "pf-wake").expect("the tint");
+			let clip = |doc: &Document| {
+				let style = doc.node(wake).style();
+				style.computed.get(Property::ClipPath).clone()
+			};
+			doc.update(80.0);
+			let wiping = clip(&doc);
+			let mods = Modifiers::default();
+			doc.handle_input(InputEvent::KeyDown {
+				key: Key::Up,
+				mods,
+				repeat: false,
+				physical: Default::default(),
+			});
+			doc.update(80.0);
+			assert_eq!(prefs.page::<P>(&doc), Some(P::One));
+			let hidden = clip(&doc);
+			assert_ne!(hidden, wiping, "the click's wipe ended");
+			doc.update(160.0);
+			assert_eq!(clip(&doc), hidden, "and nothing crops the tint on the new row");
+			doc.update(5000.0);
+			assert_eq!(clip(&doc), hidden, "which stays as it is at rest");
+		}
+
+		#[test]
+		fn focus_in_the_nav_follows_a_page_opened_from_elsewhere() {
+			let (mut doc, prefs, ..) = open();
+			set_wide(&mut doc, prefs, true);
+			sync(&mut doc, prefs);
+			doc.update(0.0);
+			let rows = nav_rows(&doc, prefs.groups(&doc));
+			doc.focus(rows[0]);
+			show(&mut doc, prefs, P::Two);
+			doc.update(0.0);
+			assert_eq!(doc.focused(), find(&doc, prefs.groups(&doc), "on"));
+			key(&mut doc, Key::Up);
+			assert_eq!(prefs.page::<P>(&doc), Some(P::One), "↑ goes on from the open page");
 		}
 
 		/// A stacked font row's size stepper steps the size alone; a tap on

@@ -82,6 +82,8 @@ versions (`src/changelog.rs`).
 - Plugins reloading, after an edit, an install or `tern plugin reload`, could freeze the window while the disk was slow to answer
 - Reveal in Finder and Reveal in File Explorer could freeze the window while the file manager was slow to answer
 - Settings › Agents could freeze the window while a settings save was in progress
+- Clicking a page in the Settings sidebar blanked its highlight until the selection slid over to it
+- Sliding selections, as in Settings and segmented controls, jumped the last few pixels into place
 - Previewing or opening a code file could freeze the window on Linux while the system started a syntax parser
 - Opening or restarting a pane without a session daemon could freeze the window while plugins started
 - Opening a link to a file on a disk or network share that was slow to answer could freeze the window
