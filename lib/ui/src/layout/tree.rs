@@ -4754,6 +4754,7 @@ mod tests {
 			".r { text-align: right }",
 			".nowrap { white-space: nowrap }",
 			".rtl { direction: rtl }",
+			".icon { display: inline-block; width: 20px; height: 10px }",
 		));
 		let body = d.body();
 		let centered = el(&mut d, body, Tag::Div, "box");
@@ -4768,7 +4769,11 @@ mod tests {
 		let rtl = el(&mut d, body, Tag::Div, "box");
 		d.add_class(rtl, "r");
 		d.add_class(rtl, "rtl");
-		let _rtl_text = d.append_text(rtl, "שלום");
+		d.append_text(rtl, "שלום");
+
+		let boxed = el(&mut d, body, Tag::Div, "box");
+		d.add_class(boxed, "c");
+		let icon = el(&mut d, boxed, Tag::Span, "icon");
 
 		assert_current(&mut d, "initial aligned layout");
 		let c_before =
@@ -4779,7 +4784,9 @@ mod tests {
 		d.add_class(centered, "wide");
 		d.add_class(right, "wide");
 		d.add_class(rtl, "wide");
+		d.add_class(boxed, "wide");
 		d.flush();
+		assert!((d.node(icon).layout.x - 110.0).abs() < 0.01, "the box moves with its line");
 		let c_ifc = d.node(centered).layout.inline.as_ref().unwrap();
 		let r_ifc = d.node(right).layout.inline.as_ref().unwrap();
 		assert!(std::rc::Rc::ptr_eq(&c_before, &c_ifc.paragraph));
@@ -4789,6 +4796,10 @@ mod tests {
 		assert!((c_rect.center().x - 120.0).abs() < 1.0, "centered in 240px: {c_rect:?}");
 		assert!((r_rect.right() - 240.0).abs() < 1.0, "right-aligned in 240px: {r_rect:?}");
 		assert_current(&mut d, "widened aligned layout");
+
+		// The same letters are as wide, so the text is swapped in place.
+		d.set_text(centered_text, "dim");
+		assert_current(&mut d, "replaced centered text");
 
 		// Narrowing a wrapping right-aligned paragraph drops out of shift reuse
 		// and wraps across multiple lines accurately.
