@@ -152,8 +152,16 @@
 		border-radius: 2px;
 		background: var(--accent-tint-strong);
 	}
-	.sf-ed-paste {
+	.sf-ed-paste,
+	.sf-ed-chat {
 		cursor: pointer;
+	}
+	.sf-ed-chat:hover {
+		background: var(--fill-2);
+	}
+	.sf-ed-chat:focus-visible {
+		outline: 2px solid var(--accent-ring);
+		outline-offset: 1px;
 	}
 	/* the caret: a 2px beam over the text, never a box in its lines (one would be a place for a line to break),
 	   that kinds/editor.rs centers on its line; as tall as the font's text (`normal` makes 1lh its ascent and

@@ -381,6 +381,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Plugin panels made for the sidebar never showed on phones; they're now in the drawer, under the sessions
+#### omp & agent chats
+
+- Click a chat's chip in omp's composer to open that chat, as in a sent message
 
 ## 1.0.6
 

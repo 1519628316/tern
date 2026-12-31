@@ -193,7 +193,7 @@ pub struct Decor {
 	pub rich_atom: Option<Value>,
 	/// Plain-text clipboard fallback for the range.
 	pub plain:     Option<String>,
-	/// What a click on the range opens: a skill chip's `SKILL.md`.
+	/// What a click on the range opens ([`atom_href`]).
 	pub href:      Option<String>,
 	/// Whether a click opens this pasted-text atom for editing.
 	pub paste:     bool,
@@ -207,11 +207,7 @@ impl Decor {
 		let atom = p.bool("atom");
 		let rich_atom = p.get("richAtom").filter(|atom| atom.is_object());
 		let plain = p.str("plain");
-		let href = rich_atom
-			.filter(|atom| atom.get("type").and_then(Value::as_str) == Some("skill"))
-			.and_then(|atom| atom.get("path")?.as_str())
-			.filter(|path| !path.is_empty())
-			.map(str::to_owned);
+		let href = rich_atom.and_then(atom_href).map(str::to_owned);
 		let paste = plain.is_some()
 			&& rich_atom.is_some_and(|atom| atom.get("type").and_then(Value::as_str) == Some("paste"));
 		if from >= to
@@ -401,6 +397,8 @@ pub fn pieces(text: &str, cursor: usize, anchor: Option<usize>, decor: &[Decor])
 			&& *ps == s
 			&& *pfx == fx
 			&& *psel == selected
+			// Equally styled neighbours can still open different chats.
+			&& !spans.iter().any(|(r, d)| d.href.is_some() && (a == r.start || a == r.end))
 		{
 			range.end = b;
 			continue;
@@ -2708,8 +2706,8 @@ fn pointer_up(st: &mut State, ui: &mut Document, ev: &Event, id: &str) {
 	}) {
 		return;
 	}
-	// A press on a link run (a skill chip) is its click's: placing the caret
-	// would redraw the runs and detach the pressed span, and the document
+	// A press on a link run (a skill or chat chip) is its click's: placing the
+	// caret would redraw the runs and detach the pressed span, and the document
 	// sends no click for a detached target ([`view::State::link_click`]
 	// opens it).
 	if st.link_click(ui, ev).is_some() {
@@ -3621,6 +3619,36 @@ fn draw_text(
 	} else {
 		parent
 	};
+	// A chat's label is one control even when its syntax has several runs.
+	// Keep the address out of the text renderer's generic link tooltip.
+	let link = d
+		.links
+		.iter()
+		.find(|(link, _)| link.start <= range.start && range.end <= link.end);
+	let (parent, href) =
+		if let Some((link, href)) = link.filter(|(_, href)| href.starts_with("tern://omp?")) {
+			let chip = ui.create(Tag::Span);
+			ui.add_class(chip, "sf-ed-chat");
+			ui.set_attr(chip, "data-href", href.clone());
+			if range.start == link.start {
+				ui.set_attr(chip, "role", "link");
+				ui.set_attr(chip, "aria-label", d.text[link.clone()].to_owned());
+				ui.set_attr(chip, "tabindex", "0");
+				ui.on_event(chip, EventKind::KeyDown, move |doc, ev| {
+					if ev.key == Some(stencil_ui::Key::Enter) && ev.target == chip {
+						ev.prevent();
+						ev.stop();
+						if !ev.repeat {
+							doc.click(chip);
+						}
+					}
+				});
+			}
+			ui.append(parent, chip);
+			(chip, None)
+		} else {
+			(parent, link.map(|(_, href)| href))
+		};
 	for (stretch, look) in tokenize(range, &d.md) {
 		let md_parent = match look {
 			Some(look) => {
@@ -3634,12 +3662,7 @@ fn draw_text(
 			None => parent,
 		};
 		for (part, token) in tokenize(stretch.clone(), &d.syntax) {
-			let href = d
-				.links
-				.iter()
-				.find(|(link, _)| link.start <= part.start && part.end <= link.end)
-				.map(|(_, href)| href.clone());
-			let paste_from = (href.is_none())
+			let paste_from = (link.is_none())
 				.then(|| {
 					d.pastes
 						.iter()
@@ -3648,12 +3671,12 @@ fn draw_text(
 				})
 				.flatten();
 			let span = Span {
-				t: d.text[part].to_owned(),
-				s: s.to_owned(),
-				fx: fx.to_owned(),
-				href,
-				title: None,
-				cite: Vec::new(),
+				t:      d.text[part].to_owned(),
+				s:      s.to_owned(),
+				fx:     fx.to_owned(),
+				href:   href.cloned(),
+				title:  None,
+				cite:   Vec::new(),
 				status: None,
 			};
 			let into = match paste_from {
@@ -3685,8 +3708,23 @@ fn draw_text(
 	}
 }
 
+/// What a click on the chip of `atom` opens: a skill's `SKILL.md`, or the omp
+/// chat a mention links to. A mention names its chat by `link` beside a `url`
+/// only omp reads (`session://…`), or by a `tern://omp` `url` alone.
+fn atom_href(atom: &Value) -> Option<&str> {
+	let field = |name| atom.get(name).and_then(Value::as_str);
+	match field("type")? {
+		"skill" => field("path").filter(|path| !path.is_empty()),
+		"mention" => [field("link"), field("url")]
+			.into_iter()
+			.flatten()
+			.find(|url| url.starts_with("tern://omp?")),
+		_ => None,
+	}
+}
+
 /// The byte ranges of `text` that decorations with an `href` cover, and
-/// what each opens: their runs draw as links (`span.sf-link`), which a click
+/// what each opens: their runs draw as links or chat chips, which a click
 /// opens as any link on the surface does ([`crate::view::State::link_click`]).
 fn links(text: &str, decor: &[Decor]) -> Vec<(Range<usize>, String)> {
 	decor
