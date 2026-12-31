@@ -184,8 +184,10 @@ The setting is off by default.
 }
 ```
 
-A new remote connection starts active. Input renews that connection's
+A new remote connection starts active. Input in a terminal, a plugin's
+block or a shared screen and edits to an open file renew that connection's
 45-minute window (or the configured number of minutes, at least one).
+Edits to canvases, notebooks and databases do not.
 Output and keepalives do not renew it. When no active connection remains,
 Tern lets the host sleep again without disconnecting idle clients. Input
 can renew the request as long as the host is awake.

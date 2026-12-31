@@ -11,6 +11,9 @@ use tokio::task::AbortHandle;
 use super::{Request, screen};
 use crate::settings::RemoteSleepSettings;
 
+/// How long [`RemoteSleep::release`] waits for the OS assertion to be gone.
+const RELEASE_LIMIT: Duration = Duration::from_secs(1);
+
 /// Per-connection activity and the daemon's single outstanding power assertion.
 #[derive(Default)]
 pub(super) struct RemoteSleep {
@@ -30,11 +33,13 @@ impl RemoteSleep {
 	}
 
 	/// The initial hello counts once, not again when a window changes what it
-	/// shows.
+	/// shows. A new connection also asks the OS again after a refusal, which
+	/// input does not: it would ask at every key.
 	pub(super) fn joined(&mut self, id: u64, now: Instant) {
 		if let Entry::Vacant(slot) = self.last_input.entry(id) {
 			slot.insert(now);
 			self.latest = Some(now);
+			self.inhibitor.take_if(|held| held.task.is_finished());
 		}
 	}
 
@@ -70,36 +75,49 @@ impl RemoteSleep {
 			self.inhibitor.get_or_insert_with(Inhibitor::start);
 			timeout_ms.min(i32::try_from(left.as_millis()).unwrap_or(i32::MAX).max(1))
 		} else {
-			self.release();
+			self.inhibitor = None;
 			timeout_ms
 		}
 	}
 
-	/// Releases the OS assertion even if clients still appear active (daemon
-	/// exit).
+	/// Releases the OS assertion even if clients still appear active, and
+	/// waits until it is gone: the process exits, becomes another image or
+	/// stops its other threads next, and nothing would release it then.
 	pub(super) fn release(&mut self) {
-		self.inhibitor = None;
+		if let Some(inhibitor) = self.inhibitor.take() {
+			inhibitor.task.abort();
+			// Nothing is ever sent: the task's end disconnects the channel.
+			let _ = inhibitor.released.recv_timeout(RELEASE_LIMIT);
+		}
 	}
 }
 
-/// A pending or held assertion, cancelled without waiting on the daemon loop.
-struct Inhibitor(AbortHandle);
+/// A pending or held assertion, cancelled by its drop without waiting for the
+/// OS to hear.
+struct Inhibitor {
+	task:     AbortHandle,
+	/// Disconnects once the task has let go of the assertion.
+	released: flume::Receiver<()>,
+}
 
 impl Inhibitor {
 	fn start() -> Self {
-		let task = stencil_os::io(stencil_thread::Qos::Utility).spawn(async {
+		let (done, released) = flume::bounded(0);
+		let task = stencil_os::io(stencil_thread::Qos::Utility).spawn(async move {
+			// Bound first, so it drops after the assertion below.
+			let _done = done;
 			match stencil_os::sleep::inhibit("Tern remote client active").await {
 				Ok(_held) => pending::<()>().await,
 				Err(error) => tracing::warn!(%error, "cannot inhibit sleep for active remote clients"),
 			}
 		});
-		Self(task.abort_handle())
+		Self { task: task.abort_handle(), released }
 	}
 }
 
 impl Drop for Inhibitor {
 	fn drop(&mut self) {
-		self.0.abort();
+		self.task.abort();
 	}
 }
 
@@ -114,7 +132,8 @@ pub(super) fn user_input(request: &Request, acted: bool) -> bool {
 		Request::Key { .. }
 		| Request::Paste { .. }
 		| Request::Mouse { .. }
-		| Request::PluginUiInput { .. } => true,
+		| Request::PluginUiInput { .. }
+		| Request::File(crate::files::wire::Request::Edit { .. }) => true,
 		Request::Screen {
 			request:
 				screen::Request::Pointer { .. }

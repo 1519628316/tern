@@ -113,6 +113,10 @@ impl Daemon {
 				);
 				// The new image starts its own build's.
 				self.tray.stop();
+				// The process lives on without the threads that would let go of
+				// it. Should the `exec` fail, the loop's next wait takes it again.
+				#[cfg(desktop)]
+				self.remote_sleep.release();
 				// `exec` ends the log's writer thread with the lines it has
 				// not written yet (up to a second's): this image's last ones
 				// go out first.
