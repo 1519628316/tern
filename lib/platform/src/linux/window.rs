@@ -35,7 +35,7 @@ use crate::{
 };
 
 /// GTK's default double-click time and distance.
-const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
+pub const MULTI_CLICK: MultiClick = MultiClick { interval: 0.4, slop: 5.0 };
 /// Points one wheel notch scrolls (Chromium's Linux wheel step).
 const NOTCH: f64 = 53.0;
 /// Width of the resize band inside the edges of a window that resizes from
@@ -1360,7 +1360,7 @@ impl Win {
 
 	/// The cursor to show: none while typing hides it, a resize arrow over
 	/// a resize handle, else the app's.
-	fn shown_cursor(&self) -> Cursor {
+	pub fn shown_cursor(&self) -> Cursor {
 		if self.typing_hidden.get() || self.pointer_locked.get() {
 			return Cursor::None;
 		}

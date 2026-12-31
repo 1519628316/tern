@@ -38,10 +38,10 @@ window half with two windows open hears each window event once per window.
 | `title` | `(ev, cx)` | `{pane: number, title: string}` |
 | `pane_exited` | `(ev, cx)` | `{pane: number, status: number}` |
 | `process_exit` | `(ev, cx)` | See [`unload` and `process_exit`](#unload-and-process_exit) |
-| `widget_action` | `(ev, cx)` | `{widget: string, row: string, act: string, value: number?, window: string?}`; see [`widget_action`](#widget_action) |
-| `message` | `(ev, cx) -> any` | `{data: any, window: string?}` with `ev:reply(value)`: a message from the plugin's window half (`cx.hosts:send`); see [Messages from the window half](api-host.md#messages-from-the-window-half) |
+| `widget_action` | `(ev, cx)` | `{widget: string, row: string, act: string, value: number?, window: string?, client: number?}`; see [`widget_action`](#widget_action) |
+| `message` | `(ev, cx) -> any` | `{data: any, window: string?, client: number?}` with `ev:reply(value)`: a message from the plugin's window half (`cx.hosts:send`); see [Messages from the window half](api-host.md#messages-from-the-window-half) |
 | `unload` | `(cx)` | None |
-| `spawn` | `(spec) -> spec?` | See [The spawn filter](#the-spawn-filter) |
+| `spawn` | `(spec: SpawnSpec) -> SpawnSpec \| SpawnResult?` | See [The spawn filter](#the-spawn-filter) |
 | `reopen` | `(ev) -> string?` | See [The reopen filter](#the-reopen-filter) |
 | `locale` | `(ev)` | `{locale: string, prev: string, dir: "ltr" \| "rtl"}` |
 
@@ -152,7 +152,7 @@ end)
 `spawn` is not a notification: it is a synchronous filter over every process
 pane this host is about to start (shells, and panes started with a command).
 Plugin blocks are not filtered. The handler receives a `SpawnSpec` and returns
-a spec to use instead, or `nil` to keep it.
+the modified spec, a partial `SpawnResult`, or `nil` to keep it.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ A returned table is read field by field:
 | Field returned | Effect |
 | --- | --- |
 | `program`, `args` | Replace the old value; absent keeps it |
-| `cwd` | Replaces the directory when it names an existing directory (a leading `~` is expanded); absent, or not a directory, keeps the pane's directory |
+| `cwd` | Absent gives the next handler `nil`. The pane keeps its original directory unless the final value names an existing directory (the daemon expands a leading `~`). |
 | `env` | The complete set of variables: names missing from it are removed, names already present keep their position, new names follow sorted. Absent removes them all |
 
 Modify and return the table you received rather than building a partial
@@ -221,7 +221,7 @@ back.
 | `agent` | `"omp" \| "acp"` | omp, or a `tern acp` chat |
 | `session` | `string` | omp's session file, or the `tern acp` chat's `<agent>:<session>` |
 | `how` | `"resume" \| "restore" \| "fork"` | The flag that follows the command: `--restore` for an omp that understands it, `--resume` otherwise, `--fork` in a fork |
-| `command` | `string` | What Tern runs before the flag: `omp` in a shell where it was typed, an agent pane's own command, or `tern acp` |
+| `command` | `string` | What Tern runs before the flag: `omp` in a shell where it was typed, an agent pane's own command (an omp's without its first prompt), or `tern acp` |
 | `line` | `string?` | The command line the pane's shell was running (`sandbox -k omp --model x`); `nil` when unknown, as in an agent pane |
 
 Return the command to run in place of `command`, or `nil` to keep it. Tern
@@ -301,6 +301,8 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `focus` | `(ev, cx)` | `{pane: number, tab: number}` |
 | `pane_created` | `(ev, cx)` | `{pane: number}` |
 | `pane_closed` | `(ev, cx)` | `{pane: number}` |
+| `pane_exited` | `(ev, cx)` | `{pane: number, status: number}` |
+| `pane_alert_changed` | `(ev, cx)` | `{pane: number, alert: boolean}` |
 | `tab_created` | `(ev, cx)` | `{tab: number}` |
 | `tab_closed` | `(ev, cx)` | `{tab: number}` |
 | `command_started` | `(ev, cx)` | `{pane: number, line: string}` |
@@ -310,6 +312,7 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `agent_state` | `(ev, cx)` | `{pane: number, old: string?, new: string}` |
 | `review_changed` | `(ev, cx)` | `{pane: number}` |
 | `git_changed` | `(ev, cx)` | `{repo: string}` |
+| `settings_changed` | `(ev, cx)` | `{}` |
 | `agent_finished` | `(ev, cx)` | `{pane: number, result: "done" \| "failed" \| "exited" \| "closed"}` |
 | `float_moved` | `(ev, cx)` | `{pane: number, tab: number, over: number, corner: string?, stashed: string?, docked: string?}` |
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
@@ -368,6 +371,31 @@ don't fire `pane_created` or `tab_created`.
 | Field | Meaning |
 | --- | --- |
 | `pane` | The pane |
+
+### `pane_exited`
+
+The window saw a pane's program exit. As on the host, `pane` is its id and
+`status` the exit status. No shell integration is needed. This fires even
+when the pane stays open. If the exit closes the pane, `pane_exited` comes
+before `pane_closed`, but `cx.session:pane(ev.pane)` may already be `nil`.
+Closing a pane alone doesn't count as a program exit.
+
+Each window reports an exit when it first learns of it. A new window
+opening on an already exited pane gets one event. A window catching up
+on output or reconnecting after a program ended gets the event with the
+pane's screen if it hasn't already reported the exit. Seeing the same
+exit again doesn't fire another event. Restarting a program in the pane
+lets it report another exit, even with the same status.
+
+### `pane_alert_changed`
+
+A pane's unread mark changed. `pane` is its id and `alert` is `true` when
+the first unread alert arrived or `false` when the last one was cleared.
+Another bell or a different alert while the pane is already marked sends
+nothing. Closing the pane doesn't send a final `false`.
+
+Read `cx.session:pane(id).alert` for the current value. Loading or reloading
+a plugin doesn't replay existing marks.
 
 ### `tab_created`, `tab_closed`
 
@@ -439,6 +467,34 @@ it starts to is not a change.
 | Field | Meaning |
 | --- | --- |
 | `pane` | The review's pane |
+
+### `settings_changed`
+
+A preference `cx.settings` reads changed in this window: in Settings, by a
+command, by a plugin, in a reloaded `settings.json`, or in another window once
+this one takes it on. The payload is empty; read the current values:
+
+```lua
+local function sync(cx)
+	tern.log.info("tabs", cx.settings:get("tabs"))
+end
+
+tern.timer(0, function(cx)
+	if cx then
+		sync(cx)
+	end
+end)
+tern.on("settings_changed", function(_, cx)
+	sync(cx)
+end)
+```
+
+Changes made together are one event, and a save that changes nothing fires
+none. A value previewed before it is saved, such as a color being dragged, can
+fire it too. A handler that changes a preference hears of its own change, so
+set a value only when it differs. Loading or reloading a plugin fires nothing:
+read what you need once at the start. What a plugin keeps in its own storage
+is not covered.
 
 ### `git_changed`
 
@@ -638,6 +694,7 @@ every handler runs; its `cx` effects go to the clicking window, and
 | `act` | The button's `id`; `"change"` for the row's slider |
 | `value` | The step the row's slider ended on; `nil` for a button |
 | `window` | Host half: the clicking window's key, when known |
+| `client` | Host half: the clicking client's connection number, when known |
 
 A window attached to a host whose Tern predates widget actions shows the
 buttons of that host's widgets disabled, and one whose Tern predates card
