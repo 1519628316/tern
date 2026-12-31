@@ -445,7 +445,7 @@ do --env {
 						if $marks {
 							do $emit $"\e]133;C;cmdline_url=($line | url encode --all)\a"
 						}
-						do $set_title $line
+						# Keep the restored title until the resumed program sets its own.
 						if $cursor { do $emit "\e[2 q" }
 						try { ^($prog) ...($rest) }
 						let code = ($env.LAST_EXIT_CODE? | default 0)

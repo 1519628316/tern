@@ -360,7 +360,7 @@ _ksi_resume() {
 		cmdline=${(j: :)${(@q)args}}
 		(( _ksi_marks )) && _ksi_command_start "$cmdline"
 		_ksi_hint "$cmdline"
-		_ksi_set_title "$cmdline"
+		# Keep the restored title until the resumed program sets its own.
 		_ksi_set_cursor $'\e[2 q'
 		( 'builtin' 'exec' -a "${args[1]}" -- "$resolved" "${args[@]:1}" )
 		rcode=$?
@@ -457,7 +457,7 @@ _ksi_precmd() {
 	fi
 	(( _ksi_running = 0 ))
 	_ksi_report_cwd
-	_ksi_set_title "$PWD"
+	[[ -n ${_ksi_resume_file-} ]] || _ksi_set_title "$PWD"
 	_ksi_set_cursor $'\e[5 q'
 	_ksi_mark_prompt $percent
 	if [[ -n ${_ksi_resume_file-} ]] && ! 'builtin' 'zle'; then

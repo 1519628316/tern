@@ -397,7 +397,7 @@ function __ksi_resume --description "Runs the command the terminal resumes in th
 	set --local cmdline (string join ' ' -- (string escape -- $args))
 	test "$__ksi_marks_on" = 1; and __ksi_printf '\e]133;C;cmdline_url=%s\a' (string escape --style=url -- "$cmdline")
 	__ksi_hint "$cmdline"
-	__ksi_title "$cmdline"
+	# Keep the restored title until the resumed program sets its own.
 	test "$__ksi_cursor_on" = 1; and __ksi_printf '\e[2 q'
 	# Before the first prompt only `full` gives a command its own group.
 	set --local mode interactive

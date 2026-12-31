@@ -423,7 +423,7 @@ _ksi_prompt_command() {
 		_ksi_osc "133;D;$_ksi_status"
 	fi
 	_ksi_report_cwd
-	_ksi_set_title "$PWD"
+	[[ -n ${_ksi_resume_file-} ]] || _ksi_set_title "$PWD"
 	(( _ksi_cursor )) && _ksi_emit "$_ksi_bar"
 	return 0
 }
@@ -669,23 +669,23 @@ _ksi_resume() {
 	builtin local -a args
 	args=()
 	builtin unset _ksi_resume_file
-	[[ -n $f && -r $f ]] || builtin return 0
+	[[ -n $f && -r $f ]] || { _ksi_set_title "$PWD"; builtin return 0; }
 	while IFS= builtin read -r line; do
 		args+=("$line")
 	done < "$f"
 	builtin command rm -f -- "$f" 2>/dev/null
-	(( ${#args[@]} > 0 )) || builtin return 0
+	(( ${#args[@]} > 0 )) || { _ksi_set_title "$PWD"; builtin return 0; }
 	if [[ ${args[0]} == /* ]]; then
 		resolved=${args[0]}
 	else
 		resolved=$(builtin type -P -- "${args[0]}" 2>/dev/null)
 	fi
-	[[ -n $resolved ]] || builtin return 0
+	[[ -n $resolved ]] || { _ksi_set_title "$PWD"; builtin return 0; }
 	builtin printf -v cmdline '%q ' "${args[@]}"
 	cmdline=${cmdline% }
 	(( ! _ksi_marks )) || _ksi_command_start "$cmdline"
 	_ksi_hint "$cmdline"
-	_ksi_set_title "$cmdline"
+	# Keep the restored title until the resumed program sets its own.
 	(( ! _ksi_cursor )) || _ksi_emit "$_ksi_block"
 	( builtin exec -a "${args[0]}" -- "$resolved" "${args[@]:1}" )
 	code=$?
