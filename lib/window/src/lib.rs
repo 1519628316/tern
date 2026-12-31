@@ -755,7 +755,9 @@ impl FrameState {
 	/// # Panics
 	/// In check mode, panics if skipped document stages do work.
 	pub fn finish<D: Doc>(&mut self, doc: &mut D, tick: FrameTick) -> FrameWork {
+		let ticking = tick.ticking;
 		let mut work = self.finish_document(doc, tick);
+		work.more |= ticking;
 		self.finish_hover(doc, &mut work);
 		if work.updated || work.check {
 			work.more |= doc.ui().schedule_motion();
@@ -767,7 +769,8 @@ impl FrameState {
 	/// Layout and callbacks, up to the point where a window can paint. The
 	/// stationary pointer is evaluated against that scene's *finished*
 	/// order (including recording promotions), not a second provisional
-	/// order built between fit and paint.
+	/// order built between fit and paint. Here `more` excludes the app's
+	/// tick: a window paces that separately from work due next refresh.
 	fn finish_document<D: Doc>(&mut self, doc: &mut D, tick: FrameTick) -> FrameWork {
 		let ui = doc.ui();
 		let generation = ui.generation();
@@ -814,7 +817,7 @@ impl FrameState {
 		let follow_up = !tick.app && entered;
 		self.invalidated |= follow_up;
 		FrameWork {
-			more: self.continued || animating || follow_up || ui.refresh_pending(),
+			more: fitting || animating || follow_up || ui.refresh_pending(),
 			updated,
 			sync: tick.app || fitting || entered,
 			check: tick.check,
@@ -1193,15 +1196,16 @@ mod frame_tests {
 
 	#[derive(Default)]
 	struct Probe {
-		ui:     Document,
-		ticks:  u32,
-		fits:   u32,
-		frames: u32,
-		calls:  Rc<Cell<u32>>,
-		write:  bool,
-		hover:  Rc<Cell<u32>>,
+		ui:      Document,
+		ticks:   u32,
+		fits:    u32,
+		frames:  u32,
+		calls:   Rc<Cell<u32>>,
+		write:   bool,
+		hover:   Rc<Cell<u32>>,
 		/// The tick asks for a wake this long (ms) after its frame's time.
-		wake:   Option<f64>,
+		wake:    Option<f64>,
+		ticking: bool,
 	}
 
 	impl Doc for Probe {
@@ -1219,7 +1223,7 @@ mod frame_tests {
 				let root = self.ui.root();
 				self.ui.set_attr(root, "data-changed", "true");
 			}
-			false
+			self.ticking
 		}
 
 		fn fit(&mut self, _now_ms: f64) -> bool {
@@ -1240,6 +1244,19 @@ mod frame_tests {
 	fn assert_motion_frame(work: &FrameWork) {
 		assert!(!work.updated && !work.sync, "only motion advanced");
 		assert!(!work.accessibility(false, false), "accessibility waited");
+	}
+
+	#[test]
+	fn a_continuing_app_tick_does_not_demand_an_unpaced_refresh() {
+		let mut doc = Probe { ticking: true, ..Probe::default() };
+		let mut state = FrameState { check: false, ..FrameState::default() };
+		assert!(step(&mut state, &mut doc, 0.0).more, "headless still runs the next tick");
+		let tick = state.begin(&mut doc, 33.0, 33.0);
+		assert!(tick.ticking);
+		assert!(!state.finish_document(&mut doc, tick).more, "the window can stay capped");
+		doc.ticking = false;
+		assert!(!step(&mut state, &mut doc, 66.0).more);
+		assert_eq!(doc.ticks, 3, "the paced continuation ran, then stopped");
 	}
 
 	#[test]

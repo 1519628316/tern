@@ -237,9 +237,8 @@ const LINGER_MS: f64 = 30_000.0;
 /// still settling after them finish when the pane shows.
 const WARM_TRIES: u8 = 60;
 
-/// Background panes sample content and motion at most this often.
+/// Background panes sample content and motion on the same document grid.
 const BACKGROUND_HZ: u16 = 30;
-const BACKGROUND_MS: f64 = 1000.0 / BACKGROUND_HZ as f64;
 /// How long a pane that lost the keys or the pointer keeps full rate (ms):
 /// the motion leaving starts, its composer folding
 /// ([`tern_surface::view::FOLD_MS`]) and its focus light draining
@@ -561,6 +560,12 @@ struct PanePace {
 }
 
 impl PanePace {
+	/// A late batch still belongs to its original slot. Counting a full
+	/// interval from its delivery would miss the next motion tick.
+	fn next_batch(last: f64) -> f64 {
+		stencil_ui::anim::grid_after(last, f64::from(BACKGROUND_HZ))
+	}
+
 	fn set(&mut self, ui: &mut Document, root: NodeId, visible: bool, focused: bool) {
 		let idle = visible && !focused && ui.hovered_within(root).is_none();
 		if idle && self.engaged {
@@ -577,7 +582,7 @@ impl PanePace {
 			if capped
 				&& self
 					.sample
-					.is_some_and(|(last, _)| ui.now < last + BACKGROUND_MS)
+					.is_some_and(|(last, _)| ui.now < Self::next_batch(last))
 			{
 				self.wake(ui);
 			}
@@ -607,7 +612,7 @@ impl PanePace {
 				self.armed = false;
 				return true;
 			}
-			if self.capped && now >= last && now < last + BACKGROUND_MS {
+			if self.capped && now >= last && now < Self::next_batch(last) {
 				return false;
 			}
 		}
@@ -623,7 +628,7 @@ impl PanePace {
 			&& let Some((last, _)) = self.sample
 		{
 			self.armed = true;
-			ui.wake_at(last + BACKGROUND_MS);
+			ui.wake_at(Self::next_batch(last));
 		}
 	}
 
@@ -636,7 +641,8 @@ impl PanePace {
 		if !self.armed
 			&& (more
 				|| self.sample.is_some_and(|(last, _)| {
-					ui.app_wake().is_some_and(|due| due < last + BACKGROUND_MS)
+					ui.app_wake()
+						.is_some_and(|due| due < Self::next_batch(last))
 				})) {
 			self.wake(ui);
 		}

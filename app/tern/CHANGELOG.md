@@ -943,6 +943,10 @@ versions (`src/changelog.rs`).
 
 - Android: a key tapped on the key row while the keyboard was composing a word was lost
 
+#### macOS
+
+- Large windows use less GPU time for small updates such as a blinking cursor or animated progress indicators far apart, across all window materials
+
 ## 1.0.7
 
 ### Changed

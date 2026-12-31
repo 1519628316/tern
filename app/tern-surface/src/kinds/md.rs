@@ -881,8 +881,8 @@ fn typed(
 /// Whether `typing` (for `id`) needs [`pace`] to run at `now`: when
 /// `settle` is true (out of sight or returning), any tracked stream whose
 /// document node moved past what it last showed, stopped streaming, or
-/// disappeared must catch up immediately even if `!behind`; otherwise only
-/// a stream whose next typing step is due.
+/// disappeared must catch up immediately even without a deadline; otherwise
+/// only a stream whose next typing step is due.
 fn typing_due(doc: &TermDoc, id: &str, typing: &Typing, now: f64, settle: bool) -> bool {
 	if !settle {
 		return typing.ready(now);
