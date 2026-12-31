@@ -2441,8 +2441,21 @@ fn project(app: &mut Tern, id: u64) {
 	};
 	view.graph.root = ui!(retain &mut app.ui, view.regions.graph =>
 		<History props={props} on:action={move |doc, _, action: &GraphAction| {
+			let hover = matches!(
+				action,
+				GraphAction::RefHover { .. }
+					| GraphAction::RefLeave
+					| GraphAction::MoreHover { .. }
+					| GraphAction::MoreLeave
+			);
 			let action = action.clone();
-			crate::view::defer(doc, move |app| on_action(app, id, &action));
+			// The pointer crosses many chips on its way: what hovering shows
+			// draws itself, without presenting every view.
+			if hover {
+				crate::view::defer_tracked(doc, move |app| on_action(app, id, &action));
+			} else {
+				crate::view::defer(doc, move |app| on_action(app, id, &action));
+			}
 			true
 		}}/>
 	);
@@ -5988,12 +6001,16 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 												let anchor = ev.current;
 												sig_anchor.set(Some(anchor));
 												let sig = sig.clone();
-												crate::view::defer(doc, move |app| peek::hover_signature(app, anchor, sig));
+												crate::view::defer_tracked(doc, move |app| {
+													peek::hover_signature(app, anchor, sig);
+												});
 											}
 										}}
 										on:pointerleave={|doc: &mut Document, ev: &mut Event| {
 											let anchor = ev.current;
-											crate::view::defer(doc, move |app| peek::leave_signature(app, anchor));
+											crate::view::defer_tracked(doc, move |app| {
+												peek::leave_signature(app, anchor);
+											});
 										}}>
 										<i:{peek::sig_icon(sig.status)}/>
 									</button>

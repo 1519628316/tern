@@ -219,12 +219,12 @@ pub fn open(app: &mut Tern, id: u64, commit: &str, row: NodeId, x: f32) -> bool 
 							move |doc: &mut Document, ev: &mut Event| {
 								let anchor = ev.current;
 								let sig = sig.clone();
-								crate::view::defer(doc, move |app| hover_signature(app, anchor, sig));
+								crate::view::defer_tracked(doc, move |app| hover_signature(app, anchor, sig));
 							}
 						}}
 						on:pointerleave={|doc: &mut Document, ev: &mut Event| {
 							let anchor = ev.current;
-							crate::view::defer(doc, move |app| leave_signature(app, anchor));
+							crate::view::defer_tracked(doc, move |app| leave_signature(app, anchor));
 						}}>
 						<i:{sig_icon(sig.status)}/>
 					</button>
@@ -430,7 +430,7 @@ pub fn hover_signature(app: &mut Tern, anchor: NodeId, sig: Signature) {
 	let entered_at = app.ui.now;
 	let timer = app.ui.after_for(anchor, SIG_HOVER_DELAY_MS, move |doc| {
 		let sig = sig.clone();
-		crate::view::defer(doc, move |app| {
+		crate::view::defer_tracked(doc, move |app| {
 			let matches =
 				app.git.peek.sig_wait.is_some_and(|w| {
 					w.owner == anchor && (w.entered_at - entered_at).abs() < f64::EPSILON
@@ -479,7 +479,7 @@ fn schedule_sig_leave(app: &mut Tern) {
 	}
 	let pop = open.pop;
 	let timer = app.ui.after_for(pop, LEAVE_MS, move |doc| {
-		crate::view::defer(doc, move |app| {
+		crate::view::defer_tracked(doc, move |app| {
 			if app.git.peek.sig.is_some_and(|o| o.pop == pop && !o.pinned) {
 				close_signature(app);
 			}
@@ -526,10 +526,10 @@ fn mount_signature(app: &mut Tern, anchor: NodeId, sig: &Signature, pinned: bool
 		<layer class="pop gb-sig-pop" role="dialog" tier={tier} dismiss={dismiss}
 			aria-label={title.clone()}
 			on:pointerenter={move |doc: &mut Document, _| {
-				crate::view::defer(doc, move |app| stay_signature(app, pop));
+				crate::view::defer_tracked(doc, move |app| stay_signature(app, pop));
 			}}
 			on:pointerleave={move |doc: &mut Document, _| {
-				crate::view::defer(doc, move |app| {
+				crate::view::defer_tracked(doc, move |app| {
 					if app.git.peek.sig.is_some_and(|o| o.pop == pop && !o.pinned) {
 						schedule_sig_leave(app);
 					}
@@ -656,7 +656,7 @@ pub fn hover_commit(app: &mut Tern, anchor: NodeId, commit: HoverCommit) {
 	let entered_at = app.ui.now;
 	let timer = app.ui.after_for(anchor, HOVER_DELAY_MS, move |doc| {
 		let commit = commit.clone();
-		crate::view::defer(doc, move |app| {
+		crate::view::defer_tracked(doc, move |app| {
 			let matches =
 				app.git.peek.hover_wait.is_some_and(|w| {
 					w.owner == anchor && (w.entered_at - entered_at).abs() < f64::EPSILON
@@ -699,7 +699,7 @@ fn schedule_hover_leave(app: &mut Tern) {
 	}
 	let pop = open.pop;
 	let timer = app.ui.after_for(pop, LEAVE_MS, move |doc| {
-		crate::view::defer(doc, move |app| {
+		crate::view::defer_tracked(doc, move |app| {
 			if app.git.peek.hover.is_some_and(|o| o.pop == pop) {
 				close_hover(app);
 			}
@@ -739,10 +739,10 @@ fn mount_hover(app: &mut Tern, anchor: NodeId, c: &HoverCommit) {
 	ui!(patch &mut app.ui, pop =>
 		<layer class="pop gb-hover" role="tooltip" tier={LayerTier::Tooltip} dismiss={None}
 			on:pointerenter={move |doc: &mut Document, _| {
-				crate::view::defer(doc, move |app| stay_hover(app, pop));
+				crate::view::defer_tracked(doc, move |app| stay_hover(app, pop));
 			}}
 			on:pointerleave={move |doc: &mut Document, _| {
-				crate::view::defer(doc, move |app| {
+				crate::view::defer_tracked(doc, move |app| {
 					if app.git.peek.hover.is_some_and(|o| o.pop == pop) {
 						schedule_hover_leave(app);
 					}
@@ -772,7 +772,7 @@ fn mount_hover(app: &mut Tern, anchor: NodeId, c: &HoverCommit) {
 		.attach_component_sheets(pop, "tn-git-hover", &[super::GRAPH, super::CODE]);
 	app.git.peek.hover = Some(OpenPopover { pop, anchor, pinned: false, leave: None });
 	app.ui.on_layer_dismiss(pop, move |doc| {
-		crate::view::defer(doc, move |app| {
+		crate::view::defer_tracked(doc, move |app| {
 			if app.git.peek.hover.is_some_and(|o| o.pop == pop) {
 				close_hover(app);
 			}

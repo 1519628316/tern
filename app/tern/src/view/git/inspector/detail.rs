@@ -1530,12 +1530,12 @@ fn mount_meta(app: &mut Tern, id: u64, sec: NodeId, d: &CommitDetail, stash: boo
 							move |doc: &mut Document, ev: &mut Event| {
 								let anchor = ev.current;
 								let sig = sig.clone();
-								crate::view::defer(doc, move |app| peek::hover_signature(app, anchor, sig));
+								crate::view::defer_tracked(doc, move |app| peek::hover_signature(app, anchor, sig));
 							}
 						}}
 						on:pointerleave={|doc: &mut Document, ev: &mut Event| {
 							let anchor = ev.current;
-							crate::view::defer(doc, move |app| peek::leave_signature(app, anchor));
+							crate::view::defer_tracked(doc, move |app| peek::leave_signature(app, anchor));
 						}}>
 						<i:{peek::sig_icon(sig.status)}/>
 					</button>
@@ -1560,14 +1560,14 @@ fn mount_meta(app: &mut Tern, id: u64, sec: NodeId, d: &CommitDetail, stash: boo
 									move |doc: &mut Document, ev: &mut Event| {
 										let anchor = ev.current;
 										let sha = sha.clone();
-										crate::view::defer(doc, move |app| {
+										crate::view::defer_tracked(doc, move |app| {
 											peek::hover_commit_repo(app, id, &sha, anchor);
 										});
 									}
 								}}
 								on:pointerleave={|doc: &mut Document, ev: &mut Event| {
 									let anchor = ev.current;
-									crate::view::defer(doc, move |app| peek::leave_hover(app, anchor));
+									crate::view::defer_tracked(doc, move |app| peek::leave_hover(app, anchor));
 								}}>
 								<i:commit/>{short(p)}
 							</button>
@@ -1996,12 +1996,12 @@ pub fn mount_range(app: &mut Tern, id: u64, f: &RangeFrame) {
 							move |doc: &mut Document, ev: &mut Event| {
 								let anchor = ev.current;
 								let hover = hover.clone();
-								crate::view::defer(doc, move |app| peek::hover_commit(app, anchor, hover));
+								crate::view::defer_tracked(doc, move |app| peek::hover_commit(app, anchor, hover));
 							}
 						}}
 						on:pointerleave={|doc: &mut Document, ev: &mut Event| {
 							let anchor = ev.current;
-							crate::view::defer(doc, move |app| peek::leave_hover(app, anchor));
+							crate::view::defer_tracked(doc, move |app| peek::leave_hover(app, anchor));
 						}}>
 						<AuthorAvatar name={c.author.as_str()} email={c.email.as_str()} class="sm" images={images.clone()}/>
 						<code::Subject props={("s", c.subject.as_str())}/>
