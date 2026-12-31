@@ -11533,9 +11533,6 @@ en = "Commit {sha} on {branch}"
 [merge.commit-sha]
 en = "Commit {sha}"
 
-[merge.auto-resolved]
-en = "Merge tool automatically resolved your conflict"
-
 [merge.save-failed]
 en = "Could not save conflict resolution"
 
