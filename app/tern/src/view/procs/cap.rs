@@ -13,10 +13,12 @@
 use std::{
 	cell::RefCell,
 	collections::{HashMap, HashSet, VecDeque},
-	path::{Path, PathBuf},
+	path::PathBuf,
 	rc::{Rc, Weak},
 	sync::Arc,
 };
+#[cfg(windows)]
+use std::path::Path;
 
 use serde_json::{Map, Value as Json, json};
 use stencil_i18n::tr;

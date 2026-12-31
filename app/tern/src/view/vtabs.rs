@@ -377,7 +377,7 @@ pub fn mount_filter(app: &mut Tern, side: NodeId) {
 					let button = ev.current;
 					super::defer(doc, move |app| {
 						let items = arrange_items(app);
-						super::menus::toggle_above(app, button, Menu::default().items(items));
+						super::menus::toggle_above(app, button, Menu::default().items(items), false);
 					});
 				}}><i:list-tree/></button>
 		</div>
