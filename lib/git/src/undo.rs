@@ -321,7 +321,7 @@ pub fn redo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 		},
 		Record::BranchRename { from, to } => rename(repo, from, to),
 		Record::Discard { stash, paths } => {
-			let stash = stash.trim();
+			let stash = operand(stash.trim())?;
 			let staged_too = is_unstage_discard_backup(repo, stash);
 			// Only what the first discard backed up: later edits have no copy.
 			let current = capture_discard_backup(repo, paths, staged_too)?;
