@@ -148,6 +148,34 @@ fn typing_right_after_select_all_replaces_the_whole_draft() {
 }
 
 #[test]
+fn ime_commit_replaces_the_selected_composer_text() {
+	let composition = ["preedit \"に\"", "preedit \"にほん\"", "commit \"日本\""];
+	for (name, keys, from, to) in [
+		("ime-select-all", &["key Meta+a"][..], 0, DRAFT.len()),
+		("ime-select-part", &["key Shift+ArrowLeft"; 2][..], CARET - 2, CARET),
+	] {
+		let mut session = open_draft(name);
+		for line in keys.iter().copied().chain(composition) {
+			run(&mut session, line);
+		}
+		let state = state(&mut session);
+		let mut edits = state["focused"]["surface_events"]
+			.as_array()
+			.into_iter()
+			.flatten()
+			.filter(|e| e["ev"] == "edit");
+		let edit = edits
+			.next()
+			.unwrap_or_else(|| panic!("{name}: the commit did not reach the composer as an edit"));
+		assert_eq!(edit["from"], from, "{name}: {edit}");
+		assert_eq!(edit["to"], to, "{name}: {edit}");
+		assert_eq!(edit["len"], DRAFT.len(), "{name}: {edit}");
+		assert_eq!(edit["text"], "日本", "{name}: {edit}");
+		assert_eq!(edits.next(), None, "{name}: only the commit should send an edit");
+	}
+}
+
+#[test]
 fn an_empty_chat_keeps_startup_notices_in_place_as_the_draft_grows() {
 	let dir = tempfile::tempdir().expect("scratch directory");
 	let recording =

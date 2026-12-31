@@ -473,6 +473,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Sleeping programs that resume through a wrapper such as `/usr/bin/env` no longer fail to wake with "The program did not resume"
+### Fixed
+
+#### omp & agent chats
+
+- Input methods could append committed text instead of replacing selected text in the chat composer
 
 ## 1.0.6
 
