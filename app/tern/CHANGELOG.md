@@ -857,6 +857,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Open logs and app state showed the connect a computer page; it is now Share logs…, which shares Tern's log without the addresses of links
+### Fixed
+
+#### Windows
+
+- After a graphics driver reset, Tern could freeze without showing the option to restart and reconnect to running sessions
 
 ## 1.0.5
 

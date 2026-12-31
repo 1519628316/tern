@@ -354,6 +354,23 @@ impl Texture {
 const fn readback_len<B: Backend>(texture: &Texture<B>, rect: [u32; 4]) -> usize {
 	rect[2] as usize * rect[3] as usize * texture.format.texel_bytes() as usize
 }
+#[cfg(windows)]
+impl Device<Native> {
+	/// Wakes an idle window when Direct3D reports device removal. `wake`
+	/// must only post to the host. Dropping it unsubscribes the window.
+	pub fn on_d3d11_loss(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+		if let Some(device) = self.0.raw.a() {
+			device.on_loss(wake);
+		}
+	}
+
+	/// Whether Direct3D stopped accepting work, without calling the driver.
+	/// Its removal report is complete only once [`Self::lost_reason`] is set.
+	#[must_use]
+	pub fn d3d11_stopped(&self) -> bool {
+		self.0.raw.a().is_some_and(d3d11::Device::gone)
+	}
+}
 
 impl<B: Backend> Device<B> {
 	/// The serial of the last submission, counting from 1 in the order they

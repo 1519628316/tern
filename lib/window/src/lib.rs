@@ -559,8 +559,8 @@ pub trait GpuPolicy {
 	/// reset it), so the window draws nothing more until the process opens
 	/// another device. `reason` is the system's, where it gives one
 	/// ([`Gpu::lost_reason`](stencil_ui::gfx::Gpu::lost_reason)). Called
-	/// once per window, before the frame that would have drawn; never
-	/// headless.
+	/// once per window, never headless. On Windows only windows that have
+	/// presented receive it, including on a wake after the final frame.
 	fn lost(&mut self, _info: &stencil_ui::gfx::GpuInfo, _reason: Option<&str>) {}
 
 	/// The GPU refused another of the process's windows: setting it up
