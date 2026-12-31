@@ -49,7 +49,7 @@ public final class WebProfilesTest extends Instrumentation {
     @Override public void onStart() {
         CountDownLatch cleared = new CountDownLatch(1);
         runOnMainSync(() -> {
-            WebProfiles.onStartup();
+            WebProfiles.onStartup(getTargetContext());
             if (relaunch) {
                 for (String name : ProfileStore.getInstance().getAllProfileNames()) {
                     if (name.startsWith("stencil-temporary-")) {

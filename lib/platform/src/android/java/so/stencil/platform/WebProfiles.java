@@ -1,5 +1,7 @@
 package so.stencil.platform;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.AndroidRuntimeException;
 import android.webkit.WebView;
 import androidx.webkit.Profile;
@@ -13,6 +15,8 @@ import java.util.UUID;
 final class WebProfiles {
     private static final String TEMPORARY = "stencil-temporary-";
     private static final String NAMED = "stencil-named-";
+    // Whether a temporary profile was made since the last sweep that left none.
+    private static final String LEFTOVERS = "temporary";
 
     private WebProfiles() {}
 
@@ -26,20 +30,41 @@ final class WebProfiles {
     static boolean attach(WebView view, String name) {
         if (name == null) return true;
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return false;
+        if (name.startsWith(TEMPORARY)) {
+            SharedPreferences prefs = prefs(view.getContext());
+            // On disk before the profile is: a crash must not lose track of it.
+            if (!prefs.getBoolean(LEFTOVERS, false)) {
+                prefs.edit().putBoolean(LEFTOVERS, true).commit();
+            }
+        }
         WebViewCompat.setProfile(view, name);
         return true;
     }
 
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("stencil-web-profiles", Context.MODE_PRIVATE);
+    }
+
     // Run before the first page of a new process, even on launches without
     // embeds. A provider can retain a destroyed view's profile until exit.
-    static void onStartup() {
+    // Asking the provider loads it, so only after a run that made one.
+    static void onStartup(Context context) {
+        SharedPreferences prefs = prefs(context);
+        if (!prefs.getBoolean(LEFTOVERS, false)) return;
         try {
             if (WebView.getCurrentWebViewPackage() == null
                     || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return;
             ProfileStore store = ProfileStore.getInstance();
+            boolean clean = true;
             for (String old : store.getAllProfileNames()) {
-                if (old.startsWith(TEMPORARY)) store.deleteProfile(old);
+                if (!old.startsWith(TEMPORARY)) continue;
+                try {
+                    store.deleteProfile(old);
+                } catch (IllegalStateException retained) {
+                    clean = false; // The next launch tries again.
+                }
             }
+            if (clean) prefs.edit().remove(LEFTOVERS).apply();
         } catch (AndroidRuntimeException | UnsupportedOperationException unavailable) {
             // A missing provider must not prevent the terminal from starting.
         }

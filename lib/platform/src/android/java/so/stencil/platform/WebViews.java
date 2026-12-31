@@ -10,6 +10,8 @@ import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.media.Image;
 import android.media.ImageReader;
+import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.AndroidRuntimeException;
@@ -20,6 +22,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.SslErrorHandler;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -35,7 +38,7 @@ import java.util.concurrent.Executors;
 final class WebViews {
     // nativeWebEvent kinds.
     private static final int TITLE = 0, URL = 1, PROGRESS = 2, FAILED = 3, GONE = 4,
-            HISTORY = 5, FOCUS = 6, PAINTED = 7, SCROLLED = 8, SNAPSHOT = 9;
+            HISTORY = 5, FOCUS = 6, PAINTED = 7, SCROLLED = 8, SNAPSHOT = 9, POINTER_FOCUS = 10;
     private static final String[] ALLOWED_PREFIXES = {
         "https://", "http://", "data:text/html,", "data:text/html;"
     };
@@ -77,7 +80,9 @@ final class WebViews {
         final WebLayer layer = new WebLayer(activity);
         WebView web;
         String address;
+        String pending; // What the main frame is loading, until it commits.
         boolean isolated, scrollbars = true, interactive = true, focusPending, scrollPending;
+        boolean pressing; // A press is giving the page focus.
         float scale;
         double scrollY;
 
@@ -122,6 +127,7 @@ final class WebViews {
                 }
                 attach(web);
             }
+            pending = url;
             web.loadUrl(url);
         }
 
@@ -151,10 +157,16 @@ final class WebViews {
                 if (view == web) fail(null, 0);
             });
             view.setOnFocusChangeListener((v, focused) -> {
-                if (v == web) emit(FOCUS, focused ? 1 : 0);
+                if (v != web) return;
+                if (focused && pressing) emit(POINTER_FOCUS, 0);
+                else emit(FOCUS, focused ? 1 : 0);
             });
             view.setOnTouchListener((v, event) -> {
-                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) v.requestFocus();
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                    pressing = true;
+                    v.requestFocus();
+                    pressing = false;
+                }
                 return false; // WebView handles selection, scroll, and pinch.
             });
             scale = view.getResources().getDisplayMetrics().density;
@@ -209,14 +221,31 @@ final class WebViews {
 
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-            if (allowed(request.getUrl().toString())) return false;
-            if (view == web && request.isForMainFrame()) fail(null, 0);
+            boolean main = view == web && request.isForMainFrame();
+            String url = request.getUrl().toString();
+            if (allowed(url)) {
+                if (main) pending = url;
+                return false;
+            }
+            if (main) fail(null, 0);
             return true;
         }
 
         @Override
         public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
             if (view == web && req.isForMainFrame()) fail(err.getDescription().toString(), 0);
+        }
+
+        // A canceled load reports no error of its own. The page fails only when
+        // the refused certificate is its server's, not a subresource's.
+        @Override
+        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+            handler.cancel();
+            if (view != web || pending == null) return;
+            String server = Uri.parse(pending).getAuthority();
+            if (server != null && server.equalsIgnoreCase(Uri.parse(error.getUrl()).getAuthority())) {
+                fail(error.toString(), 0);
+            }
         }
 
         @Override
@@ -233,6 +262,7 @@ final class WebViews {
         public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
             if (view == web) {
                 address = url;
+                pending = null;
                 emit(URL, url, 0, 0);
                 emit(HISTORY, null, view.canGoBack() ? 1 : 0, view.canGoForward() ? 1 : 0);
             }
@@ -280,7 +310,10 @@ final class WebViews {
         switch (nav) {
             case 0: page.web.goBack(); break;
             case 1: page.web.goForward(); break;
-            case 2: page.web.reload(); break;
+            case 2:
+                page.pending = page.address;
+                page.web.reload();
+                break;
             case 3:
                 page.web.stopLoading();
                 page.emit(PROGRESS, 1);

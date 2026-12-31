@@ -103,6 +103,7 @@ extern "system" fn native_event<'local>(
 					_ => WebViewEvent::SnapshotFailed,
 				}
 			},
+			10 => WebViewEvent::PointerFocus,
 			_ => return Ok(()),
 		};
 		report(id, event);
@@ -214,7 +215,9 @@ impl Views {
 				continue;
 			};
 			match event {
-				WebViewEvent::Focus(true) if page.visible => self.focus = Some(id),
+				WebViewEvent::Focus(true) | WebViewEvent::PointerFocus if page.visible => {
+					self.focus = Some(id);
+				},
 				WebViewEvent::Focus(false) | WebViewEvent::Gone(_) if self.focus == Some(id) => {
 					self.focus = None;
 				},
