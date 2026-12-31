@@ -161,17 +161,17 @@ pub(in crate::canvas) struct Batch {
 	/// without taking the queue lock; results themselves are mutex-protected.
 	remaining: AtomicUsize,
 	/// Number of worker threads already spawned in [`Self::threads`].
-	spawned:   AtomicUsize,
+	spawned: AtomicUsize,
 	/// Protects job ownership, completed results, and the parking predicates.
-	pending:   Mutex<Pending>,
+	pending: Mutex<Pending>,
 	/// Signalled once per queued job (to all on stop): wakes a parked
 	/// planner.
-	ready:     Condvar,
+	ready: Condvar,
 	/// Signalled when the last running job reports to a parked caller.
-	idle:      Condvar,
+	idle: Condvar,
 	/// Lazily spawned planning threads, grown up to `lanes` on demand and
 	/// joined in [`Planners::drop`].
-	threads:   Mutex<Vec<std::thread::JoinHandle<()>>>,
+	pub(in crate::canvas) threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
 }
 
 /// What a [`Batch`] has left and what came back; the lock is only held to
