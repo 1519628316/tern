@@ -951,6 +951,10 @@ versions (`src/changelog.rs`).
 
 - Tapping a terminal or a chat's message box with a finger didn't open the on-screen keyboard
 
+#### Windows
+
+- Dragging the title bar with a finger or pen didn't move the window, and its corners were hard to resize by touch
+
 ## 1.0.7
 
 ### Changed
