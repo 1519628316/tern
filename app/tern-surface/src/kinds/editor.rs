@@ -3802,9 +3802,11 @@ fn draw_text(ui: &mut Document, flow: NodeId, d: &Drawn, range: Range<usize>, st
 				},
 				None => into,
 			};
+			// A shimmer paints the text and clears its color, so a logo in that
+			// color would leave a hole: the character stays.
 			let icon = style
 				.leading_icon
-				.filter(|(at, _)| *at == part.start)
+				.filter(|(at, _)| *at == part.start && style.fx != "shimmer")
 				.and_then(|(_, name)| crate::icons::named(name));
 			let span = Span {
 				t: d.text[part].to_owned(),
