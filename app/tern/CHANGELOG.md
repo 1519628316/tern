@@ -218,6 +218,9 @@ versions (`src/changelog.rs`).
 - Window plugins can hear when a pane's program exits with `tern.on("pane_exited", …)`, even if the pane stays open
 - Window plugins can hear when a pane gains or loses its unread alert with `tern.on("pane_alert_changed", …)`
 - Plugins can ship widget styles that follow the widget's renderer, so different versions on attached hosts don't mix those styles
+- Choose Grid, List, Columns, or Gallery for new Files blocks in Settings › Files & Editor › Default Files block view.
+
+### Fixed
 
 #### omp & agent chats
 

@@ -8,6 +8,7 @@ use stencil_ui::Document;
 
 use super::TernPrefsModel;
 use crate::{
+	session::explorer::ViewMode,
 	settings::{
 		self, AutoSave, FilesSide, GitChangesSetting, LineNumberSetting, WhitespaceSetting,
 		WrapIndentSetting, format_rulers, parse_rulers,
@@ -21,6 +22,7 @@ use crate::{
 /// The page's sections, by what the person is doing: finding files, reading
 /// them, saving them, sending them elsewhere.
 pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	files_blocks(doc, prefs, model);
 	opening(doc, prefs, model);
 	reading(doc, prefs, model);
 	ai(doc, prefs, model);
@@ -137,6 +139,29 @@ fn language_servers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefs
 			|s, v| s.lsp.custom_commands = v,
 		);
 	}
+}
+
+/// The starting view for new Files blocks, not the sidebar tree.
+fn files_blocks(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
+	use stencil_i18n::tr;
+
+	let sec = section(doc, prefs, &tr!("prefs.files.files_blocks"));
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&tr!("prefs.files.default_block_view"),
+		"",
+		&[
+			(ViewMode::Grid, &tr!("files_carly.explorer.grid_view")),
+			(ViewMode::List, &tr!("files_carly.explorer.list_view")),
+			(ViewMode::Columns, &tr!("files_carly.explorer.columns_view")),
+			(ViewMode::Gallery, &tr!("files_carly.explorer.gallery_view")),
+		],
+		|s| s.files.default_block_view,
+		|s, v| s.files.default_block_view = v,
+	);
 }
 
 /// Files pane: where it stands, what it lists and what a click does.

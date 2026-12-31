@@ -4,7 +4,7 @@ use stencil_harness::{Session, Viewport};
 use tern::{
 	filetree::FilesTab,
 	settings::FilesSide,
-	view::{Tern, commands::focus_dir, files as pane, quicklook},
+	view::{Tern, commands::focus_dir, explorer, files as pane, quicklook},
 };
 
 /// Runs control line `line`; panics on an error.
@@ -71,6 +71,45 @@ fn virtual_rows_keep_each_icon_and_name_on_one_line() {
 	assert!(row.h > 0.0 && row.bottom() <= next.y, "{row:?} overlaps {next:?}");
 	assert!(icon.w > 0.0 && icon.right() <= name.x && name.w > 0.0, "{icon:?}, {name:?}");
 	assert!(name.y <= icon.center().y && icon.center().y <= name.bottom(), "{icon:?}, {name:?}");
+}
+
+#[test]
+fn default_files_block_view_applies_only_to_new_blocks() {
+	let fixture = "files-block-default-view";
+	let mut session = files(fixture, 1440.0);
+	let open = format!("explorer open {:?}", tern::session::scratch_dir().join(fixture));
+	let rows = |app: &Tern| {
+		app.ui
+			.query_all(".ft-body .ft-row")
+			.unwrap()
+			.into_iter()
+			.map(|row| app.ui.text_content(row))
+			.collect::<Vec<_>>()
+	};
+	let sidebar = rows(session.app());
+	assert!(!sidebar.is_empty());
+
+	run(&mut session, &open);
+	let original = session.app().session.focus_id().unwrap();
+	assert_eq!(explorer::read(session.app(), original)["mode"], "grid");
+
+	for (index, mode) in [(2, "list"), (3, "columns"), (4, "gallery"), (1, "grid")] {
+		run(&mut session, "prefs files");
+		run(&mut session, "wait 500");
+		run(
+			&mut session,
+			&format!(
+				r#"click "[aria-label='Default Files block view'] [role=radio]:nth-child({index})""#,
+			),
+		);
+		run(&mut session, "prefs close");
+		run(&mut session, &open);
+		let id = session.app().session.focus_id().unwrap();
+		assert_ne!(original, id);
+		assert_eq!(explorer::read(session.app(), id)["mode"], mode);
+		assert_eq!(explorer::read(session.app(), original)["mode"], "grid");
+		assert_eq!(rows(session.app()), sidebar);
+	}
 }
 
 #[test]

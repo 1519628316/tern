@@ -57453,6 +57453,12 @@ vi = "Cách ngăn Tệp liệt kê và mở tệp, cách khối tệp hiển th�
 zh-Hans = "设置文件窗格如何列出和打开文件、文件块如何显示文本、何时保存，以及“在编辑器中打开”启动哪个编辑器。"
 zh-Hant = "設定檔案窗格如何列出和開啟檔案、檔案區塊如何顯示文字、何時儲存，以及「在編輯器中開啟」啟動哪個編輯器。"
 
+[prefs.files.files_blocks]
+en = "Files blocks"
+
+[prefs.files.default_block_view]
+en = "Default Files block view"
+
 [prefs.files.files_pane]
 en = "Files pane"
 ar = "جزء الملفات"

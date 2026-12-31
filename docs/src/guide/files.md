@@ -67,6 +67,15 @@ The Files pane also has Changes and Refs tabs for the repository; see
 On a remote host, **Files: Upload files to remote folder…** and **Files:
 Download to this machine** move files between the host and your computer.
 
+## Files blocks
+
+**New Files block** opens a folder in its own block. Choose **Grid**, **List**,
+**Columns**, or **Gallery** under **Settings › Files & Editor › Default Files
+block view**. In `settings.json`, set `files.default_block_view` to `"grid"`,
+`"list"`, `"columns"`, or `"gallery"`. Grid is the default when the setting is
+omitted. Existing and restored blocks keep their views; the Files pane stays
+a tree.
+
 ## File blocks
 
 A file block is an editor. Open one with:
