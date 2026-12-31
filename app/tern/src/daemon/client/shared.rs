@@ -1714,25 +1714,29 @@ impl Shared {
 pub(super) struct Held {
 	/// Holding.
 	pub(super) on:    bool,
-	/// Each pane typed into meanwhile, in the order it first was: the bytes
-	/// and how many writes (keys, pastes) made them.
+	/// What was written to each pane meanwhile, in order: the bytes and how
+	/// many writes (keys, pastes) made them. A pane can have several entries:
+	/// a completion reply has its own and counts no key.
 	pub(super) panes: Vec<(u64, Vec<u8>, u32)>,
 }
 
 impl Held {
 	/// Keeps `bytes` written to pane `pane`.
 	pub(super) fn keep(&mut self, pane: u64, bytes: &[u8]) {
-		// A completion belongs to the lost connection. Coalescing its
-		// replies with keystrokes would replay them as text on reconnect.
-		if stencil_term::completion::Reply::parse(bytes).is_some() {
-			return;
-		}
-		match self.panes.iter_mut().find(|(p, ..)| *p == pane) {
-			Some((_, kept, keys)) => {
+		use stencil_term::completion::Reply;
+
+		// A stalled link recovers on the same connection, where the shell
+		// still waits for a completion's reply; after a reconnect the daemon
+		// drops it. It knows one only as a write of its own.
+		let reply = Reply::parse(bytes).is_some();
+		match self.panes.iter_mut().rfind(|(p, ..)| *p == pane) {
+			Some((_, kept, keys)) if !reply && Reply::parse(kept).is_none() => {
 				kept.extend_from_slice(bytes);
 				*keys += 1;
 			},
-			None => self.panes.push((pane, bytes.to_vec(), 1)),
+			_ => self
+				.panes
+				.push((pane, bytes.to_vec(), u32::from(!reply))),
 		}
 	}
 }

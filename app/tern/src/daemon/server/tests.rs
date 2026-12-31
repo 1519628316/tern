@@ -5866,7 +5866,7 @@ fn only_the_typing_viewer_answers_a_shell_completion() {
 	input(&mut daemon, 1, b"next".to_vec());
 	assert_eq!(received(), b"\tnext");
 
-	// Input reaching an open widget interrupts it. An older end cannot
+	// Input past an open list dismisses it first. An older end cannot
 	// cancel a later request, and a stale pick must not follow the key.
 	input(&mut daemon, 1, vec![b'\t']);
 	ask(&mut daemon, 7);
@@ -5874,7 +5874,7 @@ fn only_the_typing_viewer_answers_a_shell_completion() {
 	input(&mut daemon, 1, ack(7));
 	input(&mut daemon, 1, b"x".to_vec());
 	input(&mut daemon, 1, pick(7, "alpha", ""));
-	assert_eq!(received(), [vec![b'\t'], ack(7), vec![b'x']].concat());
+	assert_eq!(received(), [vec![b'\t'], ack(7), dismiss(7, "al"), vec![b'x']].concat());
 
 	// A widget waiting for a pick must be released if its owner leaves.
 	input(&mut daemon, 2, vec![b'\t']);

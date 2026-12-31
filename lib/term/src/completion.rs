@@ -2,8 +2,8 @@
 //!
 //! The shell's Tab widget sends a [`Request`] with its candidates, the
 //! terminal shows them and answers with [`ack`], then [`pick`] or
-//! [`dismiss`] on the pty's input. A widget that stops waiting on its own
-//! says so (`cmp;end;<id>`, [`crate::Event::CompletionEnded`]).
+//! [`dismiss`] on the pty's input. A widget that stops waiting says so
+//! (`cmp;end;<id>`, [`crate::Event::CompletionEnded`]).
 //!
 //! A request carries at most 2000 candidates ([`Request::more`] when the
 //! shell had more). Typing into the filter then asks a widget that can

@@ -48,6 +48,13 @@ impl Pane {
 		}
 	}
 
+	/// Ends an open widget's wait, its word as it was.
+	pub(super) fn end_completion(&mut self) {
+		if let Some(pending) = self.completion.take_if(|p| p.opened) {
+			self.input(&completion::dismiss(pending.id, &pending.prefix));
+		}
+	}
+
 	/// After the ack the widget waits indefinitely. Dismiss with the
 	/// original prefix when the viewer can no longer reply.
 	pub(super) fn viewer_left(&mut self, from: u64) {

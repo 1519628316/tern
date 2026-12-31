@@ -2626,9 +2626,10 @@ impl Daemon {
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
-		// A key that reaches the open widget ends its wait. Don't let
-		// a concurrent pick or a disconnect write past that key.
-		p.completion.take_if(|pending| pending.opened);
+		// A key typed past the open list dismisses it first: fish's widget
+		// does not end its wait on a key, and a later pick must not follow
+		// the key.
+		p.end_completion();
 		let viewer = self
 			.clients
 			.get(&from)

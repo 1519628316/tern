@@ -3371,8 +3371,9 @@ impl Client {
 			.held
 			.panes
 			.iter()
-			.find(|(p, ..)| *p == pane)
-			.map_or(0, |(.., keys)| *keys)
+			.filter(|(p, ..)| *p == pane)
+			.map(|(.., keys)| *keys)
+			.sum()
 	}
 
 	/// Forgets what was held for pane `pane`'s program: it never goes out.

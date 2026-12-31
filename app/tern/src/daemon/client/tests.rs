@@ -14,13 +14,20 @@ use super::{
 };
 
 #[test]
-fn reconnect_keeps_typing_without_replaying_shell_completion_replies() {
+fn held_completion_replies_are_not_merged_with_typing() {
+	use stencil_term::completion::{ack, pick};
+
 	let mut held = shared::Held::default();
 	held.keep(7, b"cd ");
-	held.keep(7, &stencil_term::completion::ack(1));
-	held.keep(7, &stencil_term::completion::pick(1, "other", ""));
+	held.keep(7, &ack(1));
+	held.keep(7, &pick(1, "other", ""));
 	held.keep(7, b"alpha");
-	assert_eq!(held.panes, [(7, b"cd alpha".to_vec(), 2)]);
+	assert_eq!(held.panes, [
+		(7, b"cd ".to_vec(), 1),
+		(7, ack(1), 0),
+		(7, pick(1, "other", ""), 0),
+		(7, b"alpha".to_vec(), 1),
+	]);
 }
 
 /// Requests within the byte budget arrive in the order sent, and `close`
