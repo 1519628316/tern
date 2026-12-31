@@ -13,8 +13,8 @@
 //! Where the band has no room for it beside the session button's name, the
 //! name folds away and the button keeps its glyph (its name still its
 //! tooltip and accessible name). Where it has no room even so (a narrow
-//! pane, a large avatar: [`fit`] measures each frame), it leaves the band,
-//! the name comes back and the header's title drops the views down instead
+//! pane: [`fit`] measures each frame), it leaves the band, the name
+//! comes back and the header's title drops the views down instead
 //! ([`super::switch`]). With Side tabs, the same control sits in the
 //! Files pane's header beside Hide (`.ft-fv`), where that leaves the folder
 //! name [`HEAD_NAME`] with every header tool shown. With either placement,
