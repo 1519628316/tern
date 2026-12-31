@@ -311,10 +311,11 @@ fn escaped_end(text: &[char], start: usize, first: usize) -> usize {
 
 /// Recognizes one POSIX path word whose only escapes are for spaces.
 /// A forward slash distinguishes it from a Windows relative path; drive
-/// and UNC paths can themselves mix both kinds of separator.
+/// and UNC paths can themselves mix both kinds of separator. A leading
+/// backslash is a line continuation or a Windows root, not an escaped name.
 fn shell_spaces(path: &[char]) -> bool {
 	if !path.contains(&'\\')
-		|| matches!(path, ['/', '/', ..])
+		|| matches!(path, ['/', '/', ..] | ['\\', ..])
 		|| matches!(path, [drive, ':', ..] | ['/', drive, ':', ..] if drive.is_ascii_alphabetic())
 	{
 		return false;
@@ -840,6 +841,10 @@ mod tests {
 		assert_eq!(prose("see /tmp/a.rs /tmp/b.rs"), [
 			"/tmp/a.rs | /tmp/a.rs | -:-",
 			"/tmp/b.rs | /tmp/b.rs | -:-",
+		]);
+		assert_eq!(prose(r"cat src/a.rs \ src/b.rs"), [
+			"src/a.rs | src/a.rs | -:-",
+			"src/b.rs | src/b.rs | -:-",
 		]);
 	}
 
