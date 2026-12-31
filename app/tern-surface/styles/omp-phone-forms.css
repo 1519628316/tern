@@ -537,6 +537,8 @@
 			   of a pixel until the one before is at its least */
 			flex: 0 1 auto;
 			min-height: 0;
+			/* the dock bounds it, not the shared prompt's share of the window (omp-panels.css) */
+			max-height: none;
 			margin: 0;
 			padding: 0 0 calc(var(--tn-home) * 0.4);
 			border-radius: var(--ph-sheet-top-r);
