@@ -358,6 +358,143 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Plugin panels made for the sidebar never showed on phones; they're now in the drawer, under the sessions
+### Fixed
+
+- `opencode --help` now shows subcommands and their descriptions in a table instead of running them together in one paragraph.
+### Fixed
+
+- Changed words in git and pull request diffs showed as a row of small blocks, one per token, instead of one highlight
+### Fixed
+
+- Rule counts and path checks no longer hang on a `.gitattributes` file whose macros nest or repeat heavily
+### Fixed
+
+#### Plugins & SDK
+
+- An avatar with a picture went back to its initials when anything else about it changed, such as its status
+### Fixed
+
+#### Windows
+
+- The task manager skips unnamed GPU readings without losing the other processes' GPU usage.
+### Fixed
+
+#### iOS & Android
+
+- On iPhone and iPad, Photo Library, Take Photo and Choose Files in a chat's + menu did nothing once the message field had grown under them
+### Fixed
+
+#### iOS & Android
+
+- Scrolling an agent chat put the keyboard away, so you couldn't read back while writing a reply
+### Fixed
+
+#### omp & agent chats
+
+- Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
+### Fixed
+
+- An ovnfs checkout's review opened from Files › Changes no longer closes when you click or scroll in that pane; a file clicked there shows in it
+### Fixed
+
+#### omp & agent chats
+
+- Pictures still loading when the connection to a chat's host dropped stayed blank until you reopened the app
+### Fixed
+
+- PowerPoint tables show their text in rows of the right height, where rows were squeezed or, on phones, empty
+- PowerPoint charts saved with a fallback picture show the picture instead of an empty space
+- PowerPoint slides show the background of their layout or master, so white titles on dark covers are readable
+### Fixed
+
+- Sleeping programs that resume through a wrapper such as `/usr/bin/env` no longer fail to wake with "The program did not resume"
+### Fixed
+
+#### omp & agent chats
+
+- Input methods could append committed text instead of replacing selected text in the chat composer
+### Fixed
+
+#### iOS & Android
+
+- On narrow screens, the draft comment box could stay off-screen when the keyboard opened
+### Fixed
+
+#### Windows
+
+- Receiving files with timestamps before 1970 no longer crashes Tern
+### Fixed
+
+#### Plugins & SDK
+
+- Tern SDK programs on Windows no longer crash reading non-ASCII input into small buffers
+### Fixed
+
+#### omp & agent chats
+
+- After an update, agent chats could reopen in the previous version of Tern, or not at all, when each version installs to its own folder (such as with Nix)
+### Fixed
+
+#### omp & agent chats
+
+- **Recorded changes** ignored Settings › Appearance › Edits and always opened unified; with Split it now opens side by side where that fits
+### Fixed
+
+- Text typed in a remote plugin block as the connection dropped could disappear after reconnecting
+### Fixed
+
+- On iPad, iPhone and Android, plugin blocks ignored a hardware keyboard after you tapped them
+### Fixed
+
+#### Plugins & SDK
+
+- Avatar and attachment pictures stayed missing in windows opened after they were sent, such as on another computer
+### Fixed
+
+- Plugin styles could stay out of date on long lists after a class or attribute changed
+### Fixed
+
+- The cursor takes the color a program or shell sets for it, and keeps it when a window reattaches
+### Fixed
+
+- In narrow panes, omp's `/git` view had no room for the changed files
+
+#### iOS & Android
+
+- The changed files in omp's `/git` view were hidden behind the commit box and could not be scrolled, and its toolbar buttons overlapped
+### Fixed
+
+- Updating works when Tern was started from the `tern` command in a shell
+- A prompt typed after an agent exited waits and goes once the agent is restarted
+- Esc stops only the running session's approvals, leaving a subagent's approval waiting
+- Antigravity subagent cards no longer stall on a log line longer than one read
+- `tern remote install --user` on Linux replaces a user service unit that names a moved program
+- Zooming or changing a setting in an open window could undo unrelated changes made in `settings.json` or from the tray
+- HTML files and links on a remote host opened the source instead of the page (Android still shows the source)
+
+#### iOS & Android
+
+- Notebooks opened over another block had no Back button
+### Fixed
+
+- Canceling Add remote host while it was still connecting to a saved host removed that host from your saved hosts
+- An address given up in Add remote host could, by answering late, connect the next address to the wrong machine
+- Setting up another machine over SSH in Add remote host took a host that was reconnecting, and its tabs, out of the window
+- Esc on the host key question after an SSH setup closed Add remote host and kept the host; it now refuses the key, as Cancel does
+### Fixed
+
+#### iOS & Android
+
+- Some H.264 videos could fail to play or show corrupted frames on Android devices; playback now falls back to software decoding
+### Fixed
+
+- A browser in picture in picture could ignore drags on its resize edges.
+### Fixed
+
+- A file path clicked in a terminal could still open after you chose a menu item, dropped something, swiped with three fingers or clicked a notification
+### Fixed
+
+- Keys typed just after a terminal paste could reach the shell before the pasted text when the clipboard was slow
 
 ## 1.0.6
 

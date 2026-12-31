@@ -765,11 +765,15 @@ fn perform(
 			show_held(doc, root);
 			return true;
 		}
-		if policy(doc, root)
-			.sending
+		let p = policy(doc, root);
+		if p
+			.queue_input
 			.as_ref()
 			.is_some_and(|f| f(doc, root, sending))
 		{
+			return true;
+		}
+		if p.sending.as_ref().is_some_and(|f| f(doc, root, sending)) {
 			return true;
 		}
 	}
@@ -903,7 +907,12 @@ fn commit(doc: &mut Document, root: NodeId, text: String, struck: Option<Struck>
 		return;
 	}
 	let p = policy(doc, root);
-	if p.take_text.as_ref().is_some_and(|f| f(doc, root, &text)) {
+	if p.take_text.as_ref().is_some_and(|f| f(doc, root, &text))
+		|| p
+			.queue_input
+			.as_ref()
+			.is_some_and(|f| f(doc, root, sending))
+	{
 		return;
 	}
 	if p.sending.as_ref().is_some_and(|f| f(doc, root, sending)) {
