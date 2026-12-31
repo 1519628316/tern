@@ -2691,18 +2691,11 @@ impl Daemon {
 			}
 			return;
 		}
-		// What the user types into a pane answers the notice it waited
-		// with.
-		let typed = match &request {
-			Request::Input { pane, .. } | Request::Key { pane, .. } | Request::Paste { pane, .. } => {
-				Some(*pane)
-			},
-			_ => None,
-		};
-		if let Some(p) = typed.and_then(|pane| self.panes.get_mut(&pane)) {
-			p.attention.answered();
-		}
+		// What the user does in a pane (keys, pastes, clicks, actions in its
+		// surface) answers the notice it waited with; focus reports, acks and
+		// the pointer's motion do not.
 		if let Some(p) = attention::acted_in(&request).and_then(|pane| self.panes.get_mut(&pane)) {
+			p.attention.answered();
 			p.attention.acted(Instant::now());
 		}
 		// Only user input changes the pane's last typist.

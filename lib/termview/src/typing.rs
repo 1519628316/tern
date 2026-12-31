@@ -684,9 +684,16 @@ fn read(doc: &mut Document, root: NodeId, pressed: &KeyPress, repeat: bool) -> O
 		};
 		let keyboard = grid.options.keyboard;
 		let flags = term.screen().key_flags();
+		// Shift+Insert and Ctrl+Insert are the host's paste and copy on a PC.
+		let clipboard = keyboard.is_pc()
+			&& pressed.key == Key::Other(Code::Insert)
+			&& pressed.mods.shift != pressed.mods.primary
+			&& !pressed.mods.alt
+			&& !pressed.mods.secondary;
 		// The keypad's keys that do nothing in a grid (Insert, the middle one)
 		// are `Key::Other` too.
 		if flags & REPORT_ALL != 0
+			&& !clipboard
 			&& matches!(pressed.key, Key::Other(_))
 			&& let Some(key) =
 				silent_key(keyboard, pressed.physical.code).or_else(|| keypad_key(pressed))
