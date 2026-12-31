@@ -136,6 +136,7 @@ versions (`src/changelog.rs`).
 - An SVG image with a mask extending beyond the drawing range could crash Tern
 - PDFs with reversed Lab color ranges could crash Tern when a page appeared
 - JPEG previews with 3:1 chroma subsampling could show misplaced colors or crash Tern
+- Opening a Debian package with duplicate or heavily padded archives could use far more memory than the files inside it
 
 #### omp & agent chats
 
