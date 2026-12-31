@@ -226,6 +226,18 @@ fn render_reads_documents_and_reports_what_it_cannot_draw() {
 }
 
 #[test]
+fn huge_grid_span_is_rejected_without_wrapping() {
+	for src in [
+		r"\draw (0,0) grid (1,1e20);",
+		r"\draw (0,0) grid (1e20,1);",
+		r"\draw (0,0) grid (999,1000);",
+	] {
+		assert!(matches!(render(src), Err(Error::Syntax { what: "grid too fine", .. })), "{src}");
+	}
+	assert!(render(r"\draw (0,0) grid (998,1000);").is_ok());
+}
+
+#[test]
 fn plots_sample_their_domain() {
 	let s = shapes(r"\draw[domain=0:2, samples=3] plot (\x, {\x*\x});");
 	let pts = points(&s[0].segs);

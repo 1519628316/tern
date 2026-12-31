@@ -26,6 +26,19 @@ versions (`src/changelog.rs`).
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
 ### Fixed
+- Diagrams with a very large grid could hang Tern or run it out of memory
+- Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
+- Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
+- Encrypted PDFs that declare a longer key than their encryption uses failed to open
+- Opening a malformed PDF whose bookmarks or links point back at themselves crashed Tern
+- Edit Cell crashed Tern on deeply nested XML instead of reporting an error
+- In SQLite, declining a commit could mark a comment instead of the SQL keyword or crash on non-ASCII text
+- Some damaged RAR files could not be listed, or failed to open without saying what was wrong
+- Hovering over a file path followed by a long run of punctuation in the terminal could make Tern pause
+- Task boards could slow down when card text contained many unmatched brackets or backticks
+- Pasting a long query into Manual search could freeze Tern; searches over 16 distinct words or 4096 bytes now return no results
+- Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- A malformed TIFF image could crash Tern by running it out of memory
 
 #### Git & Review changes
 

@@ -487,12 +487,14 @@ impl Interp {
 					(lo.y, hi.y)
 				};
 				let (first, last) = ((from / s - 1e-9).ceil(), (to / s + 1e-9).floor());
-				lines += (last - first + 1.0).max(0.0) as usize;
-				if lines > GRID {
+				let count = (last - first + 1.0).max(0.0);
+				if !first.is_finite() || !last.is_finite() || count > (GRID - lines) as f64 {
 					return Err(syntax("grid too fine", cur.rest()));
 				}
-				for k in first as i64..=last as i64 {
-					let v = k as f64 * s;
+				let count = count as usize;
+				lines += count;
+				for i in 0..count {
+					let v = (first + i as f64) * s;
 					let (a, z) = if axis == 0 {
 						(P::new(v, lo.y), P::new(v, hi.y))
 					} else {
