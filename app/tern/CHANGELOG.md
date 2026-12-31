@@ -446,6 +446,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Android: your keyboard can correct, suggest and swipe words in the prompts of Claude Code and other agents in terminals (Settings › Keyboard › Your keyboard's autocorrect in agent prompts)
+#### macOS
+
+- Use the right Option key as Control with Settings › Keyboard › Modifiers › Right Option as Control
 
 ### Changed
 

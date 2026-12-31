@@ -87,42 +87,46 @@ pub struct HostPrefs {
 	/// Whether scrolling rubber-bands past a scroll container's ends (touch
 	/// pans here; trackpad views like terminal grids and code views consult
 	/// it too). On by default.
-	pub rubber_band:   bool,
+	pub rubber_band:             bool,
 	/// Whether fingers moving together that never scroll (three on a trackpad,
 	/// two on a touch screen, and discrete three-finger swipes) are offered as
 	/// [`crate::EventKind::Swipe`]s; off, they do nothing. On by default.
-	pub finger_swipes: bool,
+	pub finger_swipes:           bool,
 	/// What wheel and trackpad scroll travel is multiplied by before it is
 	/// dispatched (a user's scroll speed): every Wheel event's handlers and
 	/// default scrolling see the scaled delta. 1 by default.
-	pub wheel_scale:   f32,
+	pub wheel_scale:             f32,
 	/// Whether discrete mouse-wheel travel glides with [`crate::WheelScroll`].
 	/// On by default; precise trackpad/touch deltas stay direct. Reduced
 	/// motion overrides this preference. Disabling it resolves pending wheel
 	/// travel on the next [`Document::update`] instead of discarding distance.
-	pub smooth_scroll: bool,
+	pub smooth_scroll:           bool,
 	/// Whether a middle click pastes the primary selection
 	/// ([`HostRequest::PastePrimary`]): `None` (the default) follows the
 	/// desktop's own setting where it has one (Linux).
-	pub middle_paste:  Option<bool>,
+	pub middle_paste:            Option<bool>,
 	/// Whether a Mac's text editing keys mean what they do on Windows and
 	/// Linux, for a keyboard whose Ctrl and ⌘ the system swaps (Karabiner,
 	/// Modifier Keys): the ⌘ the host reports is the Ctrl key, so it moves
 	/// and deletes by word (Ctrl+←), Home and End go to the line's ends,
 	/// and the chords PCs leave unbound in text (⌥←, ⌃A) keep AppKit's
 	/// bindings. Off by default; other hosts keep their own conventions.
-	pub pc_keys:       bool,
+	pub pc_keys:                 bool,
+	/// macOS: the right Option key acts as Control rather than Option.
+	/// Off by default; the left Option and other platforms are unchanged.
+	pub right_option_as_control: bool,
 }
 
 impl Default for HostPrefs {
 	fn default() -> Self {
 		Self {
-			rubber_band:   true,
-			finger_swipes: true,
-			wheel_scale:   1.0,
-			smooth_scroll: true,
-			middle_paste:  None,
-			pc_keys:       false,
+			rubber_band:             true,
+			finger_swipes:           true,
+			wheel_scale:             1.0,
+			smooth_scroll:           true,
+			middle_paste:            None,
+			pc_keys:                 false,
+			right_option_as_control: false,
 		}
 	}
 }

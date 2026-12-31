@@ -112,7 +112,7 @@ fn hibernate_partial_override_and_clamp() {
 #[test]
 fn saves_only_values_off_their_defaults() {
 	assert_eq!(Settings::default().changes().expect("json"), serde_json::json!({}));
-	let mut settings = Settings { font_size: 15, ..Settings::default() };
+	let mut settings = Settings { font_size: 15, right_option_as_ctrl: true, ..Settings::default() };
 	settings.cursor.glide = 120;
 	settings.sqlite.drop.quoted = false;
 	settings.files.auto_save = AutoSave::AfterDelay(1200);
@@ -127,6 +127,7 @@ fn saves_only_values_off_their_defaults() {
 		changes,
 		serde_json::json!({
 			"font_size": 15,
+			"right_option_as_ctrl": true,
 			"cursor": {"glide": 120},
 			"sqlite": {"drop": {"quoted": false}},
 			"files": {

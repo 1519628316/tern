@@ -617,6 +617,13 @@ impl Host {
 		self.view.set_key_repeat(on);
 	}
 
+	/// Treats right Option as Control, leaving left Option unchanged.
+	/// Uses the swapped Control role when [`Self::set_pc_keys`] is on.
+	/// Off by default.
+	pub fn set_right_option_as_control(&mut self, on: bool) {
+		self.view.set_right_option_as_control(on);
+	}
+
 	/// Whether the key press being delivered goes to the menu bar next
 	/// should the app leave it, so the app can hold it
 	/// ([`hold_key`](Self::hold_key)).

@@ -50,8 +50,8 @@ use super::{
 	drag::{self, DropTarget, Outgoing, Source},
 	host::Host,
 	input::{
-		self, edit_command, key_event, modifier_key_down, modifiers, pc_command, scroll_delta,
-		scroll_phase, swipe_direction, unbound_command, utf16_len,
+		self, edit_command, key_event, modifiers, pc_command, scroll_delta, scroll_phase,
+		swipe_direction, unbound_command, utf16_len,
 	},
 	menu::{self, Built, Mode},
 	system, window,
@@ -379,6 +379,8 @@ pub struct ViewIvars {
 	/// Held keys type again instead of going to the input system
 	/// (`set_key_repeat`).
 	key_repeat: Cell<bool>,
+	/// Right Option supplies the Control role instead of Option.
+	right_option_as_control: Cell<bool>,
 	/// Current IME marked text.
 	marked: RefCell<String>,
 	/// IME selection inside `marked`, in UTF-16 units.
@@ -504,6 +506,7 @@ impl ViewIvars {
 			ime: Cell::new(true),
 			pc_keys: Cell::new(false),
 			key_repeat: Cell::new(false),
+			right_option_as_control: Cell::new(false),
 			marked: RefCell::new(String::new()),
 			marked_selection: Cell::new(NSRange::new(0, 0)),
 			typed: RefCell::new(String::new()),
@@ -842,6 +845,8 @@ define_class!(
 			if super::webinput::stray(event) {
 				return Bool::YES;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			let iv = self.ivars();
 			// AppKit may ask again for the same key-down (unclaimed ⌘ keys come
 			// back up to three times); the app sees it once.
@@ -871,6 +876,8 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.passed_equivalent(event) && self.dispatch_ns(event, key_event(event, true)) {
 				// The app moved on from what the input system typed.
 				self.ivars().typed.borrow_mut().clear();
@@ -908,6 +915,8 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.dispatch_ns(event, key_event(event, false)) {
 				// SAFETY: forwarding the same selector and argument to NSView.
 				let _: () = unsafe { msg_send![super(self), keyUp: event] };
@@ -919,18 +928,17 @@ define_class!(
 			if super::webinput::stray(event) {
 				return;
 			}
-			let code = event.keyCode();
-			let flags = event.modifierFlags();
-			let at = crate::keycodes::from_mac(code);
-			let key = Event::Key {
-				key: Key::from(at),
-				code: at,
-				unshifted: None,
-				chars: String::new(),
-				mods: modifiers(flags),
-				repeat: false,
-				down: modifier_key_down(code, flags),
-			};
+			let iv = self.ivars();
+			// Direction comes from the physical key, not the combined target
+			// flags: releasing right Option must release its key even while
+			// physical Control (or left Option) stays held.
+			let key = input::modifier_event(
+				event,
+				iv.right_option_as_control.get(),
+				iv.pc_keys.get(),
+			);
+			let remapped = self.remapped_key_event(event);
+			let event = remapped.as_deref().unwrap_or(event);
 			if !self.dispatch_ns(event, key) {
 				// SAFETY: forwarding the same selector and argument to NSView.
 				let _: () = unsafe { msg_send![super(self), flagsChanged: event] };
@@ -2174,6 +2182,11 @@ impl StencilView {
 		self.ivars().key_repeat.set(on);
 	}
 
+	/// See [`Host::set_right_option_as_control`].
+	pub(crate) fn set_right_option_as_control(&self, on: bool) {
+		self.ivars().right_option_as_control.set(on);
+	}
+
 	/// Turns input methods on (the default) or off in focused text fields.
 	pub(crate) fn set_ime(&self, on: bool) {
 		if self.ivars().ime.replace(on) != on {
@@ -2407,6 +2420,8 @@ impl StencilView {
 	/// comes back up to does not deliver it again.
 	#[cfg(feature = "webview")]
 	pub(super) fn page_escape(&self, event: &NSEvent) -> bool {
+		let remapped = self.remapped_key_event(event);
+		let event = remapped.as_deref().unwrap_or(event);
 		if self.dispatch_ns(event, key_event(event, true)) {
 			return true;
 		}
@@ -2423,6 +2438,14 @@ impl StencilView {
 	/// key-down the menu bar gets next.
 	pub(crate) fn hold_key(&self) {
 		self.ivars().key_held.set(self.menus_next());
+	}
+
+	/// A converted native event only when this key uses right Option.
+	/// Keep its timestamp, code and type so key-equivalent deduplication
+	/// recognizes both the original and the converted key-down.
+	fn remapped_key_event(&self, event: &NSEvent) -> Option<Retained<NSEvent>> {
+		let iv = self.ivars();
+		input::right_option_event(event, iv.right_option_as_control.get(), iv.pc_keys.get())
 	}
 
 	/// Whether `event` is the key-down `performKeyEquivalent:` already

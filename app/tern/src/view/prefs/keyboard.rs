@@ -322,8 +322,8 @@ fn cap_refs<'a>(caps: &'a [Cow<'static, str>]) -> SmallVec<[&'a str; 8]> {
 	caps.iter().map(Cow::as_ref).collect()
 }
 
-/// Modifiers (macOS): which Option keys are Alt, and Ctrl and ⌘ swapped
-/// back for a keyboard the system swaps them on.
+/// Modifiers (macOS): which Option keys are Alt, right Option as Control,
+/// and Ctrl and ⌘ swapped back for a keyboard the system swaps them on.
 fn modifiers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.keyboard.modifiers"));
 	let labels = std::array::from_fn::<_, { OptionKey::ALL.len() }, _>(|i| {
@@ -342,6 +342,16 @@ fn modifiers(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		&options,
 		|s| s.option_as_alt,
 		|s, v| s.option_as_alt = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.keyboard.right_option_as_control"),
+		&stencil_i18n::tr!("prefs.keyboard.right_option_as_control_hint"),
+		|s| s.right_option_as_ctrl,
+		|s, v| s.right_option_as_ctrl = v,
 	);
 	switch(
 		doc,

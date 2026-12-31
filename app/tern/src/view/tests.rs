@@ -1699,7 +1699,7 @@ fn side_tabs_read_over_a_desktop_at_every_opacity() {
 					app.ui.update(now);
 				}
 				if opacity >= 60 && !increase_contrast {
-					let bar = app.ui.query("#sidebar").unwrap().expect("the tab column");
+					let bar = app.ui.query_all("#sidebar").unwrap()[0];
 					let ink = app.ui.node(bar).style().computed.color(Property::Color);
 					let own = app.tint.expect("a theme").chrome.ink;
 					assert_eq!(ink.to_rgba8(), own.opaque(), "{appearance:?} at {opacity} %");
