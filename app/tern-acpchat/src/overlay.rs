@@ -177,6 +177,13 @@ pub enum Feed {
 	Agents(Vec<crate::transcript::SubagentRow>),
 	/// ACP traffic recorded since the last feed, oldest first.
 	TrafficAppend(Vec<traffic::Message>),
+	/// The session's config options changed.
+	Config {
+		/// The current config options.
+		options: Vec<acp::SessionConfigOption>,
+		/// The model switcher's thinking slider.
+		level:   Option<crate::overlays::picker::Level>,
+	},
 }
 
 /// One floating panel in the `layer` region, or a question docked over the

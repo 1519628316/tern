@@ -2954,3 +2954,123 @@ fn agy_quota_never_runs_the_command_for_old_clients_or_when_acp_can_answer() {
 	}
 	assert!(crate::agy::quota::supports("1.6.1"));
 }
+
+#[test]
+fn open_config_picker_refreshes_on_select_change_response_update_and_adopt() {
+	let options = |mode: &str, effort: &str, fast: bool| -> Value {
+		json!([
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": "astra", "options": [
+					{"value": "astra", "name": "6.3 Astra"},
+					{"value": "nova", "name": "6.3 Nova"}]},
+			{"id": "effort", "name": "Reasoning effort", "category": "thought_level", "type": "select",
+				"currentValue": effort, "options": [
+					{"value": "low", "name": "Low"},
+					{"value": "max", "name": "Max"}]},
+			{"id": "fast", "name": "Fast mode", "type": "boolean", "currentValue": fast},
+			{"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+				"currentValue": mode, "options": [
+					{"value": "read_only", "name": "Read-only"},
+					{"value": "workspace", "name": "Workspace access"},
+					{"value": "auto", "name": "Auto review"},
+					{"value": "full", "name": "Full access"}]},
+		])
+	};
+	let config_value = |chat: &Chat, id: &str| -> Option<String> {
+		let nodes = chat.app.overlays.nodes();
+		let config = nodes.first().expect("config overlay");
+		config
+			.props()
+			.get("items")?
+			.as_array()?
+			.iter()
+			.find(|item| item["id"] == id)
+			.and_then(|item| item["facts"]["value"].as_str())
+			.map(str::to_owned)
+	};
+	let activate = |chat: &mut Chat, id: &str, item: &str| {
+		chat.app.render(&mut chat.ui);
+		let event = json!({"ev": "activate", "sf": SURFACE, "id": id, "item": item});
+		let bytes = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
+		chat.input.send(bytes).expect("the terminal");
+		let input = chat
+			.ui
+			.tern
+			.next(Some(Duration::ZERO))
+			.expect("reading the terminal")
+			.expect("the activate event");
+		assert!(matches!(input, tern_sdk::Input::Msg(..)), "nothing on {id} activates {item}");
+		chat.app.input(&mut chat.ui, input);
+	};
+
+	let mut chat = Chat::agy();
+	chat.app.transcript.session.config =
+		serde_json::from_value(options("auto", "max", false)).expect("options");
+
+	// Open Settings and switch Mode from Auto review to Full access.
+	assert!(chat.app.local(&mut chat.ui, "config", ""));
+	assert_eq!(config_value(&chat, "mode").as_deref(), Some("Auto review"));
+
+	activate(&mut chat, "layer.config", "mode");
+	assert_eq!(chat.app.overlays.nodes().len(), 2);
+	assert_eq!(chat.app.overlays.nodes()[1].props().get("current"), Some(&json!(["auto"])));
+
+	activate(&mut chat, "layer.modes", "full");
+	assert_eq!(chat.app.overlays.nodes().len(), 1);
+	assert_eq!(chat.wire(1)[0]["method"], "session/set_config_option");
+	assert_eq!(chat.wire(1)[0]["params"]["value"], "full");
+	assert_eq!(
+		config_value(&chat, "mode").as_deref(),
+		Some("Full access"),
+		"optimistic change refreshes the still-open Settings menu"
+	);
+
+	// Reopening Mode from the same Settings menu checks Full access.
+	activate(&mut chat, "layer.config", "mode");
+	assert_eq!(chat.app.overlays.nodes()[1].props().get("current"), Some(&json!(["full"])));
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("escape")));
+
+	// An authoritative SetConfig answer updates every affected row.
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { .. }),
+		Ok(json!({"configOptions": options("workspace", "max", true)})),
+	);
+	assert_eq!(config_value(&chat, "mode").as_deref(), Some("Workspace access"));
+	assert_eq!(config_value(&chat, "fast").as_deref(), Some("on"));
+
+	// A pushed config_option_update refreshes values and the model's thinking
+	// slider.
+	let update: acp::SessionUpdate = serde_json::from_value(json!({
+		"sessionUpdate": "config_option_update",
+		"configOptions": options("read_only", "low", false),
+	}))
+	.expect("valid update");
+	let note = acp::SessionNotification::new(acp::SessionId::new("s1"), update);
+	chat.app.event(&mut chat.ui, Event::Update(note));
+	assert_eq!(config_value(&chat, "mode").as_deref(), Some("Read-only"));
+	assert_eq!(config_value(&chat, "effort").as_deref(), Some("Low"));
+	assert_eq!(config_value(&chat, "fast").as_deref(), Some("off"));
+	activate(&mut chat, "layer.config", "model");
+	assert_eq!(
+		chat.app.overlays.nodes()[1]
+			.props()
+			.get("level")
+			.and_then(|l| l.get("value")),
+		Some(&json!("low"))
+	);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("escape")));
+
+	// Adopting a session's config options also refreshes an open Settings menu.
+	let adopted: Vec<acp::SessionConfigOption> =
+		serde_json::from_value(options("full", "max", true)).expect("options");
+	chat
+		.app
+		.adopt(&mut chat.ui, acp::SessionId::new("s2"), None, Some(adopted), None);
+	assert_eq!(config_value(&chat, "mode").as_deref(), Some("Full access"));
+	assert_eq!(config_value(&chat, "effort").as_deref(), Some("Max"));
+	assert_eq!(config_value(&chat, "fast").as_deref(), Some("on"));
+}

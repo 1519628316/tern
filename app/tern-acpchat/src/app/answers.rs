@@ -244,6 +244,7 @@ impl App {
 					if current {
 						let transcript = self.session.kept.as_mut().unwrap_or(&mut self.transcript);
 						transcript.session.config = r.config_options;
+						self.refresh_config_overlay();
 					}
 					confirmed
 				} else {

@@ -137,6 +137,9 @@ impl App {
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();
 				}
+				if effect == transcript::Effect::Config {
+					self.refresh_config_overlay();
+				}
 				if let Some(id) = agy_call
 					&& let Some(call) = self.transcript.agy_launch(&id.0)
 				{
