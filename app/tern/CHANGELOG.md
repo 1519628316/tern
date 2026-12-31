@@ -317,6 +317,9 @@ versions (`src/changelog.rs`).
 
 - omp in a tmux pane sometimes started in plain text instead of drawing natively
 - Send to Agent… in the Files pane now accepts folders and multiple files or folders together
+### Changed
+
+- ⌘-click (Ctrl-click on Windows and Linux) on a canvas object adds it to the selection or removes it instead of replacing the selection
 
 ## 1.0.8
 
