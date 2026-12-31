@@ -184,6 +184,7 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Holding a modifier to show tab numbers no longer shifts the tabs or their titles
+- With Command blocks on, the toolbar that stays at the top while you scroll through a long output names the command it belongs to; click it to go back to the command
 
 #### iOS & Android
 
@@ -839,6 +840,10 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - The Agents tray shows the finished count in a narrow bar to the right of its other cards, leaving more room for running and failed agents
+
+#### iOS & Android
+
+- With Command blocks on, a tap in a terminal on a tablet could press a copy or fold button that wasn't showing
 
 ## 1.0.5
 

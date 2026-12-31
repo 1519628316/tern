@@ -3875,3 +3875,477 @@ fn touch_handles_stand_at_the_ends_of_right_to_left_text() {
 	assert!((middle(".tv-handle.start") - left - 3.0 * 8.0).abs() < 0.01, "its right edge");
 	assert!((middle(".tv-handle.end") - left).abs() < 0.01, "its left edge");
 }
+
+/// A prompt Tern draws a bar above.
+const BARRED_PROMPT: &str = "\x1b_npp;s;{\"status\":0}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07";
+
+/// `command` run at a prompt, its line drawn as `rows`, and `lines` lines of
+/// its output.
+fn running(command: &str, rows: &str, lines: usize) -> String {
+	let cmdline = command.replace(' ', "%20").replace('\n', "%0A");
+	let output = "a line\r\n".repeat(lines);
+	format!("{BARRED_PROMPT}{rows}\r\n\x1b]133;C;cmdline_url={cmdline}\x07{output}")
+}
+
+/// 24 rows of 17 px with command blocks on, drawn after `output`.
+fn command_blocks_grid(output: &str) -> (Document, GridHandle, Rc<RefCell<Terminal>>) {
+	command_blocks_on(stencil_term::Screen::new(80, 24), Silent, output)
+}
+
+/// [`command_blocks_grid`] on `screen`, 24 rows of 80 columns, its program
+/// behind `link`.
+fn command_blocks_on(
+	mut screen: stencil_term::Screen,
+	link: impl stencil_term::Link + 'static,
+	output: &str,
+) -> (Document, GridHandle, Rc<RefCell<Terminal>>) {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 408.0, 1.0);
+	let body = doc.body();
+	screen.set_surface_env(stencil_term::SurfaceEnv { keep_commands: true, ..screen.surface_env() });
+	screen.feed(output.as_bytes());
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, link, &stencil_term::Inbox::new())));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	doc.set_style(handle.root(), "width:800px;height:408px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { command_blocks: true, ..Options::default() });
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	});
+	draw_settled(&mut doc, handle);
+	(doc, handle, term)
+}
+
+/// Draws the grid and lays it out, twice: the second on settled sizes.
+fn draw_settled(doc: &mut Document, handle: GridHandle) {
+	for _ in 0..2 {
+		handle.with(doc, |grid, doc, term| grid.draw(doc, term.expect("a terminal")));
+		doc.update(doc.now);
+	}
+}
+
+/// The commands leading a toolbar.
+fn pinned_commands(doc: &Document) -> Vec<NodeId> {
+	doc.query_all(".tv-cmd:not(.gone):not(.bare) .tv-cmd-line:not(.gone)")
+		.expect("selector")
+}
+
+/// Plays `frames` frames 16 ms apart, `before` ahead of each.
+fn play(doc: &mut Document, handle: GridHandle, frames: usize, mut before: impl FnMut(usize)) {
+	for frame in 0..frames {
+		before(frame);
+		doc.update(doc.now + 16.0);
+		handle.with(doc, |grid, doc, term| grid.tick(doc, term, true));
+	}
+	draw_settled(doc, handle);
+}
+
+/// The view's top is the prompt the scrollback starts with, and no toolbar
+/// stands in for its command.
+#[track_caller]
+fn assert_at_first_prompt(doc: &mut Document, handle: GridHandle) {
+	handle.with_grid(doc, |grid, _| {
+		let layout = &grid.view.layout;
+		let prompt = layout.y(layout.first);
+		assert!((grid.view.scroll - prompt).abs() < 1.0, "{} at {prompt}", grid.view.scroll);
+	});
+	assert!(pinned_commands(doc).is_empty(), "the command shows itself");
+}
+
+/// The toolbar at the view's top leads with its command once no row of the
+/// command shows: on one line that keeps both its ends, whole in the
+/// accessible name, its buttons in place however narrow the pane, and a press
+/// goes back to it.
+#[test]
+fn a_pinned_toolbar_names_its_command_once_none_of_it_shows() {
+	let long = format!("echo {}", "word  ".repeat(60).trim_end());
+	let command = format!("{long}\necho two");
+	let ran = running(&command, "first row\r\nsecond row", 80);
+	let (mut doc, handle, term) =
+		command_blocks_grid(&format!("{ran}\x1b]133;D;0\x07{BARRED_PROMPT}"));
+	let first = i64::from(term.borrow().screen().rows()) - 1 - 82;
+	let draw = |doc: &mut Document| draw_settled(doc, handle);
+	// The view's top on range row `row`.
+	let top = |doc: &mut Document, row: i64| {
+		handle.with(doc, |grid, doc, term| {
+			let to = grid.view.layout.y(row);
+			grid.scroll_to(doc, term.expect("a terminal"), to);
+		});
+		draw(doc);
+	};
+	let lines = pinned_commands;
+	let [line] = lines(&doc)[..] else {
+		panic!("the command leads the toolbar");
+	};
+	let text = doc.text_content(line);
+	assert!(text.starts_with("echo word word ") && text.ends_with(" word echo two"), "{text}");
+	assert!(text.contains('…') && !text.contains('\n'), "{text}");
+	let drawn = doc
+		.node(doc.children(line)[0])
+		.layout()
+		.inline
+		.as_deref()
+		.expect("a line of text");
+	let runs = &drawn.paragraph.lines[0].runs;
+	assert_eq!(runs.first().map(|run| run.text_range.start), Some(0), "its start is drawn");
+	assert_eq!(runs.last().map(|run| run.text_range.end), Some(text.len()), "and its end");
+	let label = doc
+		.attr(line, "aria-label")
+		.and_then(stencil_ui::AttrValue::text);
+	assert_eq!(label.as_deref(), Some(command.as_str()));
+
+	top(&mut doc, first + 2);
+	assert_eq!(lines(&doc).len(), 1, "its output's first row is the view's top one");
+	top(&mut doc, first + 1);
+	assert!(lines(&doc).is_empty(), "its second row still shows");
+	top(&mut doc, first);
+	assert!(lines(&doc).is_empty(), "its prompt shows");
+
+	for width in [800.0_f32, 120.0] {
+		doc.style(handle.root())
+			.set(stencil_ui::css::Property::Width, width);
+		handle.with(&mut doc, |grid, doc, term| {
+			grid.scroll_to_end(doc, term.expect("a terminal"));
+		});
+		draw(&mut doc);
+		let view = doc.rect(handle.root()).raw();
+		let row = doc.rect(lines(&doc)[0]).raw();
+		assert!(row.h <= 18.0, "one line: {row:?}");
+		assert!(row.x >= view.x, "cut to the pane: {row:?} in {view:?}");
+		let buttons = doc
+			.query_all(".tv-cmd:not(.gone):not(.bare) .tv-cmd-btn:not(.gone)")
+			.expect("selector");
+		assert_eq!(buttons.len(), 2);
+		for button in buttons {
+			let at = doc.rect(button).raw();
+			assert!((at.w - 16.0).abs() < 0.1, "{at:?} at {width}");
+			assert!(at.x >= view.x && at.x + at.w <= view.x + view.w, "{at:?} in {view:?}");
+			assert!(row.x + row.w <= at.x + 0.1, "the command ends before {at:?}: {row:?}");
+		}
+	}
+
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1049h");
+	draw(&mut doc);
+	assert!(lines(&doc).is_empty(), "a full-screen program");
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1049l");
+	draw(&mut doc);
+
+	let line = lines(&doc)[0];
+	doc.click(line);
+	play(&mut doc, handle, 60, |_| {});
+	assert_at_first_prompt(&mut doc, handle);
+}
+
+/// A press on the command goes back to its prompt while it still prints,
+/// whether its output is drawn before the glide's first step or not yet
+/// drawn at one of them.
+#[test]
+fn a_pinned_command_pressed_while_it_prints_goes_back_to_its_prompt() {
+	let (mut doc, handle, term) = command_blocks_grid(&running("make", "make", 100));
+	let [line] = pinned_commands(&doc)[..] else {
+		panic!("the command leads the toolbar");
+	};
+	doc.click(line);
+	let print = |lines: usize| {
+		let output = "a line\r\n".repeat(lines);
+		term.borrow_mut().screen_mut().feed(output.as_bytes());
+	};
+	print(30);
+	draw_settled(&mut doc, handle);
+	play(&mut doc, handle, 60, |_| print(1));
+	assert_at_first_prompt(&mut doc, handle);
+}
+
+/// So it does when output past its budget leaves the scrollback on the way,
+/// or the command ends and its output folds: both take lines out between the
+/// prompt and the view.
+#[test]
+fn a_pinned_command_is_reached_while_its_output_leaves_the_scrollback() {
+	for ends in [false, true] {
+		let config =
+			stencil_term::Config { fold_long_output: true, ..stencil_term::Config::default() };
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		let fold_lines = std::num::NonZeroU32::new(1000);
+		screen.set_surface_env(stencil_term::SurfaceEnv { fold_lines, ..screen.surface_env() });
+		let (mut doc, handle, term) =
+			command_blocks_on(screen, Silent, &running("make", "make", 1200));
+		let [line] = pinned_commands(&doc)[..] else {
+			panic!("the command leads the toolbar");
+		};
+		let feed = |output: &str| term.borrow_mut().screen_mut().feed(output.as_bytes());
+		doc.click(line);
+		play(&mut doc, handle, 1, |_| {});
+		handle.with(&mut doc, |grid, _, term| {
+			let offset = term.expect("a terminal").screen().display_offset();
+			assert!(offset > 0 && grid.scrolling.glide.is_some(), "on its way, {offset} lines back");
+		});
+		let generation = term.borrow().screen().history_generation();
+		if ends {
+			feed(&format!("\x1b]133;D;0\x07{}", running("next", "next", 100)));
+		} else {
+			feed(&"a line\r\n".repeat(300));
+		}
+		assert_ne!(term.borrow().screen().history_generation(), generation, "lines left");
+		play(&mut doc, handle, 60, |_| {
+			if !ends {
+				feed(&"a line\r\n".repeat(300));
+			}
+		});
+		assert_at_first_prompt(&mut doc, handle);
+	}
+}
+
+/// Older scrollback arriving on the way gives the prompt another line number
+/// and may put another prompt on its old one: the glide ends rather than go
+/// there, and a second press goes on.
+#[test]
+fn a_pinned_command_pressed_as_older_scrollback_arrives_never_goes_to_another() {
+	let first = running("first", "first", 30);
+	let (mut doc, handle, term) =
+		command_blocks_grid(&format!("{first}\x1b]133;D;0\x07{}", running("make", "make", 100)));
+	let press = |doc: &mut Document| {
+		let [line] = pinned_commands(doc)[..] else {
+			panic!("the command leads the toolbar");
+		};
+		let label = doc.attr(line, "aria-label");
+		assert_eq!(label.and_then(stencil_ui::AttrValue::text).as_deref(), Some("make"));
+		doc.click(line);
+	};
+	let prompt = {
+		let term = term.borrow();
+		let row = term.screen().last_prompt(-1000..0).expect("make's prompt");
+		term.screen().abs_row_at_range(row)
+	};
+	press(&mut doc);
+	play(&mut doc, handle, 1, |_| {});
+	handle.with_grid(&mut doc, |grid, _| assert!(grid.scrolling.glide.is_some(), "on its way"));
+
+	// Another command's prompt, as many lines down the older page.
+	let mut older = stencil_term::Screen::new(80, 24);
+	let above = "a line\r\n".repeat(usize::try_from(prompt).expect("a row"));
+	older.feed(format!("{above}{}", running("other", "other", 100)).as_bytes());
+	let added = {
+		let mut term = term.borrow_mut();
+		let screen = term.screen_mut();
+		let pushed = screen.lines_pushed();
+		screen
+			.restore_history(&older.save_history())
+			.expect("a page");
+		let row = prompt.wrapping_sub(screen.lines_pushed()).cast_signed();
+		assert_eq!(screen.prompt_rows(row..row + 1).count(), 1, "another prompt has its number");
+		screen.lines_pushed() - pushed
+	};
+	play(&mut doc, handle, 60, |_| {});
+
+	press(&mut doc);
+	play(&mut doc, handle, 60, |_| {});
+	assert!(pinned_commands(&doc).is_empty(), "the command shows itself");
+	let row = (prompt + added)
+		.wrapping_sub(term.borrow().screen().lines_pushed())
+		.cast_signed();
+	handle.with_grid(&mut doc, |grid, _| {
+		let to = grid.view.layout.y(row);
+		assert!((grid.view.scroll - to).abs() < 1.0, "{} at {to}", grid.view.scroll);
+	});
+}
+
+/// The command pressed from the keyboard hands the keys back to the program
+/// as it goes; a pointer's press leaves them where they were.
+#[test]
+fn a_pinned_command_gives_the_keyboard_back_once_it_goes() {
+	use stencil_ui::{InputEvent, Physical, Pointer};
+	for keyboard in [true, false] {
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let screen = stencil_term::Screen::new(80, 24);
+		let (mut doc, handle, _term) =
+			command_blocks_on(screen, Recorder(sent.clone()), &running("make", "make", 100));
+		let [line] = pinned_commands(&doc)[..] else {
+			panic!("the command leads the toolbar");
+		};
+		let enter = InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Physical::default(),
+		};
+		if keyboard {
+			doc.focus(line);
+			doc.handle_input(enter.clone());
+		} else {
+			let other = doc.create(Tag::Button);
+			doc.append(doc.body(), other);
+			doc.focus(other);
+			let at = doc.rect(line).raw().center();
+			let (x, y, pointer, mods) = (at.x, at.y, Pointer::MOUSE, Modifiers::default());
+			let button = PointerButton::Primary;
+			doc.handle_input(InputEvent::PointerMove { x, y, pointer, mods });
+			doc.handle_input(InputEvent::PointerDown { x, y, button, clicks: 1, pointer, mods });
+			doc.handle_input(InputEvent::PointerUp { x, y, button, pointer, mods });
+			play(&mut doc, handle, 60, |_| {});
+			assert_at_first_prompt(&mut doc, handle);
+			assert_eq!(doc.focused(), Some(other), "a click moves no focus");
+			continue;
+		}
+		play(&mut doc, handle, 60, |_| {});
+		assert_at_first_prompt(&mut doc, handle);
+		sent.lock().clear();
+		doc.handle_input(InputEvent::Text("ls".into()));
+		doc.handle_input(enter);
+		assert_eq!(String::from_utf8_lossy(&sent.lock()), "ls\r");
+	}
+}
+
+/// A toolbar's button that goes while its block stays, as Fold does once an
+/// image is placed, or with every block as they are turned off, hands the
+/// keys back to the program; one that still shows keeps them.
+#[test]
+fn a_toolbar_button_gives_the_keyboard_back_once_it_goes() {
+	use stencil_ui::{InputEvent, Physical};
+	let image = "\x1b_Ga=T,q=2,f=32,s=1,v=1,c=4,r=1,C=1,i=1;AP8A/w==\x1b\\";
+	for (button, off, goes) in [(2, false, true), (1, false, false), (1, true, true)] {
+		let config =
+			stencil_term::Config { fold_long_output: true, ..stencil_term::Config::default() };
+		let mut screen = stencil_term::Screen::with_config(80, 24, config);
+		let fold_lines = std::num::NonZeroU32::new(1000);
+		screen.set_surface_env(stencil_term::SurfaceEnv { fold_lines, ..screen.surface_env() });
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let output =
+			format!("{}\x1b]133;D;0\x07{}", running("make", "make", 80), running("next", "next", 5));
+		let (mut doc, handle, term) = command_blocks_on(screen, Recorder(sent.clone()), &output);
+		let [line] = pinned_commands(&doc)[..] else {
+			panic!("the finished command leads the toolbar");
+		};
+		let bar = doc.ancestors(line).next().expect("its toolbar");
+		let buttons: Vec<_> = doc
+			.children(bar)
+			.iter()
+			.copied()
+			.filter(|&el| doc.has_class(el, "tv-cmd-btn"))
+			.collect();
+		assert!(!doc.has_class(buttons[2], "gone"), "its output can fold");
+		doc.focus(buttons[button]);
+		assert_eq!(doc.focused(), Some(buttons[button]));
+
+		if off {
+			handle.with_grid(&mut doc, |grid, doc| grid.set_options(doc, Options::default()));
+		} else {
+			term.borrow_mut().screen_mut().feed(image.as_bytes());
+		}
+		draw_settled(&mut doc, handle);
+		if !off {
+			assert_eq!(pinned_commands(&doc), [line], "its block stays");
+			assert!(doc.has_class(buttons[2], "gone"), "it can't fold beside an image");
+		}
+		if !goes {
+			assert_eq!(doc.focused(), Some(buttons[button]), "a button that shows keeps the keys");
+			continue;
+		}
+		sent.lock().clear();
+		doc.handle_input(InputEvent::Text("ls".into()));
+		doc.handle_input(InputEvent::KeyDown {
+			key:      Key::Enter,
+			mods:     Modifiers::default(),
+			repeat:   false,
+			physical: Physical::default(),
+		});
+		assert_eq!(String::from_utf8_lossy(&sent.lock()), "ls\r", "button {button}, off: {off}");
+	}
+}
+
+/// A press on the command while a flick still coasts ends the flick and goes
+/// back to the prompt.
+#[test]
+fn a_pinned_command_pressed_while_a_flick_coasts_goes_back_to_its_prompt() {
+	let (mut doc, handle, _term) = command_blocks_grid(&running("make", "make", 1000));
+	handle.with_grid(&mut doc, |grid, doc| {
+		let mut lift = Event::new(EventKind::PointerUp, grid.root);
+		lift.momentum = ScrollPhase::Changed;
+		grid.fingers.coast = Some(Coast { speed: -1.0, last: doc.now, lift });
+	});
+	play(&mut doc, handle, 3, |_| {});
+	handle.with_grid(&mut doc, |grid, _| {
+		assert!(!grid.follows() && grid.fingers.coast.is_some(), "the flick coasts");
+	});
+	let [line] = pinned_commands(&doc)[..] else {
+		panic!("the command leads the toolbar");
+	};
+	doc.click(line);
+	play(&mut doc, handle, 60, |_| {});
+	assert_at_first_prompt(&mut doc, handle);
+}
+
+/// A finger never hovers, so it finds no toolbar: its tap where the command
+/// would be is the output's, on a screen of any width. A mouse's press there
+/// goes back.
+#[test]
+fn a_tap_does_not_press_a_pinned_command_that_does_not_show() {
+	let (mut doc, handle, _term) = command_blocks_grid(&running("make", "make", 100));
+	let [line] = pinned_commands(&doc)[..] else {
+		panic!("the command leads the toolbar");
+	};
+	let at = doc.rect(line).raw().center();
+	let finger = stencil_ui::Pointer {
+		kind: stencil_ui::PointerType::Touch,
+		id: 7,
+		..stencil_ui::Pointer::MOUSE
+	};
+	let press = |doc: &mut Document, pointer: stencil_ui::Pointer| {
+		let (x, y) = (at.x, at.y);
+		let (button, mods) = (PointerButton::Primary, Modifiers::default());
+		doc.handle_input(stencil_ui::InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		doc.handle_input(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+		handle
+			.with_grid(doc, |grid, _| grid.scrolling.glide.is_some())
+			.expect("a grid")
+	};
+	assert!(!press(&mut doc, finger), "the tap leaves the view");
+	doc.handle_input(stencil_ui::InputEvent::PointerMove {
+		x:       at.x,
+		y:       at.y,
+		pointer: stencil_ui::Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	assert!(press(&mut doc, stencil_ui::Pointer::MOUSE), "the shown command takes the press");
+}
+
+/// Resting on the command shows a tooltip only for what its line leaves out.
+#[test]
+fn a_pinned_command_has_a_tooltip_only_while_its_line_leaves_some_out() {
+	let wide = format!("cargo test {}--last", "word ".repeat(30));
+	let past = format!("cargo test {}--last", "word ".repeat(80));
+	let cases = [
+		("seq 1 120", None),
+		(wide.as_str(), Some(wide.as_str())),
+		(past.as_str(), Some(past.as_str())),
+		("echo one\necho  two", Some("echo one\necho \u{a0}two")),
+	];
+	for (command, want) in cases {
+		let (mut doc, ..) = command_blocks_grid(&running(command, "typed", 80));
+		let [line] = pinned_commands(&doc)[..] else {
+			panic!("{command} leads the toolbar");
+		};
+		let at = doc.rect(line).raw().center();
+		// Onto the command's block, which shows the toolbar, then on it.
+		for x in [at.x - 1.0, at.x] {
+			doc.handle_input(stencil_ui::InputEvent::PointerMove {
+				x,
+				y: at.y,
+				pointer: stencil_ui::Pointer::MOUSE,
+				mods: Modifiers::default(),
+			});
+		}
+		assert!(doc.hovered_within(line).is_some(), "{command}: the pointer is on it");
+		doc.update(doc.now + 1000.0);
+		let tip = doc.input().tooltip().map(|tip| tip.text.as_str());
+		assert_eq!(tip, want, "{command}");
+	}
+}

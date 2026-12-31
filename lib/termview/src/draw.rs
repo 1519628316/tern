@@ -140,8 +140,12 @@ impl Grid {
 		if let Some(inline) = &mut self.fingers.inline {
 			inline.hide(ui);
 		}
-		if let Some(commands) = &mut self.commands {
-			commands.hide(ui);
+		if self
+			.commands
+			.as_mut()
+			.is_some_and(|commands| commands.hide(ui))
+		{
+			self.focus(ui);
 		}
 		ui.add_class(self.cursor.el, "gone");
 		self.state_class(ui, "scrolled", false);
@@ -1031,6 +1035,7 @@ impl Grid {
 			}
 		} else {
 			self.scrolling.motion.clear();
+			self.scrolling.glide = None;
 			self.fingers.coast = None;
 			if recomposed {
 				self.typing.preedit = ui.node(self.typing.input).input().preedit().cloned();
