@@ -91,9 +91,9 @@ buildRustPackage (finalAttrs: {
 
   cargoLock = {
     lockFile = ../Cargo.lock;
-    outputHashes = {
-      "omp-voice-19.8.3" = "sha256-Nw7tX6xW63ughb0j8bWFJIuIqpi9lyLQESN5fuIjdoc=";
-    };
+    # Git dependencies are pinned by their commit in the lock file, so a bump
+    # needs no hash here.
+    allowBuiltinFetchGit = true;
   };
 
   nativeBuildInputs = [
@@ -127,6 +127,8 @@ buildRustPackage (finalAttrs: {
     "tern-tray"
   ];
 
+  # The shipping profile: `tern web serve` then loads the release's web client.
+  buildType = "ci";
   buildNoDefaultFeatures = true;
   buildFeatures = [
     "tern/luau-jit"
