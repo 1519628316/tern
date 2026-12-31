@@ -30,6 +30,11 @@ impl BrowserProxy {
 	pub const fn web(&self) -> &WebProxy {
 		&self.0
 	}
+
+	/// Its address without the user name and password, to show elsewhere.
+	pub fn without_login(&self) -> String {
+		WebProxy { user: String::new(), password: String::new(), ..self.0.clone() }.url()
+	}
 }
 
 impl FromStr for BrowserProxy {

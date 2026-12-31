@@ -13,14 +13,16 @@ use crate::{
 	view::Tern,
 };
 
-/// The preferences no plugin may change: the addresses a saved secret of the
-/// user's goes to.
-const USER_ONLY: &[(&str, fn(&Settings) -> &str)] = &[
-	("profile_digest_url", |s| &s.profile_digest_url),
+/// The preferences no plugin may change, each with whether two settings
+/// agree on it: the addresses a saved secret of the user's goes to, and the
+/// proxy that sees where every web page goes.
+const USER_ONLY: &[(&str, fn(&Settings, &Settings) -> bool)] = &[
+	("profile_digest_url", |a, b| a.profile_digest_url == b.profile_digest_url),
+	("browser_proxy", |a, b| a.browser_proxy == b.browser_proxy),
 	#[cfg(desktop)]
-	("cloud.self_hosted.domain", |s| &s.cloud.self_hosted.domain),
+	("cloud.self_hosted.domain", |a, b| a.cloud.self_hosted.domain == b.cloud.self_hosted.domain),
 	#[cfg(desktop)]
-	("cloud.self_hosted.api_url", |s| &s.cloud.self_hosted.api_url),
+	("cloud.self_hosted.api_url", |a, b| a.cloud.self_hosted.api_url == b.cloud.self_hosted.api_url),
 ];
 
 /// A scoped window's preferences.
@@ -39,7 +41,7 @@ fn change(app: &mut Tern, caller: &Caller, changes: &Map<String, Value>) -> mlua
 	if matches!(caller, Caller::Plugin(_))
 		&& let Some((key, _)) = USER_ONLY
 			.iter()
-			.find(|(_, get)| get(&next) != get(&app.session.settings))
+			.find(|(_, same)| !same(&next, &app.session.settings))
 	{
 		return Err(mlua::Error::runtime(stencil_i18n::tr!(
 			"cli.plugins_cx_settings.a_plugin_cannot_change",

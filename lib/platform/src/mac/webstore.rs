@@ -44,9 +44,12 @@ use stencil_encoding::hex;
 use super::webview::Target;
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCookie, WebViewEvent};
-use crate::{WebProxy, WebProxyProtocol, WebStore};
+use crate::{WebProxy, WebProxyProtocol, WebStore, webengine::Routes};
 
 thread_local! {
+	/// The proxies the shared stores load through, by [`for_view`]'s name of
+	/// each.
+	static ROUTES: Routes = Routes::default();
 	/// The stores handed out, by profile name.
 	static STORES: RefCell<HashMap<String, Retained<WKWebsiteDataStore>>> = RefCell::new(HashMap::new());
 }
@@ -67,21 +70,39 @@ pub fn for_view(
 		// SAFETY: a plain class constructor on the main thread.
 		unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
 	};
-	let Some(proxy) = proxy else {
-		let data = shared(store, mtm).unwrap_or_else(private);
-		unroute(&data);
-		return data;
-	};
 	let Some(network) = network().filter(|_| proxies()) else {
-		tracing::debug!("this macOS cannot proxy a web view; its page loads directly");
+		if proxy.is_some() {
+			tracing::debug!("this macOS cannot proxy a web view; its page loads directly");
+		}
 		return shared(store, mtm).unwrap_or_else(private);
 	};
-	let data = match (store, proxy.realm) {
-		(WebStore::Default, Some(realm)) => self::store(&format!("{REALM}{realm}"), mtm),
-		(WebStore::Named(name), Some(realm)) => self::store(&format!("{name}{REALM}{realm}"), mtm),
-		(store, _) => shared(store, mtm).unwrap_or_else(private),
+	let realm = proxy.and_then(|proxy| proxy.realm);
+	let name = match (store, realm) {
+		(WebStore::Private, _) => {
+			let data = private();
+			if let Some(proxy) = proxy {
+				route(&data, network, proxy);
+			}
+			return data;
+		},
+		(WebStore::Default, None) => String::new(),
+		(WebStore::Default, Some(realm)) => format!("{REALM}{realm}"),
+		(WebStore::Named(name), None) => name.to_owned(),
+		(WebStore::Named(name), Some(realm)) => format!("{name}{REALM}{realm}"),
 	};
-	route(&data, network, proxy);
+	let data = if realm.is_some() {
+		self::store(&name, mtm)
+	} else {
+		shared(store, mtm).unwrap_or_else(private)
+	};
+	// Only when it changes: the store's other pages may lose their
+	// connections to it.
+	if ROUTES.with(|routes| routes.change(&name, proxy)) {
+		match proxy {
+			Some(proxy) => route(&data, network, proxy),
+			None => unroute(&data),
+		}
+	}
 	data
 }
 
@@ -182,21 +203,16 @@ pub fn proxies() -> bool {
 	network().is_some() && WKWebsiteDataStore::class().responds_to(sel!(setProxyConfigurations:))
 }
 
-/// Sends `data`'s connections the system's way again, when they were routed
-/// through a proxy ([`route`]).
+/// Sends `data`'s connections the system's way again after a proxy
+/// ([`route`]).
 fn unroute(data: &WKWebsiteDataStore) {
-	if !proxies() {
-		return;
-	}
-	// SAFETY: `proxyConfigurations` and its setter exist (`proxies`): an
-	// array read and copied on the main thread like every store call here.
+	// SAFETY: `setProxyConfigurations:` exists (`proxies`, which `for_view`
+	// asked) and copies the array, on the main thread like every store call
+	// here.
 	unsafe {
-		let set: Option<Retained<NSArray>> = msg_send![data, proxyConfigurations];
-		if set.is_some_and(|configs| !configs.is_empty()) {
-			let () = msg_send![data, setProxyConfigurations: &*NSArray::<AnyObject>::new()];
-			tracing::debug!("website data store routed directly again");
-		}
+		let () = msg_send![data, setProxyConfigurations: &*NSArray::<AnyObject>::new()];
 	}
+	tracing::debug!("website data store routed directly again");
 }
 
 /// Routes `data`'s connections through `proxy`: every one for a proxy of a

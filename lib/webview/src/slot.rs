@@ -307,8 +307,8 @@ pub enum WebProfile {
 /// with a `realm` (another network the proxy leads into, the same in every
 /// run) the page keeps its data in a store of the realm beside its
 /// profile's; without one the profile's own store loads through it, all but
-/// this machine's own addresses (`localhost`, loopback IPs). Hosts that
-/// cannot proxy a page (`stencil_platform::webview_proxies`) load it
+/// this machine's own addresses (`localhost`, `127.0.0.1`, `::1`). Hosts
+/// that cannot proxy a page (`stencil_platform::webview_proxies`) load it
 /// directly.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct WebProxy {

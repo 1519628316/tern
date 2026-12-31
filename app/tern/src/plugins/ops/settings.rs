@@ -83,7 +83,8 @@ pub fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 /// key, and `changed`, those of them off their defaults (what
 /// `settings.json` keeps). Without a prefix each preference is its value
 /// alone, which keeps the whole tree short enough to read in one answer;
-/// with one, its [`meta`] and `value`.
+/// with one, its [`meta`] and `value`. The browser proxy goes without its
+/// login, which is no model's to read.
 ///
 /// # Errors
 ///
@@ -117,6 +118,10 @@ fn overview_where(
 		if defaults.get(&key) != Some(&value) {
 			changed.push(key.clone());
 		}
+		let value = match &settings.browser_proxy {
+			Some(proxy) if key == "browser_proxy" => json!(proxy.without_login()),
+			_ => value,
+		};
 		let entry = if prefix.is_empty() {
 			value
 		} else {

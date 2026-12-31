@@ -193,8 +193,8 @@ impl WebProxyProtocol {
 /// and it carries every address. One without a realm is only another way
 /// out of this machine: its views keep their data in the very store they
 /// name, which loads through it for every view until one is made without a
-/// proxy, and this machine's own addresses (`localhost`, loopback IPs) load
-/// directly.
+/// proxy, and this machine's own addresses (`localhost`, `127.0.0.1`,
+/// `::1`) load directly.
 ///
 /// macOS (14 and later) and Linux honor it; on the other hosts, and older
 /// macOS, the page loads directly ([`webview_proxies`]).
