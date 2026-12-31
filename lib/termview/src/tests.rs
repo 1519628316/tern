@@ -1666,6 +1666,81 @@ fn a_scaled_grid_maps_the_pointer_to_the_cell_it_shows() {
 	assert_eq!(ui.hit_test(box_.center().x, box_.center().y), Some(pop));
 }
 
+/// Mode 1016 offsets divided by the cell size programs are told name the cell
+/// mode 1006 reports, however far the drawn cell is from whole device pixels.
+#[test]
+fn pixel_mouse_reports_land_in_the_cell_programs_are_told() {
+	const COLS: u16 = 382;
+	const ROWS: u16 = 24;
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let cell = stencil_term::CellSize::new(16, 33);
+	let m = Metrics { font: 13, w: 7.8, h: 16.6, advance: 7.8 };
+	// The alternate screen shows whole rows; the main one, scrolled by pixels
+	// over its history, starts inside one.
+	for setup in ["\x1b[?1049h".to_owned(), "line\r\n".repeat(100)] {
+		let mut doc = Document::new();
+		doc.add_compiled(&SHEET);
+		doc.set_viewport(3008.0, 720.0, 2.0);
+		let body = doc.body();
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let mut screen = stencil_term::Screen::new(COLS, ROWS);
+		screen.set_cell_size(cell);
+		screen.feed(setup.as_bytes());
+		screen.feed(b"\x1b[?1000h");
+		let inbox = stencil_term::Inbox::new();
+		let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+		let handle = GridHandle::mount(&mut doc, body, term.clone());
+		let root = handle.root();
+		doc.set_style(root, "width:3008px;height:420px");
+		doc.update(0.0);
+		handle.with_grid(&mut doc, |grid, doc| {
+			grid.adopt_cell(doc, Cell(m));
+			grid.draw(doc, &mut term.borrow_mut());
+		});
+		doc.update(0.0);
+		let origin = handle
+			.with_grid(&mut doc, |grid, doc| doc.rect_now(grid.drawn.rows_el).raw())
+			.unwrap();
+		// The numbers of the press reported at `at` under `mode`.
+		let mut press = |mode: &str, at: Vec2| -> (u32, u32) {
+			term
+				.borrow_mut()
+				.screen_mut()
+				.feed(format!("\x1b[?{mode}h").as_bytes());
+			sent.lock().clear();
+			let mut ev = Event::new(EventKind::PointerDown, root);
+			ev.button = PointerButton::Primary;
+			ev.clicks = 1;
+			(ev.x, ev.y) = (at.x, at.y);
+			pointerdown(&mut doc, root, &mut ev);
+			let report = String::from_utf8(sent.lock().clone()).unwrap();
+			pointerup(&mut doc, root, &ev);
+			let (x, y) = report
+				.strip_circumfix("\x1b[<0;", "M")
+				.and_then(|r| r.split_once(';'))
+				.unwrap_or_else(|| panic!("a press under {mode}: {report:?}"));
+			(x.parse().unwrap(), y.parse().unwrap())
+		};
+		// Inside cells near both their edges, then past the last column and row.
+		let points = [0u16, 47, 107, 160, 285, 350, 381]
+			.into_iter()
+			.flat_map(|col| [0.05, 0.5, 0.95].map(|into| (f32::from(col) + into) * m.w))
+			.zip([3.0, 60.0, 130.0, 251.0, 333.0, 390.0].into_iter().cycle())
+			.chain([(3000.0, 200.0), (100.0, 600.0)]);
+		for (x, y) in points {
+			let at = Vec2::new(origin.x + x, origin.y + y);
+			let (col, row) = press("1006", at);
+			let (px, py) = press("1016", at);
+			assert_eq!(
+				(px / cell.width + 1, py / cell.height + 1),
+				(col, row),
+				"({px}, {py}) for a press at {x}, {y}"
+			);
+		}
+	}
+}
+
 #[test]
 fn drawing_while_unboxed_keeps_dock_styles_and_reading_hold_until_laid_out() {
 	let mut r = Reader::new();

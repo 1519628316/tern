@@ -353,6 +353,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Clicks and drag selections landed left of the pointer in terminal programs that read the mouse in pixels, more so further right
+
 #### omp & agent chats
 
 - Codex's questions no longer appear twice, as the heading and again above the answers
