@@ -494,10 +494,32 @@ pub(super) struct HibernatedPane {
 	pub(super) kept_shell:         Option<Terminal>,
 	/// OS start stamp of `kept_shell` for `exec`/PID-reuse verification.
 	pub(super) kept_shell_started: Option<u64>,
+	/// `kept_shell` was last seen running a job.
+	pub(super) kept_busy:          Option<KeptBusy>,
 	/// True only for panes lazily restored on a hidden tab: wake on first show.
 	pub(super) wake_on_show:       bool,
 	/// Input accepted since shutdown, including across failed wake attempts.
 	pub(super) pending:            PendingInput,
+}
+
+/// A kept shell running a job: a prompt hook, which hands the terminal back
+/// shortly, or a job that stays and takes the pane live.
+pub(super) struct KeptBusy {
+	/// When a job still running is no prompt hook.
+	pub(super) deadline: Instant,
+	/// A wake was requested meanwhile; it starts once the shell is idle.
+	wake:                Option<WakeEnv>,
+}
+
+/// What a kept shell does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum KeptShell {
+	/// It holds its terminal, or ended.
+	Idle,
+	/// A job holds its terminal ([`KeptBusy`]).
+	Busy,
+	/// It `exec`'d another program.
+	Replaced,
 }
 
 /// One queued input request, tagged with whether its sender was a CLI script
@@ -647,9 +669,14 @@ impl Sleep {
 		matches!(self, Self::Awake)
 	}
 
-	/// It is going to sleep or waking: the loop checks it often.
+	/// It is going to sleep or waking, or its kept shell runs a job: the loop
+	/// checks it often.
 	pub(super) const fn changing(&self) -> bool {
-		matches!(self, Self::Hibernating(_) | Self::Waking(_))
+		match self {
+			Self::Awake => false,
+			Self::Hibernating(_) | Self::Waking(_) => true,
+			Self::Hibernated(h) => h.kept_busy.is_some(),
+		}
 	}
 
 	/// Its cold snapshot's name, while it has one.
@@ -967,15 +994,19 @@ fn fresh_prompt(screen: &Screen, h: &HibernatingPane) -> bool {
 			|| screen.lines_pushed() > h.pushed_before)
 }
 
-/// Whether a retained shell has started a replacement foreground job or been
-/// `exec`-replaced by another live executable.
-fn kept_shell_replaced(shell: &Terminal, started: Option<u64>, program: &str) -> bool {
-	shell_busy(shell)
-		|| shell.screen().command_running()
-		|| (shell
-			.child_pid()
-			.is_some_and(|pid| process::same_alive(pid, started))
-			&& !is_same_shell(shell.child_pid(), started, program))
+/// What a retained shell does: whether it was `exec`-replaced by another live
+/// executable, or runs a foreground job.
+fn kept_shell_state(shell: &Terminal, started: Option<u64>, program: &str) -> KeptShell {
+	let pid = shell.child_pid();
+	if pid.is_some_and(|pid| process::same_alive(pid, started))
+		&& !is_same_shell(pid, started, program)
+	{
+		KeptShell::Replaced
+	} else if shell_busy(shell) || shell.screen().command_running() {
+		KeptShell::Busy
+	} else {
+		KeptShell::Idle
+	}
 }
 
 /// Whether a retained shell is still the original integrated shell, with no
@@ -1711,6 +1742,7 @@ impl Daemon {
 				wake_error: None,
 				kept_shell: None,
 				kept_shell_started: None,
+				kept_busy: None,
 				wake_on_show: false,
 				pending: PendingInput::default(),
 			},
@@ -1736,12 +1768,14 @@ impl Daemon {
 		Ok(())
 	}
 
-	/// Whether a pane is going to sleep or waking: the loop polls it often.
+	/// Whether a pane is changing ([`Sleep::changing`]): the loop polls it
+	/// often.
 	pub(super) fn sleep_changing(&self) -> bool {
 		self.panes.values().any(|p| p.sleep.changing())
 	}
 
-	/// Moves on the panes going to sleep or waking.
+	/// Moves on the panes going to sleep or waking, and those whose kept shell
+	/// runs a job.
 	pub(super) fn poll_sleepers(&mut self) {
 		let changing: Vec<(u64, Phase)> = self
 			.panes
@@ -1753,7 +1787,8 @@ impl Daemon {
 			match phase {
 				Phase::Hibernating => self.poll_hibernating(pane),
 				Phase::Waking => self.poll_waking(pane),
-				Phase::Awake | Phase::Hibernated(_) => {},
+				Phase::Hibernated(_) => self.poll_kept_shell(pane),
+				Phase::Awake => {},
 			}
 		}
 	}
@@ -1973,34 +2008,33 @@ impl Daemon {
 		}
 	}
 
-	/// A fresh screen for pane `pane`'s kept shell, in place of the one its
-	/// program filled, seeded at its OSC 133 prompt mark so wake can verify
+	/// A fresh screen for pane `pane`'s kept shell `term`, in place of the one
+	/// its program filled, seeded at its OSC 133 prompt mark so wake can verify
 	/// the shell remained idle at its prompt.
-	fn kept_screen(&self, pane: u64) -> Option<Screen> {
-		let p = self.panes.get(&pane)?;
-		let screen = p.term.screen();
+	fn kept_screen(&self, pane: u64, term: &Terminal) -> Screen {
+		let screen = term.screen();
 		let config = profile::daemon_config(
 			self.defaults.looks.theme,
 			self.defaults.looks.scrollback,
 			self.lenses_for(pane),
 		);
 		let mut fresh = Screen::with_config(screen.cols(), screen.rows(), config);
-		if let Some(token) = p.term.resume_token() {
+		if let Some(token) = term.resume_token() {
 			fresh.set_resume_token(token.clone());
 		}
 		self.dress(&mut fresh);
 		fresh.feed(b"\x1b]133;A\x07");
-		Some(fresh)
+		fresh
 	}
 
 	/// Pane `pane`'s program stopped: the pane sleeps, its terminal gone (or
 	/// its shell kept, on a fresh screen) and its windows told.
 	fn finish_hibernate(&mut self, pane: u64) {
-		let keeps = matches!(
-			self.panes.get(&pane).map(|p| &p.sleep),
-			Some(Sleep::Hibernating(h)) if h.shell_kept
-		);
-		let fresh = keeps.then(|| self.kept_screen(pane)).flatten();
+		let fresh = self
+			.panes
+			.get(&pane)
+			.filter(|p| matches!(&p.sleep, Sleep::Hibernating(h) if h.shell_kept))
+			.map(|p| self.kept_screen(pane, &p.term));
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
@@ -2060,6 +2094,80 @@ impl Daemon {
 		}
 	}
 
+	/// What pane `pane`'s kept shell does, noting when a job was first seen
+	/// in it ([`KeptBusy`]). One that became another program, or whose job
+	/// outlasts [`GRACE`], takes the pane live: [`KeptShell::Replaced`].
+	fn check_kept_shell(&mut self, pane: u64) -> KeptShell {
+		let Some(h) = self.panes.get_mut(&pane).and_then(Pane::frozen_mut) else {
+			return KeptShell::Idle;
+		};
+		let state = h.kept_shell.as_ref().map_or(KeptShell::Idle, |shell| {
+			kept_shell_state(shell, h.kept_shell_started, &h.meta.program)
+		});
+		let reason = match state {
+			KeptShell::Idle => return state,
+			KeptShell::Replaced => SHELL_CHANGED,
+			KeptShell::Busy => {
+				let now = Instant::now();
+				let busy = h
+					.kept_busy
+					.get_or_insert_with(|| KeptBusy { deadline: now + GRACE, wake: None });
+				if now < busy.deadline {
+					return state;
+				}
+				KEPT_SHELL_BUSY
+			},
+		};
+		self.cancel_sleep(pane, reason);
+		KeptShell::Replaced
+	}
+
+	/// Watches sleeping pane `pane`'s kept shell; once its prompt hooks are
+	/// done, starts the wake requested meanwhile.
+	fn poll_kept_shell(&mut self, pane: u64) {
+		if self.check_kept_shell(pane) != KeptShell::Idle {
+			return;
+		}
+		let Some(h) = self.panes.get_mut(&pane).and_then(Pane::frozen_mut) else {
+			return;
+		};
+		// Kept while a job runs: the pane may go live with it.
+		if let Some(shell) = &mut h.kept_shell {
+			drop(shell.events());
+		}
+		if let Some(wake_env) = h.kept_busy.take().and_then(|busy| busy.wake) {
+			let _ = self.wake_with(pane, wake_env);
+		}
+	}
+
+	/// Whether pane `pane`'s wake can go on: false holds it until the job in
+	/// its kept shell is done ([`Self::poll_kept_shell`]).
+	///
+	/// # Errors
+	/// When the pane went live with another program instead.
+	fn kept_shell_free(&mut self, pane: u64, wake_env: &WakeEnv) -> Result<bool, String> {
+		match self.check_kept_shell(pane) {
+			KeptShell::Idle => {
+				if let Some(h) = self.panes.get_mut(&pane).and_then(Pane::frozen_mut) {
+					h.kept_busy = None;
+				}
+				Ok(true)
+			},
+			KeptShell::Busy => {
+				if let Some(busy) = self
+					.panes
+					.get_mut(&pane)
+					.and_then(Pane::frozen_mut)
+					.and_then(|h| h.kept_busy.as_mut())
+				{
+					busy.wake.get_or_insert_with(|| wake_env.clone());
+				}
+				Ok(false)
+			},
+			KeptShell::Replaced => Err(JOB_CHANGED.into()),
+		}
+	}
+
 	/// What a sleeping pane's program wrote while nobody listens: parsed
 	/// on its terminal (a pane going to sleep, its kept shell, its waking
 	/// program), never teed.
@@ -2077,11 +2185,6 @@ impl Daemon {
 			Sleep::Hibernated(h) => {
 				if let Some(shell) = &mut h.kept_shell {
 					shell.pump();
-					if kept_shell_replaced(shell, h.kept_shell_started, &h.meta.program) {
-						self.cancel_sleep(pane, KEPT_SHELL_BUSY);
-						return;
-					}
-					drop(shell.events());
 					if shell.output_closed()
 						|| !shell
 							.child_pid()
@@ -2092,6 +2195,7 @@ impl Daemon {
 						h.kept_shell_started = None;
 					}
 				}
+				self.poll_kept_shell(pane);
 			},
 			Sleep::Waking(w) => {
 				w.staging.set_surface_clock(clock);
@@ -2183,15 +2287,10 @@ impl Daemon {
 					h.wake_env = wake_env;
 				}
 			},
-			Sleep::Hibernated(h)
-				if h.kept_shell.as_ref().is_some_and(|shell| {
-					kept_shell_replaced(shell, h.kept_shell_started, &h.meta.program)
-				}) =>
-			{
-				self.cancel_sleep(pane, KEPT_SHELL_BUSY);
-				return Err(JOB_CHANGED.into());
-			},
 			Sleep::Hibernated(_) => {
+				if !self.kept_shell_free(pane, &wake_env)? {
+					return Ok(());
+				}
 				if let Err(error) = self.begin_wake(pane, wake_env) {
 					tracing::warn!(pane, %error, "sleeping pane cannot wake");
 					self.wake_error(pane, error.clone());
@@ -2278,12 +2377,9 @@ impl Daemon {
 		let (cols, rows, pixels, keep_open) = (meta.cols, meta.rows, meta.pixels, meta.keep_open);
 		let (identity, window, prompt, limits, saved_session_env) =
 			(p.identity.clone(), p.window.clone(), p.prompt, p.limits, p.session_env.clone());
-		let kept_shell_started = h.kept_shell_started;
-		if let Some(shell) = h.kept_shell.as_ref()
-			&& kept_shell_replaced(shell, kept_shell_started, &program)
-		{
-			self.cancel_sleep(pane, KEPT_SHELL_BUSY);
-			return Err(JOB_CHANGED.into());
+		// Reading the snapshot took time.
+		if !self.kept_shell_free(pane, &wake_env)? {
+			return Ok(());
 		}
 		let kept = self
 			.panes
@@ -2336,10 +2432,10 @@ impl Daemon {
 					vec![(String::from(RESUME_ENV), String::from("1"))]
 				};
 				let launch_env = if identity.acting().method == crate::daemon::identity::Method::Local {
-					match wake_env {
+					match &wake_env {
 						WakeEnv::Keep => saved_session_env,
 						WakeEnv::Strip => None,
-						WakeEnv::Use(vars) => Some(vars),
+						WakeEnv::Use(vars) => Some(vars.clone()),
 					}
 				} else {
 					None
@@ -2383,10 +2479,12 @@ impl Daemon {
 				.load_hibernated_surface(&header, &chunks);
 		}
 		if let Some(line) = typed_now {
-			// Re-verify the retained shell's identity right before typing into
-			// it. Never type into a replacement job. Its prompt was checked
-			// before the frozen surface, which can take the row marked as one.
-			if kept_shell_replaced(&staging, kept_started, &program) {
+			// Re-verify that the retained shell is itself and runs nothing
+			// right before typing into it. Never type into a replacement job.
+			// Its prompt was checked before the frozen surface, which can take
+			// the row marked as one.
+			if kept_shell_state(&staging, kept_started, &program) != KeptShell::Idle {
+				*staging.screen_mut() = self.kept_screen(pane, &staging);
 				let h = self
 					.panes
 					.get_mut(&pane)
@@ -2394,8 +2492,10 @@ impl Daemon {
 					.expect("retained shell still belongs to the sleeping pane");
 				h.kept_shell = Some(staging);
 				h.kept_shell_started = kept_started;
-				self.cancel_sleep(pane, KEPT_SHELL_BUSY);
-				return Err(JOB_CHANGED.into());
+				// The next poll sees whether the job stays.
+				h.kept_busy =
+					Some(KeptBusy { deadline: Instant::now() + GRACE, wake: Some(wake_env) });
+				return Ok(());
 			}
 			if !kept_shell_idle(&staging, kept_started, &program) {
 				return Err("Retained shell is no longer running".into());
@@ -2828,6 +2928,7 @@ impl Daemon {
 			wake_error: None,
 			kept_shell: None,
 			kept_shell_started: None,
+			kept_busy: None,
 			wake_on_show,
 			pending: PendingInput::default(),
 		});
@@ -2929,6 +3030,7 @@ impl Daemon {
 			wake_error: None,
 			kept_shell: None,
 			kept_shell_started: None,
+			kept_busy: None,
 			wake_on_show: true,
 			pending: PendingInput::default(),
 		});

@@ -9280,6 +9280,140 @@ mod hibernation {
 		}
 	}
 
+	/// Runs a resumable `cat` from pane 7's prompt; its shell's pid.
+	fn run_cat(daemon: &mut Daemon, wakeup: &Wakeup) -> u32 {
+		run_until(daemon, wakeup, &[], |daemon, _| state::at_prompt(daemon.panes[&7].term.screen()));
+		let shell_pid = daemon.panes[&7].term.child_pid().unwrap();
+		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from("/bin/cat\r") });
+		run_until(daemon, wakeup, &[], |daemon, _| {
+			daemon.panes[&7].term.foreground_pgid().is_some_and(|pgid| {
+				let pgid = pgid as u32;
+				pgid != shell_pid
+					&& process::argv(pgid)
+						.is_some_and(|argv| argv.first().map(String::as_str) == Some("/bin/cat"))
+			})
+		});
+		let pid = daemon.panes[&7].term.foreground_pgid().unwrap() as u32;
+		let owner = process::validate_resume_owner(pid, Some(shell_pid)).unwrap();
+		daemon.panes.get_mut(&7).unwrap().resume.push(ResumeRecord {
+			pid,
+			argv: vec!["/bin/cat".into()],
+			cwd: None,
+			process_cwd: owner.cwd,
+			first_process: owner.first_process,
+			ancestors: owner.ancestors,
+			user: stencil_os::user::current_id().unwrap(),
+			started: owner.started,
+			exited_at_ms: None,
+		});
+		shell_pid
+	}
+
+	/// What the job a kept shell runs while its pane sleeps comes to.
+	#[derive(Clone, Copy, Debug, PartialEq)]
+	enum KeptJob {
+		/// A prompt hook: it hands the terminal back.
+		Returns,
+		/// A prompt hook, and someone types into the pane during it.
+		ReturnsToWake,
+		/// It keeps the terminal.
+		Stays,
+		/// It keeps the terminal, and someone types into the pane.
+		StaysPastWake,
+	}
+
+	/// A prompt hook may run a job once the prompt is marked, so with the pane
+	/// already asleep (a zsh `zle-line-init` widget): the pane sleeps on, and
+	/// a wake waits for the hook. A job that stays takes the pane live.
+	#[test]
+	fn a_prompt_hook_in_a_kept_shell_does_not_cancel_its_sleep() {
+		if stencil_os::user::is_elevated() {
+			return; // OSC resume is disabled for an elevated daemon.
+		}
+		for job in [KeptJob::Returns, KeptJob::ReturnsToWake, KeptJob::Stays, KeptJob::StaysPastWake]
+		{
+			let dir = tempfile::tempdir().unwrap();
+			let (wakeup, notes) = channel().unwrap();
+			let store = Store::new(Some(dir.path().join("daemon.state")));
+			let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
+			let window = hello_at(&mut daemon, 1, wire::VERSION);
+			let mut spawn = shell(dir.path(), &[]);
+			spawn.program = "/bin/bash".into();
+			daemon.request(1, Request::Spawn(spawn));
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				state::at_prompt(daemon.panes[&7].term.screen())
+			});
+			// Bash runs a key's command as zsh runs a widget's: a job of its
+			// own, without the marks of a command line.
+			daemon.request(1, Request::Input {
+				pane:  7,
+				bytes: Bytes::from_static(b"bind -x '\"\\C-t\": /bin/sh hook.sh'\r"),
+			});
+			let shell_pid = run_cat(&mut daemon, &wakeup);
+			daemon.begin_hibernate(7).unwrap();
+			settle_sleep(&mut daemon, &wakeup);
+
+			std::fs::write(
+				dir.path().join("hook.sh"),
+				"echo hook\nuntil [ -e done ]; do /bin/sleep 0.02; done\n",
+			)
+			.unwrap();
+			let frozen = daemon.panes.get_mut(&7).unwrap().frozen_mut().unwrap();
+			let kept = frozen.kept_shell.as_mut().unwrap();
+			kept.write(b"\x14");
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| daemon.sleep_changing());
+			daemon.poll_sleepers();
+			assert!(daemon.panes[&7].is_hibernated(), "{job:?}");
+			let typed = matches!(job, KeptJob::ReturnsToWake | KeptJob::StaysPastWake);
+			if typed {
+				daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"typed\r") });
+				assert!(daemon.panes[&7].is_hibernated(), "{job:?}");
+			}
+			heard(&window);
+
+			if matches!(job, KeptJob::Stays | KeptJob::StaysPastWake) {
+				let frozen = daemon.panes.get_mut(&7).unwrap().frozen_mut().unwrap();
+				frozen.kept_busy.as_mut().unwrap().deadline = Instant::now();
+				daemon.poll_sleepers();
+				assert!(daemon.panes[&7].sleep.is_awake(), "{job:?}");
+				assert_eq!(daemon.panes[&7].term.child_pid(), Some(shell_pid));
+				let refused = heard(&window).iter().any(|r| {
+					matches!(r, Reply::SleepAnswer { pane: 7, error: Some(_), input: true, .. })
+				});
+				assert_eq!(refused, typed, "{job:?}");
+				std::fs::write(dir.path().join("done"), "").unwrap();
+				continue;
+			}
+			std::fs::write(dir.path().join("done"), "").unwrap();
+			settle_sleep(&mut daemon, &wakeup);
+			if !typed {
+				let kept = daemon.panes[&7]
+					.frozen()
+					.expect("asleep")
+					.kept_shell
+					.as_ref();
+				assert_eq!(kept.and_then(Terminal::child_pid), Some(shell_pid));
+				daemon.wake(7).unwrap();
+				settle_sleep(&mut daemon, &wakeup);
+			}
+			let term = &daemon.panes[&7].term;
+			assert!(daemon.panes[&7].sleep.is_awake(), "{job:?}");
+			assert_eq!(term.child_pid(), Some(shell_pid), "{job:?}");
+			let resumed = term.foreground_pgid().unwrap() as u32;
+			assert_eq!(process::name(resumed).as_deref(), Some("cat"), "{job:?}");
+			if typed {
+				run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+					let text = daemon.panes[&7]
+						.term
+						.screen()
+						.capture(stencil_term::CaptureFormat::Text, stencil_term::Capture::default());
+					// Echoed by the terminal, then by `cat`.
+					text.matches("typed").count() == 2
+				});
+			}
+		}
+	}
+
 	#[test]
 	fn non_integrated_shell_is_not_retained_without_osc_133_proof() {
 		let dir = tempfile::tempdir().unwrap();
@@ -9791,32 +9925,7 @@ mod hibernation {
 		]);
 		assert_eq!(daemon.panes[&7].session_env, expected_original);
 		assert!(daemon.panes[&7].term.integrated());
-		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
-			state::at_prompt(daemon.panes[&7].term.screen())
-		});
-		let shell_pid = daemon.panes[&7].term.child_pid().unwrap();
-		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from("/bin/cat\r") });
-		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
-			daemon.panes[&7].term.foreground_pgid().is_some_and(|pgid| {
-				let pgid = pgid as u32;
-				pgid != shell_pid
-					&& process::argv(pgid)
-						.is_some_and(|argv| argv.first().map(String::as_str) == Some("/bin/cat"))
-			})
-		});
-		let pid = daemon.panes[&7].term.foreground_pgid().unwrap() as u32;
-		let owner = process::validate_resume_owner(pid, Some(shell_pid)).unwrap();
-		daemon.panes.get_mut(&7).unwrap().resume.push(ResumeRecord {
-			pid,
-			argv: vec!["/bin/cat".into()],
-			cwd: None,
-			process_cwd: owner.cwd,
-			first_process: owner.first_process,
-			ancestors: owner.ancestors,
-			user: stencil_os::user::current_id().unwrap(),
-			started: owner.started,
-			exited_at_ms: None,
-		});
+		let shell_pid = run_cat(&mut daemon, &wakeup);
 		daemon.begin_hibernate(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		assert!(daemon.panes[&7].frozen().unwrap().kept_shell.is_some());
