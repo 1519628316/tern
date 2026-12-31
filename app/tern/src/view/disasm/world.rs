@@ -4,12 +4,14 @@
 #[cfg(native)]
 use stencil_disasm::{
 	BackendCapabilities, BinaryCounts, BinaryMeta, DisasmError, DisasmEvent, DisasmOp, DisasmReply,
-	EaInfo, FunctionFolder, FunctionInfo, InvalidationScope, LinearMetrics, MutationResult,
-	PagedList,
+	EaInfo, FunctionFolder, FunctionInfo, FunctionLink, InvalidationScope, LinearMetrics,
+	MutationResult, PagedList,
 	supervisor::{DisasmPeer, DisasmSession},
 };
 #[cfg(native)]
 use stencil_harness::Settle;
+#[cfg(native)]
+use stencil_hash::HashMap;
 #[cfg(native)]
 use stencil_thread::{Builder, Qos, Wake};
 use stencil_window::grammar::Grammar;
@@ -31,6 +33,9 @@ pub const FIRST_EA: u64 = 0x1_4000_1000;
 /// Bytes from one's start to the next's.
 #[cfg(native)]
 pub const STRIDE: u64 = 0x40;
+/// Most rows one page brings, as from the real workers.
+#[cfg(native)]
+const MAX_PAGE: usize = 20_000;
 
 /// A `disasm` world command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Grammar)]
@@ -58,7 +63,7 @@ impl Script {
 	pub fn run(self, app: &mut Tern) -> Settle<Tern> {
 		if self != Self::Wait {
 			let (_, peer) = open(app);
-			let mut database = Database::new(self == Self::Folders);
+			let mut database = Database::new(FUNCTIONS, self == Self::Folders);
 			let serve = move || {
 				peer.send(database.opened());
 				while let Some((ticket, op)) = peer.recv() {
@@ -94,22 +99,37 @@ pub fn open(app: &mut Tern) -> (u64, DisasmPeer) {
 	(id, peer)
 }
 
+/// The view of disassembler block `id`.
+#[cfg(native)]
+pub fn view(app: &Tern, id: u64) -> Option<&DisasmView> {
+	app.stage.registered(id)
+}
+
+/// The view of disassembler block `id`, to change.
+#[cfg(native)]
+pub fn view_mut(app: &mut Tern, id: u64) -> Option<&mut DisasmView> {
+	app.stage.registered_mut(id)
+}
+
 /// A made-up database, answering what the navigator asks for.
 #[cfg(native)]
 pub struct Database {
-	/// In address order.
+	/// In address order; [`Self::links`] has their folders.
 	pub functions: Vec<FunctionInfo>,
+	/// Folders listing a function, by its address: none, one or several.
+	pub links:     HashMap<u64, Vec<String>>,
 	folders:       &'static [&'static str],
 }
 
 #[cfg(native)]
 impl Database {
-	/// The database, some of its functions in `folders`.
-	pub fn new(folders: bool) -> Self {
+	/// A database of `count` functions, some of them in `folders`.
+	pub fn new(count: u64, folders: bool) -> Self {
 		const VERBS: [&str; 8] =
 			["parse", "send", "open", "close", "lookup", "update", "init", "release"];
 		const NOUNS: [&str; 7] = ["packet", "route", "socket", "lease", "table", "timer", "session"];
-		let functions = (0..FUNCTIONS)
+		let mut links = HashMap::default();
+		let functions = (0..count)
 			.map(|i| {
 				let ea = FIRST_EA + i * STRIDE;
 				let size = 0x10 + i * 7 % 0x30;
@@ -124,6 +144,9 @@ impl Database {
 					740..760 => Some("/ui"),
 					_ => None,
 				};
+				if let Some(folder) = folder.filter(|_| folders) {
+					links.insert(ea, vec![folder.to_owned()]);
+				}
 				FunctionInfo {
 					ea,
 					end_ea: ea + size,
@@ -133,7 +156,7 @@ impl Database {
 					seg: ".text".into(),
 					flags: vec!["user".into()],
 					xrefs: (i % 5) as u32,
-					folder: folder.filter(|_| folders).map(str::to_owned),
+					folder: None,
 				}
 			})
 			.collect();
@@ -142,7 +165,12 @@ impl Database {
 		} else {
 			&[]
 		};
-		Self { functions, folders }
+		Self { functions, links, folders }
+	}
+
+	/// The folders listing the function at `ea`.
+	pub fn folders_of(&self, ea: u64) -> &[String] {
+		self.links.get(&ea).map_or(&[], Vec::as_slice)
 	}
 
 	/// The event telling that it opened.
@@ -156,14 +184,17 @@ impl Database {
 				bitness: 64,
 				base_ea: FIRST_EA - 0x1000,
 				min_ea: FIRST_EA - 0x1000,
-				max_ea: FIRST_EA + FUNCTIONS * STRIDE,
+				max_ea: FIRST_EA + self.functions.len() as u64 * STRIDE,
 				entry_ea: FIRST_EA + 1000 * STRIDE,
 				capabilities: BackendCapabilities {
 					decompiler: true,
 					function_folders: true,
 					..BackendCapabilities::default()
 				},
-				counts: BinaryCounts { functions: FUNCTIONS, ..BinaryCounts::default() },
+				counts: BinaryCounts {
+					functions: self.functions.len() as u64,
+					..BinaryCounts::default()
+				},
 				..BinaryMeta::default()
 			},
 			dirty: false,
@@ -188,19 +219,26 @@ impl Database {
 							.is_none_or(|text| f.name.contains(text.as_str()))
 					})
 					.filter(|f| {
-						folder
-							.as_ref()
-							.is_none_or(|path| f.folder.as_deref().unwrap_or("/") == path)
+						let held = self.folders_of(f.ea);
+						match folder.as_deref() {
+							None => true,
+							Some("/") => held.is_empty(),
+							Some(path) => held.iter().any(|holder| holder == path),
+						}
 					})
 					.collect();
+				let holder = |ea: u64| match folder.as_deref() {
+					None | Some("/") => self.folders_of(ea).first().cloned(),
+					Some(path) => Some(path.to_owned()),
+				};
 				DisasmReply::Functions(PagedList {
 					total:  matching.len() as u64,
 					offset: *offset,
 					items:  matching
 						.into_iter()
 						.skip(*offset as usize)
-						.take(*limit as usize)
-						.cloned()
+						.take((*limit as usize).min(MAX_PAGE))
+						.map(|f| FunctionInfo { folder: holder(f.ea), ..f.clone() })
 						.collect(),
 				})
 			},
@@ -213,16 +251,21 @@ impl Database {
 						functions: self
 							.functions
 							.iter()
-							.filter(|f| f.folder.as_deref() == Some(path))
+							.filter(|f| self.folders_of(f.ea).iter().any(|holder| holder == path))
 							.filter(|f| !named_only || f.is_named())
 							.count() as u64,
 					})
 					.collect(),
 			),
 			DisasmOp::MoveFunctions { functions, folder } => {
-				for f in &mut self.functions {
-					if functions.contains(&f.ea) {
-						f.folder = (folder != "/").then(|| folder.clone());
+				for FunctionLink { ea, folder: from } in functions {
+					let held = self.links.entry(*ea).or_default();
+					if from != "/" && !held.contains(from) {
+						return Err(DisasmError::Worker(format!("{from} does not list 0x{ea:x}")));
+					}
+					held.retain(|holder| holder != from && holder != folder);
+					if folder != "/" {
+						held.push(folder.clone());
 					}
 				}
 				DisasmReply::Mutation(MutationResult {

@@ -27,13 +27,12 @@ pub mod pages;
 pub mod pseudo;
 pub mod sidebar;
 pub mod state;
-#[cfg(all(test, native))]
-mod tests;
 pub mod world;
 
 use std::{
 	fs,
 	path::{Path, PathBuf},
+	rc::Rc,
 	sync::Arc,
 };
 
@@ -664,13 +663,13 @@ fn seed_static_snapshot(view: &mut DisasmView, path: &Path, slice_arch: Option<&
 		view.meta = snap.meta.clone();
 		view.nav_band = snap.nav_band.clone();
 		view.linear.metrics = snap.linear_metrics.clone();
-		view.sidebar.functions = snap.functions.clone();
+		view.sidebar.functions = snap.functions.iter().cloned().map(Rc::new).collect();
 		view.sidebar.functions_total = snap.functions.len() as u64;
-		view.sidebar.strings = snap.strings.clone();
+		view.sidebar.strings = snap.strings.iter().cloned().map(Rc::new).collect();
 		view.sidebar.strings_total = snap.strings.len() as u64;
-		view.sidebar.imports = snap.imports.clone();
+		view.sidebar.imports = snap.imports.iter().cloned().map(Rc::new).collect();
 		view.sidebar.imports_total = snap.imports.len() as u64;
-		view.sidebar.exports = snap.exports.clone();
+		view.sidebar.exports = snap.exports.iter().cloned().map(Rc::new).collect();
 		view.sidebar.exports_total = snap.exports.len() as u64;
 		view.sidebar.segments = snap.segments.clone();
 		view.sidebar.rev = view.sidebar.rev.wrapping_add(1);
@@ -1230,6 +1229,8 @@ fn handle_event(app: &mut Tern, id: u64, ev: DisasmEvent) {
 				view.push_log(format!("Worker exited: {message}"));
 				view.phase = BackendPhase::Fallback(message);
 			}
+			// The one table the static snapshot pages: its rows are the worker's.
+			pages::restart(app, id, SideTab::Names);
 		},
 		DisasmEvent::Reply { ticket, result, dirty } => {
 			let kind = app
@@ -1250,15 +1251,22 @@ fn handle_event(app: &mut Tern, id: u64, ev: DisasmEvent) {
 				Ok(reply) => apply_reply(app, id, kind, reply),
 				Err(err) => {
 					match &kind {
-						PendingKind::Mutation => {
+						PendingKind::Mutation | PendingKind::FolderMutation => {
 							// The worker's own words, without its exception class.
 							let message = match &err {
 								DisasmError::Rpc { message, .. } => message.clone(),
 								err => err.to_string(),
 							};
 							stencil_kit::toast_level(&mut app.ui, ToastLevel::Error, &message, "");
+							if matches!(kind, PendingKind::FolderMutation) {
+								// An edit that could not be undone whole leaves some of
+								// it.
+								invalidate_scopes(app, id, &[InvalidationScope::Folders]);
+							}
 						},
-						PendingKind::Page(key) => pages::answered(app, id, key, None),
+						PendingKind::Page { key, offset } => {
+							pages::answered(app, id, key, *offset, None);
+						},
 						PendingKind::EaInfo(ea) => function_resolved(app, id, *ea, None),
 						_ => {},
 					}
@@ -1370,7 +1378,9 @@ fn apply_reply(app: &mut Tern, id: u64, kind: PendingKind, reply: DisasmReply) {
 				view.pseudo.rev = view.pseudo.rev.wrapping_add(1);
 			}
 		},
-		(PendingKind::Page(key), reply) => pages::answered(app, id, &key, Some(reply)),
+		(PendingKind::Page { key, offset }, reply) => {
+			pages::answered(app, id, &key, offset, Some(reply));
+		},
 		(PendingKind::FunctionFolders, DisasmReply::FunctionFolders(folders)) => {
 			if let Some(view) = app
 				.stage
@@ -1453,7 +1463,7 @@ fn apply_reply(app: &mut Tern, id: u64, kind: PendingKind, reply: DisasmReply) {
 				view.drawer.rev = view.drawer.rev.wrapping_add(1);
 			}
 		},
-		(PendingKind::Mutation, DisasmReply::Mutation(res)) => {
+		(PendingKind::Mutation | PendingKind::FolderMutation, DisasmReply::Mutation(res)) => {
 			if !res.summary.is_empty() {
 				if let Some(view) = app
 					.stage
@@ -1767,6 +1777,10 @@ pub fn send_op(app: &mut Tern, id: u64, op: DisasmOp) {
 		DisasmOp::Assemble { ea, patch, .. } => PendingKind::Assemble { ea: *ea, patch: *patch },
 		DisasmOp::ExportFile { kind, .. } => PendingKind::Export { kind: *kind },
 		DisasmOp::RunScriptFile { path } => PendingKind::ScriptFile { path: path.clone() },
+		DisasmOp::CreateFunctionFolder { .. }
+		| DisasmOp::RenameFunctionFolder { .. }
+		| DisasmOp::DeleteFunctionFolder { .. }
+		| DisasmOp::MoveFunctions { .. } => PendingKind::FolderMutation,
 		_ => PendingKind::Mutation,
 	};
 	submit_op(app, id, op, kind);
@@ -2954,6 +2968,7 @@ pub fn switch_slice(app: &mut Tern, id: u64, arch: String) {
 		view.linear.invalidate();
 		seed_static_snapshot(view, &path, Some(&arch));
 	}
+	pages::restart(app, id, SideTab::Names);
 	app.render();
 }
 

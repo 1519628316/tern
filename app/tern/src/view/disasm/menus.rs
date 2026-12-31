@@ -10,8 +10,8 @@
 //! bookmarks), and the address-space navigation band.
 
 use stencil_disasm::{
-	DataKind, DisasmOp, ExportKind, FindNextKind, LocalVarInfo, OperandRepr, SearchKind,
-	StringEncoding, TokenKind,
+	DataKind, DisasmOp, ExportKind, FindNextKind, FunctionLink, LocalVarInfo, OperandRepr,
+	SearchKind, StringEncoding, TokenKind,
 };
 use stencil_kit::{MenuChild, MenuItem, ToastLevel};
 use stencil_ui::{Document, NodeId};
@@ -1481,7 +1481,16 @@ pub fn hex_byte(app: &mut Tern, id: u64, x: f32, y: f32, ea: u64, hex_sel: &str,
 
 /// Opens the right-click context menu for a function row in the Navigator
 /// sidebar.
-pub fn function_row(app: &mut Tern, id: u64, row: NodeId, x: f32, y: f32, ea: u64, name: String) {
+pub fn function_row(
+	app: &mut Tern,
+	id: u64,
+	row: NodeId,
+	x: f32,
+	y: f32,
+	link: FunctionLink,
+	name: String,
+) {
+	let ea = link.ea;
 	let ea_str = fmt_ea(app, id, ea);
 	let bookmarked = is_bookmarked(app, id, ea);
 	let name_for_rename = name.clone();
@@ -1603,7 +1612,7 @@ pub fn function_row(app: &mut Tern, id: u64, row: NodeId, x: f32, y: f32, ea: u6
 			}),
 	];
 
-	if let Some(folders) = build_folder_submenu(app, id, row, ea) {
+	if let Some(folders) = build_folder_submenu(app, id, row, link) {
 		// Beside the other edits, before Copy and Delete.
 		items.insert(items.len() - 4, folders);
 	}
@@ -1611,31 +1620,32 @@ pub fn function_row(app: &mut Tern, id: u64, row: NodeId, x: f32, y: f32, ea: u6
 	view_menus::open_at(app, x, y, items);
 }
 
-/// "Move to folder" for the function at `ea`, where the backend has folders.
-fn build_folder_submenu(app: &Tern, id: u64, row: NodeId, ea: u64) -> Option<MenuItem> {
+/// "Move to folder" for one entry of a function, where the backend has folders.
+fn build_folder_submenu(app: &Tern, id: u64, row: NodeId, link: FunctionLink) -> Option<MenuItem> {
 	let view = app
 		.stage
 		.registered::<crate::view::disasm::DisasmView>(id)?;
 	if !view.meta.capabilities.function_folders {
 		return None;
 	}
-	let current = view.sidebar.function(ea).and_then(|f| f.folder.as_deref());
+	let current = link.folder.clone();
+	let moved = link.clone();
 	let move_to = |item: MenuItem, folder: String| {
+		let op = DisasmOp::MoveFunctions { functions: vec![moved.clone()], folder };
 		item.on_click(move |doc: &mut Document| {
-			let folder = folder.clone();
-			crate::view::defer(doc, move |app| {
-				super::send_op(app, id, DisasmOp::MoveFunctions { functions: vec![ea], folder });
-			});
+			let op = op.clone();
+			crate::view::defer(doc, move |app| super::send_op(app, id, op));
 		})
 	};
 	let mut items = vec![
 		MenuItem::new(stencil_i18n::tr!("disasm.new_folder"))
 			.lead(Icon::FolderPlus)
 			.on_click(move |doc: &mut Document| {
-				crate::view::defer(doc, move |app| new_folder(app, id, row, "/", vec![ea]));
+				let link = link.clone();
+				crate::view::defer(doc, move |app| new_folder(app, id, row, "/", vec![link]));
 			}),
 	];
-	if current.is_some() {
+	if current != "/" {
 		items.push(move_to(
 			MenuItem::new(stencil_i18n::tr!("disasm.remove_from_folder")).lead(Icon::FolderMinus),
 			String::from("/"),
@@ -1648,7 +1658,7 @@ fn build_folder_submenu(app: &Tern, id: u64, row: NodeId, ea: u64) -> Option<Men
 		items.push(move_to(
 			MenuItem::new(folder.path.trim_start_matches('/'))
 				.lead(Icon::Folder)
-				.checked(current == Some(folder.path.as_str())),
+				.checked(current == folder.path),
 			folder.path.clone(),
 		));
 	}
@@ -1657,7 +1667,13 @@ fn build_folder_submenu(app: &Tern, id: u64, row: NodeId, ea: u64) -> Option<Men
 
 /// Asks, under `anchor`, for the name of a new folder inside `parent`, moving
 /// `functions` into it.
-pub fn new_folder(app: &mut Tern, id: u64, anchor: NodeId, parent: &str, functions: Vec<u64>) {
+pub fn new_folder(
+	app: &mut Tern,
+	id: u64,
+	anchor: NodeId,
+	parent: &str,
+	functions: Vec<FunctionLink>,
+) {
 	let edit = FolderEdit::Create { parent: parent.to_owned(), functions };
 	view_menus::name_function_folder(app, id, anchor, edit);
 }

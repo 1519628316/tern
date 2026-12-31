@@ -11,11 +11,12 @@
 //! an inline Type Layout Inspector + C Declaration editor, Type Library /
 //! FLIRT Signature controls, and persistent address bookmarks.
 
-use std::{borrow::Cow, fmt::Write as _, rc::Rc};
+use std::{borrow::Cow, cell::OnceCell, fmt::Write as _, rc::Rc};
 
 use stencil_disasm::{
-	DisasmOp, ExportInfo, FunctionFolder, FunctionInfo, ImportInfo, ListSort, NameInfo, ProblemInfo,
-	SegmentInfo, StringInfo, TypeDetail, TypeKind, TypeSummary, static_list_names,
+	DisasmOp, ExportInfo, FunctionFolder, FunctionInfo, FunctionLink, ImportInfo, ListSort,
+	NameInfo, PagedList, ProblemInfo, SegmentInfo, StringInfo, TypeDetail, TypeKind, TypeSummary,
+	static_list_names,
 };
 use stencil_kit::{LISTBOX_PAGE, TreeNav, TreeNavAction, TreeNavRow};
 use stencil_ui::{
@@ -24,7 +25,9 @@ use stencil_ui::{
 };
 use tern_icons::Icon;
 
-use super::{ActiveModal, BackendPhase, DisasmView, PendingKind, SidebarState, pages};
+use super::{
+	ActiveModal, BackendPhase, DisasmView, PendingKind, SidebarState, pages, state::fmt_ea,
+};
 use crate::{
 	session::{
 		Pane,
@@ -58,7 +61,7 @@ enum SideAct {
 	Jump(u64),
 	FunctionMenu {
 		row:  NodeId,
-		ea:   u64,
+		link: FunctionLink,
 		name: String,
 		x:    f32,
 		y:    f32,
@@ -161,7 +164,7 @@ enum SideRowClick {
 
 #[derive(Clone)]
 enum SideRowContext {
-	Function { ea: u64, name: String },
+	Function { link: FunctionLink, name: String },
 	Name { ea: u64, name: String },
 	String { ea: u64, text: String },
 	Type { name: String, c_decl: Option<String> },
@@ -192,24 +195,114 @@ enum SideTarget {
 }
 
 impl SideTarget {
-	fn selected(self, selection: SideSelection, index: usize) -> bool {
-		selection.filtered == Some(index)
-			|| match self {
-				Self::Address(ea) => ea == selection.cursor,
-				Self::Function(ea) => Some(ea) == selection.function,
-				Self::Segment(start, end) => (start..end).contains(&selection.cursor),
-				Self::Type(active) => active,
-				Self::None => false,
-			}
+	/// Whether the view is at what the row stands for.
+	fn current(self, selection: SideSelection) -> bool {
+		match self {
+			Self::Address(ea) => ea == selection.cursor,
+			Self::Function(ea) => Some(ea) == selection.function,
+			Self::Segment(start, end) => (start..end).contains(&selection.cursor),
+			Self::Type(active) => active,
+			Self::None => false,
+		}
 	}
+}
+
+/// What the text of every row depends on besides its item.
+#[derive(Clone, Copy, Default)]
+struct RowFormat {
+	demangle: bool,
+	bitness:  u32,
+}
+
+/// What a row stands for.
+enum SideItem {
+	Function(Rc<FunctionInfo>),
+	Name(Rc<NameInfo>),
+	Text(Rc<StringInfo>),
+	/// A type and, once its details are loaded, its C declaration.
+	Type(Rc<TypeSummary>, Option<String>),
+	Import(Rc<ImportInfo>),
+	Export(Rc<ExportInfo>),
+	Problem(Rc<ProblemInfo>),
+	/// A row of a table short enough to format whole, or not of an item.
+	Formatted(SideRowData),
+}
+
+/// A row of a table. Tables run to hundreds of thousands of rows, so one is
+/// formatted when it first shows.
+struct SideRow {
+	key:       u64,
+	/// Folders around the row.
+	depth:     u16,
+	target:    SideTarget,
+	item:      SideItem,
+	formatted: OnceCell<SideRowData>,
+}
+
+impl SideRow {
+	const fn new(key: u64, target: SideTarget, item: SideItem) -> Self {
+		Self { key, depth: 0, target, item, formatted: OnceCell::new() }
+	}
+
+	/// What the row shows and does.
+	fn data(&self, format: RowFormat) -> &SideRowData {
+		let make = |make: &dyn Fn() -> SideRowData| self.formatted.get_or_init(make);
+		match &self.item {
+			SideItem::Formatted(data) => data,
+			SideItem::Function(f) => make(&|| function_data(f, format)),
+			SideItem::Name(n) => make(&|| name_data(n, format)),
+			SideItem::Text(s) => make(&|| string_data(s, format)),
+			SideItem::Type(t, c_decl) => make(&|| type_data(t, c_decl.clone())),
+			SideItem::Import(i) => make(&|| import_data(i, format)),
+			SideItem::Export(e) => make(&|| export_data(e, format)),
+			SideItem::Problem(p) => make(&|| problem_data(p, format)),
+		}
+	}
+
+	/// Whether the row is an open folder; `None` for any other row.
+	const fn folder_open(&self) -> Option<bool> {
+		match &self.item {
+			SideItem::Formatted(SideRowData { lead: SideLeadData::Folder { open }, .. }) => {
+				Some(*open)
+			},
+			_ => None,
+		}
+	}
+
+	/// The list whose rows not loaded yet the row stands for.
+	const fn unloaded(&self) -> Option<&Option<String>> {
+		match &self.item {
+			SideItem::Formatted(SideRowData { click: SideRowClick::Unloaded(folder), .. }) => {
+				Some(folder)
+			},
+			_ => None,
+		}
+	}
+
+	/// How the row at `index` is marked. A tree has one selection, the row the
+	/// arrow keys are on; until they are on one, what the view is at stands out.
+	fn mark(&self, selection: SideSelection, index: usize) -> RowMark {
+		let current = self.target.current(selection);
+		let on = match selection.row {
+			Some(key) => key == self.key,
+			None => current || selection.filtered == Some(index),
+		};
+		RowMark { on, current, selected: selection.row == Some(self.key) }
+	}
+}
+
+#[derive(Clone, Copy, Hash)]
+struct RowMark {
+	/// Stands out.
+	on:       bool,
+	/// The view is at it.
+	current:  bool,
+	/// The arrow keys are on it.
+	selected: bool,
 }
 
 #[derive(Clone)]
 struct SideRowData {
-	key:     u64,
-	/// Folders around the row.
-	depth:   u16,
-	target:  SideTarget,
 	tip:     String,
 	lead:    SideLeadData,
 	label:   String,
@@ -218,12 +311,6 @@ struct SideRowData {
 	bm_edit: Option<(u64, String)>,
 	click:   SideRowClick,
 	context: SideRowContext,
-}
-
-impl SideRowData {
-	fn selected(&self, selection: SideSelection, index: usize) -> bool {
-		selection.row == Some(self.key) || self.target.selected(selection, index)
-	}
 }
 
 #[derive(Clone)]
@@ -271,7 +358,7 @@ struct TypeDetailData {
 enum SideBodyData {
 	Standard {
 		empty:  Option<Cow<'static, str>>,
-		rows:   Rc<Vec<SideRowData>>,
+		rows:   Rc<Vec<SideRow>>,
 		footer: Option<SideFooterData>,
 	},
 	Libs {
@@ -305,6 +392,7 @@ struct SidebarProps {
 	can_folder:    bool,
 	/// The rows are folders and what they hold.
 	tree:          bool,
+	format:        RowFormat,
 	body:          SideBodyData,
 	type_detail:   Option<TypeDetailData>,
 }
@@ -337,10 +425,7 @@ impl SidebarPane {
 		let end = (visible.end + ROWS_AHEAD).min(rows.len());
 		let unloaded: Vec<Option<String>> = rows[visible.start.min(end)..end]
 			.iter()
-			.filter_map(|row| match &row.click {
-				SideRowClick::Unloaded(folder) => Some(folder.clone()),
-				_ => None,
-			})
+			.filter_map(|row| row.unloaded().cloned())
 			.collect();
 		let tab = state.props.tab;
 		for folder in unloaded {
@@ -378,7 +463,7 @@ impl RetainedComponent for SidebarPane {
 		let stride = doc.zoom_of(root).factor() * ROW_H;
 		let p = &state.props;
 		let selection = state.selection;
-		let tree = p.tree;
+		let (tree, format) = (p.tree, p.format);
 		// What the rows are drawn from, besides their place and the selection.
 		let filled = (p.revision.0, p.revision.2, p.revision.3, p.revision.4);
 		let table = match &p.body {
@@ -505,26 +590,25 @@ impl RetainedComponent for SidebarPane {
 								SideBodyData::Standard { empty: Some(msg), .. } => <div class="da-side-empty">{msg.as_ref()}</div>,
 								SideBodyData::Standard { rows, .. } => {
 									<VirtualList ref={&mut *list_ref} class="da-side-rows" selection={ItemSelection::Widget}
-										rows={rows.iter().enumerate().map(|(i, row)| (row.key, stencil_hash::hash((filled, i, row.selected(selection, i)))))}
+										rows={rows.iter().enumerate().map(|(i, row)| (row.key, stencil_hash::hash((filled, i, row.mark(selection, i)))))}
 										estimate={move |_, _| stride}>
-										|i, _key| <div class="da-row da-srow" class:on={data[i].selected(selection, i)}
+										|i, _key| <div class="da-row da-srow" class:on={data[i].mark(selection, i).on}
+											class:is-current={tree && data[i].mark(selection, i).current}
 											id={tree.then(|| row_id(root, data[i].key))}
 											role={tree.then_some("treeitem")}
 											aria-level={tree.then(|| (data[i].depth + 1).to_string())}
-											aria-selected={tree.then(|| if data[i].selected(selection, i) { "true" } else { "false" })}
-											class:da-srow-folder={matches!(data[i].lead, SideLeadData::Folder { .. })}
+											aria-selected={tree.then(|| if data[i].mark(selection, i).selected { "true" } else { "false" })}
+											aria-current={(tree && data[i].mark(selection, i).current).then_some("true")}
+											class:da-srow-folder={data[i].folder_open().is_some()}
 											style:padding-left={Length::Px(ROW_PAD + INDENT * f32::from(data[i].depth))}
-											aria-expanded={match data[i].lead {
-												SideLeadData::Folder { open } => Some(if open { "true" } else { "false" }),
-												_ => None,
-											}}
-											title={data[i].tip.clone()}
+											aria-expanded={data[i].folder_open().map(|open| if open { "true" } else { "false" })}
+											title={data[i].data(format).tip.clone()}
 											on:click={move |doc, _| {
 												if let Some(st) = doc.component_state::<Self>(root)
 													&& let SideBodyData::Standard { rows, .. } = &st.props.body
 													&& let Some(r) = rows.get(i)
 												{
-													let act = match &r.click {
+													let act = match &r.data(st.props.format).click {
 														SideRowClick::Jump(ea) => SideAct::Jump(*ea),
 														SideRowClick::TypeDetail(name) => SideAct::RequestTypeDetail(name.clone()),
 														SideRowClick::Folder(path) => SideAct::ToggleFolder(path.clone()),
@@ -543,8 +627,8 @@ impl RetainedComponent for SidebarPane {
 													&& let SideBodyData::Standard { rows, .. } = &st.props.body
 													&& let Some(r) = rows.get(i)
 												{
-													let act = match &r.context {
-														SideRowContext::Function { ea, name } => SideAct::FunctionMenu { row: ev.current, ea: *ea, name: name.clone(), x: ev.x, y: ev.y },
+													let act = match &r.data(st.props.format).context {
+														SideRowContext::Function { link, name } => SideAct::FunctionMenu { row: ev.current, link: link.clone(), name: name.clone(), x: ev.x, y: ev.y },
 														SideRowContext::Name { ea, name } => SideAct::NameMenu { ea: *ea, name: name.clone(), x: ev.x, y: ev.y },
 														SideRowContext::String { ea, text } => SideAct::StringMenu { ea: *ea, text: text.clone(), x: ev.x, y: ev.y },
 														SideRowContext::Type { name, c_decl } => SideAct::TypeMenu { name: name.clone(), c_decl: c_decl.clone(), x: ev.x, y: ev.y },
@@ -558,7 +642,7 @@ impl RetainedComponent for SidebarPane {
 													doc.emit(root, act);
 												}
 											}}>
-											match data[i].lead {
+											match data[i].data(format).lead {
 												SideLeadData::Dot { is_lib, is_thunk, is_noreturn } => {
 													<span class="da-srow-ico" aria-hidden="true">
 														<span class="da-srow-dot" class:is-lib={is_lib} class:is-thunk={is_thunk}
@@ -585,15 +669,15 @@ impl RetainedComponent for SidebarPane {
 													<span class="da-srow-ico" aria-hidden="true"/>
 												},
 											}
-											<span class={if data[i].is_str { "da-srow-lbl da-srow-str" } else { "da-srow-lbl" }}>{data[i].label.clone()}</span>
-											if data[i].bm_edit.is_some() {
+											<span class={if data[i].data(format).is_str { "da-srow-lbl da-srow-str" } else { "da-srow-lbl" }}>{data[i].data(format).label.clone()}</span>
+											if data[i].data(format).bm_edit.is_some() {
 												<span class="da-srow-acts">
 													<button class="da-row-del" title={stencil_i18n::tr!("disasm.edit_bookmark_note")} aria-label={stencil_i18n::tr!("disasm.edit_bookmark_note")}
 														on:click={move |doc, ev| {
 															ev.stop();
 															if let Some(st) = doc.component_state::<Self>(root)
 																&& let SideBodyData::Standard { rows, .. } = &st.props.body
-																&& let Some((ea, note)) = rows.get(i).and_then(|r| r.bm_edit.as_ref())
+																&& let Some((ea, note)) = rows.get(i).and_then(|r| r.data(st.props.format).bm_edit.as_ref())
 															{
 																doc.emit(root, SideAct::EditBookmark { ea: *ea, note: note.clone() });
 															}
@@ -603,14 +687,14 @@ impl RetainedComponent for SidebarPane {
 															ev.stop();
 															if let Some(st) = doc.component_state::<Self>(root)
 																&& let SideBodyData::Standard { rows, .. } = &st.props.body
-																&& let Some((ea, _)) = rows.get(i).and_then(|r| r.bm_edit.as_ref())
+																&& let Some((ea, _)) = rows.get(i).and_then(|r| r.data(st.props.format).bm_edit.as_ref())
 															{
 																doc.emit(root, SideAct::ToggleBookmark(*ea));
 															}
 														}}><i:x/></button>
 												</span>
 											}
-											<span class="da-srow-meta">{data[i].meta.clone()}</span>
+											<span class="da-srow-meta">{data[i].data(format).meta.clone()}</span>
 										</div>
 									</VirtualList>
 								},
@@ -875,8 +959,8 @@ fn handle_action(app: &mut Tern, id: u64, act: &SideAct) {
 		SideAct::CycleSort => cycle_sort(app, id),
 		SideAct::CycleSidebar => super::cycle_sidebar(app, id),
 		SideAct::Jump(ea) => super::jump_to(app, id, *ea),
-		SideAct::FunctionMenu { row, ea, name, x, y } => {
-			super::menus::function_row(app, id, *row, *x, *y, *ea, name.clone());
+		SideAct::FunctionMenu { row, link, name, x, y } => {
+			super::menus::function_row(app, id, *row, *x, *y, link.clone(), name.clone());
 		},
 		SideAct::NameMenu { ea, name, x, y } => {
 			super::menus::name_row(app, id, *x, *y, *ea, name.clone());
@@ -992,7 +1076,12 @@ pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 		&& let Some(snap) = &view.static_snap
 	{
 		let filter = (!view.sidebar.filter.trim().is_empty()).then_some(view.sidebar.filter.trim());
-		view.names = static_list_names(snap, 0, pages::PAGE as u32, filter, view.sidebar.sort);
+		let page = static_list_names(snap, 0, pages::PAGE as u32, filter, view.sidebar.sort);
+		view.names = PagedList {
+			total:  page.total,
+			offset: 0,
+			items:  page.items.into_iter().map(Rc::new).collect(),
+		};
 	}
 
 	let revision = (
@@ -1015,7 +1104,10 @@ pub fn sync(ui: &mut Document, view: &mut DisasmView, block: &DisasmBlock) {
 		cursor:   view.cursor_ea,
 		function: view.current_func_ea,
 		filtered: (!view.sidebar.filter.trim().is_empty()).then_some(view.sidebar.selected_idx),
-		row:      view.sidebar.tree_row,
+		row:      view
+			.sidebar
+			.tree_row
+			.filter(|_| shows_tree(view, block.side_tab)),
 	};
 	ui.memo::<SideSelection, _>(root, selection, |ui, root| {
 		let list = ui.update_component::<SidebarPane, _>(root, |_, pane| {
@@ -1060,8 +1152,8 @@ fn sidebar_props(
 		(SideBodyData::default(), None)
 	} else {
 		let body = match tab {
-			SideTab::Functions => build_functions(view, block),
-			SideTab::Names => build_names(view, block),
+			SideTab::Functions => build_functions(view),
+			SideTab::Names => build_names(view),
 			SideTab::Strings => build_strings(view),
 			SideTab::Types => build_types(view),
 			SideTab::Imports => build_imports(view),
@@ -1094,12 +1186,16 @@ fn sidebar_props(
 			.rows_query(tab, view.phase == BackendPhase::Ready),
 		named_only: view.sidebar.named_only,
 		can_folder: view.phase == BackendPhase::Ready && view.meta.capabilities.function_folders,
-		tree: tab == SideTab::Functions
-			&& view.phase == BackendPhase::Ready
-			&& view.sidebar.shows_folders(),
+		tree: shows_tree(view, tab),
+		format: RowFormat { demangle: block.demangle, bitness: view.meta.bitness },
 		body,
 		type_detail,
 	}
+}
+
+/// Whether the rows of `tab` are folders and what they hold.
+fn shows_tree(view: &DisasmView, tab: SideTab) -> bool {
+	tab == SideTab::Functions && view.phase == BackendPhase::Ready && view.sidebar.shows_folders()
 }
 
 const fn tab_icon(tab: SideTab) -> Icon {
@@ -1133,22 +1229,38 @@ const fn name_kind_icon(kind: &str) -> Icon {
 	}
 }
 
-fn build_functions(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
+/// The rows of a table that has `total`, the last one standing for those not
+/// loaded; `empty` shows when it has none.
+fn table(mut rows: Vec<SideRow>, total: u64, empty: &'static str) -> SideBodyData {
+	let shown = rows.len();
+	if shown == 0 {
+		return SideBodyData::Standard {
+			empty:  Some(empty.into()),
+			rows:   Rc::new(rows),
+			footer: None,
+		};
+	}
+	if (shown as u64) < total {
+		rows.push(unloaded_row(None, 0));
+	}
+	SideBodyData::Standard {
+		empty:  None,
+		rows:   Rc::new(rows),
+		footer: Some(SideFooterData { shown, total: total.max(shown as u64), show_rebase: false }),
+	}
+}
+
+fn build_functions(view: &DisasmView) -> SideBodyData {
 	let side = &view.sidebar;
 	let mut out = Vec::new();
 	let (mut shown, mut total) = (0, 0);
 	if view.phase == BackendPhase::Ready {
 		if side.shows_folders() {
-			push_folders(view, block, &mut 0, "/", 0, &mut out);
+			push_folders(side, &mut 0, "/", 0, &mut out);
 			total = side.folders.iter().map(|f| f.functions).sum();
 			shown = side.open_folders.values().map(|l| l.items.len()).sum();
 		}
-		out.extend(
-			side
-				.functions
-				.iter()
-				.map(|f| function_row(view, block, f, 0)),
-		);
+		out.extend(side.functions.iter().map(|f| function_row(f, None, 0)));
 		if (side.functions.len() as u64) < side.functions_total {
 			out.push(unloaded_row(None, 0));
 		}
@@ -1156,7 +1268,7 @@ fn build_functions(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 		total += side.functions_total;
 	} else {
 		let q = side.filter.trim().to_ascii_lowercase();
-		let mut rows: Vec<&FunctionInfo> = side
+		let mut rows: Vec<&Rc<FunctionInfo>> = side
 			.functions
 			.iter()
 			.filter(|f| !side.named_only || f.is_named())
@@ -1173,7 +1285,7 @@ fn build_functions(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 		sort_functions(&mut rows, side.sort);
 		shown = rows.len();
 		total = shown as u64;
-		out.extend(rows.into_iter().map(|f| function_row(view, block, f, 0)));
+		out.extend(rows.into_iter().map(|f| function_row(f, None, 0)));
 	}
 	if out.is_empty() {
 		return SideBodyData::Standard {
@@ -1192,39 +1304,36 @@ fn build_functions(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 /// Adds the folders directly inside `parent`, from `at` on, each with what it
 /// holds when open: its folders, then its functions.
 fn push_folders(
-	view: &DisasmView,
-	block: &DisasmBlock,
+	side: &SidebarState,
 	at: &mut usize,
 	parent: &str,
 	depth: u16,
-	out: &mut Vec<SideRowData>,
+	out: &mut Vec<SideRow>,
 ) {
-	let side = &view.sidebar;
 	while let Some(folder) = side.folders.get(*at)
 		&& FunctionFolder::parent(&folder.path) == parent
 	{
 		*at += 1;
 		let open = side.open_folders.get(&folder.path);
-		out.push(SideRowData {
-			depth,
-			key: stencil_hash::hash(("folder", &folder.path)),
-			target: SideTarget::None,
-			tip: folder.path.trim_start_matches('/').to_owned(),
-			lead: SideLeadData::Folder { open: open.is_some() },
-			label: folder.name().to_owned(),
-			is_str: false,
-			meta: folder.functions.to_string(),
+		let key = stencil_hash::hash(("folder", &folder.path));
+		let data = SideRowData {
+			tip:     folder.path.trim_start_matches('/').to_owned(),
+			lead:    SideLeadData::Folder { open: open.is_some() },
+			label:   folder.name().to_owned(),
+			is_str:  false,
+			meta:    folder.functions.to_string(),
 			bm_edit: None,
-			click: SideRowClick::Folder(folder.path.clone()),
+			click:   SideRowClick::Folder(folder.path.clone()),
 			context: SideRowContext::Folder(folder.path.clone()),
-		});
+		};
+		out.push(SideRow { depth, ..SideRow::new(key, SideTarget::None, SideItem::Formatted(data)) });
 		if let Some(list) = open {
-			push_folders(view, block, at, &folder.path, depth + 1, out);
+			push_folders(side, at, &folder.path, depth + 1, out);
 			out.extend(
 				list
 					.items
 					.iter()
-					.map(|f| function_row(view, block, f, depth + 1)),
+					.map(|f| function_row(f, Some(&folder.path), depth + 1)),
 			);
 			if (list.items.len() as u64) < list.total
 				|| (list.items.is_empty() && side.is_loading(SideTab::Functions, Some(&folder.path)))
@@ -1245,35 +1354,37 @@ fn push_folders(
 }
 
 /// The row standing for the rest of the table, or of `folder`.
-fn unloaded_row(folder: Option<&str>, depth: u16) -> SideRowData {
-	SideRowData {
-		depth,
-		key: stencil_hash::hash(("unloaded", folder)),
-		target: SideTarget::None,
-		tip: String::new(),
-		lead: SideLeadData::Loading,
-		label: stencil_i18n::tr!("disasm.loading").to_string(),
-		is_str: false,
-		meta: String::new(),
+fn unloaded_row(folder: Option<&str>, depth: u16) -> SideRow {
+	let key = stencil_hash::hash(("unloaded", folder));
+	let data = SideRowData {
+		tip:     String::new(),
+		lead:    SideLeadData::Loading,
+		label:   stencil_i18n::tr!("disasm.loading").to_string(),
+		is_str:  false,
+		meta:    String::new(),
 		bm_edit: None,
-		click: SideRowClick::Unloaded(folder.map(str::to_owned)),
+		click:   SideRowClick::Unloaded(folder.map(str::to_owned)),
 		context: SideRowContext::None,
-	}
+	};
+	SideRow { depth, ..SideRow::new(key, SideTarget::None, SideItem::Formatted(data)) }
 }
 
-fn function_row(
-	view: &DisasmView,
-	block: &DisasmBlock,
-	f: &FunctionInfo,
-	depth: u16,
-) -> SideRowData {
-	let display = if block.demangle {
+/// The row of a function in the list of `folder` (`None`: the table's own). A
+/// function in several folders has one in each.
+fn function_row(f: &Rc<FunctionInfo>, folder: Option<&str>, depth: u16) -> SideRow {
+	let key = folder.map_or(f.ea, |folder| stencil_hash::hash((folder, f.ea)));
+	let item = SideItem::Function(Rc::clone(f));
+	SideRow { depth, ..SideRow::new(key, SideTarget::Function(f.ea), item) }
+}
+
+fn function_data(f: &FunctionInfo, format: RowFormat) -> SideRowData {
+	let display = if format.demangle {
 		f.demangled.as_deref().unwrap_or(&f.name)
 	} else {
 		f.name.as_str()
 	};
 	let size_str = format_bytes(f.size);
-	let mut tip = format!("{display} · {} · {size_str}", view.fmt_ea(f.ea));
+	let mut tip = format!("{display} · {} · {size_str}", fmt_ea(format.bitness, f.ea));
 	if f.xrefs > 0 {
 		let _ = write!(tip, " · {} xrefs", f.xrefs);
 	}
@@ -1284,10 +1395,8 @@ fn function_row(
 		let _ = write!(tip, " · {}", folder.trim_start_matches('/'));
 	}
 	let flagged = |flag: &str| f.flags.iter().any(|fl| fl == flag);
+	let folder = f.folder.clone().unwrap_or_else(|| String::from("/"));
 	SideRowData {
-		depth,
-		key: f.ea,
-		target: SideTarget::Function(f.ea),
 		tip,
 		lead: SideLeadData::Dot {
 			is_lib:      flagged("lib"),
@@ -1299,94 +1408,58 @@ fn function_row(
 		meta: size_str,
 		bm_edit: None,
 		click: SideRowClick::Jump(f.ea),
-		context: SideRowContext::Function { ea: f.ea, name: f.name.clone() },
+		context: SideRowContext::Function {
+			link: FunctionLink { ea: f.ea, folder },
+			name: f.name.clone(),
+		},
 	}
 }
 
-fn build_names(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
-	let q = view.sidebar.filter.trim().to_ascii_lowercase();
-	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
-
-	let rows: Vec<&NameInfo> = view
+/// The names loaded, which the filter was applied to where they came from: the
+/// worker or the static snapshot.
+fn build_names(view: &DisasmView) -> SideBodyData {
+	let rows = view
 		.names
 		.items
 		.iter()
-		.filter(|n| {
-			if !client_filter {
-				return true;
-			}
-			n.name.to_ascii_lowercase().contains(&q)
-				|| n
-					.demangled
-					.as_deref()
-					.is_some_and(|d| d.to_ascii_lowercase().contains(&q))
-				|| n.seg.to_ascii_lowercase().contains(&q)
-				|| n.kind.to_ascii_lowercase().contains(&q)
-				|| format!("0x{:x}", n.ea).contains(&q)
-		})
-		.collect();
-
-	let total = if client_filter {
-		rows.len() as u64
-	} else {
-		view.names.total.max(rows.len() as u64)
-	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No matching names.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let mut out: Vec<SideRowData> = rows
-		.into_iter()
 		.map(|n| {
-			let display = if block.demangle {
-				n.demangled
-					.as_deref()
-					.filter(|d| !d.is_empty())
-					.unwrap_or(&n.name)
-			} else {
-				n.name.as_str()
-			};
-			let ea_str = view.fmt_ea(n.ea);
-			let mut tip = if display != n.name {
-				format!("{display} ({}) · {ea_str}", n.name)
-			} else {
-				format!("{display} · {ea_str}")
-			};
-			if !n.seg.is_empty() {
-				let _ = write!(tip, " · {}", n.seg);
-			}
-			if !n.kind.is_empty() {
-				let _ = write!(tip, " · {}", n.kind);
-			}
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash((n.ea, &n.name)),
-				target: SideTarget::Address(n.ea),
-				tip,
-				lead: SideLeadData::Icon { icon: name_kind_icon(&n.kind), cls: "" },
-				label: display.to_owned(),
-				is_str: false,
-				meta: ea_str,
-				bm_edit: None,
-				click: SideRowClick::Jump(n.ea),
-				context: SideRowContext::Name { ea: n.ea, name: n.name.clone() },
-			}
+			let key = stencil_hash::hash((n.ea, &n.name));
+			SideRow::new(key, SideTarget::Address(n.ea), SideItem::Name(Rc::clone(n)))
 		})
 		.collect();
+	table(rows, view.names.total, "No matching names.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn name_data(n: &NameInfo, format: RowFormat) -> SideRowData {
+	let display = if format.demangle {
+		n.demangled
+			.as_deref()
+			.filter(|d| !d.is_empty())
+			.unwrap_or(&n.name)
+	} else {
+		n.name.as_str()
+	};
+	let ea_str = fmt_ea(format.bitness, n.ea);
+	let mut tip = if display != n.name {
+		format!("{display} ({}) · {ea_str}", n.name)
+	} else {
+		format!("{display} · {ea_str}")
+	};
+	if !n.seg.is_empty() {
+		let _ = write!(tip, " · {}", n.seg);
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	if !n.kind.is_empty() {
+		let _ = write!(tip, " · {}", n.kind);
+	}
+	SideRowData {
+		tip,
+		lead: SideLeadData::Icon { icon: name_kind_icon(&n.kind), cls: "" },
+		label: display.to_owned(),
+		is_str: false,
+		meta: ea_str,
+		bm_edit: None,
+		click: SideRowClick::Jump(n.ea),
+		context: SideRowContext::Name { ea: n.ea, name: n.name.clone() },
 	}
 }
 
@@ -1394,7 +1467,7 @@ fn build_strings(view: &DisasmView) -> SideBodyData {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
 
-	let mut rows: Vec<&StringInfo> = view
+	let mut rows: Vec<&Rc<StringInfo>> = view
 		.sidebar
 		.strings
 		.iter()
@@ -1411,65 +1484,44 @@ fn build_strings(view: &DisasmView) -> SideBodyData {
 	}
 
 	let total = if client_filter {
-		rows.len() as u64
+		0
 	} else {
-		view.sidebar.strings_total.max(rows.len() as u64)
+		view.sidebar.strings_total
 	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No matching strings.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let mut out: Vec<SideRowData> = rows
+	let rows = rows
 		.into_iter()
-		.map(|s| {
-			let preview = escape_string_preview(&s.text, 96);
-			let ea_str = view.fmt_ea(s.ea);
-			let meta_str = if s.len > 0 {
-				format_bytes(u64::from(s.len))
-			} else {
-				ea_str.clone()
-			};
-			let enc = if s.encoding.is_empty() {
-				"ascii"
-			} else {
-				s.encoding.as_str()
-			};
-			let mut tip = format!("{} · {ea_str} · {enc}", s.text);
-			if s.len > 0 {
-				let _ = write!(tip, " · {}", format_bytes(u64::from(s.len)));
-			}
-			if s.xrefs > 0 {
-				let _ = write!(tip, " · {} xrefs", s.xrefs);
-			}
-			SideRowData {
-				depth: 0,
-				key: s.ea,
-				target: SideTarget::Address(s.ea),
-				tip,
-				lead: SideLeadData::Icon { icon: Icon::TextQuote, cls: "" },
-				label: preview,
-				is_str: true,
-				meta: meta_str,
-				bm_edit: None,
-				click: SideRowClick::Jump(s.ea),
-				context: SideRowContext::String { ea: s.ea, text: s.text.clone() },
-			}
-		})
+		.map(|s| SideRow::new(s.ea, SideTarget::Address(s.ea), SideItem::Text(Rc::clone(s))))
 		.collect();
+	table(rows, total, "No matching strings.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn string_data(s: &StringInfo, format: RowFormat) -> SideRowData {
+	let ea_str = fmt_ea(format.bitness, s.ea);
+	let enc = if s.encoding.is_empty() {
+		"ascii"
+	} else {
+		s.encoding.as_str()
+	};
+	let mut tip = format!("{} · {ea_str} · {enc}", s.text);
+	if s.len > 0 {
+		let _ = write!(tip, " · {}", format_bytes(u64::from(s.len)));
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	if s.xrefs > 0 {
+		let _ = write!(tip, " · {} xrefs", s.xrefs);
+	}
+	SideRowData {
+		tip,
+		lead: SideLeadData::Icon { icon: Icon::TextQuote, cls: "" },
+		label: escape_string_preview(&s.text, 96),
+		is_str: true,
+		meta: if s.len > 0 {
+			format_bytes(u64::from(s.len))
+		} else {
+			ea_str
+		},
+		bm_edit: None,
+		click: SideRowClick::Jump(s.ea),
+		context: SideRowContext::String { ea: s.ea, text: s.text.clone() },
 	}
 }
 
@@ -1477,7 +1529,7 @@ fn build_types(view: &DisasmView) -> SideBodyData {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
 
-	let mut rows: Vec<&TypeSummary> = view
+	let mut rows: Vec<&Rc<TypeSummary>> = view
 		.sidebar
 		.types
 		.iter()
@@ -1491,62 +1543,42 @@ fn build_types(view: &DisasmView) -> SideBodyData {
 	}
 
 	let total = if client_filter {
-		rows.len() as u64
+		0
 	} else {
-		view.sidebar.types_total.max(rows.len() as u64)
+		view.sidebar.types_total
 	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No local types loaded.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let active_name = view.sidebar.selected_type.as_ref().map(|d| d.name.as_str());
-	let mut out: Vec<SideRowData> = rows
+	let selected = view.sidebar.selected_type.as_ref();
+	let rows = rows
 		.into_iter()
 		.map(|t| {
-			let kind_glyph = type_kind_glyph(t.kind);
-			let size_str = format_bytes(t.size);
-			let mut tip = format!("{} {} · {size_str}", type_kind_label(t.kind), t.name);
-			if t.member_count > 0 {
-				let _ = write!(tip, " · {} fields", t.member_count);
-			}
-			if t.align > 0 {
-				let _ = write!(tip, " · align {}", t.align);
-			}
-			let c_decl = view
-				.sidebar
-				.selected_type
-				.as_ref()
+			let c_decl = selected
 				.filter(|d| d.name == t.name)
 				.map(|d| d.c_decl.clone());
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash(&t.name),
-				target: SideTarget::Type(active_name == Some(t.name.as_str())),
-				tip,
-				lead: SideLeadData::TypeGlyph { glyph: kind_glyph, kind: t.kind },
-				label: t.name.clone(),
-				is_str: false,
-				meta: size_str,
-				bm_edit: None,
-				click: SideRowClick::TypeDetail(t.name.clone()),
-				context: SideRowContext::Type { name: t.name.clone(), c_decl },
-			}
+			let target = SideTarget::Type(c_decl.is_some());
+			SideRow::new(stencil_hash::hash(&t.name), target, SideItem::Type(Rc::clone(t), c_decl))
 		})
 		.collect();
+	table(rows, total, "No local types loaded.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn type_data(t: &TypeSummary, c_decl: Option<String>) -> SideRowData {
+	let size_str = format_bytes(t.size);
+	let mut tip = format!("{} {} · {size_str}", type_kind_label(t.kind), t.name);
+	if t.member_count > 0 {
+		let _ = write!(tip, " · {} fields", t.member_count);
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	if t.align > 0 {
+		let _ = write!(tip, " · align {}", t.align);
+	}
+	SideRowData {
+		tip,
+		lead: SideLeadData::TypeGlyph { glyph: type_kind_glyph(t.kind), kind: t.kind },
+		label: t.name.clone(),
+		is_str: false,
+		meta: size_str,
+		bm_edit: None,
+		click: SideRowClick::TypeDetail(t.name.clone()),
+		context: SideRowContext::Type { name: t.name.clone(), c_decl },
 	}
 }
 
@@ -1587,7 +1619,7 @@ fn build_imports(view: &DisasmView) -> SideBodyData {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
 
-	let mut rows: Vec<&ImportInfo> = view
+	let mut rows: Vec<&Rc<ImportInfo>> = view
 		.sidebar
 		.imports
 		.iter()
@@ -1610,60 +1642,43 @@ fn build_imports(view: &DisasmView) -> SideBodyData {
 	}
 
 	let total = if client_filter {
-		rows.len() as u64
+		0
 	} else {
-		view.sidebar.imports_total.max(rows.len() as u64)
+		view.sidebar.imports_total
 	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No matching imports.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let mut out: Vec<SideRowData> = rows
+	let rows = rows
 		.into_iter()
 		.map(|imp| {
-			let ea_str = view.fmt_ea(imp.ea);
-			let meta_str = if imp.module.is_empty() {
-				ea_str.clone()
-			} else {
-				imp.module.clone()
-			};
-			let mut tip = if imp.module.is_empty() {
-				format!("{} · {ea_str}", imp.name)
-			} else {
-				format!("{}!{} · {ea_str}", imp.module, imp.name)
-			};
-			if imp.xrefs > 0 {
-				let _ = write!(tip, " · {} xrefs", imp.xrefs);
-			}
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash((imp.ea, &imp.module, &imp.name)),
-				target: SideTarget::Address(imp.ea),
-				tip,
-				lead: SideLeadData::Icon { icon: Icon::LogIn, cls: "" },
-				label: imp.name.clone(),
-				is_str: false,
-				meta: meta_str,
-				bm_edit: None,
-				click: SideRowClick::Jump(imp.ea),
-				context: SideRowContext::Symbol { ea: imp.ea, name: imp.name.clone() },
-			}
+			let key = stencil_hash::hash((imp.ea, &imp.module, &imp.name));
+			SideRow::new(key, SideTarget::Address(imp.ea), SideItem::Import(Rc::clone(imp)))
 		})
 		.collect();
+	table(rows, total, "No matching imports.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn import_data(imp: &ImportInfo, format: RowFormat) -> SideRowData {
+	let ea_str = fmt_ea(format.bitness, imp.ea);
+	let mut tip = if imp.module.is_empty() {
+		format!("{} · {ea_str}", imp.name)
+	} else {
+		format!("{}!{} · {ea_str}", imp.module, imp.name)
+	};
+	if imp.xrefs > 0 {
+		let _ = write!(tip, " · {} xrefs", imp.xrefs);
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	SideRowData {
+		tip,
+		lead: SideLeadData::Icon { icon: Icon::LogIn, cls: "" },
+		label: imp.name.clone(),
+		is_str: false,
+		meta: if imp.module.is_empty() {
+			ea_str
+		} else {
+			imp.module.clone()
+		},
+		bm_edit: None,
+		click: SideRowClick::Jump(imp.ea),
+		context: SideRowContext::Symbol { ea: imp.ea, name: imp.name.clone() },
 	}
 }
 
@@ -1671,7 +1686,7 @@ fn build_exports(view: &DisasmView) -> SideBodyData {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty() && view.phase != BackendPhase::Ready;
 
-	let mut rows: Vec<&ExportInfo> = view
+	let mut rows: Vec<&Rc<ExportInfo>> = view
 		.sidebar
 		.exports
 		.iter()
@@ -1696,54 +1711,38 @@ fn build_exports(view: &DisasmView) -> SideBodyData {
 	}
 
 	let total = if client_filter {
-		rows.len() as u64
+		0
 	} else {
-		view.sidebar.exports_total.max(rows.len() as u64)
+		view.sidebar.exports_total
 	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No matching exports.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let mut out: Vec<SideRowData> = rows
+	let rows = rows
 		.into_iter()
 		.map(|exp| {
-			let ea_str = view.fmt_ea(exp.ea);
-			let mut tip = format!("{} · {ea_str}", exp.name);
-			if let Some(ord) = exp.ordinal {
-				let _ = write!(tip, " · #{ord}");
-			}
-			if let Some(fwd) = &exp.forwarder {
-				let _ = write!(tip, " → {fwd}");
-			}
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash((exp.ea, &exp.name, exp.ordinal)),
-				target: SideTarget::Address(exp.ea),
-				tip,
-				lead: SideLeadData::Icon { icon: Icon::LogOut, cls: "" },
-				label: exp.name.clone(),
-				is_str: false,
-				meta: ea_str,
-				bm_edit: None,
-				click: SideRowClick::Jump(exp.ea),
-				context: SideRowContext::Symbol { ea: exp.ea, name: exp.name.clone() },
-			}
+			let key = stencil_hash::hash((exp.ea, &exp.name, exp.ordinal));
+			SideRow::new(key, SideTarget::Address(exp.ea), SideItem::Export(Rc::clone(exp)))
 		})
 		.collect();
+	table(rows, total, "No matching exports.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn export_data(exp: &ExportInfo, format: RowFormat) -> SideRowData {
+	let ea_str = fmt_ea(format.bitness, exp.ea);
+	let mut tip = format!("{} · {ea_str}", exp.name);
+	if let Some(ord) = exp.ordinal {
+		let _ = write!(tip, " · #{ord}");
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	if let Some(fwd) = &exp.forwarder {
+		let _ = write!(tip, " → {fwd}");
+	}
+	SideRowData {
+		tip,
+		lead: SideLeadData::Icon { icon: Icon::LogOut, cls: "" },
+		label: exp.name.clone(),
+		is_str: false,
+		meta: ea_str,
+		bm_edit: None,
+		click: SideRowClick::Jump(exp.ea),
+		context: SideRowContext::Symbol { ea: exp.ea, name: exp.name.clone() },
 	}
 }
 
@@ -1777,7 +1776,7 @@ fn build_segments(view: &DisasmView) -> SideBodyData {
 	let total = rows.len() as u64;
 	let shown = rows.len();
 	let empty = (shown == 0).then_some("No matching segments.".into());
-	let out: Vec<SideRowData> = rows
+	let out: Vec<SideRow> = rows
 		.into_iter()
 		.map(|seg| {
 			let range = format!("{}..{}", view.fmt_ea(seg.start_ea), view.fmt_ea(seg.end_ea));
@@ -1802,10 +1801,7 @@ fn build_segments(view: &DisasmView) -> SideBodyData {
 			} else {
 				""
 			};
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash((seg.start_ea, &seg.name)),
-				target: SideTarget::Segment(seg.start_ea, seg.end_ea),
+			let data = SideRowData {
 				tip,
 				lead: SideLeadData::Icon { icon: Icon::Layers, cls },
 				label: seg.name.clone(),
@@ -1814,7 +1810,10 @@ fn build_segments(view: &DisasmView) -> SideBodyData {
 				bm_edit: None,
 				click: SideRowClick::Jump(seg.start_ea),
 				context: SideRowContext::Segment { start: seg.start_ea, name: seg.name.clone() },
-			}
+			};
+			let key = stencil_hash::hash((seg.start_ea, &seg.name));
+			let target = SideTarget::Segment(seg.start_ea, seg.end_ea);
+			SideRow::new(key, target, SideItem::Formatted(data))
 		})
 		.collect();
 
@@ -1853,7 +1852,7 @@ fn build_bookmarks(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 		};
 	}
 
-	let out: Vec<SideRowData> = rows
+	let out: Vec<SideRow> = rows
 		.into_iter()
 		.map(|bm| {
 			let ea = bm.ea;
@@ -1864,10 +1863,7 @@ fn build_bookmarks(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 				view.symbol_at(ea).unwrap_or_else(|| ea_str.clone())
 			};
 			let tip = format!("{label} · {ea_str}");
-			SideRowData {
-				depth: 0,
-				key: ea,
-				target: SideTarget::Address(ea),
+			let data = SideRowData {
 				tip,
 				lead: SideLeadData::Icon { icon: Icon::Star, cls: "" },
 				label,
@@ -1876,7 +1872,8 @@ fn build_bookmarks(view: &DisasmView, block: &DisasmBlock) -> SideBodyData {
 				bm_edit: Some((ea, bm.note.clone())),
 				click: SideRowClick::Jump(ea),
 				context: SideRowContext::Bookmark { ea, note: bm.note.clone() },
-			}
+			};
+			SideRow::new(ea, SideTarget::Address(ea), SideItem::Formatted(data))
 		})
 		.collect();
 
@@ -1891,7 +1888,7 @@ fn build_problems(view: &DisasmView) -> SideBodyData {
 	let q = view.sidebar.filter.trim().to_ascii_lowercase();
 	let client_filter = !q.is_empty();
 
-	let rows: Vec<&ProblemInfo> = view
+	let rows: Vec<&Rc<ProblemInfo>> = view
 		.problems
 		.items
 		.iter()
@@ -1907,65 +1904,44 @@ fn build_problems(view: &DisasmView) -> SideBodyData {
 		.collect();
 
 	let total = if client_filter {
-		rows.len() as u64
+		0
 	} else {
-		view.problems.total.max(rows.len() as u64)
+		view.problems.total
 	};
-	let shown = rows.len();
-	if shown == 0 {
-		return SideBodyData::Standard {
-			empty:  Some("No analysis problems reported.".into()),
-			rows:   Rc::new(Vec::new()),
-			footer: None,
-		};
-	}
-
-	let mut out: Vec<SideRowData> = rows
+	let rows = rows
 		.into_iter()
 		.map(|p| {
-			let kind_lbl = if p.kind.is_empty() {
-				"problem"
-			} else {
-				p.kind.as_str()
-			};
-			let desc = if p.description.is_empty() {
-				kind_lbl
-			} else {
-				p.description.as_str()
-			};
-			let ea_str = view.fmt_ea(p.ea);
-			let mut tip = format!("[{kind_lbl}] {desc} · {ea_str}");
-			if !p.seg.is_empty() {
-				let _ = write!(tip, " · {}", p.seg);
-			}
-			SideRowData {
-				depth: 0,
-				key: stencil_hash::hash((p.ea, &p.kind, desc)),
-				target: SideTarget::Address(p.ea),
-				tip,
-				lead: SideLeadData::Icon { icon: Icon::Warn, cls: "is-warn" },
-				label: desc.to_owned(),
-				is_str: false,
-				meta: kind_lbl.to_owned(),
-				bm_edit: None,
-				click: SideRowClick::Jump(p.ea),
-				context: SideRowContext::Problem {
-					ea:   p.ea,
-					kind: p.kind.clone(),
-					desc: desc.to_owned(),
-				},
-			}
+			let key = stencil_hash::hash((p.ea, &p.kind, &p.description));
+			SideRow::new(key, SideTarget::Address(p.ea), SideItem::Problem(Rc::clone(p)))
 		})
 		.collect();
+	table(rows, total, "No analysis problems reported.")
+}
 
-	if (shown as u64) < total {
-		out.push(unloaded_row(None, 0));
+fn problem_data(p: &ProblemInfo, format: RowFormat) -> SideRowData {
+	let kind_lbl = if p.kind.is_empty() {
+		"problem"
+	} else {
+		p.kind.as_str()
+	};
+	let desc = if p.description.is_empty() {
+		kind_lbl
+	} else {
+		p.description.as_str()
+	};
+	let mut tip = format!("[{kind_lbl}] {desc} · {}", fmt_ea(format.bitness, p.ea));
+	if !p.seg.is_empty() {
+		let _ = write!(tip, " · {}", p.seg);
 	}
-
-	SideBodyData::Standard {
-		empty:  None,
-		rows:   Rc::new(out),
-		footer: Some(SideFooterData { shown, total, show_rebase: false }),
+	SideRowData {
+		tip,
+		lead: SideLeadData::Icon { icon: Icon::Warn, cls: "is-warn" },
+		label: desc.to_owned(),
+		is_str: false,
+		meta: kind_lbl.to_owned(),
+		bm_edit: None,
+		click: SideRowClick::Jump(p.ea),
+		context: SideRowContext::Problem { ea: p.ea, kind: p.kind.clone(), desc: desc.to_owned() },
 	}
 }
 
@@ -2084,18 +2060,15 @@ fn tree_key(app: &mut Tern, id: u64, key: Key) {
 	let Some(view) = app.stage.registered_mut::<DisasmView>(id) else {
 		return;
 	};
-	let Some(SideBodyData::Standard { rows, .. }) = view
+	let Some((SideBodyData::Standard { rows, .. }, format)) = view
 		.sidebar
 		.root
 		.and_then(|root| app.ui.component_state::<SidebarPane>(root))
-		.map(|pane| &pane.props.body)
+		.map(|pane| (&pane.props.body, pane.props.format))
 	else {
 		return;
 	};
-	let rows: Vec<&SideRowData> = rows
-		.iter()
-		.filter(|row| !matches!(row.click, SideRowClick::Unloaded(_)))
-		.collect();
+	let rows: Vec<&SideRow> = rows.iter().filter(|row| row.unloaded().is_none()).collect();
 	let Some(at) = view
 		.sidebar
 		.tree_row
@@ -2113,9 +2086,10 @@ fn tree_key(app: &mut Tern, id: u64, key: Key) {
 		.iter()
 		.map(|row| TreeNavRow {
 			depth:        usize::from(row.depth),
-			has_children: matches!(row.lead, SideLeadData::Folder { .. }),
-			open:         matches!(row.lead, SideLeadData::Folder { open: true }),
-			label:        &row.label,
+			has_children: row.folder_open().is_some(),
+			open:         row.folder_open() == Some(true),
+			// For typing ahead, which the filter's field has no use for.
+			label:        "",
 		})
 		.collect();
 	match TreeNav::default().key(key, &nav, Some(at), LISTBOX_PAGE, 0.0) {
@@ -2123,7 +2097,8 @@ fn tree_key(app: &mut Tern, id: u64, key: Key) {
 			view.sidebar.tree_row = Some(rows[to].key);
 			app.render();
 		},
-		TreeNavAction::Fold(_) | TreeNavAction::Activate => match rows[at].click.clone() {
+		TreeNavAction::Fold(_) | TreeNavAction::Activate => match rows[at].data(format).click.clone()
+		{
 			SideRowClick::Folder(path) => pages::toggle_folder(app, id, &path),
 			SideRowClick::Jump(ea) => super::jump_to(app, id, ea),
 			SideRowClick::TypeDetail(_) | SideRowClick::Unloaded(_) => {},
@@ -2132,24 +2107,40 @@ fn tree_key(app: &mut Tern, id: u64, key: Key) {
 	}
 }
 
-/// The rows of the sidebar at `root` as `(depth, label)`, `None` for the row
-/// standing for those not loaded.
-#[cfg(all(test, native))]
-pub fn rows(ui: &Document, root: NodeId) -> Vec<Option<(u16, String)>> {
-	let SideBodyData::Standard { rows, .. } = &ui
+/// Key and label of every loaded row of the sidebar at `root`, on screen or
+/// not, for tests.
+#[cfg(native)]
+pub fn rows(ui: &Document, root: NodeId) -> Vec<(u64, String)> {
+	let Some(props) = ui
 		.component_state::<SidebarPane>(root)
-		.expect("the sidebar")
-		.props
-		.body
+		.map(|pane| &pane.props)
 	else {
+		return Vec::new();
+	};
+	let SideBodyData::Standard { rows, .. } = &props.body else {
 		return Vec::new();
 	};
 	rows
 		.iter()
-		.map(|row| {
-			(!matches!(row.click, SideRowClick::Unloaded(_))).then(|| (row.depth, row.label.clone()))
-		})
+		.filter(|row| row.unloaded().is_none())
+		.map(|row| (row.key, row.data(props.format).label.clone()))
 		.collect()
+}
+
+/// How many loaded rows of the sidebar at `root` have been formatted, for
+/// tests.
+#[cfg(native)]
+pub fn formatted_rows(ui: &Document, root: NodeId) -> usize {
+	match ui
+		.component_state::<SidebarPane>(root)
+		.map(|pane| &pane.props.body)
+	{
+		Some(SideBodyData::Standard { rows, .. }) => rows
+			.iter()
+			.filter(|row| row.formatted.get().is_some())
+			.count(),
+		_ => 0,
+	}
 }
 
 fn step_selection(app: &mut Tern, id: u64, delta: i32) {
@@ -2385,7 +2376,7 @@ const fn type_kind_label(kind: TypeKind) -> &'static str {
 	}
 }
 
-fn sort_functions(rows: &mut [&FunctionInfo], sort: ListSort) {
+fn sort_functions(rows: &mut [&Rc<FunctionInfo>], sort: ListSort) {
 	match sort {
 		ListSort::Address => rows.sort_by_key(|f| f.ea),
 		ListSort::Name => rows.sort_by(|a, b| a.name.cmp(&b.name)),
@@ -2394,7 +2385,7 @@ fn sort_functions(rows: &mut [&FunctionInfo], sort: ListSort) {
 	}
 }
 
-fn sort_strings(rows: &mut [&StringInfo], sort: ListSort) {
+fn sort_strings(rows: &mut [&Rc<StringInfo>], sort: ListSort) {
 	match sort {
 		ListSort::Address => rows.sort_by_key(|s| s.ea),
 		ListSort::Name => rows.sort_by(|a, b| a.text.cmp(&b.text)),

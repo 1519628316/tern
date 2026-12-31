@@ -14,15 +14,15 @@ use stencil_canvas::camera::Camera;
 use stencil_disasm::{
 	AssembleResult, BackendId, BinaryMeta, BytesChunk, CfgGraph, CfgLayout, DecompileOptions,
 	DecompiledFunc, DisasmLine, DisasmOp, EaInfo, EvalExprResult, ExportInfo, ExportKind,
-	FunctionFolder, FunctionInfo, ImportInfo, LinearMetrics, ListSort, NameInfo, NavBand, PagedList,
-	PatchedByte, ProblemInfo, ProgressEvent, ProximityGraph, SearchHit, SearchKind, SegmentInfo,
-	SignatureInfo, StackFrameInfo, StaticSnapshot, StringInfo, TypeDetail, TypeLibInfo, TypeSummary,
-	XrefTreeNode, XrefsResult,
+	FunctionFolder, FunctionInfo, FunctionLink, ImportInfo, LinearMetrics, ListSort, NameInfo,
+	NavBand, PagedList, PatchedByte, ProblemInfo, ProgressEvent, ProximityGraph, SearchHit,
+	SearchKind, SegmentInfo, SignatureInfo, StackFrameInfo, StaticSnapshot, StringInfo, TypeDetail,
+	TypeLibInfo, TypeSummary, XrefTreeNode, XrefsResult,
 };
 use stencil_hash::{HashMap, HashSet};
 use stencil_ui::{Document, NodeId};
 
-use super::pages::PageKey;
+use super::pages::{Load, PageKey};
 use crate::session::disasm::SideTab;
 
 /// Maximum navigation history depth (`Esc` / `⌘[` / `⌘]`).
@@ -65,7 +65,7 @@ pub enum PendingKind {
 	/// Decompile function at `func_ea`.
 	Decompile { func_ea: u64, il_level: Option<String> },
 	/// Page of a navigator table.
-	Page(PageKey),
+	Page { key: PageKey, offset: u64 },
 	/// Function folders.
 	FunctionFolders,
 	/// Segments list.
@@ -84,6 +84,8 @@ pub enum PendingKind {
 	PatchedBytes,
 	/// Database mutation (rename, retype, comment, patch, make_*, undo/redo).
 	Mutation,
+	/// Edit of the function folders.
+	FolderMutation,
 	/// Python REPL execution.
 	ReplExec { code: String },
 	/// Script file execution (`Alt+F7`).
@@ -148,11 +150,20 @@ impl TopMenuKind {
 	}
 }
 
+/// Formats `ea` for a binary of `bitness`.
+pub fn fmt_ea(bitness: u32, ea: u64) -> String {
+	if bitness <= 32 {
+		format!("0x{ea:08x}")
+	} else {
+		format!("0x{ea:x}")
+	}
+}
+
 /// The function folder a name is being typed for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderEdit {
 	/// A new folder inside `parent`, `functions` moving into it.
-	Create { parent: String, functions: Vec<u64> },
+	Create { parent: String, functions: Vec<FunctionLink> },
 	/// The folder at `path`.
 	Rename { path: String },
 }
@@ -482,7 +493,7 @@ pub struct SidebarState {
 	/// Active sort key.
 	pub sort:            ListSort,
 	/// Pages on their way.
-	pub loading:         Vec<PageKey>,
+	pub loading:         Vec<Load>,
 	/// [`Self::filter_seq`] each table was last loaded at, by [`SideTab`].
 	pub loaded_seq:      [u64; SideTab::ALL.len()],
 	/// Leave out functions named after their address.
@@ -490,27 +501,27 @@ pub struct SidebarState {
 	/// Function folders, each parent before its children.
 	pub folders:         Vec<FunctionFolder>,
 	/// Open folders and the functions loaded for each.
-	pub open_folders:    HashMap<String, PagedList<FunctionInfo>>,
+	pub open_folders:    HashMap<String, PagedList<Rc<FunctionInfo>>>,
 	/// Whether [`Self::functions`] is what no folder holds, not every match.
 	pub functions_tree:  bool,
 	/// Key of the row the arrow keys are on while folders show.
 	pub tree_row:        Option<u64>,
 	/// Loaded functions (with folders shown, those in none) + total.
-	pub functions:       Vec<FunctionInfo>,
+	pub functions:       Vec<Rc<FunctionInfo>>,
 	pub functions_total: u64,
 	/// Loaded strings page + total.
-	pub strings:         Vec<StringInfo>,
+	pub strings:         Vec<Rc<StringInfo>>,
 	pub strings_total:   u64,
 	/// Loaded types page + total.
-	pub types:           Vec<TypeSummary>,
+	pub types:           Vec<Rc<TypeSummary>>,
 	pub types_total:     u64,
 	/// Expanded / selected local type detail.
 	pub selected_type:   Option<TypeDetail>,
 	/// Loaded imports page + total.
-	pub imports:         Vec<ImportInfo>,
+	pub imports:         Vec<Rc<ImportInfo>>,
 	pub imports_total:   u64,
 	/// Loaded exports page + total.
-	pub exports:         Vec<ExportInfo>,
+	pub exports:         Vec<Rc<ExportInfo>>,
 	pub exports_total:   u64,
 	/// Loaded segments.
 	pub segments:        Vec<SegmentInfo>,
@@ -639,9 +650,9 @@ pub struct DisasmView {
 	pub modal_input_seq: u64,
 
 	/// Paginated Names list (`Shift+F4`).
-	pub names:             PagedList<NameInfo>,
+	pub names:             PagedList<Rc<NameInfo>>,
 	/// Paginated Analysis Problems list.
-	pub problems:          PagedList<ProblemInfo>,
+	pub problems:          PagedList<Rc<ProblemInfo>>,
 	/// Available and loaded type libraries (`Shift+F11`).
 	pub type_libs:         Vec<TypeLibInfo>,
 	/// Available and applied FLIRT signatures (`Shift+F5`).
@@ -812,11 +823,7 @@ impl DisasmView {
 	/// Formats `ea` with proper hex width (8 digits for 32-bit, 16 or compact
 	/// hex for 64-bit).
 	pub fn fmt_ea(&self, ea: u64) -> String {
-		if self.meta.bitness <= 32 {
-			format!("0x{ea:08x}")
-		} else {
-			format!("0x{ea:x}")
-		}
+		fmt_ea(self.meta.bitness, ea)
 	}
 
 	/// Adds a line to the analysis log drawer.

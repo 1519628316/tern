@@ -813,6 +813,7 @@ pub struct FunctionInfo {
 	#[serde(default)]
 	pub xrefs:     u32,
 	/// Folder holding the function (`"/net/http"`), unless it is at the root.
+	/// Of several, the one whose functions were asked for, else the first.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub folder:    Option<String>,
 }
@@ -851,6 +852,15 @@ impl FunctionFolder {
 			_ => "/",
 		}
 	}
+}
+
+/// One entry of the function tree; several folders can list one function.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FunctionLink {
+	/// Function EA.
+	pub ea:     u64,
+	/// Path of the folder holding this entry (`"/"` for the root).
+	pub folder: String,
 }
 
 /// String literal entry in the Strings navigator panel.

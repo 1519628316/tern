@@ -1022,6 +1022,10 @@
 			color: var(--t1);
 			transition: none;
 		}
+		&.is-current {
+			background: var(--da-row-cur);
+			color: var(--t1);
+		}
 		&.on {
 			background: var(--fill-3);
 			color: var(--t1);

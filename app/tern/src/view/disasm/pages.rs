@@ -3,20 +3,22 @@
 //! A table loads [`PAGE`] rows at a time, by offset, as its end scrolls near.
 //! The Functions table is a tree when the backend has function folders: what
 //! no folder holds, plus one list per open folder. A text filter searches
-//! every function instead, so its results are one flat list.
+//! every function instead, so its results are one flat list. A function that
+//! several folders list has a row in each.
+
+use std::rc::Rc;
 
 use stencil_disasm::{
 	DisasmOp, DisasmReply, FunctionFolder, FunctionInfo, PagedList, static_list_names,
 };
-use stencil_hash::HashSet;
 
 use super::{BackendPhase, DisasmView, PendingKind, SidebarState, submit_op};
 use crate::{session::disasm::SideTab, view::Tern};
 
 /// Rows per page.
 pub const PAGE: usize = 500;
-/// Most rows one refresh asks for (the workers' own page limit).
-const MAX_REFRESH: usize = 20_000;
+/// Most rows one request asks for (the workers' own page limit).
+const MAX_PAGE: u64 = 20_000;
 
 /// A list being paged, as of one state of the filter and sort.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +31,20 @@ pub struct PageKey {
 	pub seq:    u64,
 }
 
+/// Rows of a list on their way. More than one request brings ([`MAX_PAGE`])
+/// come one request after another and join the list together, so that it never
+/// shows a part of them.
+#[derive(Debug)]
+pub struct Load {
+	key:  PageKey,
+	/// Offset of the page asked for: any other answers a load this replaced.
+	next: u64,
+	/// Offset the load ends at.
+	end:  u64,
+	/// What came so far.
+	held: Option<DisasmReply>,
+}
+
 impl SidebarState {
 	/// Every function loaded so far, those of open folders included.
 	pub fn loaded_functions(&self) -> impl Iterator<Item = &FunctionInfo> {
@@ -36,6 +52,7 @@ impl SidebarState {
 			.functions
 			.iter()
 			.chain(self.open_folders.values().flat_map(|list| &list.items))
+			.map(Rc::as_ref)
 	}
 
 	/// The loaded function starting at `ea`.
@@ -49,25 +66,12 @@ impl SidebarState {
 		self.functions_tree && !self.folders.is_empty()
 	}
 
-	/// Takes `functions` out of every list, for the page that has them now.
-	fn disown(&mut self, functions: &[FunctionInfo]) {
-		let taken: HashSet<u64> = functions.iter().map(|f| f.ea).collect();
-		let folders = self
-			.open_folders
-			.values_mut()
-			.map(|list| (&mut list.items, &mut list.total));
-		for (items, total) in folders.chain([(&mut self.functions, &mut self.functions_total)]) {
-			let before = items.len();
-			items.retain(|f| !taken.contains(&f.ea));
-			*total = total.saturating_sub((before - items.len()) as u64);
-		}
-	}
-
 	/// Whether a page of `tab` (of `folder`'s functions) is on its way.
 	pub fn is_loading(&self, tab: SideTab, folder: Option<&str>) -> bool {
 		self
 			.loading
 			.iter()
+			.map(|load| &load.key)
 			.any(|key| key.tab == tab && key.seq == self.filter_seq && key.folder.as_deref() == folder)
 	}
 
@@ -86,6 +90,7 @@ impl SidebarState {
 		self
 			.loading
 			.iter()
+			.map(|load| &load.key)
 			.any(|key| key.tab == tab && key.seq != self.filter_seq)
 	}
 
@@ -140,17 +145,41 @@ pub fn restart(app: &mut Tern, id: u64, tab: SideTab) {
 	}
 }
 
-/// Takes the worker's answer for `key` (`None`: it failed), then asks for what
-/// the filter and sort became meanwhile.
-pub fn answered(app: &mut Tern, id: u64, key: &PageKey, reply: Option<DisasmReply>) {
+/// Takes the worker's answer for the page of `key` at `offset` (`None`: it
+/// failed), then asks for the rest of the load, or for what the filter and sort
+/// became meanwhile.
+pub fn answered(app: &mut Tern, id: u64, key: &PageKey, offset: u64, reply: Option<DisasmReply>) {
 	let Some(view) = app.stage.registered_mut::<DisasmView>(id) else {
 		return;
 	};
-	view.sidebar.loading.retain(|k| k != key);
+	let loading = &mut view.sidebar.loading;
+	let Some(at) = loading
+		.iter()
+		.position(|load| load.key == *key && load.next == offset)
+	else {
+		return;
+	};
+	let mut load = loading.swap_remove(at);
 	if key.seq != view.sidebar.filter_seq {
 		restart(app, id, key.tab);
 	} else if let Some(reply) = reply {
-		apply(view, key, reply);
+		let (rows, total) = extent(&reply);
+		load.next += rows;
+		let whole = match load.held.take() {
+			Some(held) => join(held, reply),
+			None => reply,
+		};
+		if rows > 0
+			&& load.next < load.end.min(total)
+			&& let Some(op) = request(view, key, load.next, load.end)
+		{
+			let kind = PendingKind::Page { key: key.clone(), offset: load.next };
+			load.held = Some(whole);
+			view.sidebar.loading.push(load);
+			submit_op(app, id, op, kind);
+		} else {
+			apply(view, key, whole);
+		}
 	} else if let Some(path) = &key.folder
 		&& view
 			.sidebar
@@ -166,7 +195,12 @@ pub fn answered(app: &mut Tern, id: u64, key: &PageKey, reply: Option<DisasmRepl
 
 /// Loads again the rows `tab` already shows, after the database changed.
 pub fn refresh(app: &mut Tern, id: u64, tab: SideTab) {
-	load(app, id, tab, |loaded| loaded.clamp(PAGE, MAX_REFRESH));
+	// An earlier filter's rows are about to go: only its first page is due.
+	let current = app
+		.stage
+		.registered::<DisasmView>(id)
+		.is_some_and(|v| v.sidebar.loaded_seq[tab as usize] == v.sidebar.filter_seq);
+	load(app, id, tab, |loaded| if current { loaded.max(PAGE) } else { PAGE });
 }
 
 /// Loads the folders of the Functions table, where the backend has them.
@@ -207,7 +241,7 @@ pub fn more(app: &mut Tern, id: u64, tab: SideTab, folder: Option<String>) {
 			None => return,
 		},
 	};
-	fetch(app, id, tab, folder, offset, PAGE);
+	fetch(app, id, tab, folder, offset, offset + PAGE);
 }
 
 /// Loads `tab`, now showing, when it holds an earlier filter's or sort's rows.
@@ -254,33 +288,44 @@ const fn loaded(view: &DisasmView, tab: SideTab) -> usize {
 	}
 }
 
-fn fetch(
-	app: &mut Tern,
-	id: u64,
-	tab: SideTab,
-	folder: Option<String>,
-	offset: usize,
-	limit: usize,
-) {
+/// Loads the rows from `offset` to `end` of a list, in place of what it was
+/// loading.
+fn fetch(app: &mut Tern, id: u64, tab: SideTab, folder: Option<String>, offset: usize, end: usize) {
 	let Some(view) = app.stage.registered_mut::<DisasmView>(id) else {
 		return;
 	};
-	let filter = view.sidebar.filter.trim();
-	let filter = (!filter.is_empty()).then(|| filter.to_owned());
-	let sort = view.sidebar.sort;
-	let (offset, limit) = (offset as u64, u32::try_from(limit).unwrap_or(u32::MAX));
+	let (offset, end) = (offset as u64, end as u64);
 	let key = PageKey { tab, folder, seq: view.sidebar.filter_seq };
 	if view.phase != BackendPhase::Ready {
 		if tab == SideTab::Names
 			&& let Some(snap) = &view.static_snap
 		{
-			let page = static_list_names(snap, offset, limit, filter.as_deref(), sort);
+			let limit = u32::try_from(end - offset).unwrap_or(u32::MAX);
+			let filter = Some(view.sidebar.filter.as_str());
+			let page = static_list_names(snap, offset, limit, filter, view.sidebar.sort);
 			apply(view, &key, DisasmReply::Names(page));
 			app.render();
 		}
 		return;
 	}
-	let op = match tab {
+	let Some(op) = request(view, &key, offset, end) else {
+		return;
+	};
+	view.sidebar.loading.retain(|load| load.key != key);
+	view
+		.sidebar
+		.loading
+		.push(Load { key: key.clone(), next: offset, end, held: None });
+	submit_op(app, id, op, PendingKind::Page { key, offset });
+}
+
+/// The request for the rows of `key` from `offset`, up to `end`.
+fn request(view: &DisasmView, key: &PageKey, offset: u64, end: u64) -> Option<DisasmOp> {
+	let filter = view.sidebar.filter.trim();
+	let filter = (!filter.is_empty()).then(|| filter.to_owned());
+	let sort = view.sidebar.sort;
+	let limit = end.saturating_sub(offset).min(MAX_PAGE) as u32;
+	Some(match key.tab {
 		SideTab::Functions => {
 			let folder = key
 				.folder
@@ -295,12 +340,44 @@ fn fetch(
 		SideTab::Imports => DisasmOp::ListImports { offset, limit, filter },
 		SideTab::Exports => DisasmOp::ListExports { offset, limit, filter },
 		SideTab::Problems => DisasmOp::ListProblems { offset, limit },
-		SideTab::Segments | SideTab::Bookmarks | SideTab::Libs => return,
-	};
-	if !view.sidebar.loading.contains(&key) {
-		view.sidebar.loading.push(key.clone());
+		SideTab::Segments | SideTab::Bookmarks | SideTab::Libs => return None,
+	})
+}
+
+/// The rows a page holds and how many its whole list has.
+const fn extent(page: &DisasmReply) -> (u64, u64) {
+	const fn of<T>(page: &PagedList<T>) -> (u64, u64) {
+		(page.items.len() as u64, page.total)
 	}
-	submit_op(app, id, op, PendingKind::Page(key));
+	match page {
+		DisasmReply::Functions(page) => of(page),
+		DisasmReply::Names(page) => of(page),
+		DisasmReply::Strings(page) => of(page),
+		DisasmReply::Types(page) => of(page),
+		DisasmReply::Imports(page) => of(page),
+		DisasmReply::Exports(page) => of(page),
+		DisasmReply::Problems(page) => of(page),
+		_ => (0, 0),
+	}
+}
+
+/// `held` with the rows of `page`, the one after it.
+fn join(held: DisasmReply, page: DisasmReply) -> DisasmReply {
+	fn both<T>(mut held: PagedList<T>, page: PagedList<T>) -> PagedList<T> {
+		held.items.extend(page.items);
+		held.total = page.total;
+		held
+	}
+	match (held, page) {
+		(DisasmReply::Functions(a), DisasmReply::Functions(b)) => DisasmReply::Functions(both(a, b)),
+		(DisasmReply::Names(a), DisasmReply::Names(b)) => DisasmReply::Names(both(a, b)),
+		(DisasmReply::Strings(a), DisasmReply::Strings(b)) => DisasmReply::Strings(both(a, b)),
+		(DisasmReply::Types(a), DisasmReply::Types(b)) => DisasmReply::Types(both(a, b)),
+		(DisasmReply::Imports(a), DisasmReply::Imports(b)) => DisasmReply::Imports(both(a, b)),
+		(DisasmReply::Exports(a), DisasmReply::Exports(b)) => DisasmReply::Exports(both(a, b)),
+		(DisasmReply::Problems(a), DisasmReply::Problems(b)) => DisasmReply::Problems(both(a, b)),
+		(held, _) => held,
+	}
 }
 
 /// Puts a page in its list.
@@ -317,7 +394,6 @@ fn apply(view: &mut DisasmView, key: &PageKey, reply: DisasmReply) {
 						*list = PagedList::default();
 					}
 				}
-				side.disown(&page.items);
 			}
 			merge(&mut side.functions, &mut side.functions_total, page);
 		},
@@ -326,9 +402,6 @@ fn apply(view: &mut DisasmView, key: &PageKey, reply: DisasmReply) {
 				// The rows showing are an earlier query's: its own root page failed
 				// or is still to come, and asks for the folders again.
 				return;
-			}
-			if page.offset == 0 {
-				side.disown(&page.items);
 			}
 			if let Some(list) = side.open_folders.get_mut(path) {
 				merge(&mut list.items, &mut list.total, page);
@@ -360,11 +433,12 @@ pub fn apply_folders(view: &mut DisasmView, folders: Vec<FunctionFolder>) {
 
 /// A first page replaces the list, the one after its last row extends it, and
 /// any other answers a list that has since been replaced.
-fn merge<T>(items: &mut Vec<T>, total: &mut u64, page: PagedList<T>) {
+fn merge<T>(items: &mut Vec<Rc<T>>, total: &mut u64, page: PagedList<T>) {
+	let rows = page.items.into_iter().map(Rc::new);
 	if page.offset == 0 {
-		*items = page.items;
+		*items = rows.collect();
 	} else if page.offset == items.len() as u64 {
-		items.extend(page.items);
+		items.extend(rows);
 	} else {
 		return;
 	}
@@ -384,12 +458,12 @@ mod tests {
 		let (mut items, mut total) = (Vec::new(), 0);
 		merge(&mut items, &mut total, page(0, &[1, 2]));
 		merge(&mut items, &mut total, page(2, &[3, 4]));
-		assert_eq!((items.as_slice(), total), (&[1, 2, 3, 4][..], 5));
+		assert_eq!((items.as_slice(), total), (&[1, 2, 3, 4].map(Rc::new)[..], 5));
 		// Asked for twice, or for a list since reloaded shorter or longer.
 		merge(&mut items, &mut total, page(2, &[3, 4]));
 		merge(&mut items, &mut total, page(9, &[9]));
-		assert_eq!(items, [1, 2, 3, 4]);
+		assert_eq!(items, [1, 2, 3, 4].map(Rc::new));
 		merge(&mut items, &mut total, page(0, &[7]));
-		assert_eq!(items, [7]);
+		assert_eq!(items, [7].map(Rc::new));
 	}
 }

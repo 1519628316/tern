@@ -10,11 +10,11 @@ use crate::{
 	types::{
 		AssembleResult, BackendConfig, BackendId, BinaryMeta, BytesChunk, CfgGraph, DataKind,
 		DecompileOptions, DecompiledFunc, EaInfo, EvalExprResult, ExecResult, ExportInfo, ExportKind,
-		ExportResult, FindNextKind, FunctionFolder, FunctionInfo, ImportInfo, LinearMetrics,
-		LinearSlice, ListSort, MutationResult, NameInfo, NavBand, OperandRepr, PagedList,
-		PatchedByte, ProblemInfo, ProgressEvent, ProximityGraph, SearchHit, SearchKind, SegmentInfo,
-		SignatureInfo, StackFrameInfo, StringEncoding, StringInfo, TypeDetail, TypeLibInfo,
-		TypeSummary, XrefTreeNode, XrefsResult,
+		ExportResult, FindNextKind, FunctionFolder, FunctionInfo, FunctionLink, ImportInfo,
+		LinearMetrics, LinearSlice, ListSort, MutationResult, NameInfo, NavBand, OperandRepr,
+		PagedList, PatchedByte, ProblemInfo, ProgressEvent, ProximityGraph, SearchHit, SearchKind,
+		SegmentInfo, SignatureInfo, StackFrameInfo, StringEncoding, StringInfo, TypeDetail,
+		TypeLibInfo, TypeSummary, XrefTreeNode, XrefsResult,
 	},
 };
 
@@ -93,8 +93,8 @@ pub enum DisasmOp {
 	CreateFunctionFolder {
 		/// Path from the root.
 		path:      String,
-		/// Function EAs to move.
-		functions: Vec<u64>,
+		/// Entries to move.
+		functions: Vec<FunctionLink>,
 	},
 	/// Rename or move a function folder.
 	RenameFunctionFolder {
@@ -110,8 +110,8 @@ pub enum DisasmOp {
 	},
 	/// Move functions into a folder (`"/"`: out of theirs).
 	MoveFunctions {
-		/// Function EAs.
-		functions: Vec<u64>,
+		/// Entries to move.
+		functions: Vec<FunctionLink>,
 		/// Destination path.
 		folder:    String,
 	},
