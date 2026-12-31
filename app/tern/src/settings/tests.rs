@@ -744,6 +744,8 @@ fn the_start_folder_resolves_under_home_and_falls_back_to_it() {
 	] {
 		assert_eq!(start_folder_in(text, home), want, "{text:?}");
 	}
+	let slashed = start_folder_in("~/code/", home);
+	assert!(!slashed.to_string_lossy().ends_with('/'), "a prompt names it: {slashed:?}");
 	let settings = Settings { start_folder: String::from("~/code"), ..Settings::default() };
 	let changes = settings.changes().expect("json");
 	assert_eq!(changes, serde_json::json!({"start_folder": "~/code"}));

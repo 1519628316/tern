@@ -486,7 +486,9 @@ pub fn start_folder_in(text: &str, home: &Path) -> PathBuf {
 		_ => home.join(text),
 	};
 	if dir.is_dir() {
-		return dir;
+		// Without a slash completion leaves at its end: a prompt showing the
+		// last part of `$PWD` would show nothing.
+		return dir.components().collect();
 	}
 	tracing::warn!(start_folder = text, "the start folder is not a folder: starting at home");
 	home.to_path_buf()
