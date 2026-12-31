@@ -154,6 +154,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Icons, borders and scrolled Settings text could disappear or glitch on Qualcomm Adreno GPUs, most visibly with anti-aliasing off
+- Pasting and running multiple commands at once in fish could print a shell error
 
 #### omp & agent chats
 
