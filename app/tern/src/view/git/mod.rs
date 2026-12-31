@@ -205,6 +205,8 @@ pub struct Git {
 	pending_push_retries: Vec<PendingPushRetry>,
 	/// Detached external merge tool processes waiting to finish.
 	pending_merge_tools:  Vec<PendingMergeTool>,
+	/// What external diff tools still open say when they fail.
+	pending_diff_tools:   Vec<flume::Receiver<String>>,
 }
 
 /// Channel delivering the result of an observed git operation.
@@ -1232,6 +1234,7 @@ pub fn poll(app: &mut Tern) {
 	poll_pr_opens(app);
 	poll_push_retries(app);
 	poll_merge_tools(app);
+	poll_diff_tools(app);
 	#[cfg(native)]
 	refresh_changed(app);
 	if app.git.avatars.poll(&mut app.ui, &app.session.repos) {
@@ -2064,6 +2067,32 @@ fn poll_merge_tools(app: &mut Tern) {
 			},
 		}
 		app.session.repos.refresh(&root);
+	}
+	app.render();
+}
+
+/// Notes the external diff tools that failed.
+fn poll_diff_tools(app: &mut Tern) {
+	let mut failed = Vec::new();
+	app.git
+		.pending_diff_tools
+		.retain(|failure| match failure.try_recv() {
+			Ok(error) => {
+				failed.push(error);
+				false
+			},
+			Err(flume::TryRecvError::Disconnected) => false,
+			Err(flume::TryRecvError::Empty) => true,
+		});
+	if failed.is_empty() {
+		return;
+	}
+	for error in failed {
+		app.session.repos.notes.push(
+			stencil_git::notes::Level::Error,
+			tr!("git.menus.could_not_open_the_what", what = &tr!("git.menus.diff_tool")),
+			error,
+		);
 	}
 	app.render();
 }

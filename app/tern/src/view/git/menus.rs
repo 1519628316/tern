@@ -4115,6 +4115,7 @@ pub(crate) fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 	match command.spawn() {
 		Ok(child) => {
 			tracing::debug!(program, pid = child.id(), kind = what, "started an external tool");
+			reap(child);
 		},
 		Err(error) => {
 			tracing::warn!(program, kind = what, error = %error, "cannot start an external tool");
@@ -4125,6 +4126,17 @@ pub(crate) fn spawn_line(app: &mut Tern, line: &str, arg: &Path, what: &str) {
 			);
 			app.render();
 		},
+	}
+}
+
+/// Waits for `child` on a thread of its own: an exited child nobody waits
+/// for stays in the process table until Tern quits.
+#[cfg(desktop)]
+fn reap(mut child: std::process::Child) {
+	let waiting = stencil_thread::Builder::new("tern-tool-wait", stencil_thread::Qos::Utility)
+		.spawn(move || drop(child.wait()));
+	if let Err(error) = waiting {
+		tracing::warn!(%error, "cannot wait for an external tool");
 	}
 }
 
@@ -4203,9 +4215,49 @@ fn posix_shell_quote(token: &str) -> String {
 	out
 }
 
-/// Builds a safe `/bin/sh` command string for `difftool.tern.cmd`, preserving
-/// explicit `$LOCAL`/`$REMOTE` placeholders and POSIX-quoting every other
-/// token.
+/// The variables git sets for a diff tool's command, as a command line names
+/// them, and how they stand in double quotes in it.
+#[cfg(desktop)]
+const DIFFTOOL_VARS: [(&str, &str); 8] = [
+	("${LOCAL}", "\"$LOCAL\""),
+	("$LOCAL", "\"$LOCAL\""),
+	("${REMOTE}", "\"$REMOTE\""),
+	("$REMOTE", "\"$REMOTE\""),
+	("${MERGED}", "\"$MERGED\""),
+	("$MERGED", "\"$MERGED\""),
+	("${BASE}", "\"$BASE\""),
+	("$BASE", "\"$BASE\""),
+];
+
+/// Quotes `token` for `/bin/sh`, all but the [`DIFFTOOL_VARS`] in it
+/// literally.
+#[cfg(desktop)]
+fn quote_difftool_token(token: &str) -> String {
+	let mut out = String::with_capacity(token.len() + 2);
+	let mut rest = token;
+	while !rest.is_empty() {
+		let next = DIFFTOOL_VARS
+			.iter()
+			.filter_map(|&(name, quoted)| Some((rest.find(name)?, name, quoted)))
+			.min_by_key(|&(at, ..)| at);
+		let Some((at, name, quoted)) = next else {
+			break;
+		};
+		if at > 0 {
+			out.push_str(&posix_shell_quote(&rest[..at]));
+		}
+		out.push_str(quoted);
+		rest = &rest[at + name.len()..];
+	}
+	if !rest.is_empty() || out.is_empty() {
+		out.push_str(&posix_shell_quote(rest));
+	}
+	out
+}
+
+/// Builds a safe `/bin/sh` command string for `difftool.tern.cmd`: git's
+/// variables ([`DIFFTOOL_VARS`]) stay, everything else is literal, and both
+/// files follow when the line names neither.
 #[cfg(desktop)]
 fn build_difftool_cmd(tool: &str) -> Option<String> {
 	if !tool.contains("$LOCAL")
@@ -4220,22 +4272,11 @@ fn build_difftool_cmd(tool: &str) -> Option<String> {
 	if tokens.is_empty() {
 		return None;
 	}
-	let mut has_placeholder = false;
-	let mut parts = Vec::with_capacity(tokens.len() + 2);
-	for token in tokens {
-		match token.as_str() {
-			"$LOCAL" | "${LOCAL}" => {
-				has_placeholder = true;
-				parts.push(String::from("\"$LOCAL\""));
-			},
-			"$REMOTE" | "${REMOTE}" => {
-				has_placeholder = true;
-				parts.push(String::from("\"$REMOTE\""));
-			},
-			_ => parts.push(posix_shell_quote(&token)),
-		}
-	}
-	if !has_placeholder {
+	let mut parts: Vec<String> = tokens.iter().map(|t| quote_difftool_token(t)).collect();
+	if !parts
+		.iter()
+		.any(|p| p.contains("\"$LOCAL\"") || p.contains("\"$REMOTE\""))
+	{
 		parts.push(String::from("\"$LOCAL\""));
 		parts.push(String::from("\"$REMOTE\""));
 	}
@@ -4256,7 +4297,8 @@ fn validate_diff_rev(rev: &str) -> Result<&str, &'static str> {
 }
 
 /// Builds the argument vector passed to `git` for launching an external diff
-/// tool on `path`.
+/// tool on `path`, taken literally (`[id].tsx` is no pattern). A configured
+/// command goes on git's command line, which no repository's config overrides.
 #[cfg(desktop)]
 fn build_external_diff_args(
 	tool: &str,
@@ -4265,7 +4307,7 @@ fn build_external_diff_args(
 	path: &str,
 ) -> Result<Vec<String>, &'static str> {
 	let tool = tool.trim();
-	let mut args = Vec::new();
+	let mut args = vec!["--literal-pathspecs".to_owned()];
 	if tool.is_empty() {
 		args.extend(["difftool", "--no-prompt"].map(str::to_owned));
 	} else if is_safe_difftool_name(tool) {
@@ -4313,7 +4355,9 @@ fn build_external_diff_args(
 }
 
 /// Opens `path` of `origin`'s repository, on this machine ([`here`]), in the
-/// configured external diff tool (or `git difftool` when none is set).
+/// configured external diff tool (or `git difftool` when none is set). Git is
+/// found, run and waited for on a thread of its own; a failure comes back as a
+/// note ([`super::poll`]).
 #[cfg(desktop)]
 pub fn external_diff(app: &mut Tern, origin: &Origin, path: &str) {
 	external_diff_in(app, origin, path, None);
@@ -4374,37 +4418,23 @@ fn external_diff_in(app: &mut Tern, origin: &Origin, path: &str, explicit_scope:
 			return;
 		},
 	};
-	let git_bin = match custom_git {
-		Some(bin) => std::ffi::OsString::from(bin),
-		None => match stencil_vcs::git::program::program() {
-			Ok(program) => program.into_owned(),
-			Err(error) => {
-				tracing::warn!(path, %error, "cannot locate git for external diff tool");
-				app.session.repos.notes.push(
-					Level::Error,
-					tr!("git.menus.could_not_open_the_what", what = &what),
-					error,
-				);
-				app.render();
-				return;
-			},
-		},
-	};
-	let mut command = std::process::Command::new(&git_bin);
-	stencil_vcs::git::program::with_login_path(&mut command);
-	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
-		command.env_remove(inherited);
-	}
-	windowless(&mut command)
-		.current_dir(&origin.root.root)
-		.args(&args);
-	let program_display = std::path::Path::new(&git_bin).display();
-	match command.spawn() {
-		Ok(child) => {
-			tracing::debug!(program = %program_display, pid = child.id(), path, "started external diff tool");
-		},
+	let root = origin.root.root.clone();
+	let (tx, rx) = flume::bounded(1);
+	let wake = app
+		.session
+		.waker_for(crate::view::services::Capability::Git);
+	let started =
+		stencil_thread::Builder::new("tern-difftool", stencil_thread::Qos::User).spawn(move || {
+			if let Err(error) = run_difftool(custom_git, &root, &args) {
+				tracing::warn!(%error, "external diff tool failed");
+				let _ = tx.send(error);
+				wake.wake();
+			}
+		});
+	match started {
+		Ok(_) => app.git.pending_diff_tools.push(rx),
 		Err(error) => {
-			tracing::warn!(program = %program_display, path, error = %error, "cannot start external diff tool");
+			tracing::warn!(path, %error, "cannot spawn external diff tool thread");
 			app.session.repos.notes.push(
 				Level::Error,
 				tr!("git.menus.could_not_open_the_what", what = &what),
@@ -4413,6 +4443,50 @@ fn external_diff_in(app: &mut Tern, origin: &Origin, path: &str, explicit_scope:
 			app.render();
 		},
 	}
+}
+
+/// Runs git (`custom`, else the one found) with difftool arguments `args` in
+/// `root` until the tool exits.
+#[cfg(desktop)]
+fn run_difftool(custom: Option<String>, root: &Path, args: &[String]) -> Result<(), String> {
+	use std::{io::Read as _, process::Stdio};
+
+	/// How much of what git and the tool say is kept for the note.
+	const SAID: u64 = 4096;
+	let program = match custom {
+		Some(bin) => std::ffi::OsString::from(bin),
+		None => stencil_vcs::git::program::program()?.into_owned(),
+	};
+	let mut command = std::process::Command::new(&program);
+	stencil_vcs::git::program::with_login_path(&mut command);
+	for inherited in stencil_vcs::git::AMBIENT_OVERRIDES {
+		command.env_remove(inherited);
+	}
+	// A terminal tool has no terminal here: it ends rather than waits for one.
+	windowless(&mut command)
+		.current_dir(root)
+		.args(args)
+		.stdin(Stdio::null())
+		.stdout(Stdio::null())
+		.stderr(Stdio::piped());
+	let mut child = command.spawn().map_err(|error| error.to_string())?;
+	tracing::debug!(program = %program.display(), pid = child.id(), "started external diff tool");
+	let mut said = Vec::new();
+	if let Some(mut stderr) = child.stderr.take() {
+		let _ = stderr.by_ref().take(SAID).read_to_end(&mut said);
+		let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+	}
+	let status = child.wait().map_err(|error| error.to_string())?;
+	if status.success() {
+		return Ok(());
+	}
+	let said = String::from_utf8_lossy(&said);
+	let said = said.trim();
+	Err(if said.is_empty() {
+		status.to_string()
+	} else {
+		said.to_owned()
+	})
 }
 
 /// Opens `path` of `origin`'s repository, on this machine ([`here`]), in the
@@ -4954,7 +5028,16 @@ mod tests {
 				"a.rs",
 			)
 			.unwrap(),
-			vec!["difftool", "--no-prompt", "--tool=meld", empty, "root123", "--", "a.rs"]
+			vec![
+				"--literal-pathspecs",
+				"difftool",
+				"--no-prompt",
+				"--tool=meld",
+				empty,
+				"root123",
+				"--",
+				"a.rs"
+			]
 		);
 
 		// Shell metacharacters are single-quoted verbatim; $LOCAL/$REMOTE stay
@@ -4967,7 +5050,7 @@ mod tests {
 		)
 		.unwrap();
 		assert_eq!(
-			args[1],
+			args[2],
 			"difftool.tern.cmd='code' '--wait' '--diff' \"$LOCAL\" '$(id)' \"$REMOTE\""
 		);
 
@@ -4975,7 +5058,13 @@ mod tests {
 		// --tool=.
 		let args =
 			build_external_diff_args("/usr/local/bin/ksdiff", None, root_parent, "a.rs").unwrap();
-		assert_eq!(args[1], "difftool.tern.cmd='/usr/local/bin/ksdiff' \"$LOCAL\" \"$REMOTE\"");
+		assert_eq!(args[2], "difftool.tern.cmd='/usr/local/bin/ksdiff' \"$LOCAL\" \"$REMOTE\"");
+
+		// A variable inside a word is still git's.
+		assert_eq!(
+			build_difftool_cmd("tool --left=$LOCAL --right=${REMOTE} $MERGED").as_deref(),
+			Some("'tool' '--left='\"$LOCAL\" '--right='\"$REMOTE\" \"$MERGED\"")
+		);
 	}
 
 	#[test]
