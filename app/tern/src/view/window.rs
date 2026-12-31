@@ -98,13 +98,6 @@ pub struct Launch {
 	wake: Wake,
 	/// Frames begun since the wake arrived, or two once it was handed over.
 	frames: u8,
-	/// Check and record release notes (`changelog::launched`) after
-	/// `interactive`.
-	#[cfg(native)]
-	pub(super) check_changelog: bool,
-	/// Pending result from the off-thread `changelog::launched` disk check.
-	#[cfg(native)]
-	changelog_rx: Option<flume::Receiver<Option<String>>>,
 	/// Start process-wide account, updater, crash/report and managed-tool
 	/// services after `interactive`.
 	#[cfg(desktop)]
@@ -117,11 +110,6 @@ pub struct Launch {
 	/// `interactive`.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	pub(super) integrate: bool,
-	/// The user has interacted with this window (key, text, pointer or paste),
-	/// so a late off-thread release-notes check must not split the pane and
-	/// steal focus.
-	#[cfg(native)]
-	user_interacted: bool,
 	/// The UI clock's 30-second health timer has been armed in this window.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	health_timer: bool,
@@ -143,18 +131,12 @@ impl Default for Launch {
 		Self {
 			wake: Wake::Noop,
 			frames: 2,
-			#[cfg(native)]
-			check_changelog: false,
-			#[cfg(native)]
-			changelog_rx: None,
 			#[cfg(desktop)]
 			start_services: false,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			start_background: false,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			integrate: false,
-			#[cfg(native)]
-			user_interacted: false,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			health_timer: false,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -178,10 +160,6 @@ impl Launch {
 	/// Whether any non-health deferred startup hook is waiting (safe to run
 	/// on the hidden/minimized fallback timer).
 	const fn needs_fallback(&self) -> bool {
-		#[cfg(native)]
-		if self.check_changelog {
-			return true;
-		}
 		#[cfg(desktop)]
 		if self.start_services {
 			return true;
@@ -240,55 +218,6 @@ pub(super) fn start_deferred_services_with(app: &mut Tern, start: impl FnOnce(&m
 		start(app);
 		app.wakes.bus.wake_window();
 	}
-}
-
-/// Spawns the `changelog::launched` disk check off the UI thread so slow I/O
-/// never stalls an early interactive frame, waking the window when ready.
-#[cfg(native)]
-fn start_changelog_check_with(
-	app: &mut Tern,
-	check: impl FnOnce() -> Option<String> + Send + 'static,
-) {
-	if std::mem::take(&mut app.launch.check_changelog) {
-		let (tx, rx) = flume::bounded(1);
-		let bus = app.wakes.bus.clone();
-		app.launch.changelog_rx = Some(rx);
-		stencil_thread::pool(stencil_thread::Qos::Background).spawn(move || {
-			let seen = check();
-			let _ = tx.send(seen);
-			bus.wake_window();
-		});
-	}
-}
-
-/// Non-blockingly drains the off-thread `changelog::launched` result if ready.
-/// If the user has already interacted with the window, skips opening a focused
-/// release-notes pane so late disk I/O never redirects active input.
-#[cfg(native)]
-fn poll_changelog_with(app: &mut Tern, changelog: &str, current: &str) {
-	let Some(rx) = app.launch.changelog_rx.as_ref() else {
-		return;
-	};
-	match rx.try_recv() {
-		Ok(seen) => {
-			app.launch.changelog_rx = None;
-			if app.session.settings.whats_new && !app.launch.user_interacted {
-				app.whats_new =
-					seen.and_then(|seen| crate::changelog::since(changelog, &seen, current));
-			}
-		},
-		Err(flume::TryRecvError::Empty) => {},
-		Err(flume::TryRecvError::Disconnected) => {
-			app.launch.changelog_rx = None;
-		},
-	}
-}
-
-/// Drains the off-thread `changelog::launched` check against the baked
-/// changelog and build version.
-#[cfg(native)]
-fn poll_changelog(app: &mut Tern) {
-	poll_changelog_with(app, crate::changelog::CHANGELOG, crate::VERSION);
 }
 
 /// Runs deferred startup hooks once `interactive` is true or (on desktop) the
@@ -365,8 +294,6 @@ fn maybe_run_post_interactive(app: &mut Tern) -> bool {
 fn run_post_interactive(app: &mut Tern) {
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	app.launch.disarm_fallback();
-	#[cfg(native)]
-	start_changelog_check_with(app, || crate::changelog::launched(crate::VERSION));
 	#[cfg(desktop)]
 	start_deferred_services_with(app, |app| {
 		super::account::launch(app);
@@ -2233,8 +2160,6 @@ impl Doc for Tern {
 	fn refresh(&mut self) {
 		self.deliver_services();
 		let _ = maybe_run_post_interactive(self);
-		#[cfg(native)]
-		poll_changelog(self);
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
@@ -2254,19 +2179,9 @@ impl Doc for Tern {
 				| Event::ReplaceText { .. }
 		) {
 			self.session.acted();
-			#[cfg(native)]
-			{
-				self.launch.user_interacted = true;
-			}
 			// The host's Paste was not what the user did next: nothing waits
 			// for it any longer.
 			self.input.paste_held = None;
-		}
-		if matches!(event, Event::Command(_)) {
-			#[cfg(native)]
-			{
-				self.launch.user_interacted = true;
-			}
 		}
 		// A screen block's grabbed pointer: its motion, presses and scrolls
 		// are the host's.
@@ -2414,10 +2329,6 @@ impl Doc for Tern {
 	/// pastes; a middle click on the grid pastes the primary selection the
 	/// same way.
 	fn paste(&mut self, clipboard: &dyn stencil_window::Clipboard) -> bool {
-		#[cfg(native)]
-		{
-			self.launch.user_interacted = true;
-		}
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// The system clipboard waits on the app that copied: what reads more
@@ -2437,8 +2348,6 @@ impl Doc for Tern {
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
 		let waiting_for_interactive = maybe_run_post_interactive(self);
-		#[cfg(native)]
-		poll_changelog(self);
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// Frames without a host turn (headless sessions) publish here.
@@ -2459,14 +2368,11 @@ impl Doc for Tern {
 		// The daemon settling and pane exits arrive by session wake. They
 		// release launch work and the permissions guide below.
 		#[cfg(native)]
-		if self.whats_new.is_some() {
-			if self.launch.user_interacted {
-				self.whats_new = None;
-			} else if self.session.local_settled()
-				&& let Some(text) = self.whats_new.take()
-			{
-				self.whats_new = super::file::seeded_note(self, text).err();
-			}
+		if self.whats_new.is_some()
+			&& self.session.local_settled()
+			&& let Some(text) = self.whats_new.take()
+		{
+			self.whats_new = super::file::seeded_note(self, text).err();
 		}
 		#[cfg(target_os = "macos")]
 		super::permissions::tick(self);
@@ -3758,11 +3664,6 @@ mod tests {
 	fn launch_housekeeping_stays_idle_for_headless_and_survives_waker() {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
 		assert!(!app.launch.needs_fallback());
-		#[cfg(native)]
-		{
-			app.launch.check_changelog = true;
-			assert!(app.launch.needs_fallback());
-		}
 		#[cfg(desktop)]
 		{
 			app.launch.start_services = true;
@@ -3770,8 +3671,6 @@ mod tests {
 		}
 		Doc::waker(&mut app, Wake::Noop);
 		assert_eq!(app.launch.frames, 0);
-		#[cfg(native)]
-		assert!(app.launch.check_changelog, "waker must preserve deferred changelog check");
 		#[cfg(desktop)]
 		assert!(app.launch.start_services, "waker must preserve deferred service startup");
 	}
@@ -3807,88 +3706,6 @@ mod tests {
 		start_deferred_services_with(&mut app, |_| started += 1);
 		assert_eq!(started, 1);
 		assert_eq!(wakes.load(Ordering::SeqCst) - before, 1);
-	}
-
-	#[cfg(native)]
-	#[test]
-	fn off_thread_changelog_check_delivers_whats_new_on_wake_without_blocking() {
-		use std::time::Duration;
-
-		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		app.session.settings.whats_new = true;
-		let (wake_tx, wake_rx) = flume::bounded(4);
-		Doc::waker(
-			&mut app,
-			Wake::new(move || {
-				let _ = wake_tx.try_send(());
-			}),
-		);
-		// Drain any resync wake queued by `Doc::waker`.
-		while wake_rx.try_recv().is_ok() {}
-
-		let (gate_tx, gate_rx) = flume::bounded::<()>(1);
-		app.launch.check_changelog = true;
-		start_changelog_check_with(&mut app, move || {
-			let _ = gate_rx.recv();
-			Some(String::from("0.9.0"))
-		});
-
-		// Must return immediately without blocking on the background check.
-		assert!(!app.launch.check_changelog);
-		assert!(!app.launch.needs_fallback());
-		assert!(app.launch.changelog_rx.is_some());
-		poll_changelog_with(&mut app, "## 1.0.0\n\n- Faster launch.\n", "1.0.0");
-		assert!(app.whats_new.is_none());
-		assert!(app.launch.changelog_rx.is_some());
-
-		// Unblock the worker and wait for it to wake the window.
-		gate_tx
-			.send(())
-			.expect("release background changelog check");
-		wake_rx
-			.recv_timeout(Duration::from_secs(5))
-			.expect("background changelog check must wake the window");
-
-		poll_changelog_with(&mut app, "## 1.0.0\n\n- Faster launch.\n", "1.0.0");
-		assert!(app.launch.changelog_rx.is_none());
-		let note = app.whats_new.as_deref().expect("whats_new note populated");
-		assert!(note.contains("# Tern v0.9.0 – v1.0.0"), "{note}");
-		assert!(note.contains("Faster launch."), "{note}");
-
-		// Disconnected sender clears `changelog_rx` cleanly.
-		let (dropped_tx, rx) = flume::bounded::<Option<String>>(1);
-		drop(dropped_tx);
-		app.launch.changelog_rx = Some(rx);
-		poll_changelog_with(&mut app, "## 1.0.0\n\n- Faster launch.\n", "1.0.0");
-		assert!(app.launch.changelog_rx.is_none());
-
-		// When `whats_new` is disabled, receiving drains the channel without
-		// setting a note.
-		app.whats_new = None;
-		app.session.settings.whats_new = false;
-		let (tx, rx) = flume::bounded(1);
-		tx.send(Some(String::from("0.9.0")))
-			.expect("send seen version");
-		app.launch.changelog_rx = Some(rx);
-		poll_changelog_with(&mut app, "## 1.0.0\n\n- Faster launch.\n", "1.0.0");
-		assert!(app.launch.changelog_rx.is_none());
-		assert!(app.whats_new.is_none());
-
-		// If the user has already interacted with the window before a late
-		// changelog check finishes, do not populate `whats_new` or steal focus.
-		app.whats_new = None;
-		app.session.settings.whats_new = true;
-		app.launch.user_interacted = true;
-		let (tx, rx) = flume::bounded(1);
-		tx.send(Some(String::from("0.9.0")))
-			.expect("send late seen version");
-		app.launch.changelog_rx = Some(rx);
-		poll_changelog_with(&mut app, "## 1.0.0\n\n- Faster launch.\n", "1.0.0");
-		assert!(app.launch.changelog_rx.is_none());
-		assert!(
-			app.whats_new.is_none(),
-			"late release notes must not open a focused pane after user input"
-		);
 	}
 
 	#[cfg(desktop)]

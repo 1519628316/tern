@@ -2058,10 +2058,14 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	// turned that off (`Settings::whats_new`); the version is recorded
 	// either way, so turning it on again opens only later notes.
 	// Development builds carry the crate's version, not a release's: they
-	// never record. Deferred until after `interactive` so startup disk I/O
-	// never competes with frame 1.
+	// never record.
 	if !headless && crate::commit().is_some() {
-		app.launch.check_changelog = true;
+		let seen = crate::changelog::launched(crate::VERSION);
+		if app.session.settings.whats_new {
+			app.whats_new = seen.and_then(|seen| {
+				crate::changelog::since(crate::changelog::CHANGELOG, &seen, crate::VERSION)
+			});
+		}
 	}
 	// Desktop housekeeping (account sign-in, updater, crash/report senders,
 	// managed tool managers and desktop integration) starts once the launch
