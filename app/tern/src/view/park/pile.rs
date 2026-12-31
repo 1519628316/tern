@@ -877,7 +877,8 @@ fn over(doc: &mut Document, ev: &mut Event) {
 	crate::view::defer(doc, |app| panedrag::set_hover(app, None));
 }
 
-/// A pane dropped on the pile: parks it.
+/// A pane dropped on the pile: parks it. The drag may have opened another
+/// tab on its way, whose pile then keeps the card.
 fn dropped(doc: &mut Document, ev: &mut Event) {
 	doc.remove_class(ev.current, "drop");
 	let Some(pane) = panedrag::payload(ev) else {
@@ -889,7 +890,9 @@ fn dropped(doc: &mut Document, ev: &mut Event) {
 	}
 	crate::view::defer(doc, move |app| {
 		panedrag::clear(app);
-		super::park(app, pane);
+		if super::park(app, pane) && app.session.home_here(pane) {
+			app.render();
+		}
 	});
 }
 

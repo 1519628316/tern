@@ -43,8 +43,9 @@ pub struct Park {
 	/// closed when it parked: a tab of its own gets them back on dealing.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub labels:  Vec<(u64, TabLabel)>,
-	/// The tab each card was parked out of (`pane, tab`), unless that tab
-	/// closed as it parked. The tab may have closed or changed session since
+	/// The tab each card was parked out of (`pane, tab`), or whose pile it
+	/// was dropped on ([`Session::home_here`]), unless its tab closed as it
+	/// parked. The tab may have closed or changed session since
 	/// ([`Session::home_tab`]).
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub homes:   Vec<(u64, u64)>,
@@ -270,6 +271,26 @@ impl Session {
 			.iter()
 			.any(|t| t.id == home && t.space == space.id)
 			.then_some(home)
+	}
+
+	/// Keeps parked pane `pane`'s card to the current tab instead of the one
+	/// it was parked out of, as the pile it was dropped on belongs to this
+	/// tab; false when nothing changed. A card without a tab still shows over
+	/// every tab, and one in another session's deck keeps its own.
+	pub fn home_here(&mut self, pane: u64) -> bool {
+		let Some((space, tab)) = self.tab().map(|t| (t.space, t.id)) else {
+			return false;
+		};
+		let Some((_, home)) = self
+			.park_mut(space)
+			.and_then(|park| park.homes.iter_mut().find(|(id, _)| *id == pane))
+			.filter(|(_, home)| *home != tab)
+		else {
+			return false;
+		};
+		*home = tab;
+		self.touch();
+		true
 	}
 
 	/// Whether the pile shows parked pane `pane`'s card over the current tab
@@ -832,6 +853,27 @@ mod tests {
 		s.detach(over);
 		s.open_over(b, over);
 		assert_eq!(s.home_tab(b), Some(home));
+	}
+
+	/// A pane dragged to another tab's pile stays with that tab; one whose
+	/// own tab closed as it parked still shows over every tab.
+	#[test]
+	fn a_card_dropped_on_another_tabs_pile_stays_there() {
+		let (mut s, _, b) = two();
+		s.settings.park_pile_scope = PileScope::OwnTab;
+		s.new_tab();
+		let other = s.tab().expect("a second tab").id;
+		assert!(s.park_pane(b));
+		assert!(!s.piled(b));
+		assert!(s.home_here(b));
+		assert_eq!((s.home_tab(b), s.piled(b)), (Some(other), true));
+
+		s.new_tab();
+		let lone = s.focus_id().expect("the third tab's pane");
+		assert!(s.park_pane(lone));
+		assert!(!s.home_here(lone));
+		s.new_tab();
+		assert!(s.piled(lone));
 	}
 
 	/// Decks saved before cards knew their tabs show over every tab.

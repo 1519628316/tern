@@ -170,10 +170,10 @@ the selected one back beside the focused block, ⌫ closes its pane and Esc
 puts the cards away.
 
 Settings › Appearance › Panes sets when blocks show a header and whether
-unfocused ones dim. **Show parked panes** there keeps each card to the tab it
-was parked from instead of every tab of the session. A card whose tab has
-closed or moved to another session shows in every tab, and **Parked panes**
-still deals out the whole session's.
+unfocused ones dim. **Show parked panes** there can keep each card to the tab
+it was parked from instead of showing it in every tab of the session. A card
+whose tab has closed or moved to another session shows in every tab, and
+**Parked panes** still deals out the whole session's.
 
 ## Sessions
 
