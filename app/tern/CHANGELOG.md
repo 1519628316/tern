@@ -245,6 +245,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - `opencode --help` now shows subcommands and their descriptions in a table instead of running them together in one paragraph.
+### Fixed
+
+- Changed words in git and pull request diffs showed as a row of small blocks, one per token, instead of one highlight
 
 ## 1.0.6
 
