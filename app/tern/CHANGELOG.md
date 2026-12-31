@@ -388,6 +388,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Click a chat's chip in omp's composer to open that chat, as in a sent message
+#### omp & agent chats
+
+- **Reply with Selection** can now be run from the command palette and bound to a key in Settings › Keyboard
 
 ## 1.0.6
 

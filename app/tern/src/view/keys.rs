@@ -995,6 +995,11 @@ fn applies_at(
 		Action::Run(Command::ReplyStart) => {
 			!browser && file.is_none() && Command::ReplyStart.available(app)
 		},
+		// A transcript selection in a chat whose program has a docked
+		// composer; elsewhere there is no quote to reply with.
+		Action::Run(Command::ReplyWithSelection) => {
+			!browser && file.is_none() && Command::ReplyWithSelection.available(app)
+		},
 		Action::Run(
 			Command::PasteSelection
 			| Command::LineUp
