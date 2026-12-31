@@ -325,6 +325,11 @@ versions (`src/changelog.rs`).
 #### Plugins & SDK
 
 - An avatar with a picture went back to its initials when anything else about it changed, such as its status
+### Fixed
+
+#### Windows
+
+- The task manager skips unnamed GPU readings without losing the other processes' GPU usage.
 
 ## 1.0.6
 
