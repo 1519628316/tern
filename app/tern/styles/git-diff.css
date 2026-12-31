@@ -467,39 +467,9 @@
 		}
 	}
 
-	/* inline git blame overrides: compact split width + header alignment,
-	   uncommitted contrast, deleted-row neutrality, and softened heat ramp */
-	.gb-surface {
-		.kd-view.split.blame {
-			.kd-col.n {
-				padding-left: calc(12px + 108px);
-			}
-			.kd-r.sp .kd-bl {
-				width: calc(108px * var(--tn-zoom, 1));
-				max-width: calc(108px * var(--tn-zoom, 1));
-				gap: calc(4px * var(--tn-zoom, 1));
-				padding: 0 calc(6px * var(--tn-zoom, 1));
-				.kd-bl-sha {
-					display: none;
-				}
-			}
-		}
-		.kd-r.del .kd-bl,
-		.kd-h.del .kd-bl {
-			background: var(--bg-3);
-			color: var(--t4);
-			border-right: 0;
-			box-shadow: inset -1px 0 0 var(--l1);
-		}
-		.kd-bl:is(.local, .uncommitted) :is(.kd-bl-au, .kd-bl-dt) {
-			color: var(--ok-ink);
-		}
-		.kd-bl.h3 {
-			background: var(--fill-3);
-		}
-		.kd-bl.h4 {
-			background: var(--accent-tint);
-		}
+	/* the new side's column head starts after its blame gutter */
+	.gb-surface .kd-view.split.blame .kd-col.n {
+		padding-left: calc(12px + 108px);
 	}
 
 	/* line picking (staging in working-tree diffs, selection in any) */

@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use stencil_diff::layout::{self, Expand, Layout, Region, Reveal, STEP, Side, Vis};
 use stencil_git::{
-	blame::{BlameFile, age_heat, format_relative_short, format_relative_time},
+	blame::{BlameFile, age_heat},
 	diff::FindMatcher,
 	model::{DiffDoc, Line, RowKind, Scope},
 	repo::{Lines, RowAction},
@@ -524,7 +524,7 @@ fn shape(b: &mut Rows, doc: &DiffDoc, wrap: Option<u32>) {
 	#[expect(clippy::cast_precision_loss, reason = "line-number digits and px widths are small")]
 	let (gw, width) = ((b.digits() as f32).mul_add(b.cw, 14.0 * b.pad), width as f32);
 	let blame_w = if b.blame {
-		(if split { 156.0 } else { 184.0 }) * b.pad
+		(if split { 108.0 } else { 184.0 }) * b.pad
 	} else {
 		0.0
 	};
@@ -639,24 +639,17 @@ fn blame_cell_data(b: &Rows, idx: usize, blame: BlameLook<'_>, line_no: Option<u
 			cont: true,
 		};
 	}
-	let author_full = if entry.author.is_empty() {
-		"Unknown"
-	} else {
-		entry.author.as_str()
-	};
-	let author = author_full
-		.split_whitespace()
-		.next()
-		.unwrap_or(author_full)
-		.to_owned();
+	let full = entry.author.as_str();
+	let author = full.split_whitespace().next().unwrap_or(full).to_owned();
 	let short_sha = entry.short_sha().to_owned();
-	let age = format_relative_short(entry.author_time, blame.now);
-	let rel = format_relative_time(entry.author_time, blame.now);
+	let ago = |format| stencil_time::ago(blame.now, entry.author_time, format);
+	let age = ago(stencil_time::Format::COMPACT);
+	let rel = ago(stencil_time::Format::PROSE);
 	let summary = entry.summary.trim();
 	let title = if summary.is_empty() {
-		format!("{short_sha} · {author_full} · {rel}")
+		format!("{short_sha} · {full} · {rel}")
 	} else {
-		format!("{short_sha} · {author_full} · {rel}\n{summary}")
+		format!("{short_sha} · {full} · {rel}\n{summary}")
 	};
 	BlameCell::Commit {
 		sha: entry.sha.clone(),

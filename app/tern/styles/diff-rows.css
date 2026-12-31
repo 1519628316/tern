@@ -72,9 +72,6 @@
 			user-select: none;
 			overflow: hidden;
 			text-align: left;
-			&.h0 {
-				background: transparent;
-			}
 			&.h1 {
 				background: var(--fill-1);
 			}
@@ -82,28 +79,16 @@
 				background: var(--fill-2);
 			}
 			&.h3 {
-				background: var(--accent-tint);
-				.kd-bl-sha {
-					color: var(--accent-ink);
-				}
+				background: var(--fill-3);
 			}
 			&.h4 {
-				background: var(--accent-tint-strong);
-				.kd-bl-sha {
-					color: var(--accent-ink);
-				}
+				background: var(--accent-tint);
+			}
+			&:is(.h3, .h4) .kd-bl-sha {
+				color: var(--accent-ink);
 			}
 			&.local {
-				color: var(--ok-ink);
 				background: var(--ok-tint);
-			}
-			&.cont {
-				color: transparent;
-			}
-			&.empty {
-				pointer-events: none;
-				border-right: 1px solid var(--l1);
-				box-shadow: none;
 			}
 		}
 		button.kd-bl {
@@ -137,8 +122,19 @@
 			flex: none;
 			color: var(--t3);
 		}
+		.kd-bl.local :is(.kd-bl-au, .kd-bl-dt) {
+			color: var(--ok-ink);
+		}
+		.kd-r.del .kd-bl {
+			background: var(--bg-3);
+		}
 		.kd-r.sp .kd-bl {
-			width: calc(156px * var(--tn-zoom, 1));
+			width: calc(108px * var(--tn-zoom, 1));
+			gap: calc(4px * var(--tn-zoom, 1));
+			padding: 0 calc(6px * var(--tn-zoom, 1));
+			.kd-bl-sha {
+				display: none;
+			}
 		}
 		/* a line's number, sign and code thicken with the terminal's Thicken text;
 	   hunk heads and fold rows are chrome. Rows keep their own metrics
@@ -458,7 +454,7 @@
 			left: calc(var(--kd-gw, 44px) * 2 + 184px * var(--tn-zoom, 1));
 		}
 		.kd-view.blame.split .kd-h.n .kd-ca {
-			left: calc(var(--kd-gw, 44px) + 156px * var(--tn-zoom, 1));
+			left: calc(var(--kd-gw, 44px) + 108px * var(--tn-zoom, 1));
 		}
 		.kd-r:hover > .kd-ca,
 		.kd-h:hover > .kd-ca {
@@ -507,6 +503,12 @@
 		}
 		.kd-h .kd-la {
 			left: calc(var(--kd-gw, 44px) + 1px);
+		}
+		.kd-view.blame:not(.split) .kd-la {
+			left: calc(var(--kd-gw, 44px) * 2 + 184px * var(--tn-zoom, 1) + 1px);
+		}
+		.kd-view.blame.split .kd-h.n .kd-la {
+			left: calc(var(--kd-gw, 44px) + 108px * var(--tn-zoom, 1) + 1px);
 		}
 		.kd-r:hover > .kd-la,
 		.kd-h:hover > .kd-la {
