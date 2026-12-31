@@ -3300,6 +3300,7 @@ impl Daemon {
 			Request::Canvas(request) => self.canvas(from, request),
 			// Scripts drive browsers; windows and remote clients do not.
 			Request::Browser { id, json } => {
+				let epoch = self.epoch;
 				let Self {
 					hubs: Hubs { relay, .. },
 					clients,
@@ -3310,9 +3311,22 @@ impl Daemon {
 				if let Some(script) = clients.get(&from)
 					&& script.conn.kind == ClientKind::Cli
 				{
-					let (to, reply) = relay.ask(from, id, json, |pinned, owner| {
+					let list = || {
+						let available: Vec<_> = clients
+							.iter()
+							.filter(|(_, c)| browses(c) && !c.key.closed)
+							.map(|(&conn, c)| c.info(conn))
+							.collect();
+						serde_json::json!({"ok": {"epoch": epoch.to_string(), "clients": available}})
+							.to_string()
+					};
+					let (to, reply) = relay.ask(from, id, json, list, |pinned, (named, requested)| {
 						let scope = |pane| Some((pane, panes.get(&pane)?.window.as_str()));
-						let owner = owner.and_then(scope);
+						let owner = named.and_then(scope);
+						// A chosen client never stands in for a pane that is gone.
+						if requested.is_some() && named.is_some() && owner.is_none() {
+							return None;
+						}
 						let window = script.key.window.as_str();
 						let (window, owner) = match script.conn.json {
 							// Unlike `tern browser`, a JSON script's hello has no
@@ -3323,6 +3337,13 @@ impl Daemon {
 							},
 							None => (window, owner),
 						};
+						if let Some(target) = requested {
+							if target.epoch != epoch {
+								return None;
+							}
+							let session = owner.map_or(window, |(_, key)| key);
+							return browser_on_client(clients, session, pinned, target.conn);
+						}
 						browser_window(clients, window, *focused, pinned, owner)
 					});
 					self.send(to, &reply);

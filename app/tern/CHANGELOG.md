@@ -913,6 +913,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Numbered lists continue themselves**: ⇧↩ (Shift+Enter) after `1.` in the composer starts `2.`, and on an empty item ends the list
+- `tern browser` can target a window even with a local window open: use the epoch and connection from `{"op":"clients"}` in `{"op":"on_client","epoch":"…","conn":3,"request":{"op":"blocks"}}`.
 
 ## 1.0.6
 
