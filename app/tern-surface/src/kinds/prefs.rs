@@ -1739,11 +1739,7 @@ fn terms(query: &str) -> Vec<String> {
 
 /// `n settings` / `1 setting`.
 fn count(n: usize) -> String {
-	if n == 1 {
-		String::from("1 setting")
-	} else {
-		format!("{n} settings")
-	}
+	tr!("prefs.settings_count", count = n)
 }
 
 /// The byte ranges of `text` that match any of `terms` (case-insensitive,

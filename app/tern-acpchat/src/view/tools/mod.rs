@@ -882,8 +882,8 @@ fn args_summary(args: &Value, max: usize) -> Option<String> {
 					format!("\"{escaped}\"")
 				}
 			},
-			Value::Array(a) => format!("[{} items]", a.len()),
-			Value::Object(o) => format!("{{{} keys}}", o.len()),
+			Value::Array(a) => stencil_i18n::tr!("view_tools_mod.items", count = a.len()),
+			Value::Object(o) => stencil_i18n::tr!("view_tools_mod.keys", count = o.len()),
 			other => other.to_string(),
 		}
 	}

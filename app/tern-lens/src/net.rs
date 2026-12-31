@@ -694,7 +694,7 @@ impl Ping {
 			(format!("{seq}{}", ms(t)), t)
 		} else {
 			self.lost += 1;
-			(format!("{seq}lost"), 0.0)
+			(stencil_i18n::tr!("net.lost", seq = seq), 0.0)
 		};
 		if self.samples.len() == SPARK {
 			self.samples.pop_front();
@@ -1279,14 +1279,14 @@ fn wget(lines: &[OutputLine], _status: Option<i32>, _ctx: &Ctx) -> Option<Node> 
 			]));
 		}
 		let items: Vec<_> = [
-			("File", d.file),
-			("Type", d.kind),
-			("Length", d.length),
-			("Speed", d.speed),
-			("Time", d.took),
+			(stencil_i18n::tr!("net.file"), d.file, true),
+			(stencil_i18n::tr!("net.type"), d.kind, false),
+			(stencil_i18n::tr!("net.length"), d.length, false),
+			(stencil_i18n::tr!("net.speed"), d.speed, false),
+			(stencil_i18n::tr!("net.time"), d.took, false),
 		]
 		.into_iter()
-		.filter_map(|(k, v)| Some((label(k), vec![span(v?, if k == "File" { "path" } else { "" })])))
+		.filter_map(|(k, v, path)| Some((label(k), vec![span(v?, if path { "path" } else { "" })])))
 		.collect();
 		if !items.is_empty() {
 			c.push(build::kv(items));
@@ -1417,14 +1417,14 @@ fn dig_view(texts: &[&str]) -> Option<Node> {
 			if let Some(s) = after(rest, "status: ") {
 				rcode = s.split(',').next();
 			}
-			for (key, name) in [
-				("Query time: ", "Query time"),
-				("SERVER: ", "Server"),
-				("WHEN: ", "When"),
-				("MSG SIZE  rcvd: ", "Size"),
+			for (key, name, style) in [
+				("Query time: ", stencil_i18n::tr!("net.query_time"), ""),
+				("SERVER: ", stencil_i18n::tr!("net.server"), "code"),
+				("WHEN: ", stencil_i18n::tr!("net.when"), ""),
+				("MSG SIZE  rcvd: ", stencil_i18n::tr!("net.size"), ""),
 			] {
 				if let Some(v) = rest.strip_prefix(key) {
-					stats.push((label(name), vec![span(v, if name == "Server" { "code" } else { "" })]));
+					stats.push((label(name), vec![span(v, style)]));
 				}
 			}
 			if rest.contains("timed out") || rest.contains("error") || rest.contains("no servers") {

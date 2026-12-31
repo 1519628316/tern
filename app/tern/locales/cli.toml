@@ -12781,6 +12781,7 @@ zh-Hant = "智慧代理提示詞不能為空"
 
 [cli.plugins_ops_agents.queued_prompt_chat_gone]
 en = "The queued prompt was not sent because its recipient is no longer available."
+vi = "Lời nhắc đang chờ đã không được gửi vì người nhận không còn khả dụng nữa."
 
 [cli.plugins_ops_agents.agent_has_exited]
 en = "agent has exited"
@@ -20164,6 +20165,7 @@ zh-Hant = "{flag} 要求使用不小於 1 的整數，不能是 {value}"
 
 [cli.sandbox_mod.error_joined]
 en = "--joined wants a file descriptor of 3 or higher, not {detail}"
+vi = "--joined cần một mô tả tệp từ 3 trở lên, không phải {detail}"
 
 [cli.sandbox_mod.error_name]
 en = "--name wants letters, digits and -, not {detail}"
@@ -23902,6 +23904,7 @@ zh-Hant = "無法將 {name} 的新金鑰設為受信任"
 
 [cli.session_hosts.demo_computer]
 en = "Demo computer"
+vi = "Máy tính demo"
 
 [cli.session_hosts.could_not_remember_the_host]
 en = "Could not remember the host"

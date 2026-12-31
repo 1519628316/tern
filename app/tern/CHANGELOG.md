@@ -34,6 +34,19 @@ versions (`src/changelog.rs`).
 - Sessions in the phone drawer keep their order; opening a tab no longer moves its session to the top
 
 - Links and file paths in a command lens's Raw view can be opened from the output
+### Fixed
+
+- Vietnamese covers the guided tour and demo, and the PDF, audio and video players, Inline AI, blame, lens badges, surface counts and the Android Allow session button now follow the chosen language
+- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
+- A window could freeze for seconds when very many animated labels or indicators showed in one place
+- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
+- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
+- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
+- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
+- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
+- Closing or switching away from a video or audio file could freeze the window
+- A plugin reading its saved values while the disk was slow to answer could freeze the window
+- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 
 #### omp & agent chats
 

@@ -1330,7 +1330,7 @@ fn draw_scopes(
 		let title = match &scope.reason {
 			Some(reason) => {
 				let reason = if reason.is_empty() {
-					format!("{plain} is unavailable")
+					tr!("picker.unavailable", label = plain.as_str())
 				} else {
 					reason.clone()
 				};

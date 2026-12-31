@@ -525,7 +525,7 @@ fn draw(ui: &mut Document, c: &Carousel) {
 		let on = i == at;
 		ui.toggle_class(s.el, "on", on);
 		ui.toggle_class(s.el, "peek", i == at + 1 || (end && i + 1 == at));
-		ui.set_attr(s.el, "aria-label", format!("{} of {n}", i + 1));
+		ui.set_attr(s.el, "aria-label", tr!("carousel.position", number = i + 1, total = n));
 		ui.set_attr(s.el, "aria-hidden", if on { "false" } else { "true" });
 		for part in [s.dot, s.tile] {
 			ui.toggle_class(part, "on", on);

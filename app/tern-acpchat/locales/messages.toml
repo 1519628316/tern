@@ -10663,6 +10663,18 @@ vi = "Đặt lại lúc {time}"
 zh-Hans = "将于 {time} 重置"
 zh-Hant = "將於 {time} 重置"
 
+[view_dock.context_used]
+en = "Context {percent}% used\n{used} of {total} tokens"
+vi = "Đã dùng {percent}% ngữ cảnh\n{used} trên {total} token"
+
+[view_dock.limit_percent]
+en = "{percent}% of {limit}"
+vi = "{percent}% của {limit}"
+
+[view_dock.near_limit]
+en = "Near {limit}"
+vi = "Gần chạm {limit}"
+
 [view_tools_agents.background]
 en = "background"
 ar = "في الخلفية"
@@ -17953,6 +17965,18 @@ vi = "mất kết nối"
 zh-Hans = "已断开连接"
 zh-Hant = "已斷開連線"
 
+[transcript.update_todos]
+en = "Update todos"
+vi = "Cập nhật việc cần làm"
+
+[transcript.phase]
+en = "Phase {number}"
+vi = "Giai đoạn {number}"
+
+[transcript.plan]
+en = "Plan"
+vi = "Kế hoạch"
+
 [view_tools_mod.cancelled]
 en = "cancelled"
 ar = "أُلغي"
@@ -18042,6 +18066,14 @@ ur = "{tool} ناکام رہا"
 vi = "{tool} thất bại"
 zh-Hans = "{tool} 失败"
 zh-Hant = "{tool} 失敗"
+
+[view_tools_mod.items]
+en = "[{count, plural, one {{count} item} other {{count} items}}]"
+vi = "[{count, plural, other {{count} mục}}]"
+
+[view_tools_mod.keys]
+en = "{{{count, plural, one {{count} key} other {{count} keys}}}}"
+vi = "{{{count, plural, other {{count} khóa}}}}"
 
 [sessions.writing]
 en = "writing {path}: {error}"
@@ -18627,3 +18659,7 @@ ur = "دیگر"
 vi = "Khác"
 zh-Hans = "其他"
 zh-Hant = "其他"
+
+[overlay.recommended]
+en = "Recommended"
+vi = "Được đề xuất"
