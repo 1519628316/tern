@@ -66,7 +66,7 @@ iPhone, iPad and Android are also on
 
 ### Check your copy
 
-Tern's official sources are [stencil.so/tern](https://stencil.so/tern),
+Tern's official desktop sources are [stencil.so/tern](https://stencil.so/tern),
 [build.stencil.so/tern](https://build.stencil.so/tern) and
 [github.com/stencil-hq/tern](https://github.com/stencil-hq/tern). The app at
 tern.build is an unrelated project that also installs a `Tern.app` and a
@@ -79,11 +79,11 @@ never need **Open Anyway** in System Settings. If you see that warning, don't
 bypass it. Check which app you have:
 
 ```sh
-codesign -dv /Applications/Tern.app
+codesign --verify --strict -R '=anchor apple generic and identifier "so.stencil.tern" and certificate leaf[subject.OU] = "VTLHGQC72S"' /Applications/Tern.app && echo "Signed by Stencil"
 ```
 
-Stencil's Tern shows `Identifier=so.stencil.tern` and
-`TeamIdentifier=VTLHGQC72S`.
+It prints `Signed by Stencil` for Stencil's Tern and an error for any other
+app or a modified copy. If Tern is in `~/Applications`, use that path.
 
 ## First launch
 
