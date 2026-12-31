@@ -587,9 +587,10 @@ impl Daemon {
 			};
 		}
 		// The first program that is no login shell waits for the login shell
-		// to tell its environment: here, not in the launch.
+		// to tell its environment: here, not in the launch. The demo
+		// computer's programs never use that environment.
 		#[cfg(unix)]
-		{
+		if !self.is_demo() {
 			let args: Vec<&str> = restart.args.iter().map(String::as_str).collect();
 			let _ = stencil_login::env::pane(&restart.program, &args);
 		}
