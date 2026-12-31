@@ -640,6 +640,11 @@ versions (`src/changelog.rs`).
 - Antigravity subagent cards no longer stall on a log line longer than one read
 - `tern remote install --user` on Linux replaces a user service unit that names a moved program
 - Zooming or changing a setting in an open window could undo unrelated changes made in `settings.json` or from the tray
+- HTML files and links on a remote host opened the source instead of the page (Android still shows the source)
+
+#### iOS & Android
+
+- Notebooks opened over another block had no Back button
 
 ## 1.0.6
 

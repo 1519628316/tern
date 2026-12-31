@@ -508,8 +508,9 @@ pub(super) fn peeked_git(app: &Tern) -> Option<PeekGit> {
 /// A block's fetched file bytes ([`fetch_bytes`]), or why not.
 pub type Fetched = Result<Arc<[u8]>, String>;
 
-/// Where a [`stat`] answer goes.
-type StatReply = Box<dyn FnOnce(&mut Tern, Result<wire::Stat, wire::Error>)>;
+/// Where a [`stat`] or [`fetch::locate`] answer goes: the file's canonical
+/// path on its host, and what it is.
+type StatReply = Box<dyn FnOnce(&mut Tern, Result<(String, wire::Stat), wire::Error>)>;
 
 /// A block's own document on a file ([`open_document`]): what a notebook,
 /// board or database block reads and writes its file through.
