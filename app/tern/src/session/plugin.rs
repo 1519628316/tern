@@ -1106,7 +1106,7 @@ impl Session {
 			},
 			Err(error) => {
 				tracing::warn!(id, kind = plugin.kind, error, "cannot start plugin block");
-				pane.error = Some(error.clone());
+				pane.fail_start(error.clone());
 				self.out.toasts.push(Toast {
 					level: ToastLevel::Error,
 					text:  stencil_i18n::tr!("cli.session_plugin.could_not_start_the_block")
@@ -1685,6 +1685,7 @@ mod tests {
 	#[cfg(native)]
 	fn native_leaf_catalog(
 		s: &mut Session,
+		host: super::HostId,
 		policy: tern_plugins::catalog::NativeResources,
 	) -> String {
 		use tern_plugins::catalog::{BlockType, UiBundle};
@@ -1699,7 +1700,7 @@ mod tests {
 		}
 		.sealed();
 		let hash = bundle.hash.clone();
-		s.set_catalog(super::LOCAL, Catalog {
+		s.set_catalog(host, Catalog {
 			plugins: vec![Entry {
 				id: "hello".into(),
 				status: Status::Ready,
@@ -1722,7 +1723,7 @@ mod tests {
 	fn a_block_back_from_view_waits_for_its_new_model() {
 		use crate::session::file::Where;
 		let mut s = Session::new(Settings::default(), PathBuf::from("/tmp"), true);
-		let hash = native_leaf_catalog(&mut s, Default::default());
+		let hash = native_leaf_catalog(&mut s, super::LOCAL, Default::default());
 		let id = s
 			.new_plugin_block(super::LOCAL, "hello.reader", Vec::new(), None, Where::Below)
 			.unwrap();
@@ -1737,6 +1738,32 @@ mod tests {
 		s.set_catalog(super::LOCAL, model);
 		assert!(s.plugin_ui(id).is_none(), "the old service's model stays gone");
 		assert!(s.apply_ui_frame(id, native_leaf_frame(&hash, json!({}), 1)));
+		assert!(s.plugin_ui(id).is_some());
+	}
+
+	/// A block its own UI entry draws goes on showing its last view when its
+	/// host is lost, not the terminal under it.
+	#[cfg(desktop)]
+	#[test]
+	fn a_lost_hosts_block_keeps_its_view() {
+		use crate::session::{
+			attach::tests::failures::{Host, window},
+			hosts,
+		};
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		let remote = hosts::host_of(id);
+		let hash = native_leaf_catalog(&mut s, remote, Default::default());
+		let block = s.plugin_pane(remote, "hello.reader", Vec::new());
+		s.pane_mut(id).unwrap().plugin = block;
+		assert!(s.apply_ui_frame(id, native_leaf_frame(&hash, json!({}), 1)));
+		assert!(s.plugin_ui(id).is_some());
+
+		host.lost(&mut s);
+		let pane = s.pane(id).unwrap();
+		assert!(pane.term.is_none() && !pane.alive(), "its host is lost");
 		assert!(s.plugin_ui(id).is_some());
 	}
 
@@ -1779,10 +1806,11 @@ mod tests {
 		let input = Arc::new(AtomicUsize::new(0));
 		s.pane_mut(source).unwrap().term =
 			Some(Terminal::remote(Screen::new(80, 24), Input(input.clone()), &Inbox::new()));
-		let hash = native_leaf_catalog(&mut s, tern_plugins::catalog::NativeResources {
-			terminal: true,
-			web:      false,
-		});
+		let hash =
+			native_leaf_catalog(&mut s, super::LOCAL, tern_plugins::catalog::NativeResources {
+				terminal: true,
+				web:      false,
+			});
 		let data = json!({"nativeLeaves": {
 			"log": {"kind":"terminal"},
 			"script": {"kind":"code","text":"echo ready","lang":"sh"}
@@ -1868,10 +1896,11 @@ mod tests {
 			},
 		};
 		let (mut s, _, _inbox) = mirrored();
-		let hash = native_leaf_catalog(&mut s, tern_plugins::catalog::NativeResources {
-			terminal: false,
-			web:      true,
-		});
+		let hash =
+			native_leaf_catalog(&mut s, super::LOCAL, tern_plugins::catalog::NativeResources {
+				terminal: false,
+				web:      true,
+			});
 		let browser = s.new_browser("https://example.test/approved", Where::Beside);
 		let id = s
 			.new_plugin_block(super::LOCAL, "hello.reader", Vec::new(), None, Where::Below)

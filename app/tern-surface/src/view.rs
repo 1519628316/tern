@@ -1793,6 +1793,10 @@ pub struct Host {
 	/// timers, rates or streams ([`View::tick`]), and its composer edits
 	/// locally ([`View::local_draft`]).
 	pub(crate) hibernated: bool,
+	/// Document time (ms) of the first sync after the program was lost for
+	/// good ([`Surfaces::lost`](stencil_term::Surfaces::lost)): its timers
+	/// and animations hold from then on.
+	pub(crate) lost_at:    Option<f64>,
 	/// The link to the program is lost ([`View::set_offline`]): its editors
 	/// edit their drafts here until it is back.
 	pub(crate) offline:    bool,
@@ -1886,7 +1890,7 @@ pub(crate) struct Look {
 #[derive(Default)]
 struct Synced {
 	/// The flags, chat skin, width and intro classes on all three regions.
-	classes:        [Option<&'static str>; 15],
+	classes:        [Option<&'static str>; 16],
 	/// The `o` role the regions carry as `data-surface`.
 	role:           Option<String>,
 	/// The program's `hello` name (`omp`, `hermes`) the regions carry as

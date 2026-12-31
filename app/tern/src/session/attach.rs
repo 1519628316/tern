@@ -3275,7 +3275,7 @@ impl Session {
 						if !survived {
 							p.term = None;
 							p.ended = None;
-							p.error = Some(error.clone());
+							p.fail_start(error.clone());
 						}
 						if p.plugin.is_some() {
 							what = "block";
@@ -3700,7 +3700,12 @@ impl Session {
 
 	/// Ends the terminals host `host`'s daemon fed, which is gone: `error`
 	/// shows in their panes until a daemon sends their screens again
-	/// ([`Session::adopt`] takes them for panes without one).
+	/// ([`Session::adopt`] takes them for panes without one). A remote host's
+	/// stay to be read meanwhile ([`Pane::keep_text`]), but not a plugin
+	/// block's: the block goes on showing its last view. Nor does a chat's a
+	/// phone had not loaded ([`Pane::unloaded`]): its text was not here. Input
+	/// waiting for a remote pane's wake ends too: its text becomes an unsent
+	/// draft ([`Pane::keep_lost_draft`]).
 	fn drop_terminals(&mut self, host: HostId, error: &str) {
 		// Their scrollback and fresh screens went with them.
 		self
@@ -3708,8 +3713,14 @@ impl Session {
 			.histories
 			.retain(|(id, ..)| host_of(*id) != host);
 		self.attached.resyncs.retain(|id| host_of(*id) != host);
+		let clock = self.surface_clock();
 		for pane in self.panes.iter_mut().filter(|p| host_of(p.id) == host) {
 			pane.cancel_restart();
+			let draft = if host == LOCAL {
+				None
+			} else {
+				pane.take_lost_draft()
+			};
 			// The next daemon counts screens from 1 again.
 			pane.instance = 0;
 			// Its sleep went with the daemon that kept it; a reattach says
@@ -3721,7 +3732,7 @@ impl Session {
 				pane.cold_search = None;
 				pane.pending_chunks.clear();
 				if pane.term.is_none() {
-					pane.error = Some(error.to_owned());
+					pane.lose_program(error.to_owned());
 				}
 			}
 			if pane
@@ -3729,9 +3740,17 @@ impl Session {
 				.as_ref()
 				.is_some_and(stencil_term::Terminal::is_remote)
 			{
-				pane.term = None;
+				if host == LOCAL || pane.plugin.is_some() || pane.unloaded() {
+					pane.term = None;
+				} else {
+					pane.keep_text(clock);
+				}
 				pane.commands.running = None;
-				pane.error = Some(error.to_owned());
+				pane.signals.progress = None;
+				pane.lose_program(error.to_owned());
+			}
+			if let Some(draft) = draft {
+				pane.keep_lost_draft(draft);
 			}
 			// The daemon watching its tmux client is gone with its mirrors.
 			pane.tmux = None;

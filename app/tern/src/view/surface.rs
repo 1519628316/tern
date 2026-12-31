@@ -1587,8 +1587,10 @@ impl Views {
 			// would land unasked once the link is back (tern-sdk#375). Send
 			// acts on the user's own draft instead: it waits, once however
 			// often it is pressed, and goes after the draft's edits if the
-			// composer still offers it.
+			// composer still offers it. A program lost for good gets none
+			// ([`Views::drop_input`]).
 			let stale = term.input_held();
+			let lost = term.screen().surfaces().lost();
 			let waits = stale || m.view.unsent();
 			let send = if waits {
 				None
@@ -1600,7 +1602,9 @@ impl Views {
 			let outs = m.held.drain(..).chain(m.view.take());
 			for out in outs.chain(send.map(Output::Event)) {
 				match out {
-					Output::Event(event) if waits && sends(term.screen().surfaces(), m.key, &event) => {
+					Output::Event(event)
+						if waits && !lost && sends(term.screen().surfaces(), m.key, &event) =>
+					{
 						m.send = Some(event);
 					},
 					Output::Event(_) if stale => {},
@@ -2716,6 +2720,33 @@ impl Views {
 	/// Request a pass after a host-only viewport change.
 	pub(super) const fn request_fit(&mut self) {
 		self.fit_pending = true;
+	}
+
+	/// Drops what waits at `now` for a program lost for good, whose text
+	/// `term` keeps: what it was to get must not reach the one that runs once
+	/// its host is back. What was typed joins the text, which outlives the
+	/// views, but not in the field `shown`: the recovered draft shown there
+	/// ([`crate::session::Pane::unsent_shown`]) has it already.
+	pub(super) fn drop_input(
+		&mut self,
+		term: &mut Terminal,
+		shown: Option<&(SurfaceId, String)>,
+		now: f64,
+	) {
+		for m in &mut self.mounted {
+			m.view.set_offline(true, now);
+			for (node, text, cursor) in m.view.take_drafts() {
+				if shown.is_some_and(|(key, field)| *key == m.key && *field == node) {
+					continue;
+				}
+				term
+					.screen_mut()
+					.keep_lost_draft(m.key, &node, &text, cursor);
+			}
+			m.send = None;
+			m.held.extend(m.view.take());
+			m.held.retain(|out| !out.is_input());
+		}
 	}
 
 	/// Hands the views the pane's `notes` when they changed since the

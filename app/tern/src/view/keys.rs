@@ -1060,7 +1060,7 @@ fn applies_at(
 				&& app
 					.session
 					.focused()
-					.and_then(|p| p.term.as_ref())
+					.and_then(crate::session::Pane::navigable)
 					.is_some_and(|t| !t.screen().alt_screen())
 		},
 		_ => true,
@@ -1170,8 +1170,12 @@ pub(super) struct KeyContext {
 	doc_editing:    bool,
 	/// The settings sheet has focus ([`prefs::key`]).
 	prefs:          bool,
-	/// The focused pane's program ended: ↵ restarts it ([`restart_ended`]).
+	/// The focused pane's program ended and ↵ is the pane's: it restarts it
+	/// ([`restart_ended`]).
 	ended:          bool,
+	/// It shows a lost host's text, whose grid would take that ↵
+	/// ([`crate::session::Pane::keeps_text`]).
+	kept_text:      bool,
 	/// The extra keys hold modifiers for the next character
 	/// ([`super::extrakeys::text`]).
 	extra_held:     bool,
@@ -1186,7 +1190,7 @@ pub(super) struct KeyContext {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct PaneKeys {
 	/// Plain `PageUp` and `PageDown` page its scrollback while a program runs,
-	/// and while it sleeps (`TermPolicy::pages`).
+	/// while it sleeps, and in a lost host's text (`TermPolicy::pages`).
 	pub(super) pages: bool,
 	/// What its starting agent is not ready for (`TermPolicy::holds`).
 	pub(super) hold:  super::composer::Hold,
@@ -1336,9 +1340,10 @@ pub(super) fn publish(app: &mut Tern) {
 	let mut panes = stencil_hash::HashMap::with_capacity_and_hasher(ids.len(), Default::default());
 	for id in ids {
 		// A sleeping pane's PageUp and PageDown scroll it, never waking its
-		// program.
+		// program, and a lost host's text has none to take them.
 		let pages = app.session.pane(id).is_some_and(|p| {
 			p.hibernated
+				|| p.keeps_text()
 				|| p
 					.term
 					.as_ref()
@@ -1361,7 +1366,11 @@ pub(super) fn publish(app: &mut Tern) {
 		web: super::surface::web_focused(app),
 		doc_editing: super::surface::doc_editing(app),
 		prefs: prefs::has_focus(app),
-		ended: !prefs::has_focus(app) && app.session.focused().is_some_and(|p| !p.alive()),
+		ended: app.session.focused().is_some_and(|p| !p.alive()) && !enter_is_taken(app),
+		kept_text: app
+			.session
+			.focused()
+			.is_some_and(|p| !p.alive() && p.keeps_text()),
 		extra_held: super::extrakeys::holds_mods(app),
 		unfocused: super::softkeys::unfocused_block(app).is_some(),
 		panes,
@@ -1433,17 +1442,21 @@ pub(crate) fn claims(doc: &Document, press: &KeyPress) -> bool {
 
 /// Whether a focused grid hands `press` to the app (`TermPolicy::keeps`):
 /// the transcript's copy, the composer's keys, Tern's actions and every key
-/// of a sequence, an Escape that closes a popover or leaves a subagent, and
-/// every key while a chat's web page has the keyboard.
+/// of a sequence, an Escape that closes a popover or leaves a subagent, the ↵
+/// that connects a lost host again, and every key while a chat's web page has
+/// the keyboard.
 pub(super) fn grid_keeps(doc: &Document, _: NodeId, press: &KeyPress) -> bool {
 	let Some(ctx) = KeyContext::current(doc) else {
 		return false;
 	};
 	let plain_escape = press.key == Key::Escape && press.mods == Modifiers::default();
+	let chord = press.mods.primary || press.mods.secondary;
+	let retries = ctx.kept_text && press.key == Key::Enter && !chord;
 	ctx.web
 		|| ctx.copies(press)
 		|| ctx.composer.takes(press)
 		|| (plain_escape && (doc.layer_owns_back() || ctx.closes_popover || ctx.leaves_agent))
+		|| retries
 		|| is_kept(ctx.resolve(doc, press))
 }
 
@@ -1881,7 +1894,7 @@ fn keydown_acts(app: &mut Tern, press: &KeyPress, mods: Modifiers, time: f64) ->
 						_ if mods.primary || mods.secondary => false,
 						_ => match key {
 							Key::Escape => dismiss_chrome(app),
-							Key::Enter => !prefs::has_focus(app) && restart_ended(app),
+							Key::Enter => restart_ended(app),
 							_ => false,
 						},
 					}
@@ -2099,8 +2112,28 @@ fn git_escape(app: &mut Tern) -> bool {
 	super::git::refdrag::cancel(app) || git::escape(app)
 }
 
-/// ↵ on a pane whose shell exited or failed to start: restarts it.
+/// Whether ↵ belongs to what has focus rather than to the focused pane: the
+/// settings, the find bar, or a text field or editor outside the pane.
+fn enter_is_taken(app: &Tern) -> bool {
+	prefs::has_focus(app)
+		|| find::has_focus(app)
+		|| app.ui.focused().is_some_and(|node| {
+			let pane = app
+				.session
+				.focus_id()
+				.and_then(|id| app.stage.pane_root(id));
+			(is_field(app, node) || app.ui.edit_context(node).is_some())
+				&& !app.ui.inclusive_ancestors(node).any(|n| Some(n) == pane)
+		})
+}
+
+/// ↵ on a pane whose shell exited or failed to start: restarts it. The ↵ had
+/// to be the pane's when it was pressed too: a field's own ↵ may have closed
+/// it and given the pane focus since.
 fn restart_ended(app: &mut Tern) -> bool {
+	if enter_is_taken(app) || !KeyContext::current(&app.ui).is_some_and(|ctx| ctx.ended) {
+		return false;
+	}
 	let Some(pane) = app.session.focused().filter(|p| !p.alive()) else {
 		return false;
 	};
@@ -2163,7 +2196,7 @@ pub fn copy(app: &mut Tern, id: u64) -> bool {
 		return true;
 	}
 	let Tern { ui, session, stage, .. } = app;
-	let term = session.pane(id).and_then(|p| p.term.as_ref());
+	let term = session.pane(id).and_then(crate::session::Pane::navigable);
 	stage
 		.grid_handle(id)
 		.and_then(|handle| handle.with_grid(ui, |grid, doc| grid.copy(doc, term)))

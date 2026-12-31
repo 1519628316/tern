@@ -30,6 +30,13 @@ fn held_completion_replies_are_not_merged_with_typing() {
 	]);
 }
 
+impl Client {
+	/// The daemon is gone for good (window tests).
+	pub(crate) fn lose(&self) {
+		self.shared.push(Update::Lost);
+	}
+}
+
 /// Requests within the byte budget arrive in the order sent, and `close`
 /// finishes the connection cleanly after them.
 #[cfg(unix)]

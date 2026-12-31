@@ -77,6 +77,11 @@
 		--pop-fill: var(--composer-face);
 		--pop-filter: var(--pop-filter-dense);
 	}
+	/* a lost host's text has no program to paste into, nor has a menu that
+	   was open when the host was lost */
+	:scope .tn-pane.kept .ts-paste {
+		display: none;
+	}
 	/* a page whose labels don't fit the terminal in one line at full size
 	   steps down until they do (view/term_select.rs measures it), so its
 	   arrow and ⋯ stay on screen: first two lines, then a smaller size */

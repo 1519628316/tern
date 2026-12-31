@@ -314,6 +314,10 @@ impl View {
 		// the change.
 		st.look.force |= st.host.phone != env.phone;
 		st.host.phone = env.phone;
+		// Lost with its program, every clock redraws at the count it stopped at.
+		let lost = env.surfaces.lost();
+		st.look.force |= st.host.lost_at.is_some() != lost;
+		st.host.lost_at = lost.then(|| st.host.lost_at.unwrap_or(env.now));
 		st.host.visible = env.visible;
 		let returned = returned || st.host.follow(env, surface.doc().epoch());
 		// A hibernated surface's controls stay live: what they send is the
@@ -506,6 +510,7 @@ impl View {
 			env.reduce_motion.then_some("sf-still"),
 			(!env.visible).then_some("sf-paused"),
 			st.host.hibernated.then_some("sf-hibernated"),
+			st.host.lost_at.is_some().then_some("sf-lost"),
 			(!env.focused).then_some("sf-unfocused"),
 			folded.then_some("sf-folded"),
 			(!env.window_focused).then_some("sf-blurred"),
@@ -1014,7 +1019,12 @@ impl View {
 		// A hibernated program advances nothing: its timers, rates and
 		// streams hold as it left them, and only local motion asks for frames.
 		let hibernated = st.host.hibernated;
-		if !hibernated && let Some(t) = st.clocks.timers.tick(ui, now) {
+		// A lost one's timers hold too, but what it had sent still settles:
+		// rates reach their value, streams type out.
+		if !hibernated
+			&& st.host.lost_at.is_none()
+			&& let Some(t) = st.clocks.timers.tick(ui, now)
+		{
 			due(t);
 		}
 		for (el, rate, unit, settled) in st.clocks.rates.values_mut().filter(|_| !hibernated) {

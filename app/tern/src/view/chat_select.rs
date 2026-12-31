@@ -831,8 +831,13 @@ fn actions(app: &Tern, pane: u64, from: NodeId, to: NodeId) -> Vec<Action> {
 			app.ui.copy(url.clone());
 		}));
 	}
-	// Find searches a running program's own pane only, no tmux pane's overlay.
-	if app.session.pane(pane).is_some_and(|p| p.ended.is_none()) {
+	// Find searches a running program's own pane or a lost host's text, no
+	// tmux pane's overlay.
+	if app
+		.session
+		.pane(pane)
+		.is_some_and(|p| p.navigable().is_some())
+	{
 		let query = find_query(app, pane).unwrap_or_default();
 		out.push(action(Icon::Search, tr!("phone.term_actions.find"), move |app| {
 			bring_out(app, pane);

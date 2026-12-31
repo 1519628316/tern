@@ -10,7 +10,8 @@
 //! them, below them when there is no room), which follows them as
 //! the pane scrolls. It is paged: `Copy · Paste · Select Line · Select
 //! Block · ▸`, then `◂ · Quote · Find “…” · Share… · ⋯` (Quote with a
-//! docked composer, Share where the system shares). It pops in over .2s
+//! docked composer, Share where the system shares; a lost host's text takes
+//! no Paste, `term-select.css`). It pops in over .2s
 //! (.96→1 and a fade), pages slide; it hides while a handle is dragged and
 //! comes back when it is let go or the selection is tapped.
 
@@ -83,7 +84,7 @@ pub fn select_output(app: &mut Tern, id: u64) -> bool {
 	let Tern { ui, session, .. } = app;
 	let selected = session
 		.pane_mut(id)
-		.and_then(|p| p.term.as_mut())
+		.and_then(crate::session::Pane::navigable_mut)
 		.and_then(|term| {
 			handle.with_term(ui, Some(term), |grid, ui, term| {
 				term.is_some_and(|t| grid.touch_select_output(ui, t))
@@ -121,7 +122,9 @@ fn end(app: &mut Tern, id: u64) {
 	close(app);
 	if let Some(handle) = app.stage.grid_handle(id) {
 		let Tern { ui, session, .. } = app;
-		let term = session.pane_mut(id).and_then(|p| p.term.as_mut());
+		let term = session
+			.pane_mut(id)
+			.and_then(crate::session::Pane::navigable_mut);
 		handle.with_term(ui, term, |grid, ui, term| grid.end_touch_select(ui, term));
 	}
 }
@@ -169,7 +172,10 @@ fn show(app: &mut Tern, id: u64) {
 	item(app, one, &tr!("phone.term_select.select_line"), "ts-line", move |app| {
 		if let Some(handle) = app.stage.grid_handle(id) {
 			let Tern { ui, session, .. } = app;
-			if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+			if let Some(term) = session
+				.pane_mut(id)
+				.and_then(crate::session::Pane::navigable_mut)
+			{
 				handle.with_term(ui, Some(term), |grid, ui, term| {
 					if let Some(term) = term {
 						grid.touch_select_line(ui, term);
@@ -181,7 +187,10 @@ fn show(app: &mut Tern, id: u64) {
 	item(app, one, &tr!("phone.term_select.select_block"), "ts-block", move |app| {
 		if let Some(handle) = app.stage.grid_handle(id) {
 			let Tern { ui, session, .. } = app;
-			if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+			if let Some(term) = session
+				.pane_mut(id)
+				.and_then(crate::session::Pane::navigable_mut)
+			{
 				handle.with_term(ui, Some(term), |grid, ui, term| {
 					if let Some(term) = term {
 						grid.touch_select_block(ui, term);

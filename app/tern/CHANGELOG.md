@@ -663,6 +663,13 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - The menu bar icon no longer shows a tooltip, which could get stuck on top of other apps on macOS 27; its menu still starts with what is running
+### Fixed
+
+- Losing a remote host for good took away the text of its terminals: it now stays to be read, searched and copied
+- A prompt sent to a sleeping chat as its remote host was lost went out on its own after a reconnect: it now stays as an unsent draft
+- A pane whose host or session daemon was lost said that its shell or block could not start: it now says what was lost
+- Select All in a terminal left out a finished command block that was its first or last output
+- Pressing Enter in the find bar or another text field restarted the focused pane's exited shell
 
 #### iOS & Android
 

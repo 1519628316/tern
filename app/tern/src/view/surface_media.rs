@@ -95,6 +95,7 @@ use super::{
 use crate::{
 	files::wire,
 	session::{
+		Pane,
 		file::FileRef,
 		hosts::{self, HostId},
 	},
@@ -400,7 +401,7 @@ pub fn mount(
 fn keeps(app: &Tern, pane: u64, key: SurfaceId) -> bool {
 	app.session
 		.pane(pane)
-		.and_then(|p| p.term.as_ref())
+		.and_then(Pane::navigable)
 		.and_then(|term| term.screen().surfaces().get(key))
 		.is_some_and(|s| s.mode() != SurfaceMode::Screen)
 }

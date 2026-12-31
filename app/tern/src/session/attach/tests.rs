@@ -2730,6 +2730,43 @@ pub(in crate::session) mod failures {
 			s.poll();
 		}
 
+		/// The host is lost for good.
+		pub(in crate::session) fn lost(&self, s: &mut Session) {
+			self.client.lose();
+			s.poll();
+		}
+
+		/// The host of pane `id`, lost before, is attached again; it has sent no
+		/// screen yet.
+		pub(in crate::session) fn comes_back(&self, s: &mut Session, id: u64) -> Self {
+			let back = self.relaunched();
+			s.attach_host(hosts::host_of(id), back.client.clone(), back.welcome());
+			s.poll();
+			back
+		}
+
+		/// The daemon says that the pane sleeps, out of sight.
+		pub(in crate::session) fn sleeps(&self, s: &mut Session) {
+			self.client.hear(Reply::Hibernated {
+				pane:             self.pane,
+				snapshot:         1,
+				title:            String::new(),
+				cwd:              String::new(),
+				cols:             80,
+				rows:             24,
+				omp_session_file: None,
+				keep_awake:       false,
+				header:           Bytes::new(),
+				tail_screen:      Bytes::new(),
+				tail_chunks:      0,
+				loaded_chunks:    Vec::new(),
+				wake_error:       None,
+				instance:         1,
+				history_lines:    0,
+			});
+			s.poll();
+		}
+
 		/// The daemon dropped the pane's block and could not start another.
 		pub(in crate::session) fn fails_to_restart(&self, s: &mut Session) {
 			self.client.hear(Reply::Failed {
@@ -2773,6 +2810,103 @@ pub(in crate::session) mod failures {
 		}
 		assert_eq!((told(&s, id), s.inbox.next()), (1, next));
 		assert_eq!(s.pane(id).and_then(|p| p.exited), Some(2), "the pane still says so");
+	}
+
+	/// The text of a lost host's pane is no exit, and the screen the host
+	/// sends again takes its place.
+	#[test]
+	fn a_lost_hosts_text_stays_until_its_screen_comes_again() {
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		let term = s.pane_mut(id).and_then(|p| p.term.as_mut());
+		term.unwrap().screen_mut().feed(b"still here\r\n");
+		let toasts = told(&s, id);
+		// Nothing polled for a minute as its clocks counted on.
+		s.clock_origin = web_time::Instant::now().checked_sub(Duration::from_secs(60));
+		host.lost(&mut s);
+		let pane = s.pane(id).expect("it stays");
+		assert!(pane.term.is_none() && !pane.alive(), "its program is lost");
+		let text = |pane: &crate::session::Pane| {
+			let kept = pane.ended.as_ref();
+			kept.map(|term| term.screen().scrollback_text().trim_end().to_owned())
+		};
+		assert_eq!(text(pane).as_deref(), Some("still here"), "its text stays");
+		let clock = pane.ended.as_ref().unwrap().screen().surface_clock();
+		assert!(clock >= 60_000, "its clocks stop at the loss, not at the last poll: {clock}");
+		assert_eq!((pane.exited, told(&s, id)), (None, toasts), "no exit is told");
+		assert!(!listed(&s, id) && !pane.runs_program());
+
+		let back = host.comes_back(&mut s, id);
+		let pane = s.pane(id).expect("it stays");
+		assert_eq!(text(pane).as_deref(), Some("still here"), "until the screen came");
+		back.connects(&mut s, 1, None);
+		let pane = s.pane(id).expect("it stays");
+		assert!(pane.term.is_some() && pane.ended.is_none() && pane.alive());
+	}
+
+	/// The prompts Tern drew in the text of a lost host or an exited shell
+	/// follow the theme, as a running shell's do.
+	#[test]
+	fn prompts_in_text_that_stays_follow_the_theme() {
+		use stencil_color::Rgb8;
+		use stencil_term::{Config, PromptConfig, PromptStyle, Screen, Theme};
+
+		let light = Theme {
+			foreground: Rgb8::new(0x20, 0x20, 0x20),
+			background: Rgb8::new(0xff, 0xff, 0xff),
+			..Theme::default()
+		};
+		let draw = |screen: &mut Screen| {
+			screen.set_prompt_config(PromptConfig {
+				style: PromptStyle::Lean,
+				..PromptConfig::default()
+			});
+			screen.feed(
+				b"\x1b_npp;s;{\"status\":0,\"env\":{\"HOME\":\"/home/u\"}}\x1b\\\x1b]133;A\x07  \x1b]133;B\x07",
+			);
+		};
+		let bars = |screen: &Screen| {
+			let bars = screen.prompt_bars().into_iter();
+			bars.map(|(_, row)| row.bar).collect::<Vec<_>>()
+		};
+		let mut fresh = Screen::with_config(80, 24, Config { theme: light, ..Config::default() });
+		draw(&mut fresh);
+		assert!(!bars(&fresh).is_empty(), "a prompt is drawn");
+		for lost in [true, false] {
+			let host = Host::new(7);
+			let mut s = window();
+			let id = host.attach(&mut s, "me@box");
+			host.connects(&mut s, 1, None);
+			let pane = s.pane_mut(id).unwrap();
+			draw(pane.term.as_mut().unwrap().screen_mut());
+			if lost {
+				host.lost(&mut s);
+			} else {
+				pane.ended = pane.term.take();
+			}
+			s.set_colors(light);
+			let text = s.pane(id).unwrap().ended.as_ref().unwrap();
+			assert_eq!(bars(text.screen()), bars(&fresh), "lost={lost}");
+		}
+	}
+
+	/// No progress bar goes on over the text of a lost host.
+	#[test]
+	fn a_lost_hosts_text_shows_no_progress() {
+		let host = Host::new(7);
+		let mut s = window();
+		let id = host.attach(&mut s, "me@box");
+		host.connects(&mut s, 1, None);
+		let term = s.pane_mut(id).and_then(|p| p.term.as_mut());
+		term.unwrap().screen_mut().feed(b"\x1b]9;4;3\x07");
+		s.poll();
+		assert!(s.pane(id).unwrap().progress().is_some());
+		host.lost(&mut s);
+		let pane = s.pane(id).unwrap();
+		assert!(pane.ended.is_some());
+		assert_eq!(pane.progress(), None);
 	}
 
 	#[test]

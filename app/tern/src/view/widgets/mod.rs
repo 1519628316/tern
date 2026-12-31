@@ -365,13 +365,13 @@ struct Lines {
 	rows:    u16,
 	limit:   usize,
 	offset:  usize,
-	prompt:  bool,
+	idle:    bool,
 }
 
 impl Lines {
 	fn read(app: &Tern) -> Option<Self> {
 		let pane = app.session.focused()?;
-		let screen = pane.term.as_ref()?.screen();
+		let screen = pane.navigable()?.screen();
 		if screen.alt_screen()
 			|| screen.history_len() == 0
 			|| app
@@ -391,7 +391,7 @@ impl Lines {
 			rows:    screen.rows(),
 			limit:   app.session.settings.scrollback_lines,
 			offset:  screen.display_offset(),
-			prompt:  screen.at_shell_prompt(),
+			idle:    screen.at_shell_prompt() || pane.term.is_none(),
 		})
 	}
 }

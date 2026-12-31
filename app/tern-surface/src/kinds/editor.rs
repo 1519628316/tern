@@ -1938,6 +1938,29 @@ pub fn holds_input(m: &Mounted) -> bool {
 		.is_some_and(|ed| ed.unsent.is_some() || !ed.ahead.kept.is_empty())
 }
 
+/// Takes the input editor `m` holds ([`holds_input`]) as the text and caret
+/// (UTF-16) it draws with it; `None` without any and for a secret field's,
+/// which is dropped.
+pub fn take_draft(m: &mut Mounted) -> Option<(String, usize)> {
+	if !holds_input(m) {
+		return None;
+	}
+	let ed = m.state::<Ed>();
+	let ahead = std::mem::take(&mut ed.ahead);
+	let (Echo { mut text, cursor }, typed) = if let Some(Unsent { draft, .. }) = ed.unsent.take() {
+		// What went out already is part of the draft.
+		(draft, ahead.kept)
+	} else {
+		let text = ed.drawn.as_ref().map_or_default(|d| d.text.clone());
+		(Echo { text, cursor: ed.cursor }, ahead.shown())
+	};
+	if ed.secret.is_some() {
+		return None;
+	}
+	text.insert_str(utf16_to_byte(&text, cursor), &typed);
+	Some((text, cursor + typed.encode_utf16().count()))
+}
+
 /// The `edit` event bringing editor `m`'s program (node `id`, its text
 /// `program`) to the draft edited while its link was lost, the link being
 /// back at `now`: all of the program's text replaced, measured against it.

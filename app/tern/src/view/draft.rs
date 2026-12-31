@@ -347,7 +347,10 @@ fn open_local(app: &mut Tern, pane: u64, text: &str, source: Source) {
 		.pane(pane)
 		.map_or_default(crate::session::Pane::label);
 	let (name, header) = match &source {
-		Source::Recovered => (tr!("stage.draft.unsent"), Header::Recovered),
+		Source::Recovered => {
+			let lost = app.session.pane(pane).is_some_and(|p| p.unsent_lost);
+			(tr!("stage.draft.unsent"), Header::Recovered { lost })
+		},
 		Source::Pasted(Some(_)) => (tr!("stage.draft.pasted_text"), Header::Composer),
 		_ => (tr!("stage.draft.pasted_text"), Header::ReadOnly),
 	};
@@ -373,7 +376,10 @@ fn open_local(app: &mut Tern, pane: u64, text: &str, source: Source) {
 /// Header controls reflect where editing results go.
 enum Header {
 	Composer,
-	Recovered,
+	/// With the host of its chat lost, or because the chat did not reopen.
+	Recovered {
+		lost: bool,
+	},
 	Value,
 	ReadOnly,
 }
@@ -385,8 +391,12 @@ fn mount_card(
 	label: Cow<'static, str>,
 	header: Header,
 ) -> (NodeId, NodeId, NodeId) {
-	let composer = matches!(header, Header::Composer | Header::Recovered);
-	let recovered = matches!(header, Header::Recovered);
+	let composer = matches!(header, Header::Composer | Header::Recovered { .. });
+	let recovered = match header {
+		Header::Recovered { lost: true } => Some(tr!("stage.draft.unsent_lost_hint")),
+		Header::Recovered { lost: false } => Some(tr!("stage.draft.unsent_hint")),
+		_ => None,
+	};
 	let editable = !matches!(header, Header::ReadOnly);
 	let stage = app.stage.root();
 	let ui = &mut app.ui;
@@ -411,8 +421,8 @@ fn mount_card(
 			<div ref={&mut body} class="tn-body"/>
 			<footer class="tn-gl-foot tn-draft-foot">
 				<div ref={&mut strip} class="tn-draft-strip" role="list" aria-label={tr!("stage.draft.attachments")}/>
-				if recovered {
-					<span class="tn-draft-hint">{tr!("stage.draft.unsent_hint")}</span>
+				if let Some(hint) = recovered {
+					<span class="tn-draft-hint">{hint}</span>
 				} else {
 					<span class="tn-draft-hint">{tr!("stage.draft.click_outside_or_press")}<Kbd key="esc"/>{tr!("stage.draft.to_put_it_back_in_the_composer")}</span>
 				}
@@ -640,6 +650,9 @@ fn shut(app: &mut Tern, exit: Exit) -> bool {
 				if let Some(text) = newer {
 					owner.keep_unsent(text);
 				}
+				owner.refresh_unsent_in_text();
+				// It shows again once the text it is seen in is gone.
+				owner.show_unsent |= owner.unsent.is_some() && owner.unsent_in_text();
 			}
 			(None, None)
 		},
@@ -736,13 +749,13 @@ pub fn close(app: &mut Tern) -> bool {
 /// hidden); at the end of `stage::sync`, before the grid takes focus.
 pub fn sync(app: &mut Tern) {
 	let Some(open) = app.draft.open.as_mut() else {
-		if let Some(owner) = app.session.focused().filter(|p| p.show_unsent) {
+		if let Some(owner) = app.session.focused().filter(|p| p.unsent_due()) {
 			let pane = owner.id;
 			super::defer(&mut app.ui, move |app| {
 				if app
 					.session
 					.focused()
-					.is_some_and(|p| p.id == pane && p.show_unsent)
+					.is_some_and(|p| p.id == pane && p.unsent_due())
 				{
 					self::open(app, pane);
 				}

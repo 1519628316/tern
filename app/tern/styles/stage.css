@@ -1355,6 +1355,104 @@
 		opacity: 0.7;
 		transition: opacity 0.3s var(--ease);
 	}
+	/* a lost host's text reads as it was, the card in room of its own */
+	.tn-pane.kept .tv {
+		opacity: 1;
+	}
+	html:not(.tn-phone) .tn-pane.kept {
+		.tn-body {
+			flex-direction: column;
+		}
+		.tn-card-host {
+			position: static;
+			order: -1;
+			flex: none;
+			padding: 8px;
+		}
+	}
+	html:not(.tn-phone) .tn-pane.kept > .tn-body {
+		container-type: size;
+		container-name: kept;
+	}
+	/* a short pane: the card is one row, so the text keeps the rest */
+	@container kept (height < calc(260px * var(--tn-zoom, 1))) {
+		html:not(.tn-phone) .tn-pane.kept .tn-card-host {
+			padding: 2px 4px;
+		}
+		html:not(.tn-phone) .tn-pane.kept .tn-card {
+			flex-direction: row;
+			gap: 8px;
+			min-width: 0;
+			max-width: 100%;
+			padding: 2px 4px 2px 8px;
+			.tn-card-ic,
+			.tn-card-s {
+				display: none;
+			}
+			.tn-card-t {
+				min-width: 0;
+				overflow: hidden;
+				white-space: nowrap;
+				text-overflow: ellipsis;
+				font-size: 12px;
+			}
+			.tn-card-row {
+				flex: none;
+				gap: 4px;
+				margin-top: 0;
+			}
+		}
+	}
+	/* the shortest panes hold about three rows of text: the card takes one */
+	@container kept (height < calc(70px * var(--tn-zoom, 1))) {
+		html:not(.tn-phone) .tn-pane.kept .tn-card-host {
+			zoom: 1;
+			padding: 0;
+		}
+		html:not(.tn-phone) .tn-pane.kept .tn-card {
+			padding: 0 0 0 8px;
+			border-radius: 0 0 var(--ctl-r-sm) var(--ctl-r-sm);
+			.tn-card-t {
+				font-size: 11px;
+				line-height: 16px;
+			}
+			.btn {
+				height: 16px;
+				font-size: 11px;
+			}
+		}
+	}
+	@container kept (width < calc(320px * var(--tn-zoom, 1))) {
+		html:not(.tn-phone) .tn-pane.kept .tn-card {
+			min-width: 0;
+			.kbds,
+			.btn .ico {
+				display: none;
+			}
+		}
+	}
+	/* about the narrowest pane: the buttons alone */
+	@container kept (width < calc(180px * var(--tn-zoom, 1))) {
+		html:not(.tn-phone) .tn-pane.kept .tn-card-host {
+			zoom: 1;
+			padding: 0;
+		}
+		html:not(.tn-phone) .tn-pane.kept .tn-card {
+			padding: 0;
+			.tn-card-ic,
+			.tn-card-t,
+			.tn-card-s {
+				display: none;
+			}
+			.tn-card-row {
+				gap: 2px;
+				margin-top: 0;
+			}
+			.btn {
+				padding: 0 4px;
+			}
+		}
+	}
 	.tn-card {
 		pointer-events: auto;
 		display: flex;
@@ -1400,6 +1498,8 @@
 		font-weight: 550;
 		letter-spacing: -0.012em;
 		color: var(--t1);
+		text-align: center;
+		overflow-wrap: anywhere;
 	}
 	.tn-card-s {
 		font: 12px/1.45 var(--sans);

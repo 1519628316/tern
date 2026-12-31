@@ -551,8 +551,9 @@ fn sent_held(doc: &mut Document, root: NodeId) {
 /// Sends grid `root`'s program the held typing the host lets go.
 ///
 /// [`TermPolicy::holds`] is asked of each, oldest first, up to the first
-/// it still holds. Hosts call it when what they wait on may have come
-/// (Tern: after every frame).
+/// it still holds; without a program all of it goes, so none reaches a later
+/// one. Hosts call it when what they wait on may have come (Tern: after every
+/// frame).
 pub fn release_ready(doc: &mut Document, root: NodeId) {
 	let mut sent = false;
 	while let Some(first) = doc
@@ -571,6 +572,9 @@ pub fn release_ready(doc: &mut Document, root: NodeId) {
 		}
 		sent = true;
 		if !send_held(doc, root, &first) {
+			if let Some(node) = doc.state_mut::<GridNode>(root) {
+				node.grid.typing.held.clear();
+			}
 			return;
 		}
 	}

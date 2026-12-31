@@ -4137,3 +4137,107 @@ fn off_lock_prepared_frame_matches_synchronous_surface_message() {
 	};
 	assert_eq!(media_events(&mut sync_s), media_events(&mut prep_s));
 }
+
+/// Opens surface `id` in `mode` with a line in each region.
+fn three_regions(id: &str, mode: &str) -> String {
+	let open = json!({"id": id, "mode": mode});
+	let ops = json!([
+		["add", "main", id, null, {"id": "main", "k": "col", "c": [
+			{"id": "m", "k": "text", "p": {"text": format!("{mode} main")}}]}],
+		["add", "dock", id, null, {"id": "dock", "k": "col", "c": [
+			{"id": "d", "k": "text", "p": {"text": format!("{mode} dock")}},
+			{"id": "pw", "k": "input", "p": {"text": "hunter2", "secret": true}}]}],
+		["add", "layer", id, null, {"id": "layer", "k": "col", "c": [
+			{"id": "o", "k": "overlay", "p": {"head": "Sure?"}, "c": [
+				{"id": "ot", "k": "text", "p": {"text": format!("{mode} dialog")}}]},
+			{"id": "pk", "k": "picker", "p": {"title": "Models"}, "c": [
+				{"id": "pt", "k": "text", "p": {"text": "preview"}}]},
+			{"id": "pf", "k": "prefs", "p": {"title": "Settings"}},
+			{"id": "t", "k": "toast", "p": {"text": "saved"}}]}],
+	]);
+	let frame = json!({"sf": id, "s": 1, "ops": ops});
+	format!("\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\")
+}
+
+/// A lost program's surfaces keep all they showed, in every mode and buffer,
+/// below the text that was there, and at smaller sizes.
+#[test]
+fn a_lost_programs_surfaces_keep_their_text() {
+	for (mode, alt) in [("inline", false), ("flow", false), ("screen", false), ("screen", true)] {
+		let mut s = screen(30, 4, 100, usize::MAX);
+		s.feed(b"one\r\ntwo\r\nthree\r\n$ app");
+		if alt {
+			s.feed(b"\x1b[?1049h");
+		}
+		s.feed(three_regions("a", mode).as_bytes());
+		s.program_lost();
+		for kept in s.surfaces().iter() {
+			kept.doc().check();
+			for covers in ["pk", "pf"] {
+				assert!(kept.doc().get(covers).is_none(), "{covers} would lie over the text");
+			}
+		}
+		for (cols, rows) in [(30, 4), (12, 2), (30, 6)] {
+			s.resize(cols, rows);
+			assert!(s.select_all());
+			let text = s.selection_text().expect("text");
+			let want = format!("{mode} main\n{mode} dock\n{mode} dialog");
+			assert!(text.starts_with("one\ntwo\nthree\n$ app\n"), "{mode} alt={alt}: {text}");
+			assert!(text.contains(&want), "{mode} alt={alt} at {cols}x{rows}: {text}");
+			assert!(!text.contains("hunter2") && !text.contains("saved"), "{text}");
+		}
+		assert!(!s.surfaces().listening() && s.surfaces().live().is_none());
+		assert!(!s.alt_screen());
+	}
+}
+
+/// A full row that scrolled off before its continuation was erased still
+/// counts as wrapped: the text of a lost program's page starts a line of its
+/// own below it.
+#[test]
+fn a_lost_programs_page_never_continues_the_shells_line() {
+	let mut s = screen(10, 1, 100, usize::MAX);
+	s.feed(b"1234567890 \r\x1b[K");
+	s.feed(three_regions("page", "screen").as_bytes());
+	s.program_lost();
+	assert!(s.select_all());
+	let text = s.selection_text().expect("text");
+	assert!(text.starts_with("1234567890\nscreen main\n"), "{text}");
+}
+
+/// A sleeping program's surface closes with the text it holds like a running
+/// one's: all of it is selected, and scrolling away drops none of it, for
+/// nothing would send it again.
+#[test]
+fn a_lost_programs_sleeping_surface_closes_with_its_text() {
+	let (_, archive) = ten_turn_archive();
+	let mut s = screen(80, 24, 100, 1 << 24);
+	s.feed(b"$ omp\r\n");
+	let key = s.load_hibernated_surface(
+		&archive.header,
+		&[3, 4].map(|at| archive.decode_chunk(at).unwrap()),
+	);
+	s.program_lost();
+	let kept = s.surfaces().get(key).expect("it stays");
+	assert_eq!(kept.state(), SurfaceState::Closed);
+	kept.doc().check();
+	assert!(!s.evict_surface_chunk(key, 3, Some(100.0)), "its text stays");
+	assert!(s.select_all());
+	let text = s.selection_text().expect("text");
+	assert!(text.starts_with("$ omp\nQuestion 6\n"), "{text}");
+	assert!(text.contains("Answer 9 part 2 Needle\ndraft"), "{text}");
+}
+
+/// A full-screen surface over a session's: both stay, the covering one last.
+#[test]
+fn a_lost_programs_page_goes_below_the_session_it_covered() {
+	let mut s = screen(30, 6, 100, usize::MAX);
+	s.feed(three_regions("chat", "inline").as_bytes());
+	s.feed(three_regions("page", "screen").as_bytes());
+	s.program_lost();
+	assert!(s.select_all());
+	let text = s.selection_text().expect("text");
+	let at = |t: &str| text.find(t).unwrap_or_else(|| panic!("{t} in {text}"));
+	assert!(at("inline dialog") < at("screen main"));
+	assert!(s.surfaces().page().is_none(), "nothing covers the pane");
+}
