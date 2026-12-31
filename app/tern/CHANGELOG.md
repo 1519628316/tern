@@ -669,6 +669,7 @@ versions (`src/changelog.rs`).
 - Open a context menu with the mouse, drag to an item, and release to choose it without a second click.
 - Pinch to zoom into slides and drag to pan; switching slides fits the new slide to the view.
 - Connect a language server for any file extension and choose where its workspace starts in `settings.json`.
+- **Parked panes per tab**: Settings › Appearance › Show parked panes can keep each parked pane's card in the tab it was parked from instead of every tab
 
 ## 1.0.6
 
