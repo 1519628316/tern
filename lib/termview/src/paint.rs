@@ -137,7 +137,7 @@ pub struct Frame {
 
 /// The computed inputs a grid's cell measurements and shaping can read.
 /// Store CSS values so steady paints and fits don't build a `TextStyle`.
-const FACE_INPUTS: [P; 13] = [
+const FACE_INPUTS: [P; 14] = [
 	P::FontFamily,
 	P::FontWeight,
 	P::FontSize,
@@ -150,6 +150,7 @@ const FACE_INPUTS: [P; 13] = [
 	P::FontVariantLigatures,
 	P::FontVariantEmoji,
 	P::TextTransform,
+	P::StencilHiddenText,
 	P::WordSpacing,
 ];
 

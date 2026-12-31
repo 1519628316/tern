@@ -65,6 +65,7 @@ mod breaks;
 mod fonts;
 #[cfg(feature = "gfx")]
 mod gfx;
+mod hidden;
 mod i18n;
 mod layout;
 mod outline;
@@ -84,6 +85,7 @@ pub use fonts::{
 	EmojiVariant, Error, Face, FaceData, FaceId, Family, FamilyInfo, FontMetrics, FontSystem,
 	Kerning, LineHeight, TextStyle, TextTransform, family_key,
 };
+pub use hidden::{HiddenText, is_hidden, marked};
 pub use layout::{
 	Align, BOLD, BoxAlign, DominantBaseline, EllipsisAt, Exclusions, Fit, FitLines, FitMode,
 	GlyphRun, Glyphs, InlineItem, Line, OverEdge, OverflowWrap, Paragraph, ParagraphStyle,

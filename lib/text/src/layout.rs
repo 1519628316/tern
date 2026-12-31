@@ -1559,6 +1559,7 @@ impl Prepared {
 					source,
 					para.white_space,
 					style.transform,
+					style.hidden,
 					&mut text,
 					&mut map,
 					&mut prev_space,
@@ -4601,6 +4602,9 @@ impl Paragraph {
 				if stop.newline
 					|| stop.x1 <= stop.x0
 					|| (stop.span, stop.start) < low
+					// Where one character draws as several, all but the last
+					// are empty at its start.
+					|| (stop.span, stop.start) >= high
 					|| (stop.span, stop.end) > high
 				{
 					continue;
