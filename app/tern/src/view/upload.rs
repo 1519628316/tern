@@ -230,7 +230,12 @@ pub(super) fn pictures(
 	let wake = app.service_wake(super::services::Capability::Upload);
 	let spawned =
 		stencil_thread::Builder::new("tern-pictures", stencil_thread::Qos::User).spawn(move || {
-			let _ = tx.send(News::Pictures { ticket, placed: put(client.as_ref(), make()) });
+			// Whoever waits must hear back even when a malformed document
+			// panics the drawing.
+			let placed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make))
+				.map_err(|_| String::from("the pictures could not be drawn"))
+				.and_then(|pictures| put(client.as_ref(), pictures));
+			let _ = tx.send(News::Pictures { ticket, placed });
 			wake.wake();
 		});
 	if let Err(error) = spawned {

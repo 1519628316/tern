@@ -62,7 +62,12 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 		views_diagrams: true,
 		opens_disassembler: true,
 		adds_languages: cfg!(native),
-		comments: true,
+		// A note is no file an agent could open.
+		comments: app
+			.session
+			.pane(id)
+			.and_then(Pane::file)
+			.is_some_and(|b| !b.is_note()),
 		save_keys: |doc, kind, mode| {
 			if !can_save(kind, mode) {
 				return Vec::new();

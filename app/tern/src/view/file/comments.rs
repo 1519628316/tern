@@ -24,16 +24,18 @@ use stencil_editor::{PdfMark, PdfSpan};
 use stencil_git::repos::Place;
 use stencil_i18n::tr;
 use stencil_kit::{Menu, TextAreaHandle, ToastLevel};
+#[cfg(native)]
 use stencil_math::Rect;
 use stencil_textbuf::Selection;
 use stencil_ui::ui;
 use tern_icons::Icon;
 
 use super::*;
+#[cfg(native)]
+use crate::session::hosts;
 use crate::{
 	plugins::ops::agents,
 	reviews::{Lines, Notes, Passage, Remark, Span},
-	session::hosts,
 	view::{
 		comment::{self, Composer, ComposerAction},
 		git, menus, stage,
@@ -176,8 +178,28 @@ pub fn comment(app: &mut Tern) {
 	}
 }
 
+/// Hands the keys back to block `id`'s composer when it holds text not saved
+/// yet, so asking for another comment never drops it; whether it does.
+fn resume(app: &mut Tern, id: u64) -> bool {
+	let unsaved = app.files.comments.drafts.get(&id).filter(|d| {
+		let saved = d
+			.editing
+			.and_then(|remark| remarks(app, &d.place).iter().find(|r| r.id == remark))
+			.map_or("", |r| r.text.as_str());
+		d.area.value(&app.ui).trim() != saved
+	});
+	let Some(area) = unsaved.map(|d| d.area) else {
+		return false;
+	};
+	area.focus(&mut app.ui);
+	true
+}
+
 /// Opens block `id`'s composer on the passage picked there.
 pub(super) fn write(app: &mut Tern, id: u64) {
+	if resume(app, id) {
+		return;
+	}
 	if let Some(on) = picked(app, id) {
 		open(app, id, on, None);
 	}
@@ -186,6 +208,9 @@ pub(super) fn write(app: &mut Tern, id: u64) {
 /// Opens comment `remark` of block `id`'s document to rewrite, its passage
 /// in view.
 pub(super) fn edit(app: &mut Tern, id: u64, remark: u64) {
+	if resume(app, id) {
+		return;
+	}
 	let Some(place) = place(app, id) else {
 		return;
 	};
