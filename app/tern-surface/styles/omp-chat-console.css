@@ -975,6 +975,10 @@
 		background: none;
 		overflow: visible;
 	}
+	/* paragraphs have no top margin: keep what follows clear of the block */
+	:scope .sf-md .md :is(.code, .mfig):not(:last-child) {
+		margin-bottom: calc(0.5 * var(--sf-lh));
+	}
 	:scope .sf-md .md .mfig-head {
 		gap: 0;
 		height: var(--sf-lh);
