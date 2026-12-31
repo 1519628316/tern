@@ -110,10 +110,8 @@ pub fn ssh_url_hint(url: &str) -> Option<SshUrlHint> {
 	if trimmed.is_empty() || trimmed.contains(char::is_whitespace) {
 		return None;
 	}
-	// Ignore HTTP(S), file, and plain local paths.
-	if trimmed.starts_with("http://")
-		|| trimmed.starts_with("https://")
-		|| trimmed.starts_with("file://")
+	// Ignore other protocols and plain local paths.
+	if (trimmed.contains("://") && !trimmed.starts_with("ssh://"))
 		|| trimmed.starts_with('/')
 		|| trimmed.starts_with("./")
 		|| trimmed.starts_with("../")
@@ -217,6 +215,7 @@ mod tests {
 	#[test]
 	fn ssh_url_hints_cover_missing_user_wrong_user_and_aliases() {
 		assert_eq!(ssh_url_hint("https://github.com/owner/repo.git"), None);
+		assert_eq!(ssh_url_hint("git://git.kernel.org/pub/scm/git/git.git"), None);
 		assert_eq!(ssh_url_hint("git@github.com:owner/repo.git"), None);
 		assert_eq!(ssh_url_hint("ssh://git@github.com/owner/repo.git"), None);
 		assert_eq!(ssh_url_hint("/srv/repos/app.git"), None);
