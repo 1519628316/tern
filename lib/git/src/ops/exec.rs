@@ -137,7 +137,16 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 			})
 		},
 		Op::InteractiveRebase { base, steps, auto_stash, expected_head } => {
-			interactive_rebase(repo, base.as_deref(), steps, *auto_stash, expected_head.as_deref())
+			let count = steps.iter().filter(|s| !s.operation.is_drop()).count();
+			let message = tr!("outcome.interactive-rebase", count = count);
+			interactive_rebase(
+				repo,
+				base.as_deref(),
+				steps,
+				*auto_stash,
+				expected_head.as_deref(),
+				message,
+			)
 		},
 		Op::CherryPick(id) => {
 			let id = operand(id)?;
@@ -1550,16 +1559,8 @@ fn reword_commit(repo: &Repo, sha: &str, summary: &str, body: &str) -> Result<Ou
 			}
 		})
 		.collect();
-	let mut outcome =
-		interactive_rebase(repo, base.as_deref(), &plan, repo.config.auto_stash, None)?;
-	let reworded = tr!("outcome.reworded-commit", id = short(&target));
-	let pop_conflict = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-	outcome.message = if outcome.message.contains(&*pop_conflict) {
-		format!("{reworded} {pop_conflict}")
-	} else {
-		reworded
-	};
-	Ok(outcome)
+	let message = tr!("outcome.reworded-commit", id = short(&target));
+	interactive_rebase(repo, base.as_deref(), &plan, repo.config.auto_stash, None, message)
 }
 
 /// Counter distinguishing concurrent sequence-editor directories.
@@ -1788,12 +1789,9 @@ fn build_rebase_todo(
 						parts.push(read_commit_message(repo, &child)?);
 						children.push(child);
 					}
-					let combined = parts
-						.iter()
-						.map(String::as_str)
-						.filter(|s| !s.is_empty())
-						.collect::<Vec<_>>()
-						.join("\n");
+					let parts: Vec<Option<&str>> =
+						parts.iter().map(|part| Some(part.as_str())).collect();
+					let combined = crate::rebase::join_commit_messages(&parts);
 					let _ = writeln!(todo, "reword {sha}");
 					messages.push((sha, format!("{combined}\n")));
 					for child in children {
@@ -1810,17 +1808,26 @@ fn build_rebase_todo(
 	Ok((todo, messages))
 }
 
+/// The comment character of a rebase this app drives. Git strips comment lines
+/// from every message that passes its editor, and with the usual `#` that
+/// loses issue references (`#123: …`) and Markdown headings.
+const REBASE_COMMENT_CHAR: &str = "core.commentChar=;";
+
 /// Runs a non-interactive `git rebase -i` driven by `GIT_SEQUENCE_EDITOR` and
-/// `GIT_EDITOR`, using [`with_auto_stash_with`] (covering tracked + untracked
+/// `GIT_EDITOR`, using [`with_auto_stash`] (covering tracked + untracked
 /// worktree changes) with `--no-autostash` passed to `git rebase`, and
 /// persisting sequence metadata in `.git` across conflict pauses for
-/// `Op::Continue` and `Op::Abort`.
+/// `Op::Continue` and `Op::Abort`; reports `message`.
+///
+/// Refuses a range with merge commits: the plan is a list, so replaying it
+/// would drop them and how their conflicts were resolved.
 fn interactive_rebase(
 	repo: &Repo,
 	base: Option<&str>,
 	steps: &[RebasePlanStep],
 	auto_stash: bool,
 	expected_head: Option<&str>,
+	message: String,
 ) -> Result<Outcome, GitError> {
 	let active: Vec<&RebasePlanStep> = steps.iter().filter(|s| !s.operation.is_drop()).collect();
 	if active.is_empty() {
@@ -1835,6 +1842,14 @@ fn interactive_rebase(
 		Some(b) => Some(operand(b)?),
 		None => None,
 	};
+	let range = base.map_or_else(|| String::from("HEAD"), |base| format!("{base}..HEAD"));
+	if !repo
+		.git(&["rev-list", "--merges", "-n1", &range, "--"])?
+		.trim()
+		.is_empty()
+	{
+		return Err(GitError::Invalid(tr!("error.rebase-merge-history").into_owned()));
+	}
 	let (todo, messages) = build_rebase_todo(repo, &active)?;
 
 	let mut stash_repo = repo.clone();
@@ -1892,6 +1907,8 @@ fn interactive_rebase(
 		let mut args = vec![
 			"-c",
 			"rebase.missingCommitsCheck=ignore",
+			"-c",
+			REBASE_COMMENT_CHAR,
 			"rebase",
 			"-i",
 			"--no-autosquash",
@@ -1918,13 +1935,30 @@ fn interactive_rebase(
 		}
 
 		let record = head_record(repo, before, "rebase", ResetMode::Hard)?;
-		Ok(Outcome {
-			message: tr!("outcome.interactive-rebase", count = active.len()),
-			record,
-			commit: None,
-			unchanged: false,
-		})
+		Ok(Outcome { message, record, commit: None, unchanged: false })
 	})
+}
+
+/// Runs `git rebase --continue` or `--skip` with the editor of the plan the
+/// paused rebase was started with, if this app started it.
+fn resume_rebase(repo: &Repo, git_dir: &Path, verb: &str) -> Result<(), GitError> {
+	let planned = active_rebase_seq_dir(git_dir);
+	let mut args = Vec::new();
+	if planned.is_some() {
+		args.extend(["-c", REBASE_COMMENT_CHAR]);
+	}
+	args.extend(["rebase", verb]);
+	let mut command = repo.command(&args)?;
+	let editor = planned
+		.as_deref()
+		.and_then(rebase_msg_editor_cmd)
+		.unwrap_or_else(|| String::from("true"));
+	command.env("GIT_EDITOR", editor);
+	let result = run(command, &repo.config.program, &args, None);
+	if in_progress(repo)?.is_none() {
+		cleanup_rebase_seq(git_dir);
+	}
+	result.map(|_| ())
 }
 
 /// Directory inside `.git` persisting an interactive cherry-pick sequence
@@ -2356,6 +2390,14 @@ fn squash(
 	let Some(parent) = rev(repo, &parent_spec)? else {
 		return Err(GitError::Invalid(tr!("error.squash-requires-parent").into_owned()));
 	};
+	// Across a merge the other side's commits would go into the squash too.
+	if !repo
+		.git(&["rev-list", "--merges", "-n1", &format!("{parent}..HEAD")])?
+		.trim()
+		.is_empty()
+	{
+		return Err(GitError::Invalid(tr!("error.squash-merge-history").into_owned()));
+	}
 	with_auto_stash(repo, "squash", || {
 		let dirty = !repo.git(&["status", "--porcelain"])?.trim().is_empty();
 		if dirty {
