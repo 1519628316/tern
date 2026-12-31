@@ -182,6 +182,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Dragging a parent folder by its name in a compact Files row moved the folder inside it instead
+### Fixed
+
+- Text before the first titled Markdown tab, column or card could be missing from a copy
 
 ## 1.0.8
 
