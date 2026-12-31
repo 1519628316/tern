@@ -169,7 +169,7 @@ impl TabstopGroup {
 			let new = map(old);
 			if let Some(prev) = self.ranges[..kept].last_mut()
 				&& (new.start < prev.end
-					|| (new.start == prev.end && (prev.is_empty() || new.is_empty()) && !same_caret))
+					|| (new.start == prev.end && (prev.start == prev.end || new.is_empty()) && !same_caret))
 			{
 				prev.end = prev.end.max(new.end);
 			} else {
