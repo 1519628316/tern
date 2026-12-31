@@ -55,6 +55,9 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tern draws its first text sooner after launch
+#### iOS & Android
+
+- Picking a font in Settings lists every family you have instead of the first 40, and says you can type a name to filter
 
 ### Fixed
 

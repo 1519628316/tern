@@ -116,6 +116,10 @@ pub const THEN_MS: f64 = 1_000.0;
 /// about the median section).
 const RESULT_SECTION_PX: f32 = 280.0;
 
+/// Height a font suggestion's name stands in by until first laid out (px;
+/// one line at a finger's size).
+const FONT_NAME_PX: f32 = 20.0;
+
 /// Shared skin boundary for standalone and embedded preferences.
 pub const PREFS_HOST: &str = "prefs";
 
@@ -4537,7 +4541,8 @@ fn link_row<M: PrefsModel>(
 /// Builds a stacked sheet's editor: the field, focused (the software
 /// keyboard comes up), and under it what the app suggests
 /// ([`PrefsModel::suggest`]) for what it holds; picking one sets it and goes
-/// back to the page.
+/// back to the page. A font's field says that typing filters the families,
+/// since it opens on every one with the current name filled in.
 fn editor(doc: &mut Document, root: NodeId) {
 	let Some((doc_node, edit)) = doc
 		.state::<PrefsInner>(root)
@@ -4568,6 +4573,15 @@ fn editor(doc: &mut Document, root: NodeId) {
 		</section>
 	);
 	doc.set_text(sh, &stencil_i18n::tr!("prefs.suggestions"));
+	if edit.fonts.is_some() {
+		let note = doc.create(Tag::Div);
+		doc.add_class(note, "pf-fn");
+		let id = format!("pf-filter-{note:?}");
+		doc.set_attr(input, "aria-describedby", id.clone());
+		doc.set_attr(note, "id", id);
+		doc.set_text(note, &stencil_i18n::tr!("font.type_to_filter"));
+		doc.insert_before(sec_root, note, Some(sh));
+	}
 	doc.set_input_value(input, &value);
 	doc.on_event(input, EventKind::Input, move |doc, ev| {
 		let v = doc.input_value(ev.current).to_owned();
@@ -4660,6 +4674,10 @@ fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
 					<span ref={&mut text}/>
 				</button>
 			);
+			// A family's font loads as its row nears view, not with the list.
+			if family.is_some() {
+				super::lazy_box(doc, row, FONT_NAME_PX);
+			}
 			let label = family.as_ref().map_or(s.as_str(), FamilyInfo::display_name);
 			doc.set_text(text, label);
 			if let Some(family) = family.as_ref().filter(|f| !f.symbol) {
@@ -5543,7 +5561,8 @@ mod tests {
 		use stencil_i18n::{Locale, active_locale, pseudo_localize, with_locale};
 		use stencil_icons::Icon;
 		use stencil_ui::{
-			Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior, Tag,
+			Document, InputEvent, Key, Modifiers, NodeId, Pointer, PointerButton, ScrollBehavior,
+			ScrollBlock, Tag,
 			css::{ClipShape, Length, Property, Value},
 		};
 
@@ -6146,6 +6165,62 @@ mod tests {
 			doc.update(0.0);
 			assert!(model.borrow().settings.extra, "the row's tap left the switch");
 			assert!(editing(&doc), "and pushed the editor");
+		}
+
+		/// A stacked font editor lists every family there is, however many,
+		/// and lays out (so loads the fonts of) only the rows near view.
+		#[test]
+		fn a_stacked_font_editor_lists_every_family_and_loads_those_in_view() {
+			let (mut doc, prefs, model, _) = open();
+			let face = include_bytes!("../../../theme-geist/fonts/Excalifont-Regular.ttf");
+			for i in 0..120 {
+				doc.fonts
+					.add_face_data(&format!("Zz {i:03}"), face.as_slice(), (400.0, 400.0), false)
+					.expect("a font");
+			}
+			model.borrow_mut().settings.font = "Zz 000".into();
+			set_stacked(&mut doc, prefs, true);
+			show(&mut doc, prefs, P::One);
+			doc.update(0.0);
+			let row = doc.query_all(".pf-link").expect("a valid selector")[0];
+			doc.click(row);
+			doc.update(0.0);
+
+			let rows = doc.query_all(".pf-pick-s").expect("a valid selector");
+			assert_eq!(rows.len(), doc.fonts.families().len(), "every family is listed");
+			let last = *rows
+				.iter()
+				.find(|&&row| doc.text_content(row) == "Zz 119")
+				.expect("the last family added");
+			assert!(!doc.skips_contents(rows[0]), "the first row shows");
+			assert!(doc.skips_contents(last), "a row far below waits");
+
+			let input = doc.query_all(".pf-edit .pf-in").expect("a valid selector")[0];
+			doc.focus(input);
+			doc.select_input_range(input, 0, "Zz 000".len());
+			doc.handle_input(InputEvent::Text("Zz 11".into()));
+			doc.update(0.0);
+			let found = doc.query_all(".pf-pick-s").expect("a valid selector");
+			// The ten starting with it, then the looser `Zz 011` and `Zz 101`.
+			assert_eq!(found.len(), 12, "typing filters");
+			assert_eq!(found[9], last);
+			assert!(!doc.skips_contents(last), "a match moved up shows");
+
+			doc.select_input_range(input, 0, "Zz 11".len());
+			doc.handle_input(InputEvent::Text("Zz 000".into()));
+			doc.update(0.0);
+			let last = *doc
+				.query_all(".pf-pick-s")
+				.expect("a valid selector")
+				.iter()
+				.find(|&&row| doc.text_content(row) == "Zz 119")
+				.expect("a listed name lists every family again");
+			doc.scroll_into_view(last, ScrollBlock::Nearest);
+			doc.update(0.0);
+			assert!(!doc.skips_contents(last), "scrolled to, it shows");
+			doc.click(last);
+			doc.update(0.0);
+			assert_eq!(model.borrow().settings.font, "Zz 119", "and a tap picks it");
 		}
 
 		#[test]
