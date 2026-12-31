@@ -131,6 +131,7 @@ versions (`src/changelog.rs`).
 - On Linux, the code editor could crash while composing text with an input method on Wayland
 - Terminal programs could skip text when changing its formatting across lines or change text outside the scrolling area
 - An SVG image with a mask extending beyond the drawing range could crash Tern
+- PDFs with reversed Lab color ranges could crash Tern when a page appeared
 
 #### omp & agent chats
 
