@@ -333,17 +333,6 @@
 		zoom: var(--tn-zoom, 1);
 		animation: gbActIn 0.2s var(--out);
 	}
-	.gb-act-spin {
-		width: 11px;
-		height: 11px;
-		flex: none;
-		box-sizing: border-box;
-		border-radius: 50%;
-		corner-shape: round;
-		border: 1.5px solid var(--accent-border);
-		border-top-color: var(--accent);
-		animation: gbActSpin 0.8s linear infinite;
-	}
 	.gb-act-lbl {
 		min-width: 0;
 		overflow: hidden;
@@ -356,9 +345,21 @@
 			transform: translateY(6px);
 		}
 	}
-	@keyframes gbActSpin {
+	/* Work under way: light passes over its name. */
+	.gb-working {
+		color: transparent;
+		background: linear-gradient(90deg, var(--t3) 40%, var(--t1) 50%, var(--t3) 60%);
+		background-size: 200% 100%;
+		-webkit-background-clip: text;
+		background-clip: text;
+		animation: gbWorking 1.6s linear infinite;
+	}
+	@keyframes gbWorking {
+		from {
+			background-position: 100% 0;
+		}
 		to {
-			transform: rotate(360deg);
+			background-position: -100% 0;
 		}
 	}
 }

@@ -301,7 +301,7 @@ impl RetainedComponent for ToolbarView {
 				}
 				if state.maintenance {
 					<div class="gb-tb-busy" role="status">
-						<span class="kg-spin"/><span>{tr!("git.toolbar.optimizing")}</span>
+						<span class="gb-working">{tr!("git.toolbar.optimizing")}</span>
 					</div>
 				}
 			</div>

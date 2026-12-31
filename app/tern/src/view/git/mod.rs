@@ -1140,8 +1140,7 @@ fn block_frame(ui: &mut Document, root: NodeId, id: u64, layout: Layout<'_>) -> 
 							}
 						});
 					}}>
-					<span class="gb-act-spin"/>
-					<span class="gb-act-lbl">{label.as_str()}</span>
+					<span class="gb-act-lbl gb-working">{label.as_str()}</span>
 				</div>
 			}
 			<div class="gb-state">
