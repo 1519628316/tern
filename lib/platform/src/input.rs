@@ -506,7 +506,9 @@ pub enum Event {
 	/// A share started by [`Host::share`](crate::Host::share) or a
 	/// [`MenuItem::Share`](crate::MenuItem::Share) row ended: the service
 	/// that shared (`com.apple.share.Mail.compose`, `Messages`, …; the web
-	/// and Windows report `share`), `None` when canceled or failed.
+	/// and Windows report `share`), `None` when canceled or failed. On iOS a
+	/// canceled or failed activity sends nothing, and if the sheet closed with
+	/// it, this event never arrives.
 	#[cfg(feature = "share")]
 	ShareFinished(Option<String>),
 	/// A web view of this window

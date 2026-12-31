@@ -2090,11 +2090,20 @@ impl HasSystem for Tern {
 				);
 				return;
 			},
+			#[cfg(native)]
+			SystemEvent::ShareFinished(service) => {
+				super::share_logs::finished(self, service.is_some());
+				return;
+			},
 			_ => {},
 		}
 		let SystemEvent::Failed { call, error } = event else {
 			return;
 		};
+		#[cfg(native)]
+		if matches!(call, Call::Share(_)) {
+			super::share_logs::finished(self, false);
+		}
 		let title = match call {
 			// A blocked background notification shouldn't become an in-app alert,
 			// nor a sound on a computer without audio output.

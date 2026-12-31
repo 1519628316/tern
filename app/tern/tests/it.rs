@@ -55,6 +55,7 @@ mod remote;
 mod retro;
 mod run_again;
 mod settings_width;
+mod share_logs;
 mod sound_in_front;
 mod stale_notifications;
 mod structures;

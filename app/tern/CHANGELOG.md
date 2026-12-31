@@ -743,6 +743,11 @@ versions (`src/changelog.rs`).
 - Ghost text could intercept snippet keys or stay on screen while typing over it on a phone
 - Ghost text could linger after jumping the caret or Select All, and predictions could still appear after turning them off in Settings
 - Edit predictions and inline AI could trigger from rendered Markdown's hidden source view, or include snippets from files you had already closed
+### Fixed
+
+#### iOS & Android
+
+- Open logs and app state showed the connect a computer page; it is now Share logs…, which shares Tern's log without the addresses of links
 
 ## 1.0.5
 
