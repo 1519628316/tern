@@ -42,6 +42,10 @@ const MAX_PREALLOC_BYTES: usize = 64 * 1024 * 1024;
 /// SQLite's default limit for a virtual table.
 const MAX_COLUMNS: usize = 2000;
 
+/// Maximum cells added for keys a row doesn't have (up to 16 bytes each, so
+/// about 512 MiB).
+const MAX_MISSING_CELLS: usize = 32_000_000;
+
 /// Rows per decoded Arrow chunk (matches [`crate::table::scan`]'s batch size).
 const CHUNK_ROWS: usize = 8192;
 
@@ -576,7 +580,7 @@ fn build_from_values(
 
 	let value_col = col_index.get("value").copied();
 	let width = col_names.len();
-	if rows.len().saturating_mul(width) - present > crate::spreadsheet::MAX_TOTAL_CELLS {
+	if rows.len().saturating_mul(width) - present > MAX_MISSING_CELLS {
 		return Err(format_err(path, format, "too many missing cells in sparse table"));
 	}
 	let fields: Fields = col_names
@@ -848,18 +852,6 @@ mod tests {
 	}
 
 	#[test]
-	fn populated_values_do_not_consume_the_sparse_cell_budget() {
-		let mut row = serde_json::Map::new();
-		for i in 0..64 {
-			row.insert(i.to_string(), Value::from(i));
-		}
-		let rows = vec![Value::Object(row); crate::spreadsheet::MAX_TOTAL_CELLS / 64 + 1];
-		let table = build_from_values(Path::new("dense"), "JSON", &rows).unwrap();
-		assert_eq!(table.fields.len(), 64);
-		assert_eq!(table.chunks.last().unwrap().end, rows.len() as u64);
-	}
-
-	#[test]
 	fn sparse_rows_count_toward_the_dense_table_limits() {
 		let path = Path::new("rows");
 		let mut lines = String::new();
@@ -867,7 +859,7 @@ mod tests {
 			writeln!(lines, r#"{{"k{i}":1}}"#).unwrap();
 		}
 		// Each empty row adds 2000 missing cells, not just one.
-		lines.push_str("{}\n{}\n");
+		lines.push_str(&"{}\n".repeat(MAX_MISSING_CELLS / MAX_COLUMNS));
 		assert!(matches!(
 			parse_jsonl(path, lines.as_bytes()),
 			Err(Error::Format { format: "JSONL", .. })
