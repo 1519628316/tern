@@ -49,6 +49,7 @@ mod plan_doc;
 mod plugin_load;
 mod plugin_resize;
 mod plugins;
+mod procs_columns;
 mod push_in_front;
 mod quick_chat;
 mod read_dwell;
