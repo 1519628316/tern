@@ -544,7 +544,7 @@ pub(in crate::view) fn install(app: &mut Tern) {
 }
 
 /// A file row's target: file, line, column.
-type FileTarget = (FileRef, Option<u32>, Option<u32>);
+type FileTarget = (FileRef, Option<stencil_code::LineRange>, Option<u32>);
 
 /// What a listed search row's label marks.
 struct HitMarks {
@@ -2967,7 +2967,7 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 	}
 	if let Action::DocSymbol(line, col) = action {
 		if let Some(id) = app.session.focus_id() {
-			super::file::goto(app, id, line, col);
+			super::file::goto(app, id, (line + 1).into(), Some(col + 1));
 		}
 		super::stage::focus_grid(app);
 		return;
@@ -3450,7 +3450,7 @@ fn search_items(app: &Tern) -> Vec<Item> {
 				});
 				targets.push((
 					FileRef { host: *host, path: path.clone() },
-					Some(line.number),
+					Some(line.number.into()),
 					Some(line.column),
 				));
 			}
@@ -3639,7 +3639,7 @@ fn workspace_symbol_items(app: &Tern) -> Vec<Item> {
 			});
 			targets.push((
 				FileRef { host: *host, path },
-				Some(sym.symbol.line + 1),
+				Some((sym.symbol.line + 1).into()),
 				Some(sym.symbol.column + 1),
 			));
 		}
@@ -3693,7 +3693,7 @@ pub(super) fn workspace_symbols_failed(
 
 /// Remembers the file rows' targets (the palette re-lists from scratch on
 /// each render, so the last list's targets are the ones its rows name).
-fn set_targets(app: &Tern, targets: Vec<(FileRef, Option<u32>, Option<u32>)>) {
+fn set_targets(app: &Tern, targets: Vec<FileTarget>) {
 	app.palette.targets.replace(targets);
 }
 

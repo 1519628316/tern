@@ -66,6 +66,8 @@ pub struct OutputPath {
 	pub written:  String,
 	/// One-based position in the file, when printed.
 	pub position: (Option<u32>, Option<u32>),
+	/// A range's last line.
+	pub end:      Option<u32>,
 }
 
 /// Alternatives under one cell; the host checks them in order.
@@ -406,6 +408,7 @@ impl Mini {
 		let path = |found: Found| OutputPath {
 			written:  text.chars[found.path].iter().collect(),
 			position: (found.line, found.col),
+			end:      found.end,
 		};
 		let token = text.token(i, plain);
 		if let Some(wider) = pathlink::expanded(&text.chars).find(|found| found.span.contains(&i)) {
@@ -794,7 +797,11 @@ mod tests {
 		);
 		assert_eq!(
 			mini.paths_at(15.0, 85.0, true).map(|paths| paths.first),
-			Some(OutputPath { written: "./src/long-name.rs".into(), position: (Some(12), Some(4)) })
+			Some(OutputPath {
+				written:  "./src/long-name.rs".into(),
+				position: (Some(12), Some(4)),
+				end:      None,
+			})
 		);
 	}
 

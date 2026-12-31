@@ -4,6 +4,7 @@
 use stencil_filetype::FileType as T;
 
 use super::*;
+use crate::session::file::line_mode;
 
 /// Opens `open` for `origin`: what became of it.
 ///
@@ -88,7 +89,7 @@ fn route(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Routed {
 	}
 	let request = OpenRequest {
 		path: open.file.path.to_string_lossy().into_owned(),
-		line: open.line,
+		line: open.line.map(|lines| lines.first),
 		col: open.col,
 		host: app
 			.session
@@ -294,12 +295,15 @@ pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool
 			.map(|b| b.kind)
 			== Some(Kind::Data)
 	{
-		app.session.set_file_mode(opened.id, Mode::Outline);
+		let mode = open
+			.line
+			.map_or(Mode::Outline, |line| line_mode(Kind::Data, &open.file.path, Mode::Outline, line));
+		app.session.set_file_mode(opened.id, mode);
 	}
 	app.files.note_recent(&open.file);
 	app.render();
-	if let Some((line, col)) = open.line.map(|l| (l, open.col.unwrap_or(1))) {
-		goto(app, opened.id, line.saturating_sub(1), col.saturating_sub(1));
+	if let Some(line) = open.line {
+		goto(app, opened.id, line, open.col);
 	}
 	Some(opened.id)
 }
@@ -847,8 +851,9 @@ pub fn removed(app: &mut Tern, file: &FileRef) {
 	}
 }
 
-/// Moves file block `id`'s caret to `line`, `col` (0-based) and shows it.
-pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
+/// Moves file block `id`'s caret to `line`, `col` (1-based) and shows it, or
+/// selects the lines of a range.
+pub fn goto(app: &mut Tern, id: u64, line: LineRange, col: Option<u32>) {
 	nav::record_current(app);
 	let moved = {
 		let Tern { ui, stage, files, session, .. } = app;

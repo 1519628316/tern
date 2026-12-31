@@ -2,8 +2,8 @@
 //! VS Code's terminal do.
 //!
 //! `path`, `path:line`, `path:line:col`, `path:10-20`, `path#L10` and the
-//! other forms [`stencil_termview::pathlink`] reads link (a range opens at
-//! its first line).
+//! other forms [`stencil_termview::pathlink`] reads link (a range opens with
+//! its lines selected).
 //!
 //! While the link modifier is held over a pane's cells, the path under the
 //! pointer is underlined in the accent color with the native arrow once
@@ -60,6 +60,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use stencil_code::LineRange;
 use stencil_math::Vec2;
 use stencil_platform::{Event, Host};
 use stencil_term::{Screen, SurfaceMode, SurfaceState};
@@ -213,7 +214,7 @@ struct Candidates {
 
 struct Destination {
 	file: FileRef,
-	line: Option<u32>,
+	line: Option<LineRange>,
 	col:  Option<u32>,
 }
 
@@ -227,8 +228,8 @@ pub enum Link {
 		file:    FileRef,
 		/// The path as the output wrote it.
 		written: String,
-		/// Line (1-based).
-		line:    Option<u32>,
+		/// Line or lines (1-based).
+		line:    Option<LineRange>,
 		/// Column (1-based).
 		col:     Option<u32>,
 	},
@@ -319,8 +320,8 @@ struct Target {
 	host:  HostId,
 	/// Where it points.
 	path:  PathBuf,
-	/// Line (1-based).
-	line:  Option<u32>,
+	/// Line or lines (1-based).
+	line:  Option<LineRange>,
 	/// Column (1-based).
 	col:   Option<u32>,
 }
@@ -744,6 +745,7 @@ pub(super) fn open_output_path(
 		let mut path = PathBuf::new();
 		pathlink::resolve_in(&mut path, host, &candidate.written, cwd, home);
 		let (line, col) = candidate.position;
+		let line = line.map(|first| LineRange::new(first, candidate.end.unwrap_or(first)));
 		Destination { file: FileRef { host, path }, line, col }
 	};
 	let from = app.ui.now;
@@ -780,13 +782,13 @@ pub(super) fn open_output_path(
 }
 
 /// Opens `file`, linked in pane `pane`, as ⌘-click does: a file in a file
-/// block at the line and column given (`beside`: a split beside the pane),
+/// block at the lines and column given (`beside`: a split beside the pane),
 /// a directory in the Files pane.
 pub(super) fn open_path(
 	app: &mut Tern,
 	pane: u64,
 	file: FileRef,
-	(line, col): (Option<u32>, Option<u32>),
+	(line, col): (Option<LineRange>, Option<u32>),
 	kind: Kind,
 	beside: bool,
 ) {
@@ -952,7 +954,7 @@ fn find(app: &mut Tern, over: Over) -> Option<()> {
 		t.place = None;
 		let link =
 			t.locate(text, i, host, &pane.dir.path, home, &mut links.written, &links.exists)?;
-		(t.line, t.col) = (link.line, link.col);
+		(t.line, t.col) = (lines(&link), link.col);
 		link.span
 	};
 	t.pane = Some(over.pane);
@@ -962,6 +964,12 @@ fn find(app: &mut Tern, over: Over) -> Option<()> {
 	t.end = text.cells[span.end];
 	t.host = host;
 	Some(())
+}
+
+/// The lines the position written with `found` names.
+fn lines(found: &Found) -> Option<LineRange> {
+	let first = found.line?;
+	Some(LineRange::new(first, found.end.unwrap_or(first)))
 }
 
 /// Another machine's `~` stays as written: its hub expands it.
@@ -983,11 +991,12 @@ fn token_destination(
 	written: &mut String,
 ) -> Option<Destination> {
 	let token = row.token(i, plain)?;
+	let line = lines(&token);
 	let mut path = PathBuf::new();
 	written.clear();
 	written.extend(&row.chars[token.path]);
 	pathlink::resolve_in(&mut path, host, written, cwd, home);
-	Some(Destination { file: FileRef { host, path }, line: token.line, col: token.col })
+	Some(Destination { file: FileRef { host, path }, line, col: token.col })
 }
 
 impl Target {
@@ -1092,7 +1101,7 @@ pub fn state(app: &Tern) -> Value {
 		"rows": (t.end.max(t.start + 1) - 1) / width - t.start / width + 1,
 		"path": path,
 		"id": id,
-		"line": t.line,
+		"line": t.line.map(|lines| lines.first),
 		"col": t.col,
 		"host": t.host,
 		"kind": kind,
@@ -1445,15 +1454,16 @@ fn scan(
 			continue;
 		};
 		let mut path_mark = |found: Found| {
+			let line = lines(&found);
 			written.clear();
 			written.extend(&chars[found.path]);
 			let mut path = PathBuf::new();
 			pathlink::resolve_in(&mut path, host, written, cwd, home);
 			let link = Link::Path {
-				file:    FileRef { host, path },
+				file: FileRef { host, path },
 				written: written.clone(),
-				line:    found.line,
-				col:     found.col,
+				line,
+				col: found.col,
 			};
 			mark(found.span.start, found.span.end, link)
 		};
@@ -1696,7 +1706,7 @@ mod tests {
 		let mut click = Candidates {
 			path:     Destination {
 				file: FileRef { host, path: target.path.clone() },
-				line: wide.line,
+				line: lines(&wide),
 				col:  wide.col,
 			},
 			fallback: token_destination(
@@ -1793,7 +1803,29 @@ mod tests {
 					.then_some((m.start, m.end, *line, *col))
 			})
 			.collect();
-		assert_eq!(visible, [(span.start as u32, span.end as u32, Some(3), Some(2))]);
+		assert_eq!(visible, [(span.start as u32, span.end as u32, Some(3.into()), Some(2))]);
+	}
+
+	#[test]
+	fn a_path_with_a_range_links_all_its_lines() {
+		let mut screen = Screen::new(80, 1);
+		screen.feed(b"src/a.rs:10-20 src/b.rs#L3-L9 src/c.rs:20-10 src/d.rs:7:2");
+		let cwd = Path::new("/project");
+		let mut marks = Vec::new();
+		scan(&mut marks, &mut Row::default(), &mut String::new(), &screen, 3, Some(cwd), cwd);
+		let at: Vec<_> = marks
+			.iter()
+			.map(|m| match &m.link {
+				Link::Path { line, col, .. } => (*line, *col),
+				Link::Url { url, .. } => panic!("no URL here: {url}"),
+			})
+			.collect();
+		assert_eq!(at, [
+			(Some(LineRange::new(10, 20)), None),
+			(Some(LineRange::new(3, 9)), None),
+			(Some(20.into()), None),
+			(Some(7.into()), Some(2)),
+		]);
 	}
 
 	/// The phone marks a number that may be an id once, not again inside a

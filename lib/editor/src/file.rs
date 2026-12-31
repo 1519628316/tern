@@ -53,7 +53,7 @@ pub use location::{
 };
 use stencil_code::{
 	Anchor, BlameEntry, CodeHandle, CodeView, Document, Kind, Layout as CodeLayout, LineNumberMode,
-	MenuContext, Mode, OpenTarget, WhitespaceMode, WrapIndent, WrapMode, git, work,
+	LineRange, MenuContext, Mode, OpenTarget, WhitespaceMode, WrapIndent, WrapMode, git, work,
 };
 use stencil_i18n::tr;
 use stencil_icons::Icon;

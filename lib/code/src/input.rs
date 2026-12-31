@@ -33,8 +33,8 @@ use super::{
 	select::{self, Motion, Unit},
 };
 use crate::{
-	CodeAction, CodeHover, CodePolicy, MenuContext, OpenTarget, cells, find, ghost::GhostText, host,
-	keys::Chord,
+	CodeAction, CodeHover, CodePolicy, LineRange, MenuContext, OpenTarget, cells, find,
+	ghost::GhostText, host, keys::Chord,
 };
 
 /// Attaches the view's handlers.
@@ -2318,7 +2318,8 @@ enum LinkPosition {
 
 /// The link or path and the byte range of its text: the whitespace-delimited
 /// token around the hit, trimmed of quotes and brackets. `scheme://…` is a URL;
-/// a token with a slash or extension is a path (`path:line:col` accepted).
+/// a token with a slash or extension is a path (`path:line:col` and
+/// `path:start-end` accepted).
 fn link_at(
 	text: &stencil_textbuf::Rope,
 	position: LinkPosition,
@@ -2366,10 +2367,10 @@ fn link_at(
 		let url = token.trim_end_matches(['.', ':']);
 		return Some((from..from + url.len(), OpenTarget::Url(url.to_owned())));
 	}
-	// path[:line[:col]]
+	// path[:line[:col]] or path:start-end
 	let mut parts = token.splitn(3, ':');
 	let path = parts.next()?;
-	let line = parts.next().and_then(|n| n.parse().ok());
+	let line = parts.next().and_then(LineRange::parse);
 	let col = parts
 		.next()
 		.and_then(|n| n.trim_end_matches(':').parse().ok());
@@ -2924,7 +2925,7 @@ mod tests {
 			link_at(&text, Byte(34)),
 			Some((32..47, OpenTarget::Path {
 				path:     "src/lib.rs".into(),
-				line:     Some(12),
+				line:     Some(12.into()),
 				col:      Some(4),
 				fragment: None,
 			}))
@@ -2939,6 +2940,17 @@ mod tests {
 			}))
 		);
 		assert_eq!(link_at(&text, Byte(62)), None);
+		for (range, span) in [("(src/lib.rs:10-20)\n", 1..17), ("(src/lib.rs:10–20)\n", 1..19)] {
+			assert_eq!(
+				link_at(&rope(range), Byte(5)),
+				Some((span, OpenTarget::Path {
+					path:     "src/lib.rs".into(),
+					line:     Some(LineRange::new(10, 20)),
+					col:      None,
+					fragment: None,
+				}))
+			);
+		}
 		// Comment markers and lone slashes open nothing.
 		let text = rope("//! docs\n/* x */ a / b\n");
 		assert_eq!(link_at(&text, Byte(1)), None);
