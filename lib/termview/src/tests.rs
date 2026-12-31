@@ -11,36 +11,11 @@ use super::{
 	fit::grid_size, pointer::grab_hover, typing::commits_as_paste, wheel::in_dock_scroller, *,
 };
 
-fn empty_source() -> TermSource {
-	Rc::new(RefCell::new(None::<Terminal>))
-}
-
 #[test]
 fn stylesheet_parses() {
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
 	let (_, errors) = stencil_ui::css::parse_stylesheet(SHEET.css, SHEET.name);
 	assert!(errors.is_empty(), "{errors:?}");
-}
-
-#[test]
-fn the_back_pill_names_the_live_turn_only_while_the_program_works() {
-	<stencil_effects::Effects as stencil_ui::Plugin>::register();
-	<stencil_kit::Kit as stencil_ui::Plugin>::register();
-	let mut doc = Document::new();
-	doc.add_compiled(&SHEET);
-	let body = doc.body();
-	let handle = GridHandle::mount(&mut doc, body, empty_source());
-	let key = SurfaceId::new(1).unwrap();
-	handle.with_grid(&mut doc, |grid, doc| {
-		grid.block(doc, key);
-		let mark = |top| Mark { top, reply: None, label: Rc::from("prompt") };
-		grid.set_marks(key, vec![mark(0.0), mark(40.0)]);
-		grid.set_live(doc, true);
-		assert!(doc.has_class(grid.root(), "live"));
-		assert_eq!(doc.text_content(grid.pill.turn), "turn 2");
-		grid.set_live(doc, false);
-		assert!(!doc.has_class(grid.root(), "live"));
-	});
 }
 
 #[test]

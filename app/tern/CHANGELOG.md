@@ -628,6 +628,10 @@ versions (`src/changelog.rs`).
 
 - The menu bar icon no longer shows a tooltip, which could get stuck on top of other apps on macOS 27; its menu still starts with what is running
 
+#### iOS & Android
+
+- The button for returning to the latest message on a phone was missing when you scrolled back less than a screen; it is now a small round arrow
+
 ## 1.0.7
 
 ### Changed

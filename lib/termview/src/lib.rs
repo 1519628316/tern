@@ -74,11 +74,10 @@
 //! the track as a minimap of ticks, the one being read lit, each naming
 //! itself in a tooltip and gliding the view to it when pressed; a finger
 //! held on them scrubs through the turns ([`Scrub`]). On a phone the back
-//! pill names the turn the program works on ([`Grid::set_live`]). A drag held
-//! past the top or bottom edge keeps selecting while the scrollback scrolls
-//! under it; double-click drags extend by words, triple-click drags by
-//! lines. Copying flashes the selection and raises a "Copied" chip from it
-//! in the same frame.
+//! pill is a bare arrow. A drag held past the top or bottom edge keeps
+//! selecting while the scrollback scrolls under it; double-click drags
+//! extend by words, triple-click drags by lines. Copying flashes the
+//! selection and raises a "Copied" chip from it in the same frame.
 //!
 //! Hosts tune the look through custom properties on an ancestor:
 //! `--tv-sel-a`/`--tv-sel-b` tint the selection with a vertical gradient
@@ -1436,26 +1435,16 @@ struct Track {
 	tick_at:    Vec<Tick>,
 }
 
-/// The back-to-live pill: how far back the view is and the live turn.
+/// The back-to-live pill: how far back the view is.
 #[derive(Default)]
 struct Pill {
 	/// "N lines below" in the back-to-live pill.
-	back:  NodeId,
+	back: NodeId,
 	/// `.tv-back`, the back-to-live pill (it floats above the dock).
-	el:    NodeId,
-	/// The pill's live turn ("turn 11"), shown while the program works
-	/// ([`Grid::set_live`]) on a phone.
-	turn:  NodeId,
-	/// The program works on its last mark's turn ([`Grid::set_live`]).
-	live:  bool,
-	/// The marks the live turn was last counted from (the pill's "turn N").
-	turns: usize,
-	/// The view is a screen or more back from the live end (`.far`): a
-	/// phone shows the back pill only from there.
-	far:   bool,
+	el:   NodeId,
 	/// Rows between the view and the live end, as the back pill counts
 	/// them (0: at the end, pill hidden).
-	up:    usize,
+	up:   usize,
 }
 
 /// The pointer on the cells: presses, links, drags and mouse reports.
@@ -1836,7 +1825,6 @@ impl Grid {
 			mut input,
 			mut pill,
 			mut back,
-			mut turn,
 			mut dock,
 			mut fx_top,
 			mut cover,
@@ -1845,7 +1833,7 @@ impl Grid {
 			mut grip,
 			mut grip_title,
 			mut grip_sub,
-		] = [NodeId::default(); 21];
+		] = [NodeId::default(); 20];
 		let root = doc.create(Tag::Div);
 		doc.append(parent, root);
 		ui!(patch doc, root =>
@@ -1865,8 +1853,6 @@ impl Grid {
 				</div>
 				<button ref={&mut pill} class="tv-back" aria-label={stencil_i18n::tr!("grid.back_to_live")}>
 					<span ref={&mut back} class="lbl"/>
-					<span class="latest">{stencil_i18n::tr!("grid.latest")}</span>
-					<span ref={&mut turn} class="turn"/>
 				</button>
 				<div ref={&mut dock} class="tv-dock"/>
 				<div ref={&mut fx_top} class="tv-fx top" aria-hidden="true"/>
@@ -1979,7 +1965,7 @@ impl Grid {
 				grip: rail::Grip { el: grip, title: grip_title, sub: grip_sub },
 				..Track::default()
 			},
-			pill: Pill { el: pill, back, turn, ..Pill::default() },
+			pill: Pill { el: pill, back, ..Pill::default() },
 			mouse: Mouse::default(),
 			fingers: Fingers::default(),
 			flash: Flash { flashes, chip, pulse, ..Flash::default() },
