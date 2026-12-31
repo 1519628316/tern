@@ -981,12 +981,14 @@ fn parse(args: &[String]) -> Result<Args, String> {
 	Ok(out)
 }
 
-/// The user who ran `sudo`, unless it was root.
+/// Whether `user`, from the environment, is a name to offer a rule for: not
+/// empty, not root, no control characters.
 #[cfg(unix)]
 fn valid_env_user(user: &str) -> bool {
 	!user.is_empty() && user != "root" && !user.chars().any(char::is_control)
 }
 
+/// The user who ran `sudo`, unless it was root.
 #[cfg(unix)]
 fn sudo_user() -> Option<String> {
 	std::env::var("SUDO_USER")
@@ -1057,15 +1059,11 @@ fn indent(text: &str) -> String {
 }
 
 /// The proxy variables set here.
-fn valid_proxy_value(value: &str) -> bool {
-	!value.is_empty() && !value.chars().any(char::is_control)
-}
-
 fn proxy_env() -> Vec<(String, String)> {
 	PROXY_VARS
 		.iter()
 		.filter_map(|&k| {
-			let v = std::env::var(k).ok().filter(|v| valid_proxy_value(v))?;
+			let v = std::env::var(k).ok().filter(|v| !v.is_empty())?;
 			Some((k.to_owned(), v))
 		})
 		.collect()
@@ -1529,12 +1527,6 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 	);
 }
 
-/// Installs this user's own service as `tern remote install --user` does
-/// (files already there are kept) and starts it: "Connect from mobile"'s
-/// "Allow connections from your devices" ([`super::pair`]). Blocks.
-///
-/// # Errors
-/// What failed, for people.
 /// Validates paths written into the installed service unit so `systemd_quote`
 /// and `installed_in` agree on the executable and state directory.
 #[cfg(unix)]
@@ -1545,15 +1537,23 @@ fn validate_service_paths(exe: &Path, state: &Path) -> Result<(), String> {
 			state = stencil_i18n::Arg::display(&state.display()),
 		));
 	}
-	if exe.to_string_lossy().chars().any(char::is_control) {
-		return Err(format!("executable path contains control characters: {:?}", exe));
+	let exe = exe.to_string_lossy();
+	let state = state.to_string_lossy();
+	if exe.chars().any(char::is_control) {
+		return Err(format!("executable path contains control characters: {exe:?}"));
 	}
-	if state.to_string_lossy().chars().any(char::is_control) {
-		return Err(format!("state directory contains control characters: {:?}", state));
+	if state.chars().any(char::is_control) {
+		return Err(format!("state directory contains control characters: {state:?}"));
 	}
 	Ok(())
 }
 
+/// Installs this user's own service as `tern remote install --user` does
+/// (files already there are kept) and starts it: "Connect from mobile"'s
+/// "Allow connections from your devices" ([`super::pair`]). Blocks.
+///
+/// # Errors
+/// What failed, for people.
 #[cfg(unix)]
 pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
@@ -2722,6 +2722,10 @@ mod tests {
 			!text.lines().any(|l| l.starts_with("ExecStartPre=")),
 			"injected directive leaked into systemd unit:\n{text}"
 		);
+		assert!(
+			text.contains("\nEnvironment=\"HTTPS_PROXY=http://p\\nExecStartPre=/bin/id\"\n"),
+			"{text}"
+		);
 		assert_eq!(systemd_quote("a\nb\rc", false), "\"a\\nb\\rc\"");
 
 		let injected_user =
@@ -2780,10 +2784,5 @@ mod tests {
 		assert!(!valid_env_user("root"));
 		assert!(!valid_env_user("alice\n[[allow]]"));
 		assert!(!valid_env_user("alice\r"));
-		assert!(valid_proxy_value("http://u:p@proxy:3128"));
-		assert!(!valid_proxy_value(""));
-		assert!(!valid_proxy_value("http://p\nExecStartPre=/bin/id"));
-		assert!(!valid_proxy_value("http://p\rExecStartPre=/bin/id"));
-		assert!(!valid_proxy_value("http://p\0"));
 	}
 }
