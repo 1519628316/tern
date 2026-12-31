@@ -76,6 +76,7 @@ versions (`src/changelog.rs`).
 - Set `min_tern_version` in `plugin.toml` to tell people which Tern release your plugin needs
 - Widgets can bring their own styles, which don't mix when attached hosts run different versions of a plugin
 - Opening a Chrome trace in the flame graph could crash Tern when many events ended at the same time
+- Drawing a TikZ arc with an enormous sweep could crash Tern; a single arc now accepts up to ten turns
 
 #### omp & agent chats
 

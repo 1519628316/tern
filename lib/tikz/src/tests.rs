@@ -100,6 +100,32 @@ fn arcs_end_where_their_angles_say() {
 }
 
 #[test]
+fn arc_limits_apply_to_the_sweep_not_the_start_angle() {
+	for src in [
+		r"\draw (1,0) arc (7200:10800:1);",
+		r"\draw (1,0) arc [end angle=0, delta angle=-3600, radius=1];",
+	] {
+		let s = shapes(src);
+		let ends = points(&s[0].segs);
+		assert_eq!(ends.len(), 41);
+		near(ends[40], cm(1.0, 0.0));
+	}
+}
+
+#[test]
+fn excessive_arc_sweeps_are_syntax_errors() {
+	for src in [
+		r"\draw (0,0) arc (0:3601:1);",
+		r"\draw (0,0) arc (0:-1e20:1);",
+		r"\draw (0,0) arc [start angle=0, delta angle=3601, radius=1];",
+		r"\draw (0,0) arc [end angle=0, delta angle=-3601, radius=1];",
+		r"\draw (0,0) arc [start angle=1e308, delta angle=1e308, radius=1];",
+	] {
+		assert!(matches!(render(src), Err(Error::Syntax { .. })), "{src}");
+	}
+}
+
+#[test]
 fn transformations_move_paths_but_not_node_text_size() {
 	let s = shapes(r"\begin{scope}[shift={(1,1)}, scale=2] \draw (0,0) -- (1,0); \end{scope}");
 	let line = points(&s[0].segs);
