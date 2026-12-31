@@ -176,6 +176,7 @@ versions (`src/changelog.rs`).
 
 - Long chats could freeze or stutter as you opened, scrolled or switched to them, and with every new message
 - With omp's Tool Activity on Concise, calls made together with a file read stayed outside Fold work
+- `/clear` did not start a new chat in Claude and Codex chats
 
 #### Tabs
 
