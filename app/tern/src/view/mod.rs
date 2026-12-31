@@ -207,6 +207,7 @@ pub mod sessworld;
 pub mod share_logs;
 pub mod shell;
 pub mod sidebar;
+mod sidebar_feedback;
 pub mod softkeys;
 pub mod sqlite;
 pub mod stage;

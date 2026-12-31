@@ -90,7 +90,7 @@
 //! | ⌃⇧↓ (PCs: Ctrl+Shift+↓) | park the focused pane in the session's deck (`park`; text views and notebooks keep the chord: the palette's Park pane) |
 //! | ⌃⇧↑ (PCs: Ctrl+Shift+↑) | the parked panes' hand, its first card lifted; again: deal the lifted card into the current tab (open: ←→ pick, ↵ deal, ⌫ close the pane, Esc or ⌃⇧↓ back) |
 //! | ⇧⌘S | horizontal ↔ vertical tabs |
-//! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet) |
+//! | ⌘B (PCs: Ctrl+Alt+Shift+\\) | hide the vertical tab column to a strip at the window's edge, or show it again (`sidebar`; ⌘B is a new branch in a git block, bold in a Markdown view or a SQLite sheet). A two-finger swipe left hides it and a swipe right shows it, when nothing under the pointer scrolled |
 //! | ⌃⇧⇥ | show the previous tab (the last one shown; again: back). ⌃⇥ and ⌃⇧⇥ recorded for next / previous tab step through the session's tabs, wrapping, a browser block's own tabs first (`keymap::bind`) |
 //! | ⇧⌘G | go to directory (a new tab there; ⌘↵ a split), or the newer find match while the find bar is open (in a code or hex view, its previous match) |
 //! | ⌥⌘P | insert a path at the cursor |
@@ -885,7 +885,7 @@ fn applies_at(
 		Action::Run(Command::ScreenFullScreen) => super::screen::focused(app),
 		Action::Run(Command::ScreenGrab) => super::screen::drives(app),
 		// With tabs along the top ⌘B reaches the view or the program.
-		Action::Run(Command::Sidebar) => super::vtabs::vertical(app),
+		Action::Run(Command::Sidebar) => Command::Sidebar.available(app),
 		// With no widget bar to put away ⌘J reaches the view or the program.
 		Action::Run(Command::WidgetBar) => Command::WidgetBar.available(app),
 		// Only on an omp chat: elsewhere the keys stay the view's (a canvas
@@ -2480,6 +2480,26 @@ mod tests {
 			.handle_input(InputEvent::KeyUp { key, mods, physical });
 		app.drain_deferred();
 		app.render();
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn command_b_toggles_rails_own_column_but_not_a_top_strip() {
+		use crate::settings::{Layout, Settings, TabOrientation};
+		let settings =
+			Settings { layout: Layout::Rail, tabs: TabOrientation::Horizontal, ..Default::default() };
+		let mut app = Tern::new(crate::session::Session::new(settings, "/tmp".into(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		app.render();
+		let key = letter('b', mods(false, false, false, true));
+		type_key(&mut app, &key);
+		assert!(app.session.settings.tabs_autohide);
+		type_key(&mut app, &key);
+		assert!(!app.session.settings.tabs_autohide);
+		app.session.settings.layout = Layout::Tiles;
+		app.render();
+		type_key(&mut app, &key);
+		assert!(!app.session.settings.tabs_autohide);
 	}
 
 	/// A window on a PC keyboard (a Mac with Ctrl and ⌘ swapped reads keys

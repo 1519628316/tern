@@ -19,6 +19,7 @@ versions (`src/changelog.rs`).
 - **Review a branch from a shell**: `tern review --base BRANCH` opens the checkout's branch review against that base in its own tab, with `--name` and `--focus`
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 - **Copy working directory**: copy the focused pane's full path from the palette, its menu or a shortcut you set, or click the directory in the Native prompt
+- Swipe left with two fingers to hide side tabs or right to show them. Both swipes and ⌘B work with Rail’s own tab column. Turn swipes off in Settings › Terminal › Scrolling
 - Relayout on close setting (Settings › General › Tabs and splits): re-arrange remaining blocks into an even layout when closing one leaves fewer than the set count (off by default)
 - **Markdown Contents**: jump between nested headings in Rendered or Source view and see which section you're editing
 - **Find uses from a definition**: ⌘/Ctrl-click or F12 on a symbol's definition lists its uses without the declaration
