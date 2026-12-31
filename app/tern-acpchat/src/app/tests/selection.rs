@@ -3,7 +3,7 @@
 //! sharing only Tern's state directory.
 
 use super::*;
-use crate::{Start, transcript::ForkPoint};
+use crate::{Start, transcript::Fork};
 
 fn neon(level: &str) -> Value {
 	let mut reply = agy_session();
@@ -331,7 +331,7 @@ fn a_rewind_goes_on_from_what_its_own_chat_is_on() {
 
 	// The user opens another chat before agy refuses to cut this one.
 	let mut chat = extra(state.path());
-	let cut = ForkPoint { message_id: "step-2".to_owned(), fingerprint: None, occurrence: None };
+	let cut = Fork::Cursor("before:step-3".to_owned());
 	chat
 		.app
 		.fork_session(acp::SessionId::new("s1"), Some((&cut, 0)));

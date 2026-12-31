@@ -193,9 +193,15 @@ pub struct User {
 	pub blobs:       Vec<String>,
 	/// Resource links and embedded resources a replay carried, as chips.
 	pub attachments: Vec<Attachment>,
+	/// What went with the text, as sent or replayed: a rewind the agent can't
+	/// make brings it to a new session. Bounded across the chat, the older
+	/// ones going first.
+	pub files:       Vec<acp::ContentBlock>,
 	/// The replayed chunks' `messageId`: chunks of another id start another
 	/// card.
 	pub message:     Option<String>,
+	/// The id of the session cursor right before it, once the agent told.
+	pub cursor:      Option<String>,
 	/// When it was sent (wall-clock ms).
 	pub at:          u64,
 }
@@ -212,7 +218,16 @@ impl User {
 	/// A prompt of `text` with `images` images (counted, not shown), sent at
 	/// `at`.
 	pub const fn new(text: String, images: usize, at: u64) -> Self {
-		Self { text, images, blobs: Vec::new(), attachments: Vec::new(), message: None, at }
+		Self {
+			text,
+			images,
+			blobs: Vec::new(),
+			attachments: Vec::new(),
+			files: Vec::new(),
+			message: None,
+			cursor: None,
+			at,
+		}
 	}
 }
 
@@ -386,6 +401,8 @@ pub struct Turn {
 	/// The `messageId` of the last text or thought block: a chunk of another
 	/// id starts a new block.
 	pub message:     Option<String>,
+	/// The session cursor after what the agent did last when it told it.
+	pub cursor:      Option<ext::Cursor>,
 }
 
 impl Turn {
@@ -406,7 +423,35 @@ impl Turn {
 			source: None,
 			status_line: None,
 			message: None,
+			cursor: None,
 		}
+	}
+
+	/// Whether `anchor` is right after the last thing the agent did in the
+	/// turn.
+	pub fn ends_at(&self, anchor: &ext::Anchor) -> bool {
+		use ext::Anchor::{AfterCompaction, AfterMessage, AfterThought, AfterTool};
+		self.blocks.iter().rev().find_map(|block| match block {
+			Block::Text(_, id) => {
+				Some(matches!((id, anchor), (Some(id), AfterMessage(at)) if id == at))
+			},
+			Block::Thinking(_) => {
+				Some(matches!((&self.message, anchor), (Some(id), AfterThought(at)) if id == at))
+			},
+			Block::Tool(tool) => Some(matches!(anchor, AfterTool(at) if tool.id == *at)),
+			Block::Compaction(c) => Some(matches!(anchor, AfterCompaction(at) if c.id == *at)),
+			_ => None,
+		}) == Some(true)
+	}
+
+	/// Whether the turn made calls after its last message with an id.
+	pub fn calls_after_message(&self) -> bool {
+		self
+			.blocks
+			.iter()
+			.rev()
+			.take_while(|block| !matches!(block, Block::Text(_, Some(_))))
+			.any(|block| matches!(block, Block::Tool(_)))
 	}
 
 	/// The `messageId` of the turn's last text block that has one: where a

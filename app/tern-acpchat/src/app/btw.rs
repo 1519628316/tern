@@ -118,9 +118,8 @@ impl App {
 		let preface = acp::TextContent::new(PREFACE)
 			.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant]));
 		built.blocks.insert(0, acp::ContentBlock::Text(preface));
-		if let Some(history) = self.earlier_messages(&built) {
-			built.blocks.insert(0, history);
-		}
+		let history = self.earlier_messages(&built);
+		built.blocks.splice(0..0, history);
 		let note = self.transcript.push_aside(question.to_owned());
 		self.asides.push(Run {
 			note,

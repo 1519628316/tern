@@ -3,7 +3,9 @@
 use std::{ffi::OsStr, path::PathBuf};
 
 use crate::{
-	Dirs, install,
+	Dirs,
+	ext::Cut,
+	install,
 	install::Installed,
 	launch, news,
 	registry::{self, Registry},
@@ -136,10 +138,14 @@ pub(crate) const CODEX_ADAPTER: &str = "@agentclientprotocol/codex-acp";
 const PI_ADAPTER: &str = "pi-acp";
 
 impl Launch {
-	/// Whether this adapter understands the AIR message-cut extension to
-	/// `session/fork`. ACP's fork capability alone copies the whole session.
-	pub fn supports_message_cut(&self) -> bool {
-		matches!(self, Self::Npm { package, .. } if matches!(package.as_str(), CLAUDE_ADAPTER | CODEX_ADAPTER))
+	/// How this adapter's `session/fork` cuts at a message (AIR's extension);
+	/// `None` for a launch that doesn't tell ([`ext::cut`](crate::ext::cut)).
+	pub fn cut(&self) -> Option<Cut> {
+		match self {
+			Self::Npm { package, .. } if package == CLAUDE_ADAPTER => Some(Cut::Message),
+			Self::Npm { package, .. } if package == CODEX_ADAPTER => Some(Cut::Turn),
+			_ => None,
+		}
 	}
 }
 
@@ -416,23 +422,10 @@ mod tests {
 		let claude = agents.iter().find(|agent| agent.id == "claude").unwrap();
 		assert_eq!(claude.version.as_deref(), Some("0.99.0"));
 		assert!(matches!(&claude.launch, Launch::Npm { version, .. } if version == "0.99.0"));
-		assert!(claude.launch.supports_message_cut());
-		assert!(
-			agents
-				.iter()
-				.find(|a| a.id == "codex")
-				.unwrap()
-				.launch
-				.supports_message_cut()
-		);
-		assert!(
-			!agents
-				.iter()
-				.find(|a| a.id == "agy")
-				.unwrap()
-				.launch
-				.supports_message_cut()
-		);
+		assert_eq!(claude.launch.cut(), Some(Cut::Message));
+		let cut = |id: &str| agents.iter().find(|a| a.id == id).unwrap().launch.cut();
+		assert_eq!(cut("codex"), Some(Cut::Turn));
+		assert_eq!(cut("agy"), None);
 	}
 
 	#[test]
@@ -522,7 +515,7 @@ mod tests {
 			Launch::Npm { package, version, cli_env }
 				if package == PI_ADAPTER && version == "0.0.99" && *cli_env == "PI_ACP_PI_COMMAND"
 		));
-		assert!(!agent.launch.supports_message_cut());
+		assert!(agent.launch.cut().is_none());
 		assert!(!agent.host_tools);
 		// The pin answers without a registry, and a runner makes it available.
 		exec("node", runner_ext);

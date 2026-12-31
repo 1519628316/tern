@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 use stencil_acp::{
 	RpcError, acp,
 	ext::{self, legacy},
@@ -12,8 +12,7 @@ use stencil_acp::{
 use stencil_os::path::enterable_dir;
 
 use super::{
-	App, CLAUDE, Ui,
-	requests::{ConfigPick, Copied, Pending, Renewal, Request},
+	App, CLAUDE, Ui, params, requests::{ConfigPick, Copied, Pending, Renewal, Request},
 };
 use crate::{
 	Start,
@@ -23,8 +22,7 @@ use crate::{
 	osc,
 	overlay::{self, Feed},
 	overlays::picker::{self, Picker},
-	picks::{Pick, Picks},
-	transcript::ForkPoint,
+	transcript::Fork, picks::{Pick, Picks},
 	view::dock::{Delivery, Queued},
 };
 
@@ -388,41 +386,53 @@ impl App {
 	}
 
 	/// `session/fork` of session `id` in the chat's folder; the copy opens
-	/// once forked. For a rewind it is cut after the message `cut` names, with
-	/// the transcript entries to keep should the agent refuse.
-	pub(super) fn fork_session(&mut self, id: acp::SessionId, cut: Option<(&ForkPoint, usize)>) {
-		let at = cut
-			.map(|(at, _)| ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence));
+	/// once forked. For a rewind it is cut where `cut` says, with the
+	/// transcript entries to keep should the agent refuse.
+	pub(super) fn fork_session(&mut self, id: acp::SessionId, cut: Option<(&Fork, usize)>) {
 		// The open chat can be on another choice than the saved one.
 		let selection = if self.session.id.as_ref() == Some(&id) {
 			self.selection()
 		} else {
 			self.saved_selection(&id)
 		};
-		let request = self.fork_request(id, at);
+		let request = self.fork_request(id, cut.map(|(fork, _)| fork));
 		let keep = cut.map(|(_, keep)| keep);
-		let copied = Copied { selection, keep };
-		self.request(acp::AGENT_METHOD_NAMES.session_fork, &request, Pending::Fork(copied));
+		self.send(Request {
+			what:   Pending::Fork(Copied { selection, keep }),
+			method: acp::AGENT_METHOD_NAMES.session_fork,
+			params: request,
+		});
 	}
 
-	/// A `session/fork` of session `id` in the chat's folder, whole or up to
-	/// the fork point `at` ([`ext::fork_meta`]).
-	pub(super) fn fork_request(
-		&mut self,
-		id: acp::SessionId,
-		at: Option<acp::Meta>,
-	) -> acp::ForkSessionRequest {
+	/// The params of a `session/fork` of session `id` in the chat's folder,
+	/// whole or cut at `cut`.
+	pub(super) fn fork_request(&mut self, id: acp::SessionId, cut: Option<&Fork>) -> Value {
 		let dirs = self.launch.add_dirs.clone();
 		let (servers, dirs) = self.extras(&dirs);
 		let mut meta = self.session_meta();
-		if let Some(at) = at {
-			meta = Some(merge_meta(meta, at));
+		let fork = match cut {
+			Some(Fork::Answer(at)) => {
+				Some(ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence))
+			},
+			Some(Fork::Prompt(message)) => Some(ext::prompt_fork_meta(message)),
+			Some(Fork::Cursor(_)) | None => None,
+		};
+		if let Some(fork) = fork {
+			meta = Some(merge_meta(meta, fork));
 		}
-		acp::ForkSessionRequest::new(id, self.launch.cwd.clone())
-			.mcp_servers(servers)
-			.additional_directories(dirs)
-			.meta(meta)
+		let mut request = params(
+			&acp::ForkSessionRequest::new(id, self.launch.cwd.clone())
+				.mcp_servers(servers)
+				.additional_directories(dirs)
+				.meta(meta),
+		);
+		if let Some(Fork::Cursor(cursor)) = cut {
+			// The schema crate has no field for it yet.
+			request["cursorId"] = json!(cursor);
+		}
+		request
 	}
+
 
 	/// `session/new`.
 	pub(super) fn new_session(&mut self) {

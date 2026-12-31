@@ -218,6 +218,13 @@ impl App {
 				let owner = owner(&session_id, self.session.id.as_ref(), self.session.opening.as_ref());
 				self.transcript.subagent(owner, update, now_ms());
 			},
+			Event::Cursor { session_id, cursor } => {
+				// The one on screen: a session being opened replays there.
+				let shown = self.session.opening.as_ref().or(self.session.id.as_ref());
+				if shown == Some(&session_id) {
+					self.transcript.cursor(cursor);
+				}
+			},
 			Event::Terminal { id } => self.transcript.terminal_changed(&id),
 			Event::Closed { status, stderr } => self.closed(ui, status, &stderr),
 		}

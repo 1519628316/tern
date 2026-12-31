@@ -390,6 +390,11 @@ fn text_and_image_only_drafts_still_send_from_the_composer() {
 	}
 }
 
+/// A steer of `prompt` out with the agent, `before` prompts queued ahead.
+fn steer(prompt: Queued, before: usize) -> Steer {
+	Steer { prompt, images: Vec::new(), media: Vec::new(), sent: Vec::new(), before }
+}
+
 /// A queued prompt `text` without images, sent with Enter.
 fn queued(text: &str) -> Queued {
 	Queued {
@@ -414,7 +419,7 @@ fn prompts_that_interrupt_queue_ahead_of_follow_ups() {
 	enqueue(&mut queue, queued("B"));
 	assert_eq!(texts(&queue), ["A", "B", "X", "Y"]);
 	// A refused steer goes back among them, never behind a follow-up.
-	Steer { prompt: queued("S"), images: vec![], media: Vec::new(), before: 4 }.requeue(&mut queue);
+	steer(queued("S"), 4).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A", "B", "S", "X", "Y"]);
 }
 
@@ -427,15 +432,15 @@ fn texts(queue: &[Queued]) -> Vec<&str> {
 fn a_refused_steer_requeues_between_earlier_and_later_submissions() {
 	// X was queued before steer A; B and C while A was out.
 	let mut queue = vec![queued("X"), queued("B"), queued("C")];
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), before: 1 }.requeue(&mut queue);
+	steer(queued("A"), 1).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["X", "A", "B", "C"]);
 	// Nothing queued before it: it goes first.
 	let mut queue = vec![queued("B")];
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), before: 0 }.requeue(&mut queue);
+	steer(queued("A"), 0).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A", "B"]);
 	// Earlier prompts pulled back out: it never lands past the end.
 	let mut queue = Vec::new();
-	Steer { prompt: queued("A"), images: vec![], media: Vec::new(), before: 2 }.requeue(&mut queue);
+	steer(queued("A"), 2).requeue(&mut queue);
 	assert_eq!(texts(&queue), ["A"]);
 }
 
@@ -819,7 +824,7 @@ fn a_refused_steer_keeps_its_own_images() {
 	let image = crate::composer::Attachment::new(vec![1, 2], "image/png".to_owned());
 	let prompt = Queued { attachments: vec![image.clone()], ..queued("look") };
 	let mut queue = vec![queued("later")];
-	Steer { prompt, images: vec![None], media: Vec::new(), before: 0 }.requeue(&mut queue);
+	steer(prompt, 0).requeue(&mut queue);
 	assert_eq!(queue[0].attachments, [image]);
 	assert!(queue[1].attachments.is_empty());
 }
@@ -1793,7 +1798,7 @@ fn a_long_new_prompt_leaves_antigravity_less_of_the_earlier_messages() {
 		chat.app.launch.agent.id = agent.to_owned();
 		let caps = acp::PromptCapabilities::new();
 		let new = crate::prompt::build(prompt, Path::new("."), Vec::new(), &caps);
-		match chat.app.earlier_messages(&new) {
+		match chat.app.earlier_messages(&new).into_iter().next() {
 			Some(acp::ContentBlock::Text(history)) => history.text,
 			other => panic!("no text: {other:?}"),
 		}
@@ -2141,7 +2146,6 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 		.filter_map(|i| chat.app.transcript.user_text(i))
 		.collect();
 	assert_eq!(texts, ["first"]);
-	assert!(chat.app.transcript.rewind_context(usize::MAX).is_some());
 	assert!(
 		!chat
 			.app
@@ -2167,6 +2171,59 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 
 	// An older agy sends no ids to cut at.
 	assert_eq!(rewound(false).wire(3)[2]["method"], "session/new");
+}
+
+/// The agent was stopped after a call: its last message is before the call,
+/// and only its session cursor is after it.
+#[test]
+fn rewinding_past_a_stopped_turn_keeps_the_call_it_made() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"fork": {}},
+			"promptCapabilities": {"image": true}},
+	}));
+	chat.app.launch.agent.id = "other".to_owned();
+	chat.submit("first", Delivery::Interrupt);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "agent_message_chunk", "messageId": "msg_1",
+			"content": {"type": "text", "text": "Let me look."}}),
+	);
+	chat.update_in(
+		"s1",
+		json!({"sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Read notes",
+			"kind": "read", "status": "completed", "rawInput": {"file_path": "/notes"},
+			"content": [{"type": "content", "content": {"type": "text", "text": "the launch code"}}]}),
+	);
+	chat.answer(Some("first"), Ok(json!({"stopReason": "cancelled"})));
+	for session in ["s1", "another"] {
+		let anchor = ext::Anchor::AfterTool("call_1".to_owned());
+		let cursor = ext::Cursor { id: format!("after:{session}"), at: anchor };
+		let session_id = acp::SessionId::new(session);
+		chat
+			.app
+			.event(&mut chat.ui, Event::Cursor { session_id, cursor });
+	}
+	let second = chat.app.transcript.items().len();
+	chat.submit("second", Delivery::Interrupt);
+	chat.answer(Some("second"), Ok(json!({"stopReason": "end_turn"})));
+	chat.app.rewind(second);
+	let fork = &chat.wire(3)[2];
+	assert_eq!(fork["method"], "session/fork");
+	assert_eq!(fork["params"]["cursorId"], "after:s1");
+
+	// Refused, the next prompt brings the call itself.
+	let refused = RpcError::new(RpcError::INVALID_PARAMS, "no such cursor");
+	chat.reply(|p| matches!(p, Pending::Fork(_)), Err(refused));
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+	chat.submit("edited", Delivery::Interrupt);
+	let ids = chat.app.requests.ids(|p| matches!(p, Pending::Prompt(_)));
+	assert_eq!(ids.len(), 1, "requests in flight");
+	let request = chat.app.requests.answered(ids[0]).expect("in flight");
+	let blocks = &request.params["prompt"];
+	let history = blocks[0]["text"].as_str().expect("the context block");
+	assert!(history.contains("Let me look.") && history.contains("the launch code"), "{history}");
+	assert_eq!(blocks[1]["text"], "edited");
 }
 
 #[test]
