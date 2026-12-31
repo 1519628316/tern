@@ -75,6 +75,10 @@ block view**. In `settings.json`, set `files.default_block_view` to `"grid"`,
 `"list"`, `"columns"`, or `"gallery"`. Grid is the default when the setting is
 omitted. Existing and restored blocks keep their views; the Files pane stays
 a tree.
+In the web client, select one or more files and choose **Download** from
+the file menu or **Files: Download to this machine** from the palette.
+Folders cannot be downloaded. Your browser may ask you to allow multiple
+downloads.
 
 ## File blocks
 
@@ -315,6 +319,10 @@ typed letters (or Ctrl+Space) suggest words already in the file, nearest first.
 Besides text, file blocks and glimpses show images, PDFs, video and audio.
 Video and audio play when ABKit is installed: **Install ABKit** in the
 palette (or Settings › General) installs it and keeps it up to date.
+
+The web client uses your browser's video codecs. Videos up to 512 MiB
+play with sound after the file finishes loading. Standalone audio files
+do not play in the web client.
 
 A SQLite file opens as a database, and a notebook as a notebook; see
 [Browser and Other Blocks](blocks.md).

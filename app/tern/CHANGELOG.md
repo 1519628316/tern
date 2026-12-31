@@ -1063,6 +1063,7 @@ versions (`src/changelog.rs`).
 - Carly's answer in Needs you no longer covers Back, Chat and Done when the sheet is half open
 - In Needs you, a long Back label could push the title and Done off the screen
 - Buttons in Needs you are easier to tap
+- The web client plays browser-supported videos with sound and downloads individual files from the Files pane.
 
 ## 1.0.6
 

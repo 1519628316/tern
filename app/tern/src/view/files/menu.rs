@@ -88,30 +88,6 @@ fn copy_path_menu(many: bool) -> MenuItem {
 	.lead(Icon::Copy)
 }
 
-/// Upload Files… and Download for a remote root's rows (`folder`: the
-/// menu is a folder's, which takes uploads); none on this machine's.
-#[cfg(desktop)]
-fn transfer_rows(local: bool, folder: bool) -> Vec<MenuItem> {
-	let mut items = Vec::new();
-	if !local {
-		if folder {
-			items.push(row(
-				&stencil_i18n::tr!("files_carly.files_menu.upload_files"),
-				Icon::ArrowUp,
-				"",
-				|app| ops::upload_files(app, true),
-			));
-		}
-		items.push(row(
-			&stencil_i18n::tr!("files_carly.files_menu.download"),
-			Icon::Download,
-			"",
-			ops::download,
-		));
-	}
-	items
-}
-
 /// Reveal in Finder, or the platform's file manager (local roots only).
 fn reveal_row() -> MenuItem {
 	row(&stencil_platform::reveal_label(), Icon::FolderGo, "alt+cmd+r", ops::reveal_in_finder)
@@ -318,7 +294,27 @@ pub fn rows(app: &mut Tern, x: f32, y: f32) {
 		hand.push(reveal_row());
 	}
 	#[cfg(desktop)]
-	hand.extend(transfer_rows(local, target == Target::Folder));
+	if !local && target == Target::Folder {
+		hand.push(row(
+			&stencil_i18n::tr!("files_carly.files_menu.upload_files"),
+			Icon::ArrowUp,
+			"",
+			|app| ops::upload_files(app, true),
+		));
+	}
+	#[cfg(desktop)]
+	let download = !local;
+	#[cfg(wasm)]
+	let download = ops::can_download(app);
+	#[cfg(any(desktop, wasm))]
+	if download {
+		hand.push(row(
+			&stencil_i18n::tr!("files_carly.files_menu.download"),
+			Icon::Download,
+			"",
+			ops::download,
+		));
+	}
 	let mut edit = Vec::new();
 	if super::order::manual(app) {
 		let mut steps = Vec::new();

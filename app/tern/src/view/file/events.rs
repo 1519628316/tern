@@ -301,6 +301,29 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					}
 					return crate::view::transfer::piece(app, job, ticket, &bytes, size, last);
 				}
+				#[cfg(wasm)]
+				if let Fetching::WebDownload(read) = &mut fetch.what {
+					let result = read.piece(offset, &bytes, size, last);
+					if last || result.is_err() {
+						if !last {
+							app.files.client.cancel_bytes(ticket);
+						}
+						if let Fetching::WebDownload(read) = app.files.fetches.swap_remove(at).what {
+							read.finish(app, result);
+						}
+						return true;
+					}
+					if let Some((title, detail)) = read.progress(app.ui.now) {
+						stencil_kit::toast_level(
+							&mut app.ui,
+							stencil_kit::ToastLevel::Info,
+							&title,
+							&detail,
+						);
+						return true;
+					}
+					return false;
+				}
 				// A page's file goes to the page as it comes.
 				#[cfg(native)]
 				if let Fetching::Page(ask) = &fetch.what {
@@ -731,6 +754,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					},
 					#[cfg(desktop)]
 					Fetching::Download(job) => crate::view::transfer::unread(app, job, ticket, &error),
+					#[cfg(wasm)]
+					Fetching::WebDownload(read) => read.finish(app, Err(error.to_string())),
 					#[cfg(native)]
 					Fetching::Page(ask) => {
 						ask.fail(error);

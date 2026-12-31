@@ -2130,14 +2130,14 @@ impl Command {
 			Self::ReportPerformance => super::report::performance_available(app),
 			#[cfg(wasm)]
 			Self::ReportPerformance | Self::ReportIssue => false,
-			// A desktop window's Files tree on a remote host (with a
-			// selection, to download).
 			#[cfg(desktop)]
 			Self::FilesUpload => super::files::ops::upload_dir(app, true).is_some(),
-			#[cfg(desktop)]
-			Self::FilesDownload => super::files::ops::download_selection(app).is_some(),
 			#[cfg(not(desktop))]
-			Self::FilesUpload | Self::FilesDownload => false,
+			Self::FilesUpload => false,
+			#[cfg(any(desktop, wasm))]
+			Self::FilesDownload => super::files::ops::can_download(app),
+			#[cfg(not(any(desktop, wasm)))]
+			Self::FilesDownload => false,
 			_ => true,
 		}
 	}
@@ -2911,7 +2911,7 @@ impl Command {
 			},
 			Self::FilesDownload => {
 				palette::close(app);
-				#[cfg(desktop)]
+				#[cfg(any(desktop, wasm))]
 				super::files::ops::download(app);
 				return;
 			},

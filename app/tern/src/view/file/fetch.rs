@@ -182,6 +182,19 @@ pub fn fetch_download(app: &mut Tern, job: u64, file: &FileRef) -> u64 {
 	ticket
 }
 
+/// Streams a browser download through the ordinary windowed hub read.
+#[cfg(wasm)]
+pub(in crate::view) fn fetch_web_download(app: &mut Tern, read: crate::view::web_download::Read) {
+	let (file, size) = read.source();
+	let ticket = app.files.client.bytes(file, 0..size);
+	app.files.fetches.push(Fetch {
+		ticket,
+		what: Fetching::WebDownload(read),
+		bytes: Vec::new(),
+		size: 0,
+	});
+}
+
 /// Reads only the file's signature window, through the owning host's hub.
 pub(crate) fn inspect(
 	app: &mut Tern,
@@ -270,9 +283,13 @@ pub(crate) fn cancel_fetches(app: &mut Tern, key: u64) {
 }
 
 pub(super) fn cancel_reads(app: &mut Tern, owner: ReadOwner) {
-	app.files
+	for fetch in app
+		.files
 		.fetches
-		.retain(|f| !matches!(f.what, Fetching::Read(id, _) if id == owner));
+		.extract_if(.., |f| matches!(f.what, Fetching::Read(id, _) if id == owner))
+	{
+		app.files.client.cancel_bytes(fetch.ticket);
+	}
 	app.files.io.retain(|(id, _)| *id != Some(owner));
 }
 
@@ -344,6 +361,8 @@ pub(super) fn fetched(app: &mut Tern, fetch: Fetch) {
 		// Written as its pieces came (`transfer::piece`).
 		#[cfg(desktop)]
 		Fetching::Download(_) => {},
+		#[cfg(wasm)]
+		Fetching::WebDownload(_) => {},
 		// Handed over as its pieces came.
 		#[cfg(native)]
 		Fetching::Page(_) => {},
