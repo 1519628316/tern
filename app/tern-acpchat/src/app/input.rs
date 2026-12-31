@@ -10,7 +10,7 @@ use tern_sdk::{Input, Key, wire};
 use super::{
 	App, INPUT_ID, Ui, params,
 	requests::{Pending, Request, Sheet, Shown, Waiting},
-	session::place_of,
+	session::{By, Effort, place_of},
 };
 use crate::{
 	Exit, ForkRequest, agy,
@@ -535,7 +535,7 @@ impl App {
 					vec![CardAction::SignIn],
 				);
 			},
-			Effect::SetConfig { id, value } => self.set_config(id, value),
+			Effect::SetConfig { id, value } => self.set_config(id, value, By::User),
 			Effect::SetMode(mode) => self.set_mode(mode),
 			Effect::Load { id, cwd, add_dirs } => {
 				if self.prompts.turn.is_some() {
@@ -584,7 +584,10 @@ impl App {
 					client.respond(id, Ok(result));
 				}
 			},
-			Effect::SwitchModel { model, effort } => self.switch_model(model, effort),
+			Effect::SwitchModel { model, effort } => {
+				let effort = effort.map(|level| Effort { level, by: By::User });
+				self.switch_model(model, effort, By::User);
+			},
 		}
 	}
 

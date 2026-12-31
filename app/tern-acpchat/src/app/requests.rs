@@ -6,8 +6,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
-use super::{btw::Step, params, session::Place};
-use crate::{agy::Selection, osc, overlay::Stack};
+use super::{
+	btw::Step,
+	params,
+	session::{Effort, Place},
+};
+use crate::{agy::Selection, osc, overlay::Stack, picks::Pick};
 
 /// An optimistic Antigravity pick belongs to the conversation that made
 /// it, even if another chat opens before the answer arrives.
@@ -64,10 +68,13 @@ pub(super) enum Pending {
 	/// `session/set_config_option`; once it is answered, thought level
 	/// `effort` (the model switcher's, after its model).
 	SetConfig {
-		/// The thought level's value to set next.
-		effort: Option<acp::SessionConfigValueId>,
+		/// The thought level to set next.
+		effort: Option<Effort>,
 		/// The choice to remember on confirmation or undo on refusal.
 		pick:   Option<ConfigPick>,
+		/// The model or thought level the user picked with it, which new
+		/// chats start on once the agent agrees.
+		picked: Option<Pick>,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
@@ -91,8 +98,11 @@ pub(super) enum Pending {
 	SetLegacyModel {
 		/// The model.
 		model:  String,
-		/// The thought level's value to set next.
-		effort: Option<acp::SessionConfigValueId>,
+		/// The thought level to set next.
+		effort: Option<Effort>,
+		/// The model again when the user picked it, as in
+		/// [`Self::SetConfig`].
+		picked: Option<Pick>,
 	},
 }
 

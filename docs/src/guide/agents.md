@@ -81,6 +81,13 @@ can hold credentials, and neither are the permissions given alongside them
 be saved, because they are too long or Tern runs as root or administrator,
 doesn't go back to its session by itself: resume it yourself.
 
+A new chat starts on the model and thinking level you last picked with that
+agent in Tern. A model or effort flag goes first, for that chat only. Until
+you pick a model, or once the agent no longer offers it, the agent's own
+default applies (for Antigravity, the model saved by `agy`). Tern never
+changes the agent's settings, and reopening a chat doesn't apply your last
+pick to it.
+
 After one of these agents was updated, the next new chat with it opens with
 a **What's New** card: the release notes since the version you last used,
 folded by kind. Type `/changelog` to see the notes of the installed version

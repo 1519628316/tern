@@ -77,7 +77,7 @@ impl Index {
 	/// The index of agent `agent` under `state_dir`, empty when the file is
 	/// missing or unreadable.
 	pub fn open(state_dir: &Path, agent: &str) -> Self {
-		let path = file_path(state_dir, agent);
+		let path = agent_file(state_dir, "sessions", agent);
 		let records = read(&path);
 		Self { path, records }
 	}
@@ -207,9 +207,9 @@ fn order(records: &mut Vec<Record>) {
 	records.truncate(CAP);
 }
 
-/// `<state_dir>/sessions/<agent>.json`, the agent id kept to file-name-safe
+/// `<state_dir>/<folder>/<agent>.json`, the agent id kept to file-name-safe
 /// characters.
-fn file_path(state_dir: &Path, agent: &str) -> PathBuf {
+pub fn agent_file(state_dir: &Path, folder: &str, agent: &str) -> PathBuf {
 	let name: String = agent
 		.chars()
 		.map(|c| {
@@ -220,7 +220,7 @@ fn file_path(state_dir: &Path, agent: &str) -> PathBuf {
 			}
 		})
 		.collect();
-	state_dir.join("sessions").join(format!("{name}.json"))
+	state_dir.join(folder).join(format!("{name}.json"))
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use stencil_acp::{
 use super::{
 	App, Ui,
 	requests::{Cancel, ConfigPick, Copied, Pending, Request},
+	session::Preset,
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
@@ -19,6 +20,7 @@ use crate::{
 	osc,
 	overlay::Feed,
 	overlays::{auth, picker},
+	picks::Picks,
 	sessions::Index,
 	transcript::End,
 };
@@ -148,13 +150,15 @@ impl App {
 						if let Some(selection) = selection {
 							selection.save(&self.launch.state_dir, &r.session_id);
 						}
-						self.session_opened(ui, r.session_id, r.modes, r.config_options);
+						// Read afresh: another chat may have picked since.
+						let picks = Picks::load(&self.launch.state_dir, &self.launch.agent.id);
+						self.session_opened(ui, r.session_id, r.modes, r.config_options, picks);
 					},
 					Err(err) => self.malformed("session/new", &err),
 				}
 			},
 			Pending::Load(id) => match serde_json::from_value::<acp::LoadSessionResponse>(result) {
-				Ok(r) => self.session_opened(ui, id, r.modes, r.config_options),
+				Ok(r) => self.session_opened(ui, id, r.modes, r.config_options, Picks::default()),
 				Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 			},
 			Pending::Resume(id) => {
@@ -168,7 +172,7 @@ impl App {
 								agent = self.name()
 							),
 						);
-						self.session_opened(ui, id, r.modes, r.config_options);
+						self.session_opened(ui, id, r.modes, r.config_options, Picks::default());
 					},
 					Err(err) => self.reopen_failed(&id, |app| app.malformed(request.method, &err)),
 				}
@@ -183,7 +187,13 @@ impl App {
 							self.reopen(r.session_id);
 						} else {
 							self.transcript.forget_rewind_context();
-							self.session_opened(ui, r.session_id, r.modes, r.config_options);
+							self.session_opened(
+								ui,
+								r.session_id,
+								r.modes,
+								r.config_options,
+								Picks::default(),
+							);
 						}
 					},
 					Err(err) => self.malformed("session/fork", &err),
@@ -247,7 +257,7 @@ impl App {
 			},
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { effort, pick } => {
+			Pending::SetConfig { effort, pick, picked } => {
 				let current = pick
 					.as_ref()
 					.is_none_or(|p| self.session.id.as_ref() == Some(&p.session));
@@ -278,8 +288,11 @@ impl App {
 						.as_ref()
 						.is_some_and(|c| c.model == p.selection.model)
 				});
-				let pending =
-					current && switched && effort.is_some_and(|level| self.apply_effort(&level.0));
+				let agreed = current && switched;
+				if agreed && let Some(picked) = picked {
+					self.keep_pick(picked);
+				}
+				let pending = agreed && effort.is_some_and(|effort| self.apply_effort(&effort));
 				if !pending && let (Some(pick), Some(selection)) = (pick, confirmed) {
 					selection.save(&self.launch.state_dir, &pick.session);
 				}
@@ -314,30 +327,35 @@ impl App {
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
 				);
 			},
-			Pending::SetLegacyModel { model, effort } => {
+			Pending::SetLegacyModel { model, effort, picked } => {
 				if let Some(models) = &mut self.session.legacy {
 					models.current = model;
 				}
+				if let Some(picked) = picked {
+					self.keep_pick(picked);
+				}
 				if let Some(effort) = effort {
-					self.apply_effort(&effort.0);
+					self.apply_effort(&effort);
 				}
 				self.drain_queue(ui);
 			},
 		}
 	}
 
-	/// Session `id` opened. Over ACP, agy opens every one on the same model,
-	/// so a chat with no saved choice goes on the one in agy's settings.
+	/// Session `id` opened, a new one on what the user last picked (`picks`,
+	/// none for a chat going on). Over ACP, agy opens every one on the same
+	/// model, so a chat with no saved choice goes on the one in agy's settings.
 	fn session_opened(
 		&mut self,
 		ui: &mut Ui,
 		id: acp::SessionId,
 		modes: Option<acp::SessionModeState>,
 		config: Option<Vec<acp::SessionConfigOption>>,
+		picks: Picks,
 	) {
 		let home = self.home.as_deref().filter(|_| self.agy());
-		let default = home.and_then(crate::agy::default_model);
-		self.adopt(ui, id, modes, config, default.as_deref());
+		let configured = home.and_then(crate::agy::default_model);
+		self.adopt(ui, id, modes, config, Preset { picks, configured });
 	}
 
 	/// Roll back only the value this request put on screen. An agent

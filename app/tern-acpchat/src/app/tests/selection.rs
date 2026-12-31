@@ -122,7 +122,7 @@ fn a_restored_model_offers_its_levels_only_after_it_is_selected() {
 	let carbon = |level| options("gemini-4-carbon", level, &["low", "medium", "high"]);
 	let mut chat = chat_in(state.path(), true);
 	reopen(&mut chat, "s1", neon());
-	chat.app.apply_model("Gemini Carbon", None);
+	chat.app.apply_model("Gemini Carbon", None, By::User);
 	chat.reply(setting, Ok(carbon("low")));
 	for (arg, want) in [(None, "low"), (Some("medium"), "medium")] {
 		let mut next = chat_in(state.path(), true);
@@ -309,10 +309,11 @@ fn a_rewound_chat_keeps_its_level() {
 	assert_eq!(set(&chat, 4), (json!("s3"), json!("xhigh")));
 	chat.reply(setting, Ok(neon("xhigh")));
 
-	// `/new` is another chat, not this one going on.
+	// `/new` is another chat, not this one going on: it starts on the last
+	// pick.
 	chat.app.new_session();
 	chat.reply(|p| matches!(p, Pending::New(..)), new("s4"));
-	assert!(!chat.app.settling());
+	assert_eq!(set(&chat, 6), (json!("s4"), json!("xhigh")));
 }
 
 #[test]
@@ -375,7 +376,7 @@ fn a_restore_cut_short_keeps_the_saved_level() {
 		chat
 	};
 	let mut chat = reopened();
-	chat.app.apply_model("Gemini Carbon", None);
+	chat.app.apply_model("Gemini Carbon", None, By::User);
 	chat.reply(setting, Ok(options("gemini-4-carbon", "low")));
 	// agy tells the model it is on before the level is back, and the chat
 	// closes there.

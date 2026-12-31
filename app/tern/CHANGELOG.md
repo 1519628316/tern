@@ -450,6 +450,11 @@ versions (`src/changelog.rs`).
 - With side tabs in Rail and Studio, Restart to update and Send to cloud progress sit above the tab filter, and Studio's bell next to the Settings gear
 
 #### iOS & Android
+#### omp & agent chats
+
+- New ACP chats start on the model and thinking level you last picked with that agent in Tern, before the default in the agent's own settings
+
+#### Carly
 
 - On Android, scrolling and dragging follow your finger more closely
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
