@@ -98,11 +98,12 @@ struct RefDragArm {
 ///
 /// Moves and the release on `<body>` (wherever they land), a canceled
 /// press and a lost capture at the root, and any press clearing the
-/// previous drag's swallowed click.
+/// previous drag's swallowed click (seen on its way down: graph chips keep
+/// their presses to themselves).
 pub fn install(app: &mut Tern) {
 	let body = app.ui.body();
 	let root = app.ui.root();
-	app.ui.on(body, EventKind::PointerDown, |doc, _| {
+	app.ui.on_capture(body, EventKind::PointerDown, |doc, _| {
 		crate::view::defer_tracked(doc, |app| app.git.dragged = false);
 	});
 	app.ui.on_action::<RefDragArm>(body, |doc, act| {
@@ -542,7 +543,9 @@ pub(super) fn refresh_droppables(app: &mut Tern) {
 /// Ends the press: a drag released over another ref of its repository
 /// opens the drop menu, anywhere else it cancels.
 fn drag_end(app: &mut Tern, x: f32, y: f32) {
-	ensure_drop_index(app);
+	if app.git.drag.as_ref().is_some_and(|d| d.ghost.is_some()) {
+		ensure_drop_index(app);
+	}
 	let Some(drag) = app.git.drag.take() else {
 		return;
 	};
