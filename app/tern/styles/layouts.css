@@ -414,7 +414,7 @@
 				padding 0.18s var(--ease),
 				opacity 0.14s var(--ease);
 			&.open {
-				max-width: 320px;
+				max-width: 360px;
 				padding: 0 5px 0 3px;
 				opacity: 1;
 				transition:
