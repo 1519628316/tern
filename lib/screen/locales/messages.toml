@@ -2068,6 +2068,9 @@ vi = "Không ai trả lời hộp thoại chia sẻ màn hình trên máy chủ"
 zh-Hans = "主机上的屏幕共享对话框无人响应"
 zh-Hant = "主機上的螢幕共享對話框無人回應"
 
+[portal.monitor_only]
+en = "This session is view only: to control the host, share one of its whole monitors"
+
 [portal.view_only]
 en = "This host's desktop portal offers no remote input: the session is view only"
 ar = "لا تدعم بوابة سطح المكتب على هذا المضيف الإدخال عن بُعد: الجلسة للعرض فقط"

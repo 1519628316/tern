@@ -787,6 +787,8 @@ wayland-protocols = { version = "0.32.13", features = ["client", "staging", "uns
 # (`Level::Status` windows) on the overlay layer of KDE, wlroots compositors,
 # Hyprland and COSMIC.
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+# stencil-screen (Linux): the virtual keyboard of wlroots, Hyprland and niri.
+wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 web-sys = { version = "0.3", features = [
 	"AddEventListenerOptions",
 	"BinaryType",

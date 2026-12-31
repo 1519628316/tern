@@ -96,7 +96,8 @@ editor and extensions.
   process** samples the selected one into a flame graph.
 - **New screen block** shows the display of the machine the session runs
   on, live, and lets you control it. **Stop controlling the screen** ⌃⌥Esc
-  (Ctrl+Alt+Esc) leaves it view only.
+  (Ctrl+Alt+Esc) leaves it view only. On a Hyprland host, approving
+  a whole monitor allows control too; a shared window or region is view only.
 
 The screen block's toolbar:
 
