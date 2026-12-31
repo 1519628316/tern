@@ -104,10 +104,10 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, target: &Target) {
 		_ => None,
 	};
 	let mine = info.is_some_and(|i| !i.viewer.is_empty() && i.viewer == author);
-	let unresolved_threads = app
+	let review_threads = app
 		.github
 		.get::<Vec<crate::github::model::ReviewComment>>(&Query::ReviewComments(repo.clone(), number))
-		.map_or(0, |comments| super::unresolved_thread_count(comments));
+		.map_or(0, |comments| super::current_thread_count(comments));
 	let tools = more::Tools {
 		repo: repo.clone(),
 		number,
@@ -143,7 +143,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, target: &Target) {
 							<span class="gh-pv-when" title={parts::date(pull.merged_at.as_deref().unwrap_or_default())}>{when.clone()}</span>
 						}
 					</span>
-					if unresolved_threads > 0 {
+					if review_threads > 0 {
 						<button class="btn sm quiet" type="button"
 							on:click={{
 								let repo = repo.clone();
@@ -155,7 +155,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, target: &Target) {
 								}
 							}}>
 							<i:sparkle/>
-							<span>{tr!("github.agent.send_threads", count = unresolved_threads)}</span>
+							<span>{tr!("github.agent.send_threads", count = review_threads)}</span>
 						</button>
 					}
 				</div>

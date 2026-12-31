@@ -34,10 +34,7 @@ use super::{
 	patch::{Anchor, Host, NeedsFile, Note, Patch, PatchProps, Thread, thread},
 };
 #[cfg(native)]
-use crate::session::{
-	file::{FileRef, Open, Where},
-	hosts::LOCAL,
-};
+use crate::session::file::{FileRef, Open, Where};
 use crate::{
 	github::{
 		Answer, Data, Fail, PullTab, Query, Repo, Target,
@@ -326,7 +323,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, repo: &Repo, pull: &mo
 	let diff_slot = app.github.slot(&diff_q).cloned().unwrap_or_default();
 	let notes_slot = app.github.slot(&notes_q).cloned().unwrap_or_default();
 	let comments_list = app.github.get::<Vec<ReviewComment>>(&notes_q);
-	let unresolved_threads = comments_list.map_or(0, |list| super::unresolved_thread_count(list));
+	let review_threads = comments_list.map_or(0, |list| super::current_thread_count(list));
 	let mut comments = comments_list.map_or_default(|list| threads(app, list));
 	let texts = texts(app, id, repo, pull);
 	let host_of = Host { repo: repo.clone(), block: id, images: app.notebooks.images.clone() };
@@ -460,7 +457,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, repo: &Repo, pull: &mo
 					</span>
 				</span>
 				<span class="ghf-sp"/>
-				if unresolved_threads > 0 {
+				if review_threads > 0 {
 					<button class="btn sm quiet" type="button"
 						on:click={{
 							let repo = repo.clone();
@@ -473,7 +470,7 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId, repo: &Repo, pull: &mo
 							}
 						}}>
 						<i:sparkle/>
-						<span>{tr!("github.agent.send_threads", count = unresolved_threads)}</span>
+						<span>{tr!("github.agent.send_threads", count = review_threads)}</span>
 					</button>
 				}
 				<span class="ghf-note-fail" class:gone={!notes_fail}>
@@ -924,70 +921,26 @@ fn github_file_url(
 	}
 }
 
-/// Whether open local repository `session` has any `github.com` remote
-/// matching `repo`.
+/// Repo-relative `rel` inside `root`, unless its parts lead out of it. Names
+/// the file without reading the disk.
 #[cfg(native)]
-fn repo_matches_github(session: &stencil_git::repo::RepoSession, repo: &Repo) -> bool {
-	session.snap.remotes.iter().any(|remote| {
-		std::iter::once(remote.url.as_str())
-			.chain(remote.push_url.as_deref())
-			.any(|url| {
-				stencil_git::forge::github_repo(url).is_some_and(|(owner, name)| {
-					owner.eq_ignore_ascii_case(&repo.owner) && name.eq_ignore_ascii_case(&repo.name)
-				})
-			})
-	})
+fn checkout_file(root: &Path, rel: &str) -> Option<PathBuf> {
+	let rel = Path::new(rel);
+	let inside = !rel.as_os_str().is_empty()
+		&& rel
+			.components()
+			.all(|part| matches!(part, Component::Normal(_)));
+	inside.then(|| root.join(rel))
 }
 
-/// Resolves repo-relative `rel` inside `root`, rejecting absolute paths,
-/// parent-directory traversal, NUL bytes, and symlinks escaping `root`, and
-/// confirming the resolved target is a regular file on disk.
-#[cfg(native)]
-fn safe_checkout_file(root: &Path, rel: &str) -> Option<PathBuf> {
-	if rel.is_empty() || rel.contains('\0') {
-		return None;
-	}
-	let mut candidate = root.to_path_buf();
-	for component in Path::new(rel).components() {
-		match component {
-			Component::Normal(seg) => candidate.push(seg),
-			Component::CurDir => {},
-			Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
-		}
-	}
-	let canonical_root = dunce::canonicalize(root).ok()?;
-	let canonical_file = dunce::canonicalize(&candidate).ok()?;
-	if !canonical_file.starts_with(&canonical_root) || !canonical_file.is_file() {
-		return None;
-	}
-	Some(canonical_file)
-}
-
-/// Finds `rel` on disk in an already-open local repository in
-/// `app.session.repos` matching `repo`, preferring the checkout holding
-/// GitHub block `id`'s working directory when multiple worktrees are open.
+/// Names `rel` in the local checkout of `repo` the user is most likely in
+/// ([`super::matching_repo_roots`]).
 #[cfg(native)]
 fn local_checkout_file(app: &Tern, id: u64, repo: &Repo, rel: &str) -> Option<PathBuf> {
-	let pane_dir = app.session.pane(id).map(|p| p.dir.path.as_path());
-	let mut matching: Vec<&Path> = app
-		.session
-		.repos
-		.roots()
-		.filter(|place| place.host == LOCAL)
-		.filter(|place| {
-			app.session
-				.repos
-				.get(place)
-				.is_some_and(|session| repo_matches_github(session, repo))
-		})
-		.map(|place| place.root.as_path())
-		.collect();
-	if let Some(dir) = pane_dir {
-		matching.sort_by_key(|root| usize::from(!dir.starts_with(root)));
-	}
-	matching
+	let root = super::matching_repo_roots(app, id, repo)
 		.into_iter()
-		.find_map(|root| safe_checkout_file(root, rel))
+		.next()?;
+	checkout_file(&root, rel)
 }
 
 #[cfg(not(native))]
@@ -998,9 +951,6 @@ const fn local_checkout_file(_app: &Tern, _id: u64, _repo: &Repo, _rel: &str) ->
 /// Opens a resolved local checkout file in Tern's file viewer/editor.
 #[cfg(native)]
 fn open_local_file(app: &mut Tern, path: PathBuf) {
-	if !path.is_file() {
-		return;
-	}
 	crate::view::file::open(app, Open::new(FileRef::local(path), Where::Default));
 }
 
@@ -1046,7 +996,11 @@ fn open_context_menu(app: &mut Tern, id: u64, path: String, x: f32, y: f32) {
 		});
 	let link_url = diff_url(&repo, number, &path);
 	let open_url = github_file_url(&repo, number, head_ref_oid, &path, deleted);
-	let local_path = local_checkout_file(app, id, &repo, &path);
+	let local_path = if deleted {
+		None
+	} else {
+		local_checkout_file(app, id, &repo, &path)
+	};
 
 	let mut items = Vec::with_capacity(6);
 	let next_viewed = !viewed;
@@ -1170,32 +1124,11 @@ mod tests {
 
 	#[cfg(native)]
 	#[test]
-	fn safe_checkout_file_rejects_traversal_and_escapes() {
-		let dir = tempfile::tempdir().expect("tempdir");
-		let root = dir.path().join("repo");
-		let src = root.join("src");
-		std::fs::create_dir_all(&src).expect("create repo/src");
-		let file = src.join("lib.rs");
-		std::fs::write(&file, "fn main() {}\n").expect("write file");
-		let outside = dir.path().join("secret.txt");
-		std::fs::write(&outside, "secret").expect("write outside");
-
-		assert_eq!(
-			super::safe_checkout_file(&root, "src/lib.rs"),
-			Some(dunce::canonicalize(&file).expect("canonical file"))
-		);
-		assert_eq!(super::safe_checkout_file(&root, ""), None);
-		assert_eq!(super::safe_checkout_file(&root, "src/missing.rs"), None);
-		assert_eq!(super::safe_checkout_file(&root, "src"), None);
-		assert_eq!(super::safe_checkout_file(&root, "../secret.txt"), None);
-		assert_eq!(super::safe_checkout_file(&root, "/etc/passwd"), None);
-		assert_eq!(super::safe_checkout_file(&root, "src/lib.rs\0"), None);
-
-		#[cfg(unix)]
-		{
-			let escape = root.join("escape.txt");
-			std::os::unix::fs::symlink(&outside, &escape).expect("symlink");
-			assert_eq!(super::safe_checkout_file(&root, "escape.txt"), None);
+	fn checkout_files_stay_in_the_checkout() {
+		let root = std::path::Path::new("/repo");
+		assert_eq!(super::checkout_file(root, "src/lib.rs"), Some(root.join("src/lib.rs")));
+		for out in ["", "../secret.txt", "src/../../secret.txt", "/etc/passwd"] {
+			assert_eq!(super::checkout_file(root, out), None, "{out}");
 		}
 	}
 }

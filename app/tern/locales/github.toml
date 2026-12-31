@@ -2899,7 +2899,7 @@ en = "Open file on GitHub"
 en = "Open in local checkout"
 
 [github.agent.send_threads]
-en = "Send {count, plural, one {{count} unresolved thread} other {{count} unresolved threads}} to agent"
+en = "Send {count, plural, one {{count} review thread} other {{count} review threads}} to agent"
 
 [github.agent.ask_check]
 en = "Ask agent about failing check"
@@ -2908,4 +2908,4 @@ en = "Ask agent about failing check"
 en = "{count, plural, one {Ask agent about failing check} other {Ask agent about {count} failing checks}}"
 
 [github.agent.failed]
-en = "Couldn't ask the agent"
+en = "Couldn't start an agent"
