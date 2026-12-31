@@ -2338,6 +2338,9 @@ vi = "Không thể mở thư mục {path}"
 zh-Hans = "无法打开文件夹 {path}"
 zh-Hant = "無法開啟資料夾 {path}"
 
+[app_session.session_belongs_to_another_folder_this_is_a_new_one]
+en = "{agent} only reopens that session in its own folder, {folder}; this is a new one"
+
 [app_session.can_t_reopen_sessions_this_is_a_new_one]
 en = "{agent} can't reopen sessions; this is a new one"
 ar = "لا يدعم {agent} إعادة فتح الجلسات؛ هذه جلسة جديدة"

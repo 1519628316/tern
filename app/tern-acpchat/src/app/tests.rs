@@ -2519,12 +2519,16 @@ fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathB
 	(chat, saved, pane)
 }
 
-/// The structured refusal `OpenCode` returns with its session's directory.
-fn cwd_mismatch(cwd: &Path, directory: &Path) -> RpcError {
+/// The structured refusal `OpenCode` returns for `session` under `cwd`, with
+/// the session's own directory.
+fn cwd_mismatch(session: &str, cwd: &Path, directory: &Path) -> RpcError {
 	RpcError {
 		code:    RpcError::INVALID_PARAMS,
-		message: format!("Invalid params: session saved does not belong to cwd: {}", cwd.display()),
-		data:    Some(json!({"sessionId": "saved", "cwd": cwd, "directory": directory})),
+		message: format!(
+			"Invalid params: session {session} does not belong to cwd: {}",
+			cwd.display()
+		),
+		data:    Some(json!({"sessionId": session, "cwd": cwd, "directory": directory})),
 	}
 }
 
@@ -2538,7 +2542,7 @@ fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
 			json!({"loadSession": load, "sessionCapabilities": {"resume": {}}}),
 		);
 		let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
-		chat.reply(reopening, Err(cwd_mismatch(&pane, &saved)));
+		chat.reply(reopening, Err(cwd_mismatch("saved", &pane, &saved)));
 		let sent = chat.wire(2);
 		assert_eq!(sent[0]["method"], method);
 		assert_eq!(sent[0]["params"]["cwd"], json!(pane));
@@ -2557,14 +2561,97 @@ fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
 fn opencode_startup_does_not_follow_a_second_directory_refusal() {
 	let (mut chat, saved, pane) = restore_open_code("elsewhere", json!({"loadSession": true}));
 	let load = |p: &Pending| matches!(p, Pending::Load(_));
-	chat.reply(load, Err(cwd_mismatch(&pane, &saved)));
-	chat.reply(load, Err(cwd_mismatch(&saved, &pane)));
+	chat.reply(load, Err(cwd_mismatch("saved", &pane, &saved)));
+	chat.reply(load, Err(cwd_mismatch("saved", &saved, &pane)));
 	let sent = chat.wire(3);
 	assert_eq!(sent[2]["method"], "session/new");
 	assert_eq!(sent[2]["params"]["cwd"], json!(pane));
 	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
 	chat.submit("continue", Delivery::Interrupt);
 	assert_eq!(chat.wire(4)[3]["params"]["sessionId"], "fresh");
+}
+
+/// The transcript's warnings, and the messages of its error cards.
+fn complaints(chat: &Chat) -> (Vec<&str>, Vec<&str>) {
+	let (mut warnings, mut errors) = (Vec::new(), Vec::new());
+	for item in chat.app.transcript.items() {
+		match &item.entry {
+			Entry::Notice { tone: Tone::Warning, text, .. } => warnings.push(text.as_str()),
+			Entry::Error { message, .. } => errors.push(message.as_str()),
+			_ => {},
+		}
+	}
+	(warnings, errors)
+}
+
+#[test]
+fn a_session_refused_outside_its_folder_gives_way_to_a_new_one_where_it_was_asked_for() {
+	let new = |p: &Pending| matches!(p, Pending::New(..));
+	let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+	let home = Path::new("/work/home");
+	for caps in [json!({"loadSession": true}), json!({"sessionCapabilities": {"resume": {}}})] {
+		// A restored pane whose folder changed.
+		let mut chat = Chat::with(json!({"protocolVersion": 1, "agentCapabilities": caps}));
+		let here = chat.app.launch.cwd.clone();
+		chat.app.session.id = None;
+		chat.app.reopen(acp::SessionId::new("saved"));
+		chat.reply(reopening, Err(cwd_mismatch("saved", &here, home)));
+		let sent = chat.wire(2);
+		assert_eq!(sent[1]["method"], "session/new");
+		assert_eq!(sent[1]["params"]["cwd"], json!(here));
+		chat.reply(new, Ok(json!({"sessionId": "fresh"})));
+		assert_eq!(chat.app.session.id, Some(acp::SessionId::new("fresh")));
+		let (warnings, errors) = complaints(&chat);
+		assert_eq!(errors, [""; 0]);
+		assert!(matches!(warnings.as_slice(), [why] if why.contains("/work/home")), "{warnings:?}");
+
+		// The folder chip: the chat follows the new session there.
+		let there = here.join("there");
+		std::fs::create_dir(&there).expect("there");
+		chat.pick_folder(&there);
+		chat.reply(reopening, Err(cwd_mismatch("fresh", &there, home)));
+		assert_eq!(chat.app.launch.cwd, here);
+		chat.reply(new, Ok(json!({"sessionId": "moved"})));
+		assert_eq!(chat.app.launch.cwd, there);
+		assert_eq!(chat.app.session.id, Some(acp::SessionId::new("moved")));
+	}
+}
+
+#[test]
+fn other_invalid_params_on_reopening_still_show_the_agents_error() {
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.app.reopen(acp::SessionId::new("gone"));
+	let missing = RpcError {
+		data: Some(json!({"sessionId": "gone"})),
+		..RpcError::new(RpcError::INVALID_PARAMS, "Invalid params: session not found: gone")
+	};
+	chat.reply(|p| matches!(p, Pending::Load(_)), Err(missing));
+	assert_eq!(complaints(&chat), (vec![], vec!["Invalid params: session not found: gone"]));
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
+}
+
+#[test]
+fn continuing_skips_subagents_sessions() {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}}},
+	}));
+	chat.app.session.id = None;
+	chat.app.launch.start = crate::Start::Continue;
+	chat.app.open_start();
+	chat.reply(
+		|p| matches!(p, Pending::Newest),
+		Ok(json!({"sessions": [
+			{"sessionId": "child", "cwd": "/w", "updatedAt": "2026-12-22T15:21:00.000Z",
+				"_meta": {"opencode/child-session": {"id": "child", "parentID": "mine"}}},
+			{"sessionId": "mine", "cwd": "/w", "updatedAt": "2026-12-22T15:20:00.000Z"},
+			{"sessionId": "older", "cwd": "/w", "updatedAt": "2026-12-22T15:19:00.000Z"},
+		]})),
+	);
+	let sent = chat.wire(2);
+	assert_eq!(sent[1]["method"], "session/load");
+	assert_eq!(sent[1]["params"]["sessionId"], "mine");
 }
 
 #[test]

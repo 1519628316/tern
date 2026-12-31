@@ -144,8 +144,8 @@ impl App {
 							self.transcript.start_session(keep);
 							ui.raw(&osc::title(self.name()));
 						}
-						if let Some(place) = renewal {
-							self.renewed(&r.session_id, place);
+						if let Some(renewal) = renewal {
+							self.renewed(&r.session_id, renewal);
 						}
 						if let Some(selection) = selection {
 							selection.save(&self.launch.state_dir, &r.session_id);
@@ -205,10 +205,12 @@ impl App {
 					let newest = self
 						.without_asides(r.sessions)
 						.into_iter()
+						.filter(|s| !ext::child_session(s))
 						.max_by(|a, b| a.updated_at.cmp(&b.updated_at));
 					match (newest, r.next_cursor) {
 						(Some(newest), _) => self.reopen(newest.session_id),
-						// Only side questions' forks so far: the chats come later.
+						// Only side questions' forks and subagents so far: the
+						// chats come later.
 						(None, Some(next)) if listed && !next.is_empty() => {
 							self.list(Some(next), Pending::Newest);
 						},
@@ -449,7 +451,12 @@ impl App {
 				self.open_auth_for(&err, need);
 			},
 			Pending::Load(id) | Pending::Resume(id) => {
-				if !self.retry_reopen_in_session_folder(&id, &err) {
+				if self.retry_reopen_in_session_folder(&id, &err) {
+					return;
+				}
+				if let Some(home) = ext::session_folder(&err) {
+					self.renew_away(&id, home.to_owned());
+				} else {
 					self.reopen_failed(&id, |app| app.session_error(err));
 				}
 			},

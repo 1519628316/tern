@@ -43,10 +43,10 @@ pub(super) enum Pending {
 	/// `initialize`.
 	Initialize,
 	/// `session/new`, retaining this many transcript entries for a rewind;
-	/// with the place it stands in for a session the agent can't reopen,
-	/// where the chat moves once it opens; and with the model and thinking
-	/// level a rewind keeps (Antigravity).
-	New(usize, Option<Place>, Option<Selection>),
+	/// with a [`Renewal`] when it stands in for a session the agent can't
+	/// reopen; and with the model and thinking level a rewind keeps
+	/// (Antigravity).
+	New(usize, Option<Renewal>, Option<Selection>),
 	/// `session/load` of this session.
 	Load(acp::SessionId),
 	/// `session/resume` of this session.
@@ -104,6 +104,16 @@ pub(super) enum Pending {
 		/// [`Self::SetConfig`].
 		picked: Option<Pick>,
 	},
+}
+
+/// A new session standing in for one the agent can't reopen.
+#[derive(Clone, Debug)]
+pub(super) struct Renewal {
+	/// Where the chat moves once it opens.
+	pub(super) place: Place,
+	/// The folder the old session belongs to, when the agent reopens it only
+	/// there; `None` when the agent can't reopen sessions at all.
+	pub(super) home:  Option<String>,
 }
 
 /// An outstanding request, kept whole so a sign-in can send it again.
