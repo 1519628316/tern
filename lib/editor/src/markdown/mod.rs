@@ -573,6 +573,9 @@ impl MarkdownEditor {
 			self.editor.close_math(ui, &mut self.kit.views(&hooks));
 			chrome::handle::disable(self, ui);
 			chrome::link_card::close(self, ui);
+			// Neither asks again before it writes.
+			chrome::language::close(self, ui);
+			chrome::source::remove(self, ui);
 		}
 		// A live change must not leave focus in a hidden replacement row.
 		if self.find.is_open() {
