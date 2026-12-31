@@ -780,7 +780,7 @@ impl Pane {
 
 	/// Its program ended: nothing it ran or said it was doing goes on. A
 	/// status wait the inbox lists is the session's to resolve
-	/// ([`Session::resolve_status_wait`]).
+	/// ([`Session::resolve_wait`]).
 	pub(super) fn program_ended(&mut self) {
 		self.commands.running = None;
 		self.signals.progress = None;

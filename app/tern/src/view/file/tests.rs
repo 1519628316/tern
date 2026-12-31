@@ -460,7 +460,7 @@ fn until_text(app: &mut Tern, id: u64, want: &str) {
 
 /// ⌘E on the focused block.
 fn toggle_source(app: &mut Tern) {
-	command(app, crate::view::commands::Command::ToggleSource);
+	crate::view::commands::Command::ToggleSource.run(app);
 	app.render();
 }
 
@@ -808,6 +808,7 @@ fn a_waited_on_file_may_show_as_its_page() {
 		crash:            None,
 		transfer:         None,
 		feedback:         None,
+		review:           None,
 		activation_token: None,
 	};
 	let listener = Listener::start(stencil_thread::Wake::Noop).expect("listener");

@@ -946,7 +946,7 @@ pub fn cancel(app: &mut Tern) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::*;
+	use super::{super::commands::Command, *};
 
 	#[test]
 	fn the_pointer_picks_the_nearest_edge_or_the_center() {
@@ -1093,15 +1093,17 @@ mod tests {
 
 		let far = tagged(1, 50);
 		app.session.spaces.push(Space {
-			id:         far,
-			name:       String::from("far"),
-			shared_tab: None,
-			key:        webdata::space_key(),
-			locked:     false,
-			protected:  Vec::new(),
-			folded:     false,
-			note:       None,
-			park:       Park::default(),
+			id:           far,
+			name:         String::from("far"),
+			shared_tab:   None,
+			key:          webdata::space_key(),
+			locked:       false,
+			protected:    Vec::new(),
+			folded:       false,
+			note:         None,
+			color:        None,
+			start_folder: None,
+			park:         Park::default(),
 		});
 		app.session
 			.tabs

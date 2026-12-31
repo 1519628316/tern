@@ -12,7 +12,8 @@ use stencil_acp::{
 use stencil_os::path::enterable_dir;
 
 use super::{
-	App, CLAUDE, Ui, params, requests::{ConfigPick, Copied, Pending, Renewal, Request},
+	App, CLAUDE, Ui, params,
+	requests::{ConfigPick, Copied, Pending, Renewal, Request},
 };
 use crate::{
 	Start,
@@ -22,7 +23,8 @@ use crate::{
 	osc,
 	overlay::{self, Feed},
 	overlays::picker::{self, Picker},
-	transcript::Fork, picks::{Pick, Picks},
+	picks::{Pick, Picks},
+	transcript::Fork,
 	view::dock::{Delivery, Queued},
 };
 
@@ -432,7 +434,6 @@ impl App {
 		}
 		request
 	}
-
 
 	/// `session/new`.
 	pub(super) fn new_session(&mut self) {

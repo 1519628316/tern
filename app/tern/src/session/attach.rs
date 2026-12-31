@@ -3347,7 +3347,7 @@ impl Session {
 						self.attached.resyncs.remove(&id);
 						// It ran there: a new program is the user's to start.
 						self.attached.deferred.remove(&id);
-						self.resolve_status_wait(id);
+						self.resolve_wait(id, crate::inbox::Kind::StatusWait);
 						if agent {
 							self
 								.plugin

@@ -1818,6 +1818,7 @@ mod tests {
 			.map(|m| match &m.link {
 				Link::Path { line, col, .. } => (*line, *col),
 				Link::Url { url, .. } => panic!("no URL here: {url}"),
+				Link::Id(_) => panic!("no ID here"),
 			})
 			.collect();
 		assert_eq!(at, [

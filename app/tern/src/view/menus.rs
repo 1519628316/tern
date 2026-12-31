@@ -2266,6 +2266,7 @@ pub fn name_function_folder(app: &mut Tern, id: u64, anchor: NodeId, edit: Folde
 		anchor,
 		Renaming::FunctionFolder(id, edit),
 		None,
+		None,
 	);
 }
 

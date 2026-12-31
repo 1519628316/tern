@@ -60,16 +60,15 @@ fn a_new_session_gets_the_calls_with_their_results_and_the_attachments() {
 	let edit = json!({"sessionUpdate": "tool_call", "toolCallId": "edit", "title": "Edit a.rs",
 		"kind": "edit", "status": "failed",
 		"content": [{"type": "diff", "path": "/work/a.rs", "oldText": "one", "newText": "two"}]});
-	let t = rewound(files, vec![
-		ran("ls", "ls", "a.rs\nb.rs"),
-		shot,
-		edit,
-		said("Two files."),
-	]);
+	let t = rewound(files, vec![ran("ls", "ls", "a.rs\nb.rs"), shot, edit, said("Two files.")]);
 
 	let sent = brought(&t, usize::MAX);
 	let text = history(&sent);
-	let at = |what: &str| text.find(what).unwrap_or_else(|| panic!("no {what} in {text}"));
+	let at = |what: &str| {
+		text
+			.find(what)
+			.unwrap_or_else(|| panic!("no {what} in {text}"))
+	};
 	let order = [
 		at("User: \"first\""),
 		at("buy milk"),
@@ -209,10 +208,7 @@ fn a_fork_never_drops_the_calls_after_the_last_message() {
 	t.end_turn(done(), 2_100);
 
 	assert_eq!(t.rewind_point(2, true, Some(Cut::Message)), Some(Rewind::WithContext(2)));
-	assert!(matches!(
-		t.rewind_point(2, true, Some(Cut::Turn)),
-		Some(Rewind::At(Fork::Answer(_)))
-	));
+	assert!(matches!(t.rewind_point(2, true, Some(Cut::Turn)), Some(Rewind::At(Fork::Answer(_)))));
 	// A cursor before the call would drop it as well.
 	t.cursor(cursor("early", ext::Anchor::AfterMessage("msg_1".to_owned())));
 	assert_eq!(t.rewind_point(2, true, None), Some(Rewind::WithContext(2)));

@@ -1594,9 +1594,7 @@ impl Transcript {
 		match cut? {
 			Cut::Prompt => asked.message.clone().map(Fork::Prompt),
 			Cut::Message if turn?.calls_after_message() => None,
-			Cut::Message | Cut::Turn => self
-				.fork_point(self.session_start + last)
-				.map(Fork::Answer),
+			Cut::Message | Cut::Turn => self.fork_point(self.session_start + last).map(Fork::Answer),
 		}
 	}
 
@@ -1621,7 +1619,11 @@ impl Transcript {
 				&& turn.ends_at(&cursor.at)
 			{
 				// A later one there can be after a prompt that got no answer.
-				if turn.cursor.as_ref().is_none_or(|known| known.at != cursor.at) {
+				if turn
+					.cursor
+					.as_ref()
+					.is_none_or(|known| known.at != cursor.at)
+				{
 					turn.cursor = Some(cursor);
 				}
 				return;

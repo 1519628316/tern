@@ -5569,6 +5569,7 @@ fn windows_hear_which_program_is_in_front_of_a_pane() {
 			plugin: None,
 			limits: None,
 			reopens: None,
+			folder_of: None,
 		}),
 	));
 	// Only what the pane wrote has its terminal looked at again.
