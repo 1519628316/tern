@@ -1464,6 +1464,10 @@ mod tests {
 		assert!(shows(&tree, b"src/new.tmp"));
 		assert!(shows(&tree, b"src/scratch"));
 		assert!(!shows(&tree, b"src/fresh.rs"));
+		let filter = GlobFilter::tree_exclusions(&["/fresh.rs".to_owned(), "/elsewhere".to_owned()]);
+		tree.set_exclusions(Some(Arc::new(filter)));
+		assert!(shows(&tree, b"src/fresh.rs"), "a leading slash names the root's own entry");
+		assert!(!shows(&tree, b"elsewhere/generated/visible.rs"));
 		tree.set_exclusions(None);
 		assert!(shows(&tree, b"src/fresh.rs"));
 	}

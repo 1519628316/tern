@@ -1795,7 +1795,8 @@ pub fn open_folder(app: &mut Tern) {
 
 /// Shows directory `dir` in the tree: revealed and selected when it is
 /// under the shown root, else pinned as the tab's root (a directory given
-/// to `view::file::open`, Open folder…).
+/// to `view::file::open`, Open folder…). An excluded directory has no row
+/// to reveal, so it is pinned too.
 pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 	set_open(app, true);
 	filetree::set_tab(&mut app.session, FilesTab::Files);
@@ -1803,7 +1804,9 @@ pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 		.session
 		.files
 		.root()
-		.and_then(|r| filetree::under_root(r, dir.host, &dir.path));
+		.and_then(|r| {
+			filetree::under_root(r, dir.host, &dir.path).filter(|rel| !r.tree.excludes_path(rel))
+		});
 	match under {
 		Some(rel) if !rel.is_empty() => filetree::reveal(&mut app.session, rel, true),
 		Some(_) => {},
@@ -1833,20 +1836,30 @@ pub fn reveal_cwd(app: &mut Tern) {
 	reveal_path(app, host, &dir, true);
 }
 
-/// Reveals `path` on `host` when it is under the shown root; outside a
-/// pinned root, says so.
+/// Reveals `path` on `host` when it is under the shown root; when it is
+/// excluded or outside a pinned root, says so.
 fn reveal_path(app: &mut Tern, host: hosts::HostId, path: &Path, focus: bool) {
 	set_open(app, true);
 	if focus {
 		filetree::set_tab(&mut app.session, FilesTab::Files);
 	}
 	app.render();
-	let under = app
-		.session
-		.files
-		.root()
-		.and_then(|r| filetree::under_root(r, host, path));
+	let root = app.session.files.root();
+	let under = root.and_then(|r| filetree::under_root(r, host, path));
+	let excluded = root
+		.zip(under.as_ref())
+		.is_some_and(|(r, rel)| r.tree.excludes_path(rel));
 	match under {
+		Some(_) if excluded => {
+			if focus {
+				stencil_kit::toast_level(
+					&mut app.ui,
+					ToastLevel::Info,
+					&stencil_i18n::tr!("files_carly.files_mod.excluded_from_the_pane"),
+					&stencil_i18n::tr!("prefs.files.exclude_files"),
+				);
+			}
+		},
 		Some(rel) => {
 			filetree::reveal(&mut app.session, rel, focus);
 			app.render();

@@ -29,7 +29,8 @@ Settings › Files & Editor › Files pane also sets:
 - **Exclude files**: hide names or glob patterns, separated by commas, even when
   hidden and ignored files are shown. Names such as `AGENTS.md` match at any
   depth, `*.log` matches names ending in `.log`, and paths such as
-  `src/generated` are relative to the Files pane's root. Patterns are case
+  `src/generated` are relative to the Files pane's root. A leading `/`, as in
+  `/AGENTS.md`, matches only in the root itself. Patterns are case
   sensitive, and `**` in a path pattern matches across folders. Matching
   folders (including a folder named with a trailing `/`) and their contents
   are hidden. Invalid patterns are skipped while editing. The empty list shows

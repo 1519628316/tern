@@ -428,16 +428,18 @@ impl GlobFilter {
 		Ok(Self { include: inc, exclude: exc })
 	}
 
-	/// Compiles exclusions edited live in a file tree. A trailing slash
-	/// names the folder itself, and an invalid pattern leaves other rules in
-	/// effect while it is being edited.
+	/// Compiles exclusions edited live in a file tree. A leading slash
+	/// anchors a name to the root, a trailing one names the folder itself,
+	/// and an invalid pattern leaves other rules in effect while it is being
+	/// edited.
 	pub fn tree_exclusions(patterns: &[String]) -> Self {
 		let exclude = patterns
 			.iter()
 			.filter_map(|p| {
-				compile_glob(p.trim().trim_end_matches(['/', '\\']))
-					.ok()
-					.flatten()
+				let p = p.trim();
+				let mut glob = compile_glob(p.trim_end_matches(['/', '\\'])).ok()??;
+				glob.path_wide |= p.starts_with(['/', '\\']);
+				Some(glob)
 			})
 			.collect();
 		Self { include: Vec::new(), exclude }
