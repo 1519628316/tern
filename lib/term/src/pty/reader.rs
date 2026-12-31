@@ -52,11 +52,6 @@ pub(super) const BATCH: usize = 64 * 1024;
 /// on macOS, so the writer is waiting for room.
 #[cfg(unix)]
 const SATURATED: usize = 1024;
-/// Initial `EAGAIN` retry probe count before a batch proves it is part of an
-/// active stream: catches fast refills without burning 64 syscalls on one-shot
-/// 1–15 KiB bursts (a prompt redraw or TUI frame).
-#[cfg(unix)]
-const INITIAL_REFILL_RETRIES: usize = 8;
 /// Immediate reads a streaming batch gets each time the pseudoterminal
 /// runs dry, before it waits in `poll`: the writer refills the kernel queue
 /// within microseconds, and a failed read is cheaper than a sleep and a
@@ -115,17 +110,6 @@ impl Shared {
 			stopping: AtomicBool::new(false),
 			gathering: AtomicBool::new(false),
 			closed: AtomicBool::new(false),
-		}
-	}
-
-	/// Reclaims a consumer's recycled [`BATCH`]-sized buffer if one is sitting
-	/// idle in an empty queue, without retaining any extra buffer on park.
-	fn take_idle_queue(&self) -> Vec<u8> {
-		let mut queue = self.queue.lock();
-		if queue.is_empty() && queue.capacity() >= BATCH {
-			std::mem::take(&mut *queue)
-		} else {
-			Vec::new()
 		}
 	}
 
@@ -306,39 +290,30 @@ pub(super) fn read_loop(
 	mut park: impl FnMut() -> bool,
 ) {
 	tracing::debug!("pty reader started");
-	let mut buf = shared.take_idle_queue();
+	let mut buf = Vec::<u8>::new();
 	let fd = source.as_raw_fd();
 	let stop = stopped.as_raw_fd();
 	let mut last = Instant::now();
-	let mut streaming = false;
 	loop {
 		if !shared.room() {
 			break;
 		}
 		buf.clear();
-		if buf.capacity() < BATCH {
-			buf.reserve_exact(BATCH);
-		}
-		let (n, ended) =
-			gather(fd, &mut buf.spare_capacity_mut()[..BATCH], &shared.gathering, streaming);
+		buf.reserve_exact(BATCH);
+		let (n, ended) = gather(fd, &mut buf.spare_capacity_mut()[..BATCH], &shared.gathering);
 		if n > 0 {
 			// SAFETY: `gather` initialized the first `n` spare bytes.
 			unsafe { buf.set_len(n) };
 			shared.push(&mut buf, n);
+			last = Instant::now();
 		}
 		if ended {
 			shared.close();
 			break;
 		}
 		if n == BATCH {
-			// Still streaming. Check for stop and queue room, then drain on
-			// without taking a clock sample on every 64 KiB batch.
-			streaming = true;
+			// Still streaming. Check for stop and queue room, then drain on.
 			continue;
-		}
-		if n > 0 || streaming {
-			last = Instant::now();
-			streaming = n >= BATCH / 4;
 		}
 		// The PTY ran dry. Everything read is visible to the consumer before
 		// we sleep, even if it takes the queue just after this point.
@@ -374,39 +349,15 @@ pub(super) fn read_loop(
 	tracing::debug!("pty reader stopped");
 }
 
-/// Adaptive `EAGAIN` retry ceiling for [`gather`]:
-/// - Below [`SATURATED`]: `0` so interactive echoes publish immediately.
-/// - Once streaming (`was_streaming`, `refills > 0`, or `gathered >= BATCH /
-///   4`): full [`REFILL_RETRIES`] so bulk streams stay saturated.
-/// - Otherwise (first >= 1 KiB burst not yet proven to stream):
-///   [`INITIAL_REFILL_RETRIES`] probes to catch quick refills without burning
-///   64 syscalls on one-shot frames.
-#[cfg(unix)]
-const fn refill_retry_limit(gathered: usize, refills: usize, was_streaming: bool) -> usize {
-	if gathered < SATURATED {
-		0
-	} else if was_streaming || refills > 0 || gathered >= BATCH / 4 {
-		REFILL_RETRIES
-	} else {
-		INITIAL_REFILL_RETRIES
-	}
-}
-
 /// Reads one batch from the non-blocking master `fd` until it runs dry
 /// (see the [module docs](self)), setting `gathering` once it holds bytes.
 /// Returns the length of the initialized prefix of `buf` and whether the
 /// pseudoterminal ended.
 #[cfg(unix)]
-fn gather(
-	fd: RawFd,
-	buf: &mut [MaybeUninit<u8>],
-	gathering: &AtomicBool,
-	was_streaming: bool,
-) -> (usize, bool) {
-	let mut started: Option<Instant> = None;
+fn gather(fd: RawFd, buf: &mut [MaybeUninit<u8>], gathering: &AtomicBool) -> (usize, bool) {
+	let started = Instant::now();
 	let mut gathered = 0;
 	let mut retries = 0;
-	let mut refills = 0;
 	loop {
 		let tail = &mut buf[gathered..];
 		// SAFETY: `tail` is writable for its entire length and `read`
@@ -421,22 +372,16 @@ fn gather(
 				if gathered == 0 {
 					gathering.store(true, Ordering::Relaxed);
 				}
-				if retries > 0 {
-					refills += 1;
-					retries = 0;
-				}
 				gathered += n;
+				retries = 0;
 				if gathered == buf.len() {
 					return (gathered, false);
 				}
-				if started.is_none() && gathered >= SATURATED {
-					started = Some(Instant::now());
-				}
 			},
 			Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-				let limit = refill_retry_limit(gathered, refills, was_streaming);
-				if retries >= limit
-					|| (retries == 0 && started.is_some_and(|s| s.elapsed() >= BATCH_BUDGET))
+				if gathered < SATURATED
+					|| retries == REFILL_RETRIES
+					|| (retries == 0 && started.elapsed() >= BATCH_BUDGET)
 				{
 					return (gathered, false);
 				}
@@ -466,7 +411,7 @@ pub(super) const fn pollfd(fd: RawFd) -> libc::pollfd {
 /// the pipe has, until it closes or the terminal drops.
 #[cfg(windows)]
 fn read_pipe(source: &mut (impl Read + Send), shared: &Shared) {
-	let mut buf = shared.take_idle_queue();
+	let mut buf = Vec::new();
 	while shared.room() {
 		// `Read` needs initialized storage. Small and backlogged batches
 		// keep this allocation and its initialized tail for the next read.
@@ -521,37 +466,5 @@ mod tests {
 		assert!(consumer[..BATCH / 2].iter().all(|&b| b == b'b'));
 		assert_eq!(&consumer[BATCH / 2..], b"!end");
 		assert_eq!(wakes.try_iter().count(), 1);
-	}
-
-	#[test]
-	fn idle_queue_reclaims_consumer_buffer_without_retaining_extra_spare() {
-		let (wake, _wakes) = flume::unbounded();
-		let shared = Shared::new(Wake::Channel(wake));
-		assert_eq!(shared.take_idle_queue().capacity(), 0);
-
-		let mut reader = vec![b'x'; BATCH];
-		let reader_ptr = reader.as_ptr();
-		shared.push(&mut reader, BATCH / 2);
-
-		let mut consumer = Vec::with_capacity(BATCH);
-		let consumer_ptr = consumer.as_ptr();
-		shared.take(&mut consumer);
-		assert_eq!(consumer.as_ptr(), reader_ptr);
-		let reclaimed = shared.take_idle_queue();
-		assert_eq!(reclaimed.as_ptr(), consumer_ptr);
-		assert_eq!(shared.take_idle_queue().capacity(), 0);
-	}
-
-	#[cfg(unix)]
-	#[test]
-	fn adaptive_refill_limit_scales_from_interactive_to_streaming() {
-		use super::{INITIAL_REFILL_RETRIES, REFILL_RETRIES, SATURATED, refill_retry_limit};
-
-		assert_eq!(refill_retry_limit(0, 0, false), 0);
-		assert_eq!(refill_retry_limit(SATURATED - 1, 0, true), 0);
-		assert_eq!(refill_retry_limit(SATURATED, 0, false), INITIAL_REFILL_RETRIES);
-		assert_eq!(refill_retry_limit(SATURATED, 1, false), REFILL_RETRIES);
-		assert_eq!(refill_retry_limit(BATCH / 4, 0, false), REFILL_RETRIES);
-		assert_eq!(refill_retry_limit(SATURATED, 0, true), REFILL_RETRIES);
 	}
 }
