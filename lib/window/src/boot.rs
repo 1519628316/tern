@@ -5,6 +5,8 @@
 //! present to that window: where it cannot, the device of the other graphics
 //! API (Vulkan or OpenGL) opens on the worker instead.
 
+#[cfg(target_os = "linux")]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
 	panic::{self, AssertUnwindSafe},
 	rc::Rc,
@@ -48,6 +50,9 @@ pub struct GpuOpening {
 	/// The app's GPU settings if the first API cannot present to the window.
 	#[cfg(target_os = "linux")]
 	options:    fn() -> GpuOptions,
+	/// No adapter runs the renderer, so the CPU renderer may be tried.
+	#[cfg(target_os = "linux")]
+	no_adapter: Arc<AtomicBool>,
 }
 
 type OpeningResult<T> = thread::Result<Result<T, String>>;
@@ -240,6 +245,10 @@ fn open_selected_gpu(
 	select: impl FnOnce(GpuOptions) -> GpuOptions + Send + 'static,
 ) -> std::io::Result<GpuOpening> {
 	let warming = Arc::new(Warming::default());
+	#[cfg(target_os = "linux")]
+	let no_adapter = Arc::new(AtomicBool::new(false));
+	#[cfg(target_os = "linux")]
+	let missing = Arc::clone(&no_adapter);
 	let (finished, gone) = (Arc::clone(&warming), Arc::clone(&warming));
 	let completion = Completion::spawn_then(
 		Proxy::wake,
@@ -250,7 +259,16 @@ fn open_selected_gpu(
 				.map_err(|err| err.to_string());
 			#[cfg(target_os = "linux")]
 			let _ = finished.display.set(());
-			let gpu = options.and_then(|options| open(options).map_err(|err| err.to_string()));
+			let gpu = options.and_then(|options| match open(options) {
+				Ok(gpu) => Ok(gpu),
+				Err(err) => {
+					#[cfg(target_os = "linux")]
+					if matches!(err, stencil_ui::gfx::Error::Adapter(_)) {
+						missing.store(true, Ordering::Release);
+					}
+					Err(err.to_string())
+				},
+			});
 			crate::perf::launch_mark("gpu");
 			drop(span);
 			// The renderer's pipelines compile here, beside the boot, instead
@@ -290,6 +308,8 @@ fn open_selected_gpu(
 		warming,
 		#[cfg(target_os = "linux")]
 		options: app,
+		#[cfg(target_os = "linux")]
+		no_adapter,
 	})
 }
 
@@ -499,13 +519,18 @@ struct Warm<F> {
 }
 
 /// Takes the published device result without waiting for the worker to
-/// exit, with whether its pipelines are warm.
-fn opened(opening: GpuOpening) -> (Result<Gpu, String>, Arc<Warming>) {
+/// exit, with whether its pipelines are warm and, on Linux, whether no
+/// adapter runs the renderer.
+fn opened(opening: GpuOpening) -> (Result<Gpu, String>, Arc<Warming>, bool) {
 	let receiving = tracing::debug_span!("gpu_receive").entered();
 	let gpu = opening.completion.take();
 	drop(receiving);
 	crate::perf::launch_mark("gpu_joined");
-	(gpu, opening.warming)
+	#[cfg(target_os = "linux")]
+	let no_adapter = opening.no_adapter.load(Ordering::Acquire);
+	#[cfg(not(target_os = "linux"))]
+	let no_adapter = false;
+	(gpu, opening.warming, no_adapter)
 }
 
 /// The main window before and after it opens: until then the booted app,
@@ -556,7 +581,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		};
 		#[cfg(target_os = "linux")]
 		let gpu_options = gpu.options;
-		let (gpu, warming) = opened(gpu);
+		let (gpu, warming, no_adapter) = opened(gpu);
 		#[cfg(target_os = "linux")]
 		let ((gpu, warming), surface) = match (self.first_device.take(), gpu) {
 			(Some(first), Ok(other)) => {
@@ -573,7 +598,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 				(first, None)
 			},
 			(None, result) => {
-				let first = self.device_or_exit(result);
+				let first = self.device_or_exit(result, no_adapter);
 				match crate::window::checked_surface(&first, host, options.translucent()) {
 					Ok(surface) => ((first, warming), Some(surface)),
 					Err(err) => {
@@ -607,7 +632,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 			crate::gpu_recovery::opening(gpu.device.info());
 		}
 		#[cfg(not(target_os = "linux"))]
-		let gpu = self.device_or_exit(gpu);
+		let gpu = self.device_or_exit(gpu, no_adapter);
 		self.open_when_warm(host, Warm {
 			build,
 			gpu,
@@ -682,7 +707,23 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		}
 	}
 
-	fn device_or_exit(&self, result: Result<Gpu, String>) -> Gpu {
+	#[cfg(target_os = "linux")]
+	fn device_or_exit(&self, result: Result<Gpu, String>, no_adapter: bool) -> Gpu {
+		match result {
+			Ok(gpu) => gpu,
+			Err(err) => {
+				if should_retry_cpu(no_adapter, std::env::var_os("STENCIL_GPU").is_some())
+					&& retry_with_cpu()
+				{
+					unreachable!("exec replaces the process");
+				}
+				self.exit_without_gpu(err)
+			},
+		}
+	}
+
+	#[cfg(not(target_os = "linux"))]
+	fn device_or_exit(&self, result: Result<Gpu, String>, _no_adapter: bool) -> Gpu {
 		result.unwrap_or_else(|err| self.exit_without_gpu(err))
 	}
 
@@ -697,6 +738,38 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		}
 		std::process::exit(1);
 	}
+}
+
+/// Whether a launch that found no adapter running the renderer should retry
+/// with the CPU renderer: only when no `STENCIL_GPU` choice was given.
+#[cfg_attr(
+	not(target_os = "linux"),
+	allow(dead_code, reason = "the CPU fallback exists on Linux only")
+)]
+const fn should_retry_cpu(no_adapter: bool, gpu_env_set: bool) -> bool {
+	no_adapter && !gpu_env_set
+}
+
+/// Replaces this process with one started for the CPU renderer, so Mesa's
+/// software rasterizer is prepared before any graphics library loads. Returns
+/// only when the process could not be replaced.
+#[cfg(target_os = "linux")]
+fn retry_with_cpu() -> bool {
+	use std::os::unix::process::CommandExt as _;
+
+	let Ok(exe) = std::env::current_exe() else {
+		return false;
+	};
+	tracing::warn!(
+		"no GPU adapter runs the renderer; retrying with the CPU renderer (STENCIL_GPU=cpu)"
+	);
+	stencil_trace::flush();
+	let error = std::process::Command::new(exe)
+		.args(std::env::args_os().skip(1))
+		.env("STENCIL_GPU", "cpu")
+		.exec();
+	tracing::warn!(%error, "cannot restart with the CPU renderer");
+	false
 }
 
 impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D> + 'static> stencil_platform::App
@@ -986,6 +1059,14 @@ mod tests {
 		// SAFETY: Darwin's `pthread_exit` ends only this thread without
 		// unwinding it; nothing touches its frames again.
 		unsafe { libc::pthread_exit(std::ptr::null_mut()) }
+	}
+
+	#[test]
+	fn cpu_fallback_runs_only_when_no_adapter_was_found_and_no_gpu_was_asked_for() {
+		assert!(should_retry_cpu(true, false));
+		assert!(!should_retry_cpu(true, true));
+		assert!(!should_retry_cpu(false, false));
+		assert!(!should_retry_cpu(false, true));
 	}
 
 	#[test]
