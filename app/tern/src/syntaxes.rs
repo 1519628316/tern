@@ -76,23 +76,21 @@ pub fn enabled(installed: &Installed, switches: &Switches) -> Vec<PathBuf> {
 		.collect()
 }
 
-/// Installs syntax grammars from allowed plugins and [`folder`], and starts
-/// the watch worker.
+/// Makes the grammars of the plugins `settings` allow and of [`folder`] part
+/// of this process's highlighting, and starts the worker that keeps them
+/// current.
 ///
-/// Returns any loaded plugin manifest `(dir, installed)` so the owning window
-/// boot can reuse it without walking the plugins directory twice. Runs before
-/// the first highlight, as Tern starts: the first use of the grammars loads
-/// these.
-pub fn install(settings: &Settings) -> Option<(PathBuf, Installed)> {
+/// Runs before the first highlight, as Tern starts: the first use of the
+/// grammars loads these. Returns what it read of the plugins directory, for
+/// the window to load the plugins from ([`crate::plugins::load`]).
+pub fn install(settings: &Settings) -> Option<Installed> {
 	let switches = crate::plugins::switches(settings);
-	let (plugins, boot_installed) = match crate::plugins::dir() {
-		Some(dir) if switches.enabled => {
-			let installed = tern_plugins::manifest::load(&dir);
-			let grammars = enabled(&installed, &switches);
-			(grammars, Some((dir, installed)))
-		},
-		_ => (Vec::new(), None),
-	};
+	let installed = crate::plugins::dir()
+		.filter(|_| switches.enabled)
+		.map(|dir| tern_plugins::manifest::load(&dir));
+	let plugins = installed
+		.as_ref()
+		.map_or_default(|installed| enabled(installed, &switches));
 	let folder = folder();
 	stencil_highlight::user_syntaxes(sources(&plugins, folder.as_deref()));
 	let (send, inbox) = flume::unbounded();
@@ -104,7 +102,7 @@ pub fn install(settings: &Settings) -> Option<(PathBuf, Installed)> {
 		},
 		Err(error) => tracing::error!(%error, "cannot start the syntax worker"),
 	}
-	boot_installed
+	installed
 }
 
 /// The enabled plugins' grammars ([`enabled`]) as a window just loaded its

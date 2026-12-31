@@ -1951,10 +1951,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	stencil_window::perf::launch_mark("settings");
 	// Headless runs (shots, goldens) highlight with the built-in grammars
 	// only, whatever the machine has in its syntax folder and plugins.
-	#[cfg(native)]
-	let boot_installed = if headless {
+	let installed = if headless {
 		None
 	} else {
+		// What is wrong with a plugin is said in the interface's language.
+		crate::i18n::init_locale(&settings.language);
 		crate::syntaxes::install(&settings)
 	};
 	// Grammar regexes compile off the UI thread while the window comes up,
@@ -2028,7 +2029,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut app = if headless {
 		Tern::new(session)
 	} else {
-		Tern::unrendered(session, boot_installed)
+		Tern::unrendered(session, installed)
 	};
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");

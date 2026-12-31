@@ -867,11 +867,10 @@ impl Tern {
 	/// [`Self::new`] up to the first render, which the window of a launch
 	/// leaves to [`Doc::preferences`](stencil_window::Doc::preferences): it
 	/// learns the system's appearance there, so a dark window renders once and
-	/// not light first. `installed`: the plugins directory, and what this boot
-	/// read there already.
+	/// not light first. `installed`: as [`crate::plugins::load`] takes it.
 	pub(super) fn unrendered(
 		mut session: Session,
-		#[cfg(native)] installed: Option<(std::path::PathBuf, tern_plugins::manifest::Installed)>,
+		#[cfg(native)] installed: Option<tern_plugins::manifest::Installed>,
 	) -> Self {
 		if session.ephemeral() {
 			crate::i18n::init();
@@ -1058,10 +1057,11 @@ impl Tern {
 		reactive::init(&mut app);
 		services::install(&mut app);
 		// Load plugin binds before the keymap is first applied.
-		#[cfg(native)]
-		crate::plugins::load_with(&mut app, installed);
-		#[cfg(wasm)]
-		crate::plugins::load(&mut app);
+		crate::plugins::load(
+			&mut app,
+			#[cfg(native)]
+			installed,
+		);
 		shell::mount(&mut app);
 		services::mount(&mut app);
 		picker::mount(&mut app);

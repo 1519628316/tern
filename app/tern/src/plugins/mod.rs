@@ -232,13 +232,13 @@ pub fn lens_seed(surface: &stencil_term::surface::Surface) -> Option<tern_plugin
 }
 
 #[cfg(native)]
+pub(crate) use window::carly::install_tasks as install_carly_tasks;
+#[cfg(native)]
 pub use window::{
 	Window, editor_hover, files_button, focused_block, git_entry, load, locale_changed,
 	notification_action, override_command, palette_commands, poll, reload, reload_one,
 	reviews_rendered, route_link, route_open, run_action, set_wake, settings_rendered, window_start,
 };
-#[cfg(native)]
-pub(crate) use window::{carly::install_tasks as install_carly_tasks, load_with};
 #[cfg(all(test, native))]
 pub(crate) use window::{load_entry, plugin_strings, watches_reviews};
 
