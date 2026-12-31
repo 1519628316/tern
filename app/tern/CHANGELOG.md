@@ -351,6 +351,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
+### Fixed
+
+- An ovnfs checkout's review opened from Files › Changes no longer closes when you click or scroll in that pane; a file clicked there shows in it
 
 ## 1.0.6
 
