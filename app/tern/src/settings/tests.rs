@@ -210,6 +210,30 @@ fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
 }
 
 #[test]
+fn app_icon_defaults_to_stencil_minimal_and_round_trips_locally() {
+	assert_eq!(Settings::default().app_icon, AppIconStyle::StencilMinimal);
+	assert_eq!(AppIconStyle::StencilMinimal.alternate_name(), None);
+	let loaded = Settings::parse(br#"{"app_icon":"aurora-indigo"}"#);
+	assert_eq!(loaded.app_icon, AppIconStyle::AuroraIndigo);
+	let changes = loaded.changes().expect("settings diff");
+	assert_eq!(changes, serde_json::json!({"app_icon": "aurora-indigo"}));
+	assert_eq!(Settings::parse(changes.to_string().as_bytes()), loaded);
+	assert!(
+		!side::host_part(&loaded).contains_key("app_icon"),
+		"app icon is a viewer-only preference"
+	);
+	assert_eq!(
+		Settings::parse(br#"{"app_icon":"unknown-icon"}"#).app_icon,
+		AppIconStyle::StencilMinimal
+	);
+	for style in AppIconStyle::ALL {
+		if style != AppIconStyle::StencilMinimal {
+			assert!(style.alternate_name().is_some(), "alternate icon name missing for {style:?}");
+		}
+	}
+}
+
+#[test]
 fn a_background_file_survives_a_bad_sibling() {
 	let input = br#"{"background":{"source":{"file":"~/Pictures/sky.gif"},"fade_ms":"slow"}}"#;
 	let settings = Settings::parse(input);

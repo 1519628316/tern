@@ -49,6 +49,8 @@ pub mod account;
 pub mod addstrip;
 pub mod annotate;
 pub mod app;
+#[cfg(native)]
+pub mod app_icon;
 pub mod ask;
 mod asleep;
 mod attach;
@@ -1275,6 +1277,8 @@ impl Tern {
 		browser::apply_proxy(self);
 		self.apply_text_snap();
 		self.apply_theme(true);
+		#[cfg(native)]
+		app_icon::sync(self);
 		plugins::sync_css(self);
 		phone::apply(self);
 		let root = self.ui.root();

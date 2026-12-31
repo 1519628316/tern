@@ -1112,6 +1112,17 @@ impl Host {
 		dock::set_badge(self.view.mtm(), text);
 	}
 
+	/// macOS always supports runtime Dock icon updates.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
+	/// Sets the Dock and app-switcher icon to `choice` (`None` restores the
+	/// primary app icon). App-wide: the last call from any window wins.
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		dock::set_app_icon(self.view.mtm(), choice);
+	}
+
 	/// Bounces the Dock icon until the app is activated (`critical`) or
 	/// once (`NSApp.requestUserAttention`); activating the app ends it.
 	/// No-op while the app is active.

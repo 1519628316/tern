@@ -557,6 +557,7 @@ versions (`src/changelog.rs`).
 
 ### Changed
 
+- **App icon**: updated Tern's default icon to Stencil Minimal (black with cyan wings and pink bar, symmetrical Tern mark) and added 10 alternate icons (Obsidian, Paper, Aurora Indigo, and more) in Settings › Appearance › App icon
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
 - Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
 - Newly opened windows use less video memory at many sizes until enlarged, and idle windows on macOS use less memory, most noticeably after scrolling or animations

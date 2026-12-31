@@ -2410,6 +2410,11 @@ impl HasSystem for Tern {
 				super::notices::phase(self, *phase);
 				return;
 			},
+			#[cfg(native)]
+			SystemEvent::AppIconFinished { active, error } => {
+				super::app_icon::finished(self, active.as_deref(), error.as_deref());
+				return;
+			},
 			SystemEvent::GlobalShortcut(accelerator)
 				if super::windows::hotkey_pressed(self, *accelerator) =>
 			{

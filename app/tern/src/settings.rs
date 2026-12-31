@@ -46,8 +46,9 @@ use stencil_window::{RenderOptions, grammar::Grammar};
 use tern_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 pub(crate) use theme::Adjustment;
 pub use theme::{
-	BackgroundSettings, BackgroundSource, ColorAdjustments, ComposerText, CursorSettings, Density,
-	DiffLayout, Headings, MarkdownColors, Material, ReduceMotion, Ripples, ThemePref,
+	AppIconStyle, BackgroundSettings, BackgroundSource, ColorAdjustments, ComposerText,
+	CursorSettings, Density, DiffLayout, Headings, MarkdownColors, Material, ReduceMotion, Ripples,
+	ThemePref,
 };
 
 use crate::loopback;
@@ -551,6 +552,9 @@ pub struct Settings {
 	/// The theme whose light look the light appearance wears; `None`
 	/// follows omp's `theme.light`.
 	pub theme_light:             Option<String>,
+	/// The app icon shown in the Dock, taskbar, and mobile Home Screen
+	/// (Settings › Appearance › App icon).
+	pub app_icon:                AppIconStyle,
 	/// Color adjustments applied to the window after drawing its contents.
 	#[section]
 	pub color_adjustments:       ColorAdjustments,

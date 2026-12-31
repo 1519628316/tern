@@ -875,6 +875,17 @@ impl Win {
 		native!(&self.native, part => part.beep());
 	}
 
+	/// Whether the display server supports runtime window icon updates.
+	pub fn supports_icon(&self) -> bool {
+		native!(&self.native, part => part.supports_icon())
+	}
+
+	/// Updates the window's icon to `png` (`None` restores the default bundled
+	/// app icon).
+	pub fn set_icon(&self, png: Option<&'static [u8]>) {
+		native!(&self.native, part => part.set_icon(png));
+	}
+
 	/// Shows the window, raising and focusing it when `activate`.
 	pub fn show(&self, activate: bool) {
 		native!(&self.native, part => part.show(self, activate));

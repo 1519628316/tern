@@ -360,19 +360,20 @@ impl kit::Page for Page {
 /// and whether it offers Live Activity.
 #[derive(PartialEq)]
 pub struct Shape {
-	hosts:     Rc<[HostSnapshot]>,
-	attached:  bool,
-	android:   bool,
+	hosts: Rc<[HostSnapshot]>,
+	attached: bool,
+	android: bool,
 	dark_slot: bool,
-	widgets:   bool,
-	git:       Option<git::Key>,
-	plugins:   (u64, u64),
-	tasks:     u64,
-	agents:    u64,
-	remote:    Option<remote::RowsKey>,
-	host:      Option<crate::session::hosts::HostId>,
-	push:      (Option<String>, bool),
-	samples:   Option<(u32, prompt::Look)>,
+	widgets: bool,
+	app_icon_supported: bool,
+	git: Option<git::Key>,
+	plugins: (u64, u64),
+	tasks: u64,
+	agents: u64,
+	remote: Option<remote::RowsKey>,
+	host: Option<crate::session::hosts::HostId>,
+	push: (Option<String>, bool),
+	samples: Option<(u32, prompt::Look)>,
 }
 
 /// Snapshot of a host entry stored in [`TernPrefsModel`].
@@ -462,6 +463,8 @@ pub struct TernPrefsModel {
 	pub(super) dark_slot: bool,
 	/// Whether the window has a widget bar.
 	pub(super) has_widget_bar: bool,
+	/// Whether the host supports runtime app icon switching.
+	pub(super) app_icon_supported: bool,
 	/// Active GPU adapter info, once reported.
 	pub(super) gpu: Option<stencil_ui::gfx::GpuInfo>,
 	/// Whether renderer changed since startup.
@@ -984,6 +987,7 @@ impl PrefsModel for TernPrefsModel {
 			android: self.android,
 			dark_slot: self.dark_slot,
 			widgets: self.has_widget_bar,
+			app_icon_supported: self.app_icon_supported,
 			git,
 			plugins,
 			tasks,
@@ -1227,6 +1231,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	m.android = super::phone::android_layouts(app);
 	m.dark_slot = app.dark_slot();
 	m.has_widget_bar = super::widgets::has_bar(app);
+	m.app_icon_supported = app.system.app_icon_supported();
 	m.gpu = app.prefs.gpu.clone();
 	#[cfg(desktop)]
 	{
@@ -1322,6 +1327,13 @@ fn settings_changed(doc: &mut Document, root: NodeId) {
 	if external {
 		kit::refresh(doc, kit);
 	}
+}
+
+/// Updates the mounted App icon picker's model and checked tile to `style`
+/// without saving (called when an asynchronous platform switch is rejected).
+#[cfg(native)]
+pub(crate) fn sync_app_icon(app: &mut Tern, style: crate::settings::AppIconStyle) {
+	appearance::sync_app_icon(&mut app.ui, app.prefs.kit, style);
 }
 
 /// Whether the sheet shows.

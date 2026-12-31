@@ -1387,6 +1387,61 @@ public final class StencilActivity extends NativeActivity {
     }
 
     /**
+     * Switches the active launcher {@code <activity-alias>} to {@code ".Launcher" + name}
+     * (or {@code ".LauncherDefault"} when {@code name} is empty). Discovers every
+     * launcher alias declared for this activity via {@link PackageManager} so the
+     * platform layer stays app-agnostic.
+     */
+    public void setAppIcon(String name) {
+        try {
+            PackageManager pm = getPackageManager();
+            String pkg = getPackageName();
+            String suffix = (name == null || name.isEmpty()) ? "Default" : name;
+            String wantClass = pkg + ".Launcher" + suffix;
+            Intent query = new Intent(Intent.ACTION_MAIN);
+            query.addCategory(Intent.CATEGORY_LAUNCHER);
+            query.setPackage(pkg);
+            int flags = PackageManager.MATCH_DISABLED_COMPONENTS | PackageManager.GET_ACTIVITIES;
+            java.util.List<android.content.pm.ResolveInfo> infos = pm.queryIntentActivities(query, flags);
+            boolean found = false;
+            for (android.content.pm.ResolveInfo info : infos) {
+                if (info.activityInfo != null && wantClass.equals(info.activityInfo.name)) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                return;
+            }
+            ComponentName want = new ComponentName(pkg, wantClass);
+            if (pm.getComponentEnabledSetting(want) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                pm.setComponentEnabledSetting(
+                        want,
+                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                        PackageManager.DONT_KILL_APP);
+            }
+            for (android.content.pm.ResolveInfo info : infos) {
+                if (info.activityInfo == null) {
+                    continue;
+                }
+                String cls = info.activityInfo.name;
+                if (!cls.startsWith(pkg + ".Launcher") || cls.equals(wantClass)) {
+                    continue;
+                }
+                ComponentName other = new ComponentName(pkg, cls);
+                if (pm.getComponentEnabledSetting(other) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+                    pm.setComponentEnabledSetting(
+                            other,
+                            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                            PackageManager.DONT_KILL_APP);
+                }
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot switch launcher icon", e);
+        }
+    }
+
+    /**
      * Called on the UI thread; an unchanged session never restarts composition. Native
      * code starts a new generation when {@code raw} (raw keys) or {@code secret} (a
      * password input) changes, so the input method reads the new input type.

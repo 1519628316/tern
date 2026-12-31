@@ -522,6 +522,18 @@ pub enum Event {
 	/// it, this event never arrives.
 	#[cfg(feature = "share")]
 	ShareFinished(Option<String>),
+	/// A runtime app icon switch requested through
+	/// [`Host::set_app_icon`](crate::Host::set_app_icon) finished: `Ok(current)`
+	/// reports the active alternate icon name (`None`: primary bundled icon)
+	/// after the switch; `Err((current, message))` reports that the platform
+	/// rejected the switch and left `current` active (`None`: primary icon).
+	AppIconFinished {
+		/// Active alternate icon name reported by the platform (`None`:
+		/// primary bundled icon).
+		active: Option<String>,
+		/// Failure reason when the platform rejected the switch.
+		error:  Option<String>,
+	},
 	/// A web view of this window
 	/// ([`Host::create_webview`](crate::Host::create_webview)) reported
 	/// something.

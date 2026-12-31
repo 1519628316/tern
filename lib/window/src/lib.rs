@@ -298,9 +298,9 @@ use stencil_platform as platform;
 #[cfg(feature = "tray")]
 pub use stencil_platform::Tray;
 pub use stencil_platform::{
-	AccelMods, Accelerator, Action, Agent, AppIcon, AppIdentity, Associations, Backdrop,
-	BundleConfig, Check, Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display, Event,
-	FileRole, FileType, Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem,
+	AccelMods, Accelerator, Action, Agent, AppIcon, AppIconChoice, AppIdentity, Associations,
+	Backdrop, BundleConfig, Check, Chrome, Clipboard, ClipboardData, Daemon, DesktopEntry, Display,
+	Event, FileRole, FileType, Host, HostError, Image, Level, MacBundle, Material, Menu, MenuItem,
 	PlistValue, Rect, Role, RoleItem, Size, Submenu, SubmenuKind, UrlScheme, Vec2, WindowOptions,
 };
 #[cfg(feature = "share")]

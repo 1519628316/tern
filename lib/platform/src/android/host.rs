@@ -874,6 +874,24 @@ impl Host {
 	/// No-op: launchers badge apps from their notifications.
 	pub const fn set_badge(&mut self, _text: Option<&str>) {}
 
+	/// Android supports runtime launcher icon switching via `<activity-alias>`.
+	pub const fn app_icon_supported(&self) -> bool {
+		true
+	}
+
+	/// Switches the active launcher `<activity-alias>` via
+	/// `StencilActivity.setAppIcon`.
+	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
+		let name = choice.and_then(|c| c.alternate).unwrap_or("").to_owned();
+		on_ui_thread(&self.state.activity, "set the app icon", move |env, activity| {
+			let jname = env.new_string(&name)?;
+			env.call_method(activity, jni_str!("setAppIcon"), jni_sig!("(Ljava/lang/String;)V"), &[
+				JValue::Object(&jname),
+			])?;
+			Ok(())
+		});
+	}
+
 	/// No-op: Android has no attention request.
 	pub const fn request_attention(&mut self, _critical: bool) {}
 
