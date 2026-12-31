@@ -627,6 +627,9 @@ fn an_ancestor_change_re_matches_scope_roots_not_what_is_below() {
 	assert_eq!(px(&style(&mut doc, plain), Property::MarginLeft), 4.0);
 	doc.remove_class(plain, "edge");
 	assert_eq!(px(&style(&mut doc, plain), Property::MarginLeft), 0.0);
+}
+
+#[test]
 fn scope_change_restyles_many_rows_even_when_their_selector_starts_outside() {
 	// Past 32 rows the lookup asks the row index, past 1,024 the walk tests
 	// what is below the card.

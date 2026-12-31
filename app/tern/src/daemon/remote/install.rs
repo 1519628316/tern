@@ -2079,7 +2079,10 @@ mod tests {
 			let unit = service_file(&out);
 			assert!(!unit.text.contains("<key>StandardErrorPath</key>"), "{}", unit.text);
 		}
+	}
 
+	#[cfg(unix)]
+	#[test]
 	fn a_user_unit_names_its_program_too() {
 		let home = Path::new("/home/a");
 		let exe = Path::new("/home/a/.local/bin/tern");

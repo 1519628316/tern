@@ -6059,6 +6059,8 @@ mod tests {
 			assert_eq!(doc.focused(), find(&doc, prefs.groups(&doc), "on"));
 			key(&mut doc, Key::Up);
 			assert_eq!(prefs.page::<P>(&doc), Some(P::One), "↑ goes on from the open page");
+		}
+
 		#[test]
 		fn a_short_wide_sheet_scrolls_its_pages_between_a_still_header_and_foot() {
 			let (mut doc, prefs, ..) = open();
