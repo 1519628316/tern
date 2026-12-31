@@ -20,6 +20,7 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
+- Tern skips workspace patterns with too many alternatives instead of freezing during package discovery
 - Each tab remembers its own Files pane width
 - Terminal notifications sent in many pieces use less memory, especially when they include a large icon
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
