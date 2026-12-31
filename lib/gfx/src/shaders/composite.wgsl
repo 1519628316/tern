@@ -182,13 +182,7 @@ fn comp_color(in: COut, c: Comp, backdrop: bool) -> vec4f {
 		return textureSampleLevel(tex, lin, (aligned - c.sr1.zw) / dims, lod);
 	}
 	let p = select(in.local, in.pos.xy - g.viewport, backdrop);
-	var uv = (p - c.src.xy) * (c.extra.xy / c.src.zw);
-	if !backdrop && c.shape.z <= 0.0 && c.sr1.z > 0.0 {
-		let lo = c.sr1.xy + c.sr1.zw;
-		let hi = max(lo, c.sr1.xy + c.extra.xy - c.sr1.zw);
-		uv = clamp(c.sr1.xy + uv, lo, hi);
-	}
-	return textureSampleLevel(tex, lin, uv, 0.0);
+	return textureSampleLevel(tex, lin, (p - c.src.xy) * (c.extra.xy / c.src.zw), 0.0);
 }
 
 fn shade_comp(in: COut, c: Comp) -> vec4f {
@@ -291,8 +285,7 @@ fn vs_comp_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) 
 	let d = (h.xy - g.origin * h.w) * g.scale;
 	var o: BlitOut;
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
-	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy
-		+ select(vec2f(0.0), c.sr1.xy, c.params.w >= 0.0 && c.shape.z <= 0.0 && c.sr1.z > 0.0);
+	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 	o.opacity = c.params.x;
 	return o;
 }
@@ -377,7 +370,6 @@ struct CompEdgeBlitOut {
 	@location(2) @interpolate(flat) src_ch: vec4f,
 	@location(3) @interpolate(flat) inv_px_op: vec3f,
 	@location(4) @interpolate(flat) clip_ch: vec4f,
-	@location(5) @interpolate(flat) uv_bounds: vec4f,
 };
 
 @vertex
@@ -388,18 +380,14 @@ fn vs_comp_edge_blit(@builtin(vertex_index) v: u32, @builtin(instance_index) i: 
 	let h = c.m * vec4f(lp, 0.0, 1.0);
 	let inv_w = 1.0 / h.w;
 	let d = (h.xy - g.origin * h.w) * g.scale;
-	let atlas = c.params.w >= 0.0 && c.shape.z <= 0.0 && c.sr1.z > 0.0;
-	let lo = c.sr1.xy + c.sr1.zw;
-	let hi = max(lo, c.sr1.xy + c.extra.xy - c.sr1.zw);
 	var o: CompEdgeBlitOut;
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
-	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy + select(vec2f(0.0), c.sr1.xy, atlas);
+	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 	o.local = lp;
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
 	o.inv_px_op = vec3f(upright_scale(c, inv_w), c.params.x);
 	o.clip_ch = c.mask;
-	o.uv_bounds = select(vec4f(0.0, 0.0, 1.0, 1.0), vec4f(lo, hi), atlas);
 	return o;
 }
 
@@ -411,8 +399,7 @@ fn fs_comp_edge_blit(in: CompEdgeBlitOut) -> @location(0) vec4f {
 		let cd = (abs(in.local - in.clip_ch.xy) - in.clip_ch.zw) * in.inv_px_op.xy;
 		cov *= edge_cov(length(max(cd, vec2f(0.0))) + min(max(cd.x, cd.y), 0.0));
 	}
-	return textureSampleLevel(tex, lin, clamp(in.uv, in.uv_bounds.xy, in.uv_bounds.zw), 0.0)
-		* (in.inv_px_op.z * cov);
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.inv_px_op.z * cov);
 }
 
 struct CompRRectOut {
@@ -428,7 +415,6 @@ struct CompRRectOut {
 	@location(8) @interpolate(flat) shape2: vec4f,
 	@location(9) @interpolate(flat) sr0_2: vec4f,
 	@location(10) @interpolate(flat) sr1_2: vec4f,
-	@location(11) @interpolate(flat) uv_bounds: vec4f,
 };
 
 @vertex
@@ -439,13 +425,9 @@ fn vs_comp_rrect(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32)
 	let h = c.m * vec4f(lp, 0.0, 1.0);
 	let inv_w = 1.0 / h.w;
 	let d = (h.xy - g.origin * h.w) * g.scale;
-	let subrect = c.params.w >= 0.0 && c.shape.z <= 0.0 && c.sr1.z > 0.0;
-	let lo = c.sr1.xy + c.sr1.zw;
-	let hi = max(lo, c.sr1.xy + c.extra.xy - c.sr1.zw);
 	var o: CompRRectOut;
 	o.pos = vec4f(d.x / g.size.x * 2.0 - h.w, h.w - d.y / g.size.y * 2.0, 0.0, h.w);
-	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy + select(vec2f(0.0), c.sr1.xy, subrect);
-	o.uv_bounds = select(vec4f(0.0, 0.0, 1.0, 1.0), vec4f(lo, hi), subrect);
+	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 	let half = c.src.zw * 0.5;
 	o.src_ch = vec4f(c.src.xy + half, half);
 	o.src_scale = upright_scale(c, inv_w);
@@ -502,8 +484,7 @@ fn fs_comp_rrect(in: CompRRectOut) -> @location(0) vec4f {
 	if in.shape2.z >= 0.0 {
 		r_cov = min(r_cov, edge_cov(rrect_sd(in.local_clip.zw, in.shape2, in.sr0_2, in.sr1_2, in.params.w) * in.params.z));
 	}
-	return textureSampleLevel(tex, lin, clamp(in.uv, in.uv_bounds.xy, in.uv_bounds.zw), 0.0)
-		* (in.params.x * src_cov * r_cov);
+	return textureSampleLevel(tex, lin, in.uv, 0.0) * (in.params.x * src_cov * r_cov);
 }
 
 struct LinearMaskOut {
@@ -528,8 +509,7 @@ fn vs_comp_linear_mask(@builtin(vertex_index) v: u32, @builtin(instance_index) i
 	let n = u32(c.extra.w);
 	var o: LinearMaskOut;
 	o.pos = vec4f(d_pos.x / g.size.x * 2.0 - h.w, h.w - d_pos.y / g.size.y * 2.0, 0.0, h.w);
-	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy
-		+ select(vec2f(0.0), c.sr1.xy, c.params.w >= 0.0 && c.shape.z <= 0.0 && c.sr1.z > 0.0);
+	o.uv = (lp - c.src.xy) / c.src.zw * c.extra.xy;
 	o.lp = lp;
 	o.mask = c.mask;
 	o.opacity = c.params.x;
