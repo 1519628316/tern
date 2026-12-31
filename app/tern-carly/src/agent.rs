@@ -587,6 +587,8 @@ impl Agent {
 				.process
 				.send(&json!({ "id": id, "type": "live_stop" }));
 			child.hangup = Some(id);
+			// omp gets the whole silence to answer, however quiet the call was.
+			self.active = Instant::now();
 		}
 	}
 
@@ -704,10 +706,11 @@ impl Agent {
 
 	/// When the work in flight fails unless omp settles it first, and why: a
 	/// stopped turn after [`ABORT_GRACE`], else [`SILENCE`] after omp last
-	/// said anything while no host call waits on the window.
+	/// said anything while no host call waits on the window. A window's call
+	/// omp never lets go of counts too: it would refuse every later one.
 	fn overdue(&self) -> Option<(Instant, &'static str)> {
 		let child = self.child.as_ref()?;
-		if child.job.is_none() && child.turn.is_none() {
+		if child.job.is_none() && child.turn.is_none() && child.hangup.is_none() {
 			return None;
 		}
 		if let Some(at) = child.aborted {
