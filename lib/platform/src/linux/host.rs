@@ -185,6 +185,18 @@ impl Host {
 		self.win.radius()
 	}
 
+	/// The corner radius in points of the edge the app should draw just
+	/// inside the window, whose only other boundary is a black shadow
+	/// (Wayland) or nothing (X11): [`window_radius`](Self::window_radius)
+	/// while the window shows Wayland's client-side frame, 0 on X11 while
+	/// the window manager does not frame it. `None` where the server draws
+	/// a border, for frameless windows, and while the window is maximized,
+	/// full screen or tiled. Changes arrive as
+	/// [`window_radius`](Self::window_radius)'s do.
+	pub fn edge_radius(&self) -> Option<f64> {
+		self.win.edge_radius()
+	}
+
 	/// Sets the mouse cursor shown over the window.
 	pub fn set_cursor(&mut self, cursor: Cursor) {
 		self.win.set_cursor(cursor);

@@ -1002,6 +1002,71 @@ fn carly_outgoing_bubble_paints_an_opaque_contrast_safe_fill_in_both_appearances
 	}
 }
 
+/// In a dark theme a window that decorates itself shows a light edge on every
+/// side, over whatever covers the window; one the system decorates shows none.
+#[cfg(native)]
+#[test]
+fn a_dark_window_without_system_decorations_draws_its_edge_over_everything() {
+	use stencil_kit::chrome::controls::Controls;
+	use stencil_ui::{
+		Tag,
+		color::Rgba,
+		css::{Keyword, Property},
+		gfx::{Gpu, Image, Renderer},
+	};
+
+	use super::{Tern, csd};
+	use crate::{
+		session::Session,
+		settings::{Settings, ThemePref},
+	};
+	const W: u32 = 320;
+	const H: u32 = 200;
+
+	let gpu = Gpu::new().expect("GPU");
+	let mut renderer = Renderer::new(&gpu);
+	let mut app = Tern::new(Session::new(
+		Settings { theme: ThemePref::Dark, ..Settings::default() },
+		std::env::temp_dir(),
+		true,
+	));
+	app.apply_theme(false);
+	app.ui.set_viewport(W as f32, H as f32, 1.0);
+	let cover = app.ui.create(Tag::Div);
+	app.ui
+		.style(cover)
+		.set(Property::Position, Keyword::Fixed)
+		.text(Property::Inset, "0")
+		.text(Property::ZIndex, "9999")
+		.set(Property::BackgroundColor, Rgba::BLACK);
+	let body = app.ui.body();
+	app.ui.append(body, cover);
+
+	let mut now = 0.0;
+	let mut frame = |app: &mut Tern, controls| -> Image {
+		csd::force(app, controls);
+		now += 1000.0;
+		app.ui.update(now);
+		let clear = app.ui.canvas_color();
+		app.ui.scene(&gpu, &mut renderer);
+		let (scene, glyphs) = app.ui.last_frame();
+		renderer.render_to_image(&gpu, scene, glyphs, W, H, 1.0, clear)
+	};
+	let sides = [(W / 2, 0), (W / 2, H - 1), (0, H / 2), (W - 1, H / 2)];
+	let inside = (W / 2, H / 2);
+
+	let own = frame(&mut app, Controls::Buttons);
+	let face = own.pixel(inside.0, inside.1).rgb();
+	for (x, y) in sides {
+		let edge = own.pixel(x, y).rgb();
+		assert!(edge.contrast(face) >= 1.25, "no edge at {x},{y}: {edge:?} on {face:?}");
+	}
+	let system = frame(&mut app, Controls::System);
+	for (x, y) in sides {
+		assert_eq!(system.pixel(x, y).rgb(), face, "an edge at {x},{y} inside the system's");
+	}
+}
+
 #[cfg(native)]
 #[test]
 fn lens_bar_selected_option_stays_legible_when_backdrop_flips() {

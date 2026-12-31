@@ -457,6 +457,10 @@ versions (`src/changelog.rs`).
 - In many themes, running dots, timers and progress are blue or cyan instead of orange, so they no longer look like warnings
 - With side tabs in Rail and Studio, Restart to update and Send to cloud progress sit above the tab filter, and Studio's bell next to the Settings gear
 - ⌘E in an HTML file's source shows its page; Use selection for find stays in the context menu
+- Picture-in-picture and other floating blocks stand off the panes under them in dark themes, with a lighter edge and a raised picture-in-picture title strip
+- Linux: with Tern's own title bar, a window in a dark theme has a light edge, so it no longer melts into a dark window behind it
+- Each tab remembers its own Files pane width
+- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
 #### iOS & Android
 #### omp & agent chats

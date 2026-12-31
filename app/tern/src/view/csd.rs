@@ -20,12 +20,16 @@
 //! the controls', and float's terminal never takes it back from under them
 //! (`layouts.css`).
 //!
+//! On Linux nothing but a shadow (Wayland) or nothing at all (X11) bounds a
+//! window that decorates itself, so it draws its own edge (`html.win-edge`,
+//! `style.css`) while it floats ([`edge`]).
+//!
 //! The host says which decorations the window got ([`apply`]); headless
 //! shots have no window, so the `decorations system|lights|buttons` world
 //! command forces them ([`force`]).
 
 use stencil_kit::chrome::controls::{Controls, HasWindowControls, WindowControls};
-use stencil_ui::NodeId;
+use stencil_ui::{NodeId, css::Length};
 
 use super::{
 	Tern,
@@ -90,16 +94,26 @@ fn style_controls(app: &mut Tern) {
 }
 
 /// `decorations system|lights|buttons`: shows these controls regardless
-/// of the host.
+/// of the host, the buttons in a square floating window's edge.
 pub fn force(app: &mut Tern, controls: Controls) {
 	sync(app);
 	app.csd.force(&mut app.ui, controls);
+	edge(app, (controls == Controls::Buttons).then_some(0.0));
 	style_controls(app);
 }
 
 /// Updates the Windows title-bar targets without enabling the phone shell.
 pub(super) fn set_tablet_posture(app: &mut Tern, on: bool) {
 	app.ui.toggle_class(app.ui.root(), "win-tablet", on);
+}
+
+/// Draws the window's edge with corners of `radius` points, or none.
+fn edge(app: &mut Tern, radius: Option<f64>) {
+	let html = app.ui.root();
+	app.ui.toggle_class(html, "win-edge", radius.is_some());
+	if let Some(radius) = radius {
+		app.ui.style(html).var("--win-edge-r", Length::from(radius));
+	}
 }
 
 /// Keeps the traffic lights in step with the window: gray while it is in
@@ -136,8 +150,9 @@ pub fn request(app: &Tern, host: &mut stencil_platform::Host) {
 /// controls for the ones `host` reports, marks the root `tl-sys` while
 /// macOS's own traffic lights sit in the top bar (the host reports their
 /// inset) and `win-square` on Windows 10, which leaves the window's corners
-/// square (`style.css`), and carries out a clicked control
-/// ([`WindowControls::apply`]); the window handles the Close request.
+/// square (`style.css`), draws the window's [`edge`] where Linux leaves it to
+/// the app, and carries out a clicked control ([`WindowControls::apply`]);
+/// the window handles the Close request.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	sync(app);
@@ -147,6 +162,8 @@ pub fn apply(app: &mut Tern, host: &mut stencil_platform::Host) -> bool {
 	#[cfg(windows)]
 	app.ui
 		.toggle_class(html, "win-square", !host.rounds_corners());
+	#[cfg(target_os = "linux")]
+	edge(app, host.edge_radius());
 	let system = system(app);
 	let close = app.csd.apply(&mut app.ui, host, system);
 	// The controls may have just mounted their stylesheet's host.

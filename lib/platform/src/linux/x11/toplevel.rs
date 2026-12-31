@@ -580,9 +580,14 @@ impl Toplevel {
 		false
 	}
 
-	/// Always 0: no client-side frame rounds the corners.
-	pub const fn radius(&self, _win: &Win) -> f64 {
-		0.0
+	/// 0 while the app decorates the window in the window manager's place
+	/// and it floats, as no client-side frame rounds the corners; else none.
+	pub const fn edge_radius(&self, win: &Win) -> Option<f64> {
+		if self.chrome.is_switchable() && !self.decorated.get() && !win.states.get().constrained() {
+			Some(0.0)
+		} else {
+			None
+		}
 	}
 
 	/// Asks `KWin` to blur behind the window (`Blur(0)` and `Opaque`: not),
