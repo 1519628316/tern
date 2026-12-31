@@ -70190,8 +70190,8 @@ en = "Diff tool"
 [prefs.git.diff_tool_hint]
 en = "A tool's name (meld, opendiff) or a command; empty runs git difftool."
 
-[prefs.git.external_diff_tool]
-en = "External diff tool"
+[prefs.git.external_tools]
+en = "External tools"
 
 [prefs.git.utf_16_be]
 en = "UTF-16 BE"
@@ -70220,11 +70220,8 @@ en = "Author avatars only"
 [prefs.git.author_avatar_only_desc]
 en = "The Author column shows avatars, their names on hover."
 
-[prefs.git.external_merge_tool]
-en = "External merge tool"
-
 [prefs.git.merge_tool_command]
-en = "Merge tool command"
+en = "Merge tool"
 
 [prefs.git.merge_tool_command_hint]
 en = "Command with optional $BASE, $LOCAL, $REMOTE and $MERGED placeholders; empty runs git mergetool."

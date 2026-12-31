@@ -994,24 +994,23 @@ fn programs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.git.git_executable.clone(),
 		|s, v| s.git.git_executable = v,
 	);
-	let diff_sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.external_diff_tool"));
+	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.external_tools"));
 	text(
 		doc,
 		prefs,
 		model,
-		diff_sec,
+		sec,
 		&stencil_i18n::tr!("prefs.git.diff_tool"),
 		&stencil_i18n::tr!("prefs.git.diff_tool_hint"),
 		"meld",
 		|s| s.git.external_diff_tool.clone(),
 		|s, v| s.git.external_diff_tool = v,
 	);
-	let merge_sec = section(doc, prefs, &stencil_i18n::tr!("prefs.git.external_merge_tool"));
 	text(
 		doc,
 		prefs,
 		model,
-		merge_sec,
+		sec,
 		&stencil_i18n::tr!("prefs.git.merge_tool_command"),
 		&stencil_i18n::tr!("prefs.git.merge_tool_command_hint"),
 		"meld $LOCAL $BASE $REMOTE -o $MERGED",
@@ -1022,7 +1021,7 @@ fn programs(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		doc,
 		prefs,
 		model,
-		merge_sec,
+		sec,
 		&stencil_i18n::tr!("prefs.git.delete_orig_after_merge"),
 		&stencil_i18n::tr!("prefs.git.delete_orig_after_merge_hint"),
 		|s| s.git.delete_orig_after_merge,

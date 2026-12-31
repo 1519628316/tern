@@ -137,7 +137,8 @@ When a merge, rebase, cherry-pick or revert stops at conflicts, the block
 lists the files. Open one to see both sides next to each other over the
 result: pick a side, single lines or edit the result, then ⌘S (Ctrl+S) saves
 and stages it. **Continue**, **Skip** and **Abort** finish the operation.
-Settings › Git › External merge tool names a program to resolve in instead.
+Settings › Git › External tools › Merge tool names a program to resolve in
+instead.
 
 Both are for computers, not phones. On a [remote host](remote.md) they need
 the host's Tern to be as new as this one: update it in Settings › Hosts.
