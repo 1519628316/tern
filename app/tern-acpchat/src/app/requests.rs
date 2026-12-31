@@ -191,7 +191,10 @@ impl Scope {
 	/// Whether cancelling `cancel` ends it.
 	pub(super) fn ends(&self, cancel: &Cancel<'_>) -> bool {
 		match self {
-			Self::Turn | Self::Call { .. } => cancel.session.is_some(),
+			Self::Turn => cancel.session.is_some(),
+			// A subagent's call belongs to its own session: another session's
+			// turn stopping leaves it waiting.
+			Self::Call { session, .. } => cancel.session == Some(&*session.0),
 			Self::Session(s) => cancel.session == Some(s.as_str()),
 			Self::Request(id) => cancel.requests.contains(id),
 			Self::Unscoped => false,

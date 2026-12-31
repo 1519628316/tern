@@ -473,9 +473,16 @@ fn esc_ends_its_sessions_requests_and_its_prompts_only() {
 	assert!(request.ends(&esc));
 	assert!(Scope::Turn.ends(&esc));
 	assert!(!Scope::Unscoped.ends(&esc));
+	let call = |session: &str, call: &str| Scope::Call {
+		session: acp::SessionId::new(session),
+		call:    acp::ToolCallId::new(call),
+	};
+	assert!(call("sess-A", "call_A").ends(&esc), "its own session's turn");
+	assert!(!call("child", "call_B").ends(&esc), "a subagent outlives another session's turn");
 	let other = Cancel { session: Some("sess-B"), requests: &[8] };
 	assert!(!session.ends(&other));
 	assert!(!request.ends(&other));
+	assert!(call("sess-B", "call_C").ends(&other));
 	// Withdrawing a request of ours ends only what it scopes, not the turn.
 	let withdrawn = Cancel { session: None, requests: &[7] };
 	assert!(request.ends(&withdrawn));
@@ -2667,6 +2674,18 @@ fn a_session_open_without_quota_capability_keeps_rate_limits() {
 	assert_eq!(facts.len(), 2);
 	assert_eq!(facts[0].0, "5h 50%");
 	assert_eq!(facts[1].0, "7d N/A");
+}
+
+#[test]
+fn a_prompt_after_the_agent_exited_waits_for_a_restart() {
+	let mut chat = Chat::with(json!({"protocolVersion": 1}));
+	chat
+		.app
+		.event(&mut chat.ui, Event::Closed { status: None, stderr: Vec::new() });
+	chat.submit("one more", Delivery::Interrupt);
+	assert_eq!(chat.cards(), 0, "the prompt isn't shown as sent");
+	assert_eq!(chat.running(), None, "no turn is started");
+	assert_eq!(chat.app.prompts.queue.len(), 1, "the prompt waits for the agent");
 }
 
 #[test]

@@ -833,16 +833,16 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 /// anymore.
 #[cfg(unix)]
 fn refresh(file: &mut File, service: &Service<'_>) -> io::Result<bool> {
-	if !cfg!(target_os = "macos") && service.user.is_some() {
-		return Ok(false);
-	}
 	let old = match fs::read_to_string(&file.path) {
 		Ok(text) => text,
 		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
 		Err(error) => return Err(error),
 	};
-	if service.user.is_none() && stale(&old, service.exe) {
+	let moved = stale(&old, service.exe);
+	if service.user.is_none() && moved {
 		tracing::info!(path = %file.path.display(), exe = %service.exe.display(), "updated system service program");
+	} else if !cfg!(target_os = "macos") && service.user.is_some() && moved {
+		tracing::info!(path = %file.path.display(), exe = %service.exe.display(), "updated user service program");
 	} else if cfg!(target_os = "macos")
 		&& let Some(text) = upgrade_plist(&old, service.user.map(|(home, _)| home))
 	{
@@ -2079,6 +2079,21 @@ mod tests {
 			let unit = service_file(&out);
 			assert!(!unit.text.contains("<key>StandardErrorPath</key>"), "{}", unit.text);
 		}
+
+	fn a_user_unit_names_its_program_too() {
+		let home = Path::new("/home/a");
+		let exe = Path::new("/home/a/.local/bin/tern");
+		let service = Service {
+			exe,
+			state: Path::new("/home/a/.local/share/tern"),
+			pass: true,
+			allow: &[],
+			env: &[],
+			user: Some((home, 501)),
+		};
+		let text = unit(USER_UNIT, &service, &[]);
+		assert!(!stale(&text, exe), "{text}");
+		assert!(stale(&text, Path::new("/opt/tern/tern")), "a moved program is rewritten");
 	}
 
 	#[cfg(unix)]

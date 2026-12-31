@@ -632,6 +632,13 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The changed files in omp's `/git` view were hidden behind the commit box and could not be scrolled, and its toolbar buttons overlapped
+### Fixed
+
+- Updating works when Tern was started from the `tern` command in a shell
+- A prompt typed after an agent exited waits and goes once the agent is restarted
+- Esc stops only the running session's approvals, leaving a subagent's approval waiting
+- Antigravity subagent cards no longer stall on a log line longer than one read
+- `tern remote install --user` on Linux replaces a user service unit that names a moved program
 
 ## 1.0.6
 
