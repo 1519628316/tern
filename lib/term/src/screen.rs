@@ -578,7 +578,7 @@ struct VtState {
 	/// them once it pauses.
 	frozen_pool:      Vec<Line>,
 	/// Whether the batch being parsed ends every update it begins, so none
-	/// needs a frozen frame ([`Screen::feed_tee`]).
+	/// needs a frozen frame ([`Screen::begin_batch`]).
 	skip_sync_freeze: bool,
 	/// Tab stops per column.
 	tabs:             Vec<bool>,
@@ -1095,9 +1095,11 @@ impl Screen {
 		self.touch();
 		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
 		self.gfx.image_relay.relaying(false);
+		self.begin_batch(bytes);
 		let mut parser = std::mem::take(&mut self.parser);
 		let consumed = self.defer_surface_work(|screen| parser.advance_yielding(screen, bytes));
 		self.parser = parser;
+		self.end_batch();
 		self.lens_fed();
 		self.sweep_surface_anchors();
 		consumed
@@ -1132,8 +1134,7 @@ impl Screen {
 		let _span = tracing::trace_span!("vt", bytes = bytes.len()).entered();
 		let relaying = imageless.is_some();
 		self.gfx.image_relay.relaying(relaying);
-		self.vt.skip_sync_freeze =
-			self.vt.frozen.is_none() && !self.parser.mid_sequence() && sync::closes_sync_batch(&bytes);
+		self.begin_batch(&bytes);
 		let mut parser = std::mem::take(&mut self.parser);
 		if blobless.is_none() && !relaying {
 			parser.advance(self, &bytes);
@@ -1144,10 +1145,7 @@ impl Screen {
 			self.gfx.image_relay.referenced(parser.relayed());
 		}
 		self.parser = parser;
-		self.vt.skip_sync_freeze = false;
-		if self.modes.synchronized && self.vt.frozen.is_none() {
-			self.freeze();
-		}
+		self.end_batch();
 		self.lens_fed();
 		self.sweep_surface_anchors();
 	}

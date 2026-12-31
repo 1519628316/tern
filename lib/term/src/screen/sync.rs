@@ -60,7 +60,7 @@ pub(super) struct Frame {
 
 /// Whether `bytes`, parsed from [`crate::parser::Parser`]'s ground state, are
 /// sure to finish by executing `CSI ? 2026 l` (ESU).
-pub(super) fn closes_sync_batch(bytes: &[u8]) -> bool {
+fn closes_sync_batch(bytes: &[u8]) -> bool {
 	const ESU: &[u8] = b"\x1b[?2026l";
 	let Some(prefix) = bytes.strip_suffix(ESU) else {
 		return false;
@@ -114,7 +114,7 @@ impl Screen {
 
 	/// Begins (BSU) or ends (ESU) a synchronized update. Beginning one
 	/// freezes what renderers draw, unless one already holds (as in kitty) or
-	/// the batch being parsed ends the update itself ([`Screen::feed_tee`]),
+	/// the batch being parsed ends the update itself ([`Screen::begin_batch`]),
 	/// and marks the running command as drawing in the cells
 	/// ([`Screen::command_drew`]).
 	pub(super) fn set_synchronized(&mut self, on: bool) {
@@ -136,6 +136,24 @@ impl Screen {
 	pub(crate) fn clear_synchronized(&mut self) {
 		self.modes.synchronized = false;
 		self.vt.frozen = None;
+	}
+
+	/// Before parsing `bytes`: an update they both begin and end needs no
+	/// frozen frame, as nothing draws until the whole batch is parsed. A
+	/// parser that yields only does so at a TSP message, and a batch holding
+	/// any string sequence freezes as usual.
+	pub(super) fn begin_batch(&mut self, bytes: &[u8]) {
+		self.vt.skip_sync_freeze =
+			self.vt.frozen.is_none() && !self.mid_sequence() && closes_sync_batch(bytes);
+	}
+
+	/// After parsing the bytes given to [`Screen::begin_batch`]. An update
+	/// still open (a lens took the end of it) freezes from here on.
+	pub(super) fn end_batch(&mut self) {
+		self.vt.skip_sync_freeze = false;
+		if self.modes.synchronized && self.vt.frozen.is_none() {
+			self.freeze();
+		}
 	}
 
 	/// Fits a held frame to a resize so renderers go on drawing the frame the
@@ -765,7 +783,11 @@ mod tests {
 		assert!(!closes_sync_batch(b"\x1b[?2026h\x1b]0;title\x07\x1b[?2026l"));
 		assert!(!closes_sync_batch(b"\x1b[?2026hpartial"));
 
-		let feeds: &[fn(&mut Screen, &[u8])] = &[|s, bytes| s.feed(bytes)];
+		let feeds: &[fn(&mut Screen, &[u8])] = &[
+			|s, bytes| s.feed(bytes),
+			#[cfg(native)]
+			|s, bytes| assert_eq!(s.feed_yielding(bytes), bytes.len()),
+		];
 		for feed in feeds {
 			let mut s = Screen::new(16, 2);
 			feed(&mut s, b"\x1b[?2026hframe1\x1b[?2026$p\x1b[?2026l");
