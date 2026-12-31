@@ -60,7 +60,15 @@
 //! the status row and [`REST_MS`] after it leaves, a finger on it and
 //! [`TOUCH_MS`] after (a press elsewhere ends that at once), keyboard focus
 //! in the row, the closer look open, a scrubber drag) it is theirs. A click
-//! selects.
+//! selects. Where it only rests ([`Tray::picked`] false: no pick, the
+//! keyboard not in the row) on the main session, in the full tier, the
+//! MAIN bar is lit in its place: the card keeps `aria-selected` but
+//! carries `.rest`, drawn as any other card, and its scrubber segment has
+//! no `.sel`. A pick (a click, the keys, the wheel, the scrubber's
+//! release, a dot, a look opening) or the keyboard coming into the row
+//! makes the selection the user's, lit wherever it is, until the
+//! interaction ends; viewing starting or moving is the program's move, not
+//! a pick.
 //!
 //! States ([`crate::fleet`]): a card's `status` is `failed`, `queued`,
 //! `running`, `done` or `stopped`, drawn as a shape and a word, color
@@ -194,12 +202,15 @@
 //!
 //! MAIN bar (`button.sf-tray-main[.live][.sel]` before the strip, outside
 //! it: it never scrolls and the cards' width is the strip's): `MAIN` read
-//! bottom to top in the full tier, a short `Main` chip at the one-line
+//! bottom to top in the full tier, one plate down to the tray's foot
+//! (behind the composer too), a short `Main` chip at the one-line
 //! tier's left, nothing in the dots tier or on the phone. While the user
 //! views a subagent (`.live`, [`Tray::backable`]) a click runs the viewing
 //! header's `omp.composer.exit` click action on that node, as the header's
 //! own way back does ([`back_to_main`]); on the main session it says where
-//! the user is (disabled, `aria-current`) and a click does nothing.
+//! the user is (disabled, `aria-current`), lit as a selected card (CSS):
+//! a selection that only rests on a card shows there instead (see
+//! Selection), and a click does nothing.
 //!
 //! Keyboard: the keyboard is in the composer or in the row, and the row's
 //! selection carries the keyboard's ring only while the row has it (CSS
@@ -579,6 +590,9 @@ pub struct Tray {
 	segs:        Vec<NodeId>,
 	/// The selected card's node.
 	sel:         Option<String>,
+	/// The selection is the user's (a pick, or the keyboard in the row),
+	/// not where it rests by itself ([`Tray::settle`]).
+	picked:      bool,
 	/// Explicit pointer selection, independent of the keyboard's card.
 	group:       Option<HashSet<NodeId>>,
 	/// Where a Shift range starts, even as the range's other end moves.
@@ -811,6 +825,27 @@ impl Tray {
 		Some(self.cards[i].id.clone())
 	}
 
+	/// The user picks card `i`: the selection is theirs.
+	fn pick(&mut self, i: usize) {
+		self.sel = Some(self.cards[i].id.clone());
+		self.claim();
+	}
+
+	/// The selection, wherever it is, becomes the user's: a pick, or the
+	/// keyboard in the row. It goes back to rest once the interaction ends
+	/// ([`tick`]).
+	const fn claim(&mut self) {
+		self.picked = true;
+		self.rested = false;
+	}
+
+	/// Puts the selection where it rests by itself ([`Tray::rest_card`]):
+	/// still the user's while the keyboard is in the row.
+	fn settle(&mut self, ui: &UiDocument) {
+		self.sel = self.rest_card();
+		self.picked = self.focused(ui);
+	}
+
 	/// Where the row rests (window px): its start, or the page centred on
 	/// the viewed agent's card.
 	#[expect(clippy::cast_precision_loss, reason = "card counts")]
@@ -1037,14 +1072,17 @@ pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	}
 	t.done_rows = done_rows;
 	mark_done(ui, t);
-	if t.open.is_some() && t.open != was {
-		t.sel.clone_from(&t.open);
-		if let Some(i) = t.sel_index() {
-			select(ui, t, i, Reveal::Nearest);
-		}
+	// A look that opens is the user's: its card is the selection.
+	if t.open != was
+		&& let Some(i) = t
+			.open
+			.as_deref()
+			.and_then(|o| t.cards.iter().position(|c| c.id == o))
+	{
+		select(ui, t, i, Reveal::Nearest);
 	}
 	if t.sel_index().is_none() || !t.interacting(ui, now) {
-		t.sel = t.rest_card();
+		t.settle(ui);
 	}
 	// Whether anything is still live: the cards follow it once settled
 	// ([`tick`]); on first sight or tab return at once.
@@ -1168,7 +1206,10 @@ fn mark(ui: &mut UiDocument, t: &mut Tray) {
 		match at {
 			Some(i) => {
 				t.gliding = false;
-				select(ui, t, i, Reveal::Center);
+				// The program's move, not a pick: the selection rests on the
+				// viewed card.
+				t.settle(ui);
+				into_view(ui, t, i, Reveal::Center);
 			},
 			// Viewing ended: the mark goes with it.
 			None => draw(ui, t),
@@ -1650,6 +1691,17 @@ fn build(cx: &mut Cx<'_>, el: NodeId, id: &str) -> Dom {
 	cx.on(el, EventKind::PointerEnter, move |st, ui, ev| hover(st, ui, &key, 0, ev, true));
 	let key = id.to_owned();
 	cx.on(el, EventKind::PointerLeave, move |st, ui, ev| hover(st, ui, &key, 0, ev, false));
+	// Once the keyboard is in the row, however it came (Tab too), the
+	// selection is the user's.
+	let key = id.to_owned();
+	cx.on(el, EventKind::FocusIn, move |st, ui, _ev| {
+		if let Some(t) = tray_mut(st, &key)
+			&& !t.picked
+		{
+			t.claim();
+			draw(ui, t);
+		}
+	});
 	let key = id.to_owned();
 	cx.on(strip, EventKind::Click, move |st, ui, ev| {
 		let Some(card) = card_at(ui, ev.target) else {
@@ -1916,7 +1968,7 @@ fn mount_dots(cx: &mut Cx<'_>, id: &str) -> (NodeId, NodeId) {
 		if let Some(i) = dot_at(ui, t, ev.target)
 			&& (!t.float_open || t.sel_index() != Some(i))
 		{
-			t.sel = Some(t.cards[i].id.clone());
+			t.pick(i);
 			t.float_open = true;
 			draw(ui, t);
 		}
@@ -2182,7 +2234,7 @@ fn group_click(
 			group.insert(card);
 		}
 	}
-	t.sel = Some(t.cards[i].id.clone());
+	t.pick(i);
 	t.on_main = false;
 	take_focus(ui, t);
 	true
@@ -2322,7 +2374,7 @@ fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) -> Vec
 					(Key::End, _) => last,
 					_ => 0,
 				};
-				t.sel = Some(t.cards[t.dotted[to].0].id.clone());
+				t.pick(t.dotted[to].0);
 				draw(ui, t);
 			}
 			(Vec::new(), Then::Stay)
@@ -2411,11 +2463,25 @@ fn keydown(st: &mut State, ui: &mut UiDocument, id: &str, ev: &mut Event) -> Vec
 /// ([`tick`]), or at once ([`fold`]).
 fn hand_back(st: &mut State, ui: &mut UiDocument, id: &str) {
 	let Some(t) = tray_mut(st, id) else { return };
-	t.on_main = false;
 	give_back(ui, t);
-	if t.focused(ui) {
+	let held = t.focused(ui);
+	if held {
 		ui.blur();
+	}
+	leave_main(ui, t);
+	if held {
 		st.out.push(Output::Compose);
+	}
+}
+
+/// The keyboard left the row from the MAIN bar, focus already elsewhere:
+/// the card the cursor was last on is nobody's pick, so the selection goes
+/// back to where it rests.
+fn leave_main(ui: &mut UiDocument, t: &mut Tray) {
+	if t.on_main {
+		t.on_main = false;
+		t.settle(ui);
+		draw(ui, t);
 	}
 }
 
@@ -2446,7 +2512,7 @@ fn opening(st: &mut State, ui: &mut UiDocument, id: &str, asks: &[Ask]) {
 	match t.cards.iter().position(|c| c.r#ref == r) {
 		Some(i) if t.cards[i].agent => {
 			t.on_main = false;
-			t.sel = Some(t.cards[i].id.clone());
+			t.pick(i);
 			take_focus(ui, t);
 			draw(ui, t);
 		},
@@ -2498,10 +2564,17 @@ enum Reveal {
 	Center,
 }
 
-/// Selects card `i` and brings it into view.
+/// The user selects card `i` ([`Tray::pick`]) and it comes into view.
 fn select(ui: &mut UiDocument, t: &mut Tray, i: usize, reveal: Reveal) {
-	let Some(c) = t.cards.get(i) else { return };
-	t.sel = Some(c.id.clone());
+	if i >= t.cards.len() {
+		return;
+	}
+	t.pick(i);
+	into_view(ui, t, i, reveal);
+}
+
+/// Draws the selection, card `i`, and brings it into view.
+fn into_view(ui: &mut UiDocument, t: &Tray, i: usize, reveal: Reveal) {
 	draw(ui, t);
 	let Some(strip) = t.dom.as_ref().map(|d| d.strip) else {
 		return;
@@ -2662,7 +2735,7 @@ fn roll(ui: &mut UiDocument, t: &mut Tray, ev: &mut Event, d: f32) {
 	let to = at
 		.saturating_add_signed(isize::try_from(steps).unwrap_or(0))
 		.min(t.cards.len() - 1);
-	t.sel = Some(t.cards[to].id.clone());
+	t.pick(to);
 	draw(ui, t);
 }
 
@@ -2784,6 +2857,9 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 	let on_main = t.on_main;
 	let cursor = t.sel_index();
 	let sel = cursor.filter(|_| !on_main);
+	// Where the selection only rests on the main session the MAIN bar beside
+	// the cards is lit in its place (see the module docs).
+	let rest = sel.filter(|_| !t.picked && t.viewing.is_none() && t.tier == Tier::Full);
 	let viewed = t.viewed_card();
 	main_bar(ui, t, d.main, on_main);
 	for (i, c) in t.cards.iter().enumerate() {
@@ -2801,6 +2877,7 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 		ui.toggle_class(c.el, "grouped", grouped);
 		ui.toggle_class(c.el, "line", Some(i) == cursor);
 		ui.toggle_class(c.el, "viewed", Some(i) == viewed);
+		ui.toggle_class(c.el, "rest", Some(i) == rest && !grouped);
 	}
 	match sel {
 		Some(i) => ui.set_attr(d.strip, "aria-activedescendant", card_dom_id(&t.cards[i].id)),
@@ -2820,7 +2897,7 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 	ui.toggle_class(d.root, "free", t.drag);
 	ui.toggle_class(d.root, "empty", t.cards.is_empty());
 	for (i, &seg) in t.segs.iter().enumerate() {
-		ui.toggle_class(seg, "sel", Some(i) == sel);
+		ui.toggle_class(seg, "sel", Some(i) == sel && Some(i) != rest);
 		ui.toggle_class(seg, "viewed", Some(i) == viewed);
 	}
 	seat(ui, t, sel);
@@ -2829,7 +2906,8 @@ fn draw(ui: &mut UiDocument, t: &Tray) {
 
 /// The MAIN bar `main` (see the module docs): the way back while the user
 /// views a subagent (`.live`, titled; `.sel` while the keyboard is on it,
-/// `on_main`), else where they are (`aria-current`, disabled).
+/// `on_main`), else disabled: where they are on the main session
+/// (`aria-current`), nothing while a viewing header offers no way back.
 fn main_bar(ui: &mut UiDocument, t: &Tray, main: NodeId, on_main: bool) {
 	let back = t.backable();
 	ui.toggle_class(main, "live", back);
@@ -2837,11 +2915,14 @@ fn main_bar(ui: &mut UiDocument, t: &Tray, main: NodeId, on_main: bool) {
 	if back {
 		ui.set_attr(main, "title", tr!("tray.back_to_main_esc"));
 		ui.remove_attr(main, "aria-disabled");
-		ui.remove_attr(main, "aria-current");
 	} else {
 		ui.remove_attr(main, "title");
 		ui.set_attr(main, "aria-disabled", "true");
+	}
+	if t.viewing.is_none() {
 		ui.set_attr(main, "aria-current", "true");
+	} else {
+		ui.remove_attr(main, "aria-current");
 	}
 }
 
@@ -3081,7 +3162,7 @@ fn window(ui: &mut UiDocument, t: &Tray) {
 fn enter(ui: &mut UiDocument, t: &mut Tray) {
 	if !t.focused(ui) {
 		t.on_main = false;
-		t.sel = t.rest_card();
+		t.settle(ui);
 	}
 	take_focus(ui, t);
 	draw(ui, t);
@@ -3099,12 +3180,13 @@ fn take_focus(ui: &mut UiDocument, t: &mut Tray) {
 	if ui.focused() != Some(strip) {
 		ui.focus(strip);
 	}
+	t.claim();
 	// In the dots tier the keyboard starts on the first dot.
 	if t.tier == Tier::Dots
 		&& let Some(&(first, _)) = t.dotted.first()
 		&& t.sel_index().is_none_or(|i| t.dot_of(i).is_none())
 	{
-		t.sel = Some(t.cards[first].id.clone());
+		t.pick(first);
 	}
 	if let Some(i) = t.sel_index() {
 		select(ui, t, i, Reveal::Nearest);
@@ -3414,7 +3496,7 @@ fn open_cards(ui: &mut UiDocument, t: &mut Tray, sel: Option<usize>) -> bool {
 	match sel.filter(|&i| i < t.cards.len()) {
 		Some(i) => {
 			t.on_main = false;
-			t.sel = Some(t.cards[i].id.clone());
+			t.pick(i);
 			take_focus(ui, t);
 		},
 		None => enter(ui, t),
@@ -3570,7 +3652,7 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 			t.close_at = Some(now + HOLD_MS);
 			cx.ui.wake_at(now + HOLD_MS);
 		}
-		let was = t.backable();
+		let was = (t.backable(), t.viewing.is_some());
 		if t.viewing != agent {
 			disarm_look(cx.ui, t);
 		}
@@ -3580,9 +3662,9 @@ pub(crate) fn sync(cx: &mut Cx<'_>, keyboard: Option<Keyboard>) -> bool {
 		// Back on the main session the keyboard stays on the MAIN bar if
 		// it went back from there.
 		if !t.backable() && !t.focused(cx.ui) {
-			t.on_main = false;
+			leave_main(cx.ui, t);
 		}
-		if t.backable() != was {
+		if (t.backable(), t.viewing.is_some()) != was {
 			draw(cx.ui, t);
 		}
 		if apply(cx.ui, t) {
@@ -3827,7 +3909,7 @@ pub fn tick(ui: &mut UiDocument, st: &mut State, now: f64) -> Option<f64> {
 	}
 	if !t.rested {
 		t.rested = true;
-		t.sel = t.rest_card();
+		t.settle(ui);
 		draw(ui, t);
 	}
 	due(rest(ui, t, now));

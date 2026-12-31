@@ -5,8 +5,10 @@
 use serde_json::{Value, json};
 use stencil_math::Vec2;
 use stencil_ui::{
-	InputEvent, Key, Modifiers, NodeId, ScrollPhase, TextPos, a11y::accesskit::Role,
-	css::PseudoElement,
+	InputEvent, Key, Modifiers, NodeId, ScrollPhase, TextPos,
+	a11y::accesskit::Role,
+	color::Rgba,
+	css::{Keyword, Property, PseudoElement},
 };
 use tern_surface::{
 	Chat, Output, tray,
@@ -364,6 +366,133 @@ fn the_selection_goes_back_to_the_first_card_once_the_keyboard_and_pointer_have_
 	p.sync();
 	p.view.tick(&mut p.app.ui, p.now);
 	assert_eq!(selected(&p).as_deref(), Some("a"));
+}
+
+/// The background `el` computes.
+fn fill(p: &Pane, el: NodeId) -> Rgba {
+	p.app
+		.ui
+		.node(el)
+		.style()
+		.computed
+		.color(Property::BackgroundColor)
+}
+
+/// Card `id`'s background ([`fill`]).
+fn card_fill(p: &Pane, id: &str) -> Rgba {
+	fill(p, p.el(id).expect("card drawn"))
+}
+
+/// The scrubber's segment of the card at `i`.
+fn seg(p: &Pane, i: usize) -> NodeId {
+	p.app.ui.query_all(".sf-tray-segs > i").expect("selector")[i]
+}
+
+/// Clicks the scrubber's segment `i` with the mouse, moving onto it first,
+/// and syncs.
+fn scrub(p: &mut Pane, i: usize) {
+	let s = seg(p, i);
+	let at = p.app.ui.rect(s).raw().center();
+	p.move_to(at);
+	p.press(at, 1);
+	p.release(at);
+	p.sync();
+}
+
+#[test]
+fn at_rest_on_the_main_session_the_main_bar_is_lit_and_the_first_card_reads_as_any_other() {
+	let mut p = pane(&[("a", "failed"), ("b", "running"), ("c", "running"), ("d", "failed")]);
+	room(&mut p, 400.0);
+	later(&mut p, 300.0);
+	assert_eq!(selected(&p).as_deref(), Some("a"), "the first card holds the selection");
+	assert_eq!(card_fill(&p, "a"), card_fill(&p, "c"), "unlit: the face of any other card");
+	assert_ne!(fill(&p, main_bar(&p)), card_fill(&p, "c"), "the MAIN bar is lit: where you are");
+	let ui = &p.app.ui;
+	assert!(!ui.has_class(seg(&p, 0), "sel"), "its segment shows no selection");
+	let shape = ui
+		.query_all(".sf-tray-segs > i > .sf-fg")
+		.expect("selector")[0];
+	assert!(
+		!ui.node(shape)
+			.style()
+			.computed
+			.is(Property::Display, Keyword::None),
+		"the failed segment keeps its shape"
+	);
+}
+
+#[test]
+fn a_card_picked_on_the_scrubber_is_lit_until_the_tray_rests_again() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	let editor = p.app.ui.focused();
+	let tray_el = p.el("tray").expect("tray drawn");
+	let away = Vec2::new(p.app.ui.rect(tray_el).raw().center().x, 2.0);
+	// A failed card past the first, then the first, where the selection rests
+	// anyway: the pointer moves on over card c, d stays a plain card.
+	for (i, id) in [(1, "b"), (0, "a")] {
+		scrub(&mut p, i);
+		let c = p.el("c").expect("card c");
+		let over = p.app.ui.rect(c).raw().center();
+		p.move_to(over);
+		later(&mut p, 300.0);
+		assert_eq!(selected(&p).as_deref(), Some(id));
+		assert_ne!(card_fill(&p, id), card_fill(&p, "d"), "{id}: the user's pick is lit");
+		assert!(p.app.ui.has_class(seg(&p, i), "sel"), "{id}: its segment shows the selection");
+		assert_eq!(p.app.ui.focused(), editor, "{id}: the keyboard stays in the composer");
+		assert!(!p.view.tray_focused(&p.app.ui));
+		p.move_to(away);
+		later(&mut p, tray::REST_MS);
+		later(&mut p, 300.0);
+		assert_eq!(selected(&p).as_deref(), Some("a"), "{id}: the selection rests on the first card");
+		for card in ["a", "b"] {
+			assert_eq!(card_fill(&p, card), card_fill(&p, "d"), "{id}: {card} unlit at rest");
+		}
+		assert!(!p.app.ui.has_class(seg(&p, 0), "sel"), "{id}: no selection on the scrubber");
+	}
+}
+
+#[test]
+fn the_keyboard_coming_in_lights_the_first_card_until_the_tray_rests_again() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	// On the program's bump, then straight into the row as Tab goes.
+	for by_tab in [false, true] {
+		if by_tab {
+			let row = strip(&p);
+			p.app.ui.focus(row);
+			p.app.ui.dispatch_pending();
+			p.sync();
+		} else {
+			bump(&mut p, 1);
+		}
+		later(&mut p, 300.0);
+		assert_eq!(selected(&p).as_deref(), Some("a"));
+		assert_ne!(card_fill(&p, "a"), card_fill(&p, "c"), "the keyboard's card is lit");
+		key(&mut p, Key::Escape);
+		assert!(!p.view.tray_focused(&p.app.ui), "the keyboard went back");
+		later(&mut p, tray::REST_MS);
+		later(&mut p, 300.0);
+		assert_eq!(selected(&p).as_deref(), Some("a"));
+		assert_eq!(card_fill(&p, "a"), card_fill(&p, "c"), "at rest it reads as any other card");
+	}
+}
+
+#[test]
+fn a_group_emptied_again_leaves_the_tray_at_rest() {
+	let mut p = batch_tray(&[("a", "failed"), ("b", "running"), ("c", "running")]);
+	assert_eq!(tier(&p), "tier-full");
+	let command = Modifiers { primary: true, ..Modifiers::default() };
+	modified_click(&mut p, "b", command);
+	modified_click(&mut p, "b", command);
+	key(&mut p, Key::Tab);
+	assert!(!p.view.tray_focused(&p.app.ui), "the keyboard went back");
+	p.move_to(Vec2::new(790.0, 2.0));
+	later(&mut p, tray::REST_MS);
+	later(&mut p, 300.0);
+	let first = seg(&p, 0);
+	assert!(!p.app.ui.has_class(first, "sel"), "no card is marked on the scrubber");
+	assert_eq!(card_fill(&p, "a"), card_fill(&p, "c"), "nor lit");
 }
 
 /// Gives the pane `room` CSS px over what the dock holds from the tray down
@@ -1633,6 +1762,61 @@ fn the_main_bar_goes_back_to_the_main_session_only_while_viewing_a_subagent() {
 }
 
 #[test]
+fn going_back_through_the_main_bar_picks_no_card() {
+	// The keyboard hands itself back (↓), or focus goes elsewhere.
+	for by_key in [true, false] {
+		let mut p = four();
+		room(&mut p, 400.0);
+		view(&mut p, "c", &[]);
+		let bar = main_bar(&p);
+		let at = p.app.ui.rect(bar).raw().center();
+		p.move_to(at);
+		p.press(at, 1);
+		p.release(at);
+		p.sync();
+		unview(&mut p);
+		if by_key {
+			key(&mut p, Key::Down);
+		} else {
+			p.app.ui.blur();
+			p.app.ui.dispatch_pending();
+			p.sync();
+		}
+		assert!(!p.view.tray_focused(&p.app.ui), "the keyboard left the row");
+		p.frame(json!([["set", "tray", {"label": "again"}]]));
+		p.sync();
+		later(&mut p, 300.0);
+		// The pointer is still on the bar.
+		assert_eq!(selected(&p).as_deref(), Some("a"), "the selection rests on the first card");
+		for id in ["a", "c"] {
+			assert_eq!(card_fill(&p, id), card_fill(&p, "d"), "{id} reads as any other card");
+		}
+		assert!(!p.app.ui.has_class(seg(&p, 2), "sel"), "nor is c marked on the scrubber");
+		assert_ne!(fill(&p, bar), card_fill(&p, "d"), "the MAIN bar is lit");
+	}
+}
+
+#[test]
+fn without_a_way_back_the_main_bar_is_not_where_the_user_is() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	view(&mut p, "c", &[]);
+	p.frame(json!([["del", "n.focus.exit"]]));
+	p.sync();
+	later(&mut p, 2.0 * tray::REST_MS);
+	later(&mut p, 300.0);
+	assert_eq!(viewed(&p).as_deref(), Some("c"));
+	let bar = main_bar(&p);
+	assert_eq!(fill(&p, bar), card_fill(&p, "d"), "the MAIN bar is unlit");
+	assert!(p.app.ui.attr(bar, "aria-current").is_none());
+	assert!(p.app.ui.has_class(seg(&p, 2), "sel"), "the viewed card keeps its selection");
+	unview(&mut p);
+	later(&mut p, 2.0 * tray::REST_MS);
+	later(&mut p, 300.0);
+	assert_ne!(fill(&p, bar), card_fill(&p, "d"), "back on the main session it is lit");
+}
+
+#[test]
 fn the_cards_share_the_row_beside_the_main_bar() {
 	let mut p = four();
 	room(&mut p, 400.0);
@@ -1665,7 +1849,8 @@ fn the_done_summary_leaves_room_for_three_cards_at_640px() {
 	let cards = ["a", "b", "c"].map(|id| p.el(id).unwrap());
 	let ui = &mut p.app.ui;
 	let (left, right) = (ui.rect(bar).raw(), ui.rect(done).raw());
-	assert_eq!((right.w, right.h), (left.w, left.h));
+	assert_eq!(right.w, left.w);
+	assert_eq!(right.h, ui.rect(row).raw().h);
 	assert_eq!(right.right(), ui.rect(row).raw().right());
 	assert_eq!(ui.max_scroll(row)[0], 0.0);
 	for card in cards {
@@ -1973,6 +2158,36 @@ fn a_lone_card_beside_the_done_bar_keeps_its_width() {
 	let ui = &mut p.app.ui;
 	assert_eq!(ui.rect(a).raw().w, tray::LONE);
 	assert_eq!(ui.rect(done).raw().right(), ui.rect(row).raw().right());
+}
+
+#[test]
+fn the_main_bar_is_one_plate_from_the_cards_top_to_the_trays_foot() {
+	let mut p = four();
+	room(&mut p, 400.0);
+	later(&mut p, 300.0);
+	assert_eq!(tier(&p), "tier-full");
+	let reaches = |p: &mut Pane, when: &str| {
+		let (tray_el, bar) = (p.el("tray").expect("tray drawn"), main_bar(p));
+		let ui = &mut p.app.ui;
+		let cards = ui.query_all(".sf-tray-cards").expect("selector")[0];
+		let (bar, cards, foot) = (ui.rect(bar).raw(), ui.rect(cards).raw(), ui.rect(tray_el).raw());
+		assert!(
+			(bar.y - cards.y).abs() < 0.5,
+			"{when}: the bar starts with the cards: {bar:?} {cards:?}"
+		);
+		assert!(
+			(bar.y + bar.h - (foot.y + foot.h)).abs() < 0.5,
+			"{when}: the bar runs to the tray's foot: {bar:?} {foot:?}"
+		);
+	};
+	reaches(&mut p, "on the main session");
+	view(&mut p, "c", &[]);
+	later(&mut p, tray::REST_MS * 2.0);
+	bump(&mut p, 1);
+	key(&mut p, Key::Home);
+	assert!(p.app.ui.has_class(main_bar(&p), "sel"), "Home puts the keyboard on the MAIN bar");
+	later(&mut p, 300.0);
+	reaches(&mut p, "viewing a subagent, the keyboard on the bar");
 }
 
 #[test]

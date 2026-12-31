@@ -906,6 +906,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - The button for returning to the latest message on a phone was missing when you scrolled back less than a screen; it is now a small round arrow
+- omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
+- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
+- Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
+- Very long chats with thousands of thoughts no longer stutter with every new message
+- On the main session the agents tray highlighted the first subagent's card instead of its Main tab
 
 ## 1.0.7
 
