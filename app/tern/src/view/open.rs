@@ -213,6 +213,8 @@ fn start_review(
 ) {
 	let place = RepoPlace::new(host, PathBuf::from(&review.path));
 	let activate = token.filter(|_| review.focus && hosts::on_this_machine(host));
+	// A directory that held no repository the last time may hold one now.
+	app.session.repos.retry(&place);
 	let mut pending = PendingReview { reply, review, place, comparison: None, near, activate };
 	if !advance_review(app, &mut pending) {
 		app.opens.reviews.push(pending);
@@ -836,6 +838,26 @@ mod tests {
 				app.render();
 			}
 		}
+	}
+
+	/// A directory that was no checkout fails, and is looked at again by the
+	/// next command.
+	#[test]
+	fn a_review_finds_a_repository_made_after_one_failed() {
+		let (mut app, _root, _dir) = review_window();
+		let user = app.session.focus_id();
+		let dir = tempfile::tempdir().expect("tmp");
+		let root = dir.path().canonicalize().expect("canonical");
+		review_send(&mut app, &root, Some("develop"), None, false, user)
+			.expect_err("no repository yet");
+
+		review_git(&root, &["init", "-q", "-b", "develop"]);
+		review_git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
+		review_git(&root, &["checkout", "-q", "-b", "feature"]);
+		review_git(&root, &["commit", "-q", "--allow-empty", "-m", "feature"]);
+		let opened = review_send(&mut app, &root, Some("develop"), None, false, user)
+			.expect("the review opens");
+		assert_eq!(review_source(&app, opened.blocks[0]), Some(since_develop("feature")));
 	}
 
 	/// A detached HEAD cannot be reviewed as a branch; the request names why.
