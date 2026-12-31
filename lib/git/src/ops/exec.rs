@@ -57,7 +57,10 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 	match op {
 		Op::Stage(paths) => stage(repo, paths),
 		Op::Unstage(paths) => unstage(repo, paths),
-		Op::StageAll => simple(repo, &["add", "-A"], tr!("outcome.staged-all")),
+		Op::StageAll => {
+			reject_conflict_markers(repo, &unmerged_paths(repo, None)?)?;
+			simple(repo, &["add", "-A"], tr!("outcome.staged-all"))
+		},
 		Op::UnstageAll => simple(repo, &["reset", "-q"], tr!("outcome.unstaged-all")),
 		Op::StageLines { path, lines } => {
 			crate::lines::stage(repo, [(path.as_str(), lines.as_slice())])?;
@@ -73,14 +76,14 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		},
 		Op::DiscardLines { path, lines } => {
 			crate::lines::discard(repo, path, lines)?;
-			Ok(toast(tr!("outcome.discarded-lines", count = lines.len(), path = path)))
+			Ok(toast(tr!("outcome.discarded-lines-no-undo", count = lines.len(), path = path)))
 		},
 		Op::StageSelection { lines, files } => stage_selection(repo, lines, files),
 		Op::Discard(paths) => discard(repo, paths),
 		Op::DeleteFile(path) => delete_file(repo, path),
 		Op::StashFile(path) => stash_file(repo, path),
 		Op::StashFiles { paths, message } => stash_files(repo, paths, message.as_deref()),
-		Op::Ignore(pattern) => ignore(repo, pattern),
+		Op::Ignore(pattern) => ignore(repo, std::slice::from_ref(pattern)),
 		Op::Commit { summary, body, amend, push, no_verify, gpg_sign } => {
 			commit(repo, summary, body, *amend, *push, *no_verify, *gpg_sign)
 		},
@@ -102,7 +105,9 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 			Ok(Outcome { message, record, commit: None, unchanged: false })
 		},
 		Op::DeleteRemoteBranch { remote, name } => {
-			git(repo, &["push", "--delete", "--", operand(remote)?, operand(name)?])?;
+			// The full name: a tag of the same name is not the branch.
+			let full = format!("refs/heads/{}", operand(name)?);
+			git(repo, &["push", "--delete", "--", operand(remote)?, &full])?;
 			Ok(toast(tr!("outcome.deleted-remote-branch", remote = remote, name = name)))
 		},
 		Op::FastForward(to) => {
@@ -279,7 +284,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::SubmoduleRemove(path) => submodule_remove(repo, path),
 		Op::ApplyPatch(path) => apply_patch(repo, path),
 		Op::DeleteFiles(paths) => delete_files(repo, paths),
-		Op::IgnoreMany(patterns) => ignore_many(repo, patterns),
+		Op::IgnoreMany(patterns) => ignore(repo, patterns),
 		Op::RestoreFilesFromCommit { commit, paths } => {
 			restore_files_from_commit(repo, commit, paths)
 		},
@@ -659,7 +664,7 @@ fn stage_selection(
 	files: &[String],
 ) -> Result<Outcome, GitError> {
 	if !files.is_empty() {
-		git(repo, &with_paths(&["add", "-A"], files))?;
+		stage(repo, files)?;
 	}
 	if !lines.is_empty() {
 		crate::lines::stage(
@@ -1177,7 +1182,7 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		.partition(|path| indexed.contains(path.trim_end_matches('/')));
 	// All checked first: a refused path leaves every file as it was.
 	for path in &untracked {
-		repo.abs(path)?;
+		refuse_repository(&repo.abs(path)?, path)?;
 	}
 	let mut backup_stash = None;
 	let mut stashed_via_builtin = false;
@@ -1221,13 +1226,43 @@ fn discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 			}
 		}
 	}
-	let message = if repo.config.auto_stash && backup_stash.is_none() {
-		tr!("outcome.discarded-files-no-undo", count = paths.len())
-	} else {
+	Ok(discarded(paths, backup_stash))
+}
+
+/// What a discard of `paths` reports: undoable with a backup, else that it
+/// cannot be undone.
+fn discarded(paths: &[String], backup: Option<Oid>) -> Outcome {
+	let message = if backup.is_some() {
 		tr!("outcome.discarded-files", count = paths.len())
+	} else {
+		tr!("outcome.discarded-files-no-undo", count = paths.len())
 	};
-	let record = backup_stash.map(|stash| Record::Discard { stash, paths: paths.to_vec() });
-	Ok(Outcome { message, record, commit: None, unchanged: false })
+	let record = backup.map(|stash| Record::Discard { stash, paths: paths.to_vec() });
+	Outcome { message, record, commit: None, unchanged: false }
+}
+
+/// Whether `dir` is or holds a git repository of its own.
+fn holds_repository(dir: &Path) -> std::io::Result<bool> {
+	if std::fs::symlink_metadata(dir.join(".git")).is_ok() {
+		return Ok(true);
+	}
+	for entry in std::fs::read_dir(dir)? {
+		let entry = entry?;
+		if entry.file_type()?.is_dir() && holds_repository(&entry.path())? {
+			return Ok(true);
+		}
+	}
+	Ok(false)
+}
+
+/// Fails when worktree `path` (at `abs`) is a folder with another repository
+/// (a clone, a linked worktree): its commits may exist nowhere else, and no
+/// backup holds them.
+fn refuse_repository(abs: &Path, path: &str) -> Result<(), GitError> {
+	if std::fs::symlink_metadata(abs).is_ok_and(|meta| meta.is_dir()) && holds_repository(abs)? {
+		return Err(GitError::Invalid(tr!("error.nested-repository", path = path)));
+	}
+	Ok(())
 }
 
 /// Unstages `paths` and discards both staged and unstaged/untracked changes
@@ -1242,7 +1277,6 @@ fn unstage_and_discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitErro
 		let path = required(path, "error.empty-path")?;
 		repo.abs(path)?;
 	}
-	let backup_stash = capture_discard_backup(repo, paths, true)?;
 	let head_born = rev(repo, "HEAD")?.is_some();
 	let in_head: HashSet<String> = if head_born {
 		git(repo, &with_paths(&["ls-tree", "-r", "--name-only", "-z", "HEAD"], paths))?
@@ -1262,6 +1296,14 @@ fn unstage_and_discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitErro
 						.is_some_and(|rest| rest.starts_with('/'))
 				})
 		});
+	for path in &not_in_head {
+		refuse_repository(&repo.abs(path)?, path)?;
+	}
+	let backup_stash = if repo.config.auto_stash {
+		capture_discard_backup(repo, paths, true)?
+	} else {
+		None
+	};
 	if head_born {
 		git(repo, &with_paths(&["reset", "-q", "HEAD"], paths))?;
 	} else {
@@ -1277,17 +1319,45 @@ fn unstage_and_discard(repo: &Repo, paths: &[String]) -> Result<Outcome, GitErro
 			Err(error) => return Err(error.into()),
 		}
 	}
-	let message = if repo.config.auto_stash && backup_stash.is_none() {
-		tr!("outcome.discarded-files-no-undo", count = paths.len())
-	} else {
-		tr!("outcome.discarded-files", count = paths.len())
-	};
-	let record = backup_stash.map(|stash| Record::Discard { stash, paths: paths.to_vec() });
-	Ok(Outcome { message, record, commit: None, unchanged: false })
+	Ok(discarded(paths, backup_stash))
+}
+
+/// The first of `paths` whose uncommitted content is stored nowhere but in the
+/// worktree and the index. A staged version some commit holds (an earlier
+/// restore put it there) does not count.
+fn unsaved_path(repo: &Repo, paths: &[String]) -> Result<Option<String>, GitError> {
+	let args = ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored"];
+	let status = repo.git(&with_paths(&args, paths))?;
+	for entry in status.split('\0') {
+		let Some((state, path)) = entry.split_at_checked(3) else {
+			continue;
+		};
+		// A deleted file has nothing to lose; an ignored one only counts when it
+		// is asked for itself, not below a folder.
+		if matches!(state, " D " | "D  ") || state == "!! " && !paths.iter().any(|p| p == path) {
+			continue;
+		}
+		if state.as_bytes()[1] == b' ' {
+			let blob = repo.git(&["rev-parse", "--verify", "-q", &format!(":{path}")]);
+			let committed = blob.is_ok_and(|blob| {
+				let find = format!("--find-object={}", blob.trim());
+				let only = [path.to_owned()];
+				repo
+					.git(&with_paths(&["log", "--all", "-n1", "--format=%H", &find], &only))
+					.is_ok_and(|found| !found.trim().is_empty())
+			});
+			if committed {
+				continue;
+			}
+		}
+		return Ok(Some(path.to_owned()));
+	}
+	Ok(None)
 }
 
 /// Restores `paths` from `commit` (or stash commit) into the working tree
-/// (`git checkout <commit> -- <paths>`).
+/// (`git checkout <commit> -- <paths>`), refusing to overwrite uncommitted
+/// changes.
 fn restore_files_from_commit(
 	repo: &Repo,
 	commit: &str,
@@ -1304,13 +1374,14 @@ fn restore_files_from_commit(
 		let path = required(path, "error.empty-path")?;
 		repo.abs(path)?;
 	}
+	if let Some(path) = unsaved_path(repo, paths)? {
+		return Err(GitError::Invalid(tr!("error.restore-over-changes", path = &path)));
+	}
 	git(repo, &with_paths(&["checkout", commit], paths))?;
-	let message = if paths.len() == 1 {
-		format!("Restored {} from {}", paths[0], short(commit))
-	} else {
-		format!("Restored {} files from {}", paths.len(), short(commit))
-	};
-	Ok(toast(message))
+	Ok(toast(match paths {
+		[path] => tr!("outcome.restored-file", path = path, id = short(commit)),
+		_ => tr!("outcome.restored-files", count = paths.len(), id = short(commit)),
+	}))
 }
 
 /// Re-marks resolved `paths` as conflicted during an active merge, rebase,
@@ -1327,12 +1398,10 @@ fn mark_conflicted(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 		repo.abs(path)?;
 	}
 	git(repo, &with_paths(&["checkout", "-m"], paths))?;
-	let message = if paths.len() == 1 {
-		format!("Marked {} conflicted", paths[0])
-	} else {
-		format!("Marked {} files conflicted", paths.len())
-	};
-	Ok(toast(message))
+	Ok(toast(match paths {
+		[path] => tr!("outcome.marked-conflicted", path = path),
+		_ => tr!("outcome.marked-conflicted-many", count = paths.len()),
+	}))
 }
 
 /// Removes a file, symlink or directory tree; a missing path is fine.
@@ -1393,27 +1462,6 @@ fn untrack(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 /// The arguments of [`untrack`].
 fn untrack_args(paths: &[String]) -> Vec<&str> {
 	with_paths(&["rm", "--cached", "-r", "-q"], paths)
-}
-
-/// Appends `pattern` to the root `.gitignore` unless a line already equals it.
-fn ignore(repo: &Repo, pattern: &str) -> Result<Outcome, GitError> {
-	let pattern = required(pattern, "error.empty-ignore-pattern")?;
-	let file = repo.root.join(".gitignore");
-	let mut content = match std::fs::read_to_string(&file) {
-		Ok(content) => content,
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-		Err(error) => return Err(error.into()),
-	};
-	if content.lines().any(|line| line.trim() == pattern) {
-		return Ok(toast(tr!("outcome.already-ignored", pattern = pattern)));
-	}
-	if !content.is_empty() && !content.ends_with('\n') {
-		content.push('\n');
-	}
-	content.push_str(pattern);
-	content.push('\n');
-	std::fs::write(&file, content)?;
-	Ok(toast(tr!("outcome.ignored", pattern = pattern)))
 }
 
 /// Builds the `git commit` arguments for [`commit`].
@@ -2703,9 +2751,7 @@ fn merge_into(repo: &Repo, source: &str, target: &str) -> Result<Outcome, GitErr
 	if need_switch {
 		let held = crate::read::checked_out(repo)?;
 		if held.iter().any(|b| b == target) {
-			return Err(GitError::Invalid(format!(
-				"Branch {target} is already checked out in another worktree"
-			)));
+			return Err(GitError::Invalid(tr!("error.checked-out-elsewhere", branch = target)));
 		}
 	}
 	let previous = need_switch.then(|| previous_head(repo)).flatten();
@@ -4346,12 +4392,61 @@ fn configured_remotes(repo: &Repo) -> Result<Vec<String>, GitError> {
 	Ok(remotes)
 }
 
+/// Fails unless [`worktree_remove_with_branch`] can go through: `path` is a
+/// linked worktree with `branch` checked out, unlocked, without changes unless
+/// `force`, and no other worktree holds the branch.
+fn check_removable_worktree(
+	repo: &Repo,
+	path: &Path,
+	branch: &str,
+	force: bool,
+) -> Result<(), GitError> {
+	let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+	let wanted = real(path);
+	let head = format!("branch refs/heads/{branch}");
+	let list = repo.git(&["worktree", "list", "--porcelain"])?;
+	let mut found = false;
+	// The first block is the main worktree.
+	for (at, block) in list.split("\n\n").enumerate() {
+		let Some(root) = block
+			.lines()
+			.find_map(|line| line.strip_prefix("worktree "))
+		else {
+			continue;
+		};
+		let holds = block.lines().any(|line| line == head);
+		if real(Path::new(root)) == wanted {
+			if at == 0 || !holds {
+				return Err(GitError::Invalid(tr!("error.worktree-other-branch", branch = branch)));
+			}
+			if block
+				.lines()
+				.any(|line| line == "locked" || line.starts_with("locked "))
+			{
+				return Err(GitError::Invalid(tr!("error.worktree-locked").into_owned()));
+			}
+			found = true;
+		} else if holds {
+			return Err(GitError::Invalid(tr!("error.checked-out-elsewhere", branch = branch)));
+		}
+	}
+	if !found {
+		return Err(GitError::Invalid(tr!("error.worktree-other-branch", branch = branch)));
+	}
+	if !force && path.exists() {
+		let worktree = Repo { root: path.to_path_buf(), config: repo.config.clone() };
+		if !worktree.git(&["status", "--porcelain"])?.trim().is_empty() {
+			return Err(GitError::Invalid(tr!("error.worktree-dirty").into_owned()));
+		}
+	}
+	Ok(())
+}
+
 /// Removes linked worktree `path`, deletes its local `branch`, and optionally
 /// deletes `(remote, remote_branch)` on the remote.
 ///
-/// Validates the local branch exists and deletes the remote branch first (when
-/// requested) so an auth or network error never destroys the worktree or drops
-/// `Record::BranchDelete`.
+/// Checks first that nothing local stands in the way, then deletes the remote
+/// branch, so neither a refusal nor a network error leaves half of it done.
 fn worktree_remove_with_branch(
 	repo: &Repo,
 	path: &Path,
@@ -4373,6 +4468,7 @@ fn worktree_remove_with_branch(
 	if !local_exists(repo, branch)? {
 		return Err(GitError::Invalid(tr!("error.unknown-branch", name = branch)));
 	}
+	check_removable_worktree(repo, path, branch, force)?;
 	if let Some((remote, rb)) = remote_target {
 		let refspec = format!("refs/heads/{rb}");
 		git(repo, &["push", "--delete", "--", remote, &refspec])?;
@@ -4420,7 +4516,7 @@ fn edit_remote(
 	} else {
 		let key = format!("remote.{name}.pushurl");
 		if config_value(repo, &key)?.is_some() {
-			let _ = git(repo, &["config", "--unset-all", "--", &key]);
+			git(repo, &["config", "--unset-all", "--", &key])?;
 		}
 	}
 	Ok(toast(tr!("outcome.edited-remote", name = name)))
@@ -4478,6 +4574,27 @@ fn delete_branch_both(
 	})
 }
 
+/// Runs `git push <args> -- <remote> <refspec>` for every one of `remotes`,
+/// also after one failed; then reports the first failure.
+fn push_to_all(
+	repo: &Repo,
+	args: &[&str],
+	remotes: &[String],
+	refspec: &str,
+) -> Result<(), GitError> {
+	let mut result = Ok(());
+	for remote in remotes {
+		let mut all = vec!["push"];
+		all.extend_from_slice(args);
+		let pushed = operand(remote).and_then(|remote| {
+			all.extend(["--", remote, refspec]);
+			git(repo, &all).map(|_| ())
+		});
+		result = result.and(pushed);
+	}
+	result
+}
+
 /// Pushes tag `refs/tags/<name>` to every configured remote.
 fn push_tag_all(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
 	let name = operand(required(name, "error.empty-tag-name")?)?;
@@ -4486,9 +4603,7 @@ fn push_tag_all(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
 		return Err(GitError::Invalid(tr!("error.unknown-tag", name = name)));
 	}
 	let remotes = configured_remotes(repo)?;
-	for remote in &remotes {
-		git(repo, &["push", "--", operand(remote)?, &refspec])?;
-	}
+	push_to_all(repo, &[], &remotes, &refspec)?;
 	Ok(toast(tr!("outcome.pushed-tag-all", name = name, count = remotes.len())))
 }
 
@@ -4509,9 +4624,7 @@ fn delete_tag_all_remotes(repo: &Repo, name: &str) -> Result<Outcome, GitError> 
 	let name = operand(required(name, "error.empty-tag-name")?)?;
 	let remotes = configured_remotes(repo)?;
 	let refspec = format!("refs/tags/{name}");
-	for remote in &remotes {
-		git(repo, &["push", "--delete", "--", operand(remote)?, &refspec])?;
-	}
+	push_to_all(repo, &["--delete"], &remotes, &refspec)?;
 	Ok(toast(tr!("outcome.deleted-tag-all-remotes", name = name, count = remotes.len())))
 }
 
@@ -4745,10 +4858,10 @@ pub fn reset_keep(repo: &Repo, to: &str) -> Result<(), GitError> {
 fn submodule_discard(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
 	let path = operand(required(path, "error.empty-path")?)?;
 	let abs = repo.abs(path)?;
-	git(repo, &["submodule", "update", "--force", "--", path])?;
+	git(repo, &["submodule", "update", "--force", "--checkout", "--", path])?;
 	if abs.is_dir() && abs.join(".git").exists() {
 		let sub_repo = Repo { root: abs, config: repo.config.clone() };
-		let _ = git(&sub_repo, &["clean", "-fd"]);
+		git(&sub_repo, &["clean", "-fd"])?;
 	}
 	Ok(toast(tr!("outcome.submodule-discarded", path = path)))
 }
@@ -4758,7 +4871,7 @@ fn submodule_remove(repo: &Repo, path: &str) -> Result<Outcome, GitError> {
 	let path = operand(required(path, "error.empty-path")?)?;
 	repo.abs(path)?;
 	git(repo, &["submodule", "deinit", "-f", "--", path])?;
-	git(repo, &["rm", "-f", "--", path])?;
+	git(repo, &["--literal-pathspecs", "rm", "-f", "--", path])?;
 	Ok(toast(tr!("outcome.submodule-removed", path = path)))
 }
 
@@ -4768,12 +4881,10 @@ fn submodule_edit_url(repo: &Repo, path: &str, url: &str) -> Result<Outcome, Git
 	repo.abs(path)?;
 	let url = operand(required(url, "error.empty-submodule-url")?)?;
 	if url.bytes().any(|b| b < 0x20 || b == 0x7f) {
-		return Err(GitError::Invalid(String::from(
-			"Submodule URL contains invalid control characters",
-		)));
+		return Err(GitError::Invalid(tr!("error.invalid-submodule-url").into_owned()));
 	}
 	git(repo, &["submodule", "set-url", "--", path, url])?;
-	Ok(toast(format!("Updated submodule {path} URL")))
+	Ok(toast(tr!("outcome.submodule-url-updated", path = path)))
 }
 
 /// Stages submodule `path`'s current HEAD pointer and commits it in the
@@ -4792,7 +4903,7 @@ fn submodule_commit(repo: &Repo, path: &str, message: &str) -> Result<Outcome, G
 	git(repo, &args)?;
 	let record = head_record(repo, before, "commit", ResetMode::Soft)?;
 	Ok(Outcome {
-		message: format!("Committed submodule {path}"),
+		message: tr!("outcome.submodule-committed", path = path),
 		record,
 		commit: None,
 		unchanged: false,
@@ -4814,19 +4925,18 @@ fn apply_patch(repo: &Repo, path: &Path) -> Result<Outcome, GitError> {
 	};
 	let meta = std::fs::metadata(&abs)?;
 	if !meta.is_file() {
-		return Err(GitError::Invalid(format!(
-			"patch path is not a regular file: {}",
-			abs.display()
-		)));
+		return Err(GitError::Invalid(tr!("error.patch-not-a-file", path = &*path_str)));
 	}
-	if meta.len() > MAX_PATCH_BYTES {
-		return Err(GitError::Invalid(format!("patch file exceeds 64 MiB limit: {}", abs.display())));
-	}
-	let file = std::fs::File::open(&abs)?;
 	let mut patch = Vec::new();
-	file.take(MAX_PATCH_BYTES + 1).read_to_end(&mut patch)?;
+	std::fs::File::open(&abs)?
+		.take(MAX_PATCH_BYTES + 1)
+		.read_to_end(&mut patch)?;
 	if patch.len() as u64 > MAX_PATCH_BYTES {
-		return Err(GitError::Invalid(format!("patch file exceeds 64 MiB limit: {}", abs.display())));
+		return Err(GitError::Invalid(tr!(
+			"error.patch-too-large",
+			path = &*path_str,
+			max = MAX_PATCH_BYTES >> 20
+		)));
 	}
 	with_auto_stash(repo, "apply patch", || {
 		git_input(repo, &["apply"], Some(&patch))?;
@@ -4844,7 +4954,10 @@ fn delete_files(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	for raw in paths {
 		let p = required(raw, "error.empty-path")?;
 		match repo.abs(p) {
-			Ok(abs) => resolved.push(abs),
+			Ok(abs) => {
+				refuse_repository(&abs, p)?;
+				resolved.push(abs);
+			},
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
 			Err(error) => return Err(error.into()),
 		}
@@ -4859,52 +4972,8 @@ fn delete_files(repo: &Repo, paths: &[String]) -> Result<Outcome, GitError> {
 	Ok(toast(message))
 }
 
-/// Writes `bytes` to a unique sibling temporary file next to `dest` and
-/// atomically renames it into place.
-fn write_file_atomically(dest: &Path, bytes: &[u8]) -> Result<(), GitError> {
-	static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
-	let parent = dest.parent().ok_or_else(|| {
-		std::io::Error::new(std::io::ErrorKind::InvalidInput, "destination has no parent directory")
-	})?;
-	let stem = dest
-		.file_name()
-		.and_then(std::ffi::OsStr::to_str)
-		.unwrap_or("file");
-	let pid = std::process::id();
-	for attempt in 0u32..64 {
-		let seq = ATOMIC_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-		let entropy = RandomState::new().hash_one((pid, seq, SystemTime::now(), attempt));
-		let tmp = parent.join(format!(".{stem}.tmp-{pid}-{entropy:016x}"));
-		match OpenOptions::new().write(true).create_new(true).open(&tmp) {
-			Ok(mut file) => {
-				if let Err(err) = file.write_all(bytes) {
-					drop(file);
-					let _ = std::fs::remove_file(&tmp);
-					return Err(err.into());
-				}
-				drop(file);
-				if let Err(err) = std::fs::rename(&tmp, dest) {
-					let _ = std::fs::remove_file(&tmp);
-					return Err(err.into());
-				}
-				return Ok(());
-			},
-			Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {},
-			Err(err) => return Err(err.into()),
-		}
-	}
-	Err(
-		std::io::Error::new(
-			std::io::ErrorKind::AlreadyExists,
-			"could not allocate temporary file for atomic write",
-		)
-		.into(),
-	)
-}
-
-/// Appends deduplicated `patterns` to the root `.gitignore` in one atomic
-/// write.
-fn ignore_many(repo: &Repo, patterns: &[String]) -> Result<Outcome, GitError> {
+/// Appends those of `patterns` that are not in the root `.gitignore` yet.
+fn ignore(repo: &Repo, patterns: &[String]) -> Result<Outcome, GitError> {
 	let mut cleaned = Vec::with_capacity(patterns.len());
 	for raw in patterns {
 		let trimmed = raw.trim();
@@ -4912,7 +4981,7 @@ fn ignore_many(repo: &Repo, patterns: &[String]) -> Result<Outcome, GitError> {
 			continue;
 		}
 		if trimmed.contains(['\r', '\n', '\0']) {
-			return Err(GitError::Invalid(String::from("ignore pattern cannot contain newlines")));
+			return Err(GitError::Invalid(tr!("error.invalid-ignore-pattern").into_owned()));
 		}
 		cleaned.push(trimmed);
 	}
@@ -4946,7 +5015,7 @@ fn ignore_many(repo: &Repo, patterns: &[String]) -> Result<Outcome, GitError> {
 		content.push_str(pattern);
 		content.push('\n');
 	}
-	write_file_atomically(&file, content.as_bytes())?;
+	std::fs::write(&file, content)?;
 	let message = match added.as_slice() {
 		[only] => tr!("outcome.ignored", pattern = *only),
 		all => tr!("outcome.ignored-many", count = all.len()),
@@ -5040,6 +5109,26 @@ pub mod tests {
 		/// The checked-out branch (`None` when detached).
 		pub fn branch(&self) -> Option<String> {
 			current_branch(&self.repo).unwrap()
+		}
+
+		/// What a conflict resolver opened now on `path` would send along.
+		fn stamp(&self, path: &str) -> ConflictStamp {
+			crate::merge::conflict_stamp(&self.repo, path).unwrap()
+		}
+
+		/// Two branches that changed `a.txt` differently, on `main`; `side`
+		/// conflicts with it.
+		fn conflicting() -> Self {
+			let this = Self::with_commit();
+			this.write("other.txt", "base other\n");
+			this.commit("add other");
+			this.git(&["switch", "-q", "-c", "side"]);
+			this.write("a.txt", "theirs\n");
+			this.commit("theirs");
+			this.git(&["switch", "-q", "main"]);
+			this.write("a.txt", "ours\n");
+			this.commit("ours");
+			this
 		}
 
 		/// Paths in `git diff --cached`.
@@ -7327,7 +7416,7 @@ pub mod tests {
 	}
 
 	#[test]
-	fn ignore_many_deduplicates_and_writes_atomically() {
+	fn ignore_many_adds_each_pattern_once() {
 		let t = TempRepo::with_commit();
 		t.write(".gitignore", "target/\n");
 		t.exec(Op::IgnoreMany(vec![
