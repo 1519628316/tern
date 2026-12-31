@@ -1766,9 +1766,10 @@ fn mount_pane(app: &mut Tern, id: u64) {
 		}
 	});
 	doc.on_capture_event(inner, EventKind::Native, move |doc, ev| {
-		if matches!(WebEvent::of(ev), Some(WebEvent::PointerFocus)) {
+		if matches!(WebEvent::of(ev), Some(WebEvent::Focus(true) | WebEvent::PointerFocus)) {
 			super::defer_tracked(doc, move |app| {
-				// Only the press that focused the page claims the pane.
+				// The page keeps the press that focused it to itself. Where Tern
+				// moved the focus, this pane has it already.
 				if app.session.focus_id() != Some(id) {
 					super::termlinks::interrupt(app);
 				}

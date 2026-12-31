@@ -91,6 +91,8 @@ pub struct Target {
 	id:   WebViewId,
 	/// The app's view (its superview).
 	view: Weak<StencilView>,
+	/// The app is asking for focus right now: any other focus is a press's.
+	asked: Cell<bool>,
 }
 
 impl Target {
@@ -118,7 +120,12 @@ define_class!(
 			// SAFETY: forwarding the same selector to WKWebView.
 			let became: bool = unsafe { msg_send![super(self), becomeFirstResponder] };
 			if became {
-				self.ivars().report(WebViewEvent::Focus(true));
+				let target = self.ivars();
+				target.report(if target.asked.get() {
+					WebViewEvent::Focus(true)
+				} else {
+					WebViewEvent::PointerFocus
+				});
 			}
 			became
 		}
@@ -395,7 +402,11 @@ impl WebView {
 		// `initWithFrame:configuration:` is WKWebView's designated initializer.
 		let web: Retained<Self> = unsafe {
 			let configuration: Retained<AnyObject> = msg_send![class, new];
-			let this = Self::alloc(mtm).set_ivars(Target { id, view: Weak::from(view) });
+			let this = Self::alloc(mtm).set_ivars(Target {
+				id,
+				view: Weak::from(view),
+				asked: Cell::new(false),
+			});
 			msg_send![super(this), initWithFrame: frame(rect), configuration: &*configuration]
 		};
 		// Safari's Web Inspector on a Mac (iOS 16.4+, [`WebViews::inspect`]).
@@ -404,7 +415,11 @@ impl WebView {
 			// BOOL.
 			let _: () = unsafe { msg_send![&*web, setInspectable: true] };
 		}
-		let watcher = Watcher::install(mtm, &web, Target { id, view: Weak::from(view) });
+		let watcher = Watcher::install(mtm, &web, Target {
+			id,
+			view: Weak::from(view),
+			asked: Cell::new(false),
+		});
 		web.load(url);
 		(web, watcher)
 	}
@@ -508,8 +523,10 @@ impl WebView {
 	/// the web view itself never is).
 	fn focus(&self, on: bool) {
 		if on {
+			self.ivars().asked.set(true);
 			// SAFETY: `becomeFirstResponder` takes nothing and returns a BOOL.
 			let _: bool = unsafe { msg_send![self, becomeFirstResponder] };
+			self.ivars().asked.set(false);
 		} else if holds_first_responder(self)
 			&& let Some(view) = self.ivars().view.load()
 		{
@@ -872,7 +889,7 @@ impl WebViews {
 		let Some(web) = self.get(id) else {
 			return Some(Err(stencil_i18n::tr!("web_error.page_gone").into_owned()));
 		};
-		let target = Target { id, view: web.ivars().view.clone() };
+		let target = Target { id, view: web.ivars().view.clone(), asked: Cell::new(false) };
 		crate::webcall::wk_find(web, text, backwards, move |answer| {
 			target.report(WebViewEvent::Answer { call, result: Ok(answer) });
 		});
