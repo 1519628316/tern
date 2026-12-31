@@ -1251,7 +1251,11 @@ pub struct RepoSession {
 	commit_after_stage: Option<Op>,
 	/// Last auto-populated commit template / pending merge message, so clearing
 	/// the composer does not immediately re-fill it on the next poll.
-	applied_template: Option<(String, String)>,
+	applied_template:      Option<(String, String)>,
+	/// The composer's message is `HEAD`'s, filled in for an amend.
+	head_filled:           bool,
+	/// Last message [`Self::propose_message`] filled in.
+	proposed:              Option<(String, String)>,
 	/// AI staging tickets whose answers are no longer wanted
 	/// ([`Self::take_canceled`]).
 	canceled: Vec<u64>,
@@ -1435,6 +1439,8 @@ impl RepoSession {
 			compose_after_stage: false,
 			commit_after_stage: None,
 			applied_template: None,
+			head_filled: false,
+			proposed: None,
 			canceled: Vec::new(),
 			nav: Nav::default(),
 			tickets: Tickets { snapshot, ..Tickets::default() },
@@ -1949,6 +1955,7 @@ impl RepoSession {
 					self.composer.summary = subject;
 					self.composer.body = body;
 					self.composer.stamp += 1;
+					self.head_filled = true;
 				}
 			},
 			Event::RepoPrefs(prefs) => {
@@ -2255,14 +2262,25 @@ impl RepoSession {
 					(_, None) => {},
 				}
 				match &op {
-					Op::Commit { .. } | Op::InitialCommit { .. } => {
-						self.composer = Composer {
-							stamp: self.composer.stamp + 1,
-							gpg_sign: self.composer.gpg_sign,
-							..Composer::default()
-						};
-						self.applied_template = None;
+					Op::Commit { summary, body, .. } => {
+						// A message typed since (hooks take their time) is the next
+						// commit's.
+						let sent =
+							self.composer.summary.trim() == *summary && self.composer.body.trim() == *body;
+						if sent {
+							self.clear_message();
+							self.applied_template = None;
+						}
+						self.composer.amend = false;
+						self.composer.no_verify = false;
+						self.head_filled = false;
 						self.checked.clear();
+					},
+					Op::Stash(Some(message)) | Op::StashFiles { message: Some(message), .. }
+						if self.composer.summary.trim() == message =>
+					{
+						self.composer.summary.clear();
+						self.composer.stamp += 1;
 					},
 					Op::Reword { .. } | Op::RewordCommit { .. } => self.ai = None,
 					Op::Fetch { .. } | Op::FetchRemote(_) | Op::Pull(_) => {
@@ -4664,11 +4682,17 @@ impl RepoSession {
 	/// Pre-populates the composer from a pending merge/squash message or
 	/// `commit.template` while the draft is empty.
 	fn apply_commit_template(&mut self) {
-		if self.snap.commit_template.is_none() {
+		if self.snap.commit_template != self.applied_template {
+			// The merge it was for ended, or another began.
+			if !self.composer.amend && self.composer_matches_template() {
+				self.clear_message();
+				self.touch();
+			}
 			self.applied_template = None;
 			return;
 		}
 		if !self.ready
+			|| self.applied_template.is_some()
 			|| self.composer.amend
 			|| !self.composer.summary.is_empty()
 			|| !self.composer.body.is_empty()
@@ -4678,14 +4702,43 @@ impl RepoSession {
 		let Some(template) = self.snap.commit_template.clone() else {
 			return;
 		};
-		if self.applied_template.as_ref() == Some(&template) {
-			return;
-		}
-		self.composer.summary.clone_from(&template.0);
-		self.composer.body.clone_from(&template.1);
+		self.composer.summary.clone_from(summary);
+		self.composer.body.clone_from(body);
 		self.composer.stamp += 1;
-		self.applied_template = Some(template);
+		self.applied_template.clone_from(&self.snap.commit_template);
 		self.touch();
+	}
+
+	/// Empties the composer's message.
+	fn clear_message(&mut self) {
+		self.composer.summary.clear();
+		self.composer.body.clear();
+		self.composer.stamp += 1;
+	}
+
+	/// Fills the composer with a proposed message for the user to review; false
+	/// (nothing changed) when it holds text the user wrote. An unedited earlier
+	/// proposal or template is replaced.
+	pub fn propose_message(&mut self, summary: String, body: String, amend: bool) -> bool {
+		let c = &self.composer;
+		let blank = !c.amend && c.summary.trim().is_empty() && c.body.trim().is_empty();
+		let proposed = self
+			.proposed
+			.as_ref()
+			.is_some_and(|(s, b)| c.summary == *s && c.body == *b);
+		if !blank && !proposed && !self.composer_matches_template() {
+			return false;
+		}
+		self.select_wip();
+		self.tickets.head = 0;
+		self.composer.summary.clone_from(&summary);
+		self.composer.body.clone_from(&body);
+		self.composer.amend = amend;
+		self.composer.stamp += 1;
+		self.head_filled = false;
+		self.proposed = Some((summary, body));
+		self.touch();
+		true
 	}
 
 	/// Toggles amend; turning it on with an empty composer (or an unmodified
@@ -4697,9 +4750,14 @@ impl RepoSession {
 		{
 			self.tickets.head = self.worker.submit(Job::HeadMessage);
 		} else if !self.composer.amend {
-			self.composer.stamp += 1;
-			self.composer.summary.clear();
-			self.composer.body.clear();
+			self.tickets.head = 0;
+			// Only what was filled in goes; a message typed before or meanwhile
+			// is the user's.
+			if std::mem::take(&mut self.head_filled) {
+				self.clear_message();
+				self.applied_template = None;
+				self.apply_commit_template();
+			}
 		}
 		self.touch();
 	}
