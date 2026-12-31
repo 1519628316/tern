@@ -567,6 +567,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - On iPad, iPhone and Android, plugin blocks ignored a hardware keyboard after you tapped them
+### Fixed
+
+#### Plugins & SDK
+
+- Avatar and attachment pictures stayed missing in windows opened after they were sent, such as on another computer
 
 ## 1.0.6
 

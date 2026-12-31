@@ -679,7 +679,7 @@ pub enum Request {
 	/// This window starts Tern again when a restart asks (right after its
 	/// hello): only windows that said so get [`Reply::Relaunch`]es.
 	Relaunches,
-	/// Pane `pane`'s mirror names blobs `ids` in its `image` nodes but
+	/// Pane `pane`'s mirror names blobs `ids` in its nodes but
 	/// neither holds them nor finds them in the window machine's blob cache
 	/// (sent while the window was away, to another pane, or before a
 	/// restart): the daemon answers each it holds or finds in its own blob
