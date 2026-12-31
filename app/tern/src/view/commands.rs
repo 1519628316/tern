@@ -3399,8 +3399,8 @@ fn copy_command_of(app: &mut Tern, id: u64, command: &Arc<PromptBar>) {
 	}
 }
 
-/// Folds or unfolds the command output at the focused pane's view
-/// ([`stencil_termview::Grid::toggle_fold`]).
+/// Folds or unfolds the command output at the focused pane's view, also once
+/// its shell ended ([`stencil_termview::Grid::toggle_fold`]).
 fn fold_output(app: &mut Tern) {
 	let Some(id) = app.session.focus_id() else {
 		return;
@@ -3409,7 +3409,8 @@ fn fold_output(app: &mut Tern) {
 		return;
 	};
 	let Tern { ui, session, .. } = app;
-	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+	let pane = session.pane_mut(id);
+	if let Some(term) = pane.and_then(|p| p.term.as_mut().or(p.ended.as_mut())) {
 		handle.with_term(ui, Some(term), |grid, ui, term| {
 			if let Some(term) = term {
 				grid.toggle_fold(ui, term);
