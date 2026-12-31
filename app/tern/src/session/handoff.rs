@@ -78,7 +78,7 @@ impl Session {
 
 	/// Takes pane `pane` (tagged id) out of this window without ending its
 	/// program and publishes the structure without it. If it was its tab's
-	/// only block the tab goes; if that leaves the window without a tab, a
+	/// only block the tab goes, unless its hidden shell takes it over; if that leaves the window without a tab, a
 	/// fresh shell tab takes its place (the window never closes for it).
 	/// `None`, changing nothing, for a pane that can't move
 	/// ([`Session::can_hand_off`]): an unknown id, another host's pane, a
@@ -105,7 +105,9 @@ impl Session {
 						&& tab.glimpse.is_none_or(|g| g.pane != pane)
 						&& tab.terminal_glimpse != Some(pane);
 					if lone {
-						if !self.hand_over_pips(at, pane, pip::OVER_MOVED) {
+						if !self.hand_over_pips(at, pane, pip::OVER_MOVED)
+							&& !self.promote_terminal_glimpse(at)
+						{
 							self.remove_tab(at);
 						}
 					} else {

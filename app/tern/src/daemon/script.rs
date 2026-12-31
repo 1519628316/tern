@@ -3142,7 +3142,14 @@ impl Structure {
 		}
 		let carried: Vec<_> = tab.pips.extract_if(.., |p| p.owner == pane).collect();
 		if tab.root == Node::Leaf(pane) {
-			self.drop_tab(at);
+			// Its hidden shell takes the tab over rather than being left in none.
+			if let Some(shell) = tab.terminal_glimpse.take() {
+				tab.root = Node::Leaf(shell);
+				tab.focus = shell;
+				tab.zoomed = false;
+			} else {
+				self.drop_tab(at);
+			}
 			return carried;
 		}
 		let previous = tab.root.cycle(pane, -1);

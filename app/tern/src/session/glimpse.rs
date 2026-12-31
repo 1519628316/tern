@@ -18,7 +18,7 @@
 //! blocks under it, and closes it on a press outside it.
 
 use super::{LaunchRole, Session, Tab, file::Where, hosts, pip};
-use crate::layout::{Axis, Corner, Pip, Place};
+use crate::layout::{Axis, Corner, Node, Pip, Place};
 
 /// A tab's glimpse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,22 @@ impl Session {
 		}
 		self.dismiss_glimpse(self.nav.active);
 		self.touch();
+		true
+	}
+
+	/// Tab `at`'s last leaf leaves it for elsewhere: its terminal Glimpse
+	/// becomes the tab's block, so moving a block never ends a shell. Returns
+	/// whether there was one.
+	pub(super) fn promote_terminal_glimpse(&mut self, at: usize) -> bool {
+		let tab = &mut self.tabs[at];
+		let Some(id) = tab.terminal_glimpse.take() else {
+			return false;
+		};
+		tab.glimpse.take_if(|g| g.pane == id);
+		tab.root = Node::Leaf(id);
+		tab.focus = id;
+		tab.zoomed = false;
+		tracing::debug!(id, tab = tab.id, "terminal glimpse took its tab over");
 		true
 	}
 

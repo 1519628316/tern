@@ -1550,19 +1550,23 @@ impl Session {
 			.collect()
 	}
 
-	/// The first unseen alert among tab `tab`'s panes.
+	/// The first unseen alert among tab `tab`'s panes, its hidden shell's
+	/// last.
 	pub fn tab_alert(&self, tab: &Tab) -> Option<Alert> {
 		tab.blocks()
-			.iter()
-			.filter_map(|&id| self.pane(id))
+			.into_iter()
+			.chain(tab.terminal_glimpse)
+			.filter_map(|id| self.pane(id))
 			.find_map(|p| p.signals.alert)
 	}
 
-	/// Whether any of tab `tab`'s panes is [busy](Pane::busy).
+	/// Whether any of tab `tab`'s panes, its hidden shell among them, is
+	/// [busy](Pane::busy).
 	pub fn tab_busy(&self, tab: &Tab) -> bool {
 		tab.blocks()
-			.iter()
-			.any(|&id| self.pane(id).is_some_and(Pane::busy))
+			.into_iter()
+			.chain(tab.terminal_glimpse)
+			.any(|id| self.pane(id).is_some_and(Pane::busy))
 	}
 
 	/// The user's home for an explicit `~` path (remote `~` is daemon-expanded).
@@ -4109,10 +4113,11 @@ impl Session {
 	// ------------------------------------------------------- moving panes
 
 	/// Takes pane `pane` out of its tab without ending it: its split
-	/// collapses, or its tab goes when it was the only pane (a `PiP` just
-	/// leaves its owner, a sheet or tile its plane). Returns the `PiPs` it
-	/// owned, which travel with it: what floated over it, or hung off it on
-	/// a plane ([`Self::lift`]).
+	/// collapses, or its tab goes when it was the only pane and no hidden
+	/// shell takes its place ([`Self::promote_terminal_glimpse`]); a `PiP`
+	/// just leaves its owner, a sheet or tile its plane. Returns the `PiPs`
+	/// it owned, which travel with it: what floated over it, or hung off it
+	/// on a plane ([`Self::lift`]).
 	fn detach(&mut self, pane: u64) -> Vec<crate::layout::Pip> {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
@@ -4135,10 +4140,10 @@ impl Session {
 		// Focus on the pane or on a PiP traveling with it leaves the tab.
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
-			let gone = self.tabs.remove(at);
-			if let Some(id) = gone.terminal_glimpse {
-				self.end(&[id]);
+			if self.promote_terminal_glimpse(at) {
+				return carried;
 			}
+			let gone = self.tabs.remove(at);
 			self
 				.plugin
 				.events

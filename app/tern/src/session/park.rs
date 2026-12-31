@@ -346,8 +346,8 @@ impl Session {
 	/// session's stack 1 — or stack 2 when it already needs attention (its
 	/// alert is anything but a bell). Its split collapses, or its tab closes
 	/// when it was the only pane; `PiPs` it owned stay with the block taking
-	/// its area over (the tab's last leaf lands its front `PiP` as the tab's
-	/// pane instead), and what hung off a sheet gets a tab of its own
+	/// its area over (the tab's last leaf lands its front `PiP`, else its
+	/// hidden shell, as the tab's pane instead), and what hung off a sheet gets a tab of its own
 	/// ([`Self::strand`]). False, nothing changed, for an unknown or already
 	/// parked pane, or a block that has its tab to itself, which stays with
 	/// it ([`Self::indivisible`]).
@@ -366,7 +366,7 @@ impl Session {
 		let mut kept = None;
 		tracing::debug!(id = pane, space, "pane parked");
 		if lone {
-			if !self.hand_over_pips(at, pane, pip::OVER_PARKED) {
+			if !self.hand_over_pips(at, pane, pip::OVER_PARKED) && !self.promote_terminal_glimpse(at) {
 				self.remove_tab(at);
 				home = None;
 				// The tab closed with it: a tab of its own gets its name back.

@@ -2786,7 +2786,7 @@ fn space_marks(app: &Tern, id: u64) -> [usize; 3] {
 	let tabs = s
 		.space_tabs(id)
 		.into_iter()
-		.flat_map(|i| s.tabs[i].blocks());
+		.flat_map(|i| s.tabs[i].blocks().into_iter().chain(s.tabs[i].terminal_glimpse));
 	let parked = s.park_of(id).into_iter().flat_map(|park| park.cards());
 	for mark in tabs
 		.chain(parked)

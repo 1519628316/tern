@@ -349,7 +349,13 @@ pub(super) fn running(app: &Tern, target: Target) -> Vec<String> {
 pub(super) fn blocks(app: &Tern, target: Target) -> Vec<u64> {
 	let s = &app.session;
 	match target {
-		Target::Pane(id) | Target::PaneThenWindow(id) => vec![id],
+		// A tab's only block takes the tab, and the shell hidden in it, along.
+		Target::Pane(id) | Target::PaneThenWindow(id) => s
+			.tabs
+			.iter()
+			.find(|t| t.root == Node::Leaf(id) && t.pips.is_empty())
+			.and_then(|t| t.terminal_glimpse)
+			.map_or_else(|| vec![id], |shell| vec![id, shell]),
 		Target::Tab(id) => s.tab_by_id(id).map_or_default(blocks_in_tab),
 		Target::Space(id) => s
 			.tabs
