@@ -904,4 +904,5 @@ fn hibernate_settings_route_host_and_viewer_sides() {
 	assert_eq!(side::of("hibernate.min_rss_mb"), Some(Side::HOST));
 	assert_eq!(side::of("hibernate.lazy_restore"), Some(Side::HOST));
 	assert_eq!(side::of("hibernate.wake_on_type"), Some(Side::VIEWER));
+	assert_eq!(side::of("hibernate.wake_on_focus"), Some(Side::VIEWER));
 }

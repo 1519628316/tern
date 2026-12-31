@@ -2426,6 +2426,9 @@ pub struct HibernateSettings {
 	/// The first keystroke in a hibernated chat's composer starts waking its
 	/// agent; off, it waits for submit or an action.
 	pub wake_on_type:         bool = true,
+	/// Staying on a hibernated pane for a moment wakes it; off, focus alone
+	/// never does.
+	pub wake_on_focus:        bool = false,
 	/// A daemon restart starts resumable panes of inactive tabs hibernated.
 	#[side(host)]
 	pub lazy_restore:         bool = true,

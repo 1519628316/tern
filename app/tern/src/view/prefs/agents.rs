@@ -509,7 +509,7 @@ fn chat(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 }
 
 /// Browsers save preferences in local storage, not on the daemon's machine.
-/// Only Wake on typing belongs to the viewer, independent of whether the
+/// Only how panes wake belongs to the viewer, independent of whether the
 /// browser's saved copy of the host switch is on.
 fn hibernation(
 	doc: &mut Document,
@@ -532,7 +532,7 @@ fn hibernation(
 	}
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.hibernation"));
 	if viewer_only {
-		wake_on_type(doc, prefs, model, sec);
+		waking(doc, prefs, model, sec);
 		return;
 	}
 	switch(
@@ -590,7 +590,7 @@ fn hibernation(
 		|s, v| s.hibernate.min_rss_mb = u32::try_from(v).unwrap_or(0),
 		Steps::new(0, i64::from(MAX_HIBERNATE_RSS_MB), 50).unit(stencil_i18n::tr!("prefs.units.mib")),
 	);
-	wake_on_type(doc, prefs, model, sec);
+	waking(doc, prefs, model, sec);
 	switch(
 		doc,
 		prefs,
@@ -603,7 +603,8 @@ fn hibernation(
 	);
 }
 
-fn wake_on_type(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
+/// What wakes a hibernated pane besides sending or choosing an action.
+fn waking(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec: NodeId) {
 	switch(
 		doc,
 		prefs,
@@ -613,6 +614,16 @@ fn wake_on_type(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		&stencil_i18n::tr!("prefs.agents.wake_on_type_detail"),
 		|s| s.hibernate.wake_on_type,
 		|s, v| s.hibernate.wake_on_type = v,
+	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.wake_on_focus"),
+		&stencil_i18n::tr!("prefs.agents.wake_on_focus_detail"),
+		|s| s.hibernate.wake_on_focus,
+		|s, v| s.hibernate.wake_on_focus = v,
 	);
 }
 
@@ -1749,7 +1760,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_browser_can_reenable_wake_on_typing_without_editing_the_host() {
+	fn a_browser_can_change_how_panes_wake_without_editing_the_host() {
 		use crate::{session::Session, settings::Settings, view::Tern};
 
 		for enabled in [false, true] {
@@ -1765,13 +1776,16 @@ mod tests {
 			}
 			let page = prefs.target(&app.ui);
 			let rows = app.ui.query_all_in(page, ".pf-row").unwrap();
-			let [row] = rows.as_slice() else {
-				panic!("expected only the viewer setting")
+			let [typing, focus] = rows.as_slice() else {
+				panic!("expected only the viewer settings")
 			};
-			let toggle = app.ui.query_all_in(*row, "[role=switch]").unwrap()[0];
-			app.ui.click(toggle);
-			app.drain_deferred();
+			for row in [typing, focus] {
+				let toggle = app.ui.query_all_in(*row, "[role=switch]").unwrap()[0];
+				app.ui.click(toggle);
+				app.drain_deferred();
+			}
 			assert!(app.session.settings.hibernate.wake_on_type);
+			assert!(app.session.settings.hibernate.wake_on_focus);
 			assert_eq!(app.session.settings.hibernate.enabled, enabled);
 		}
 	}

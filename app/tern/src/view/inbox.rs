@@ -77,7 +77,8 @@
 //! A pane counts as read once it has stayed in sight (focused, its window in
 //! front) for [`READ_MS`] ([`sync_sight`]): tabs and sessions passed through
 //! on the way elsewhere (⇧⌘], a session switch) keep their alerts and
-//! entries.
+//! entries. That stay also wakes a hibernated pane under the Wake on focus
+//! setting.
 
 use std::time::Duration;
 
@@ -128,7 +129,7 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	app.ui.on_action(owner, |doc, action: &Clock| {
 		let action = *action;
 		super::defer(doc, move |app| match action {
-			Clock::Read(pane) => read(app, pane),
+			Clock::Read { pane, wakes } => read(app, pane, wakes),
 			Clock::Ladder => {
 				app.inbox.ladder = None;
 				app.render();
@@ -478,7 +479,11 @@ struct Glide(AnimId);
 
 #[derive(Clone, Copy)]
 enum Clock {
-	Read(u64),
+	/// `pane` stayed in sight; `wakes` unless it came into sight awake.
+	Read {
+		pane:  u64,
+		wakes: bool,
+	},
 	Ladder,
 }
 
@@ -1131,8 +1136,14 @@ pub(super) fn sync_sight(app: &mut Tern) {
 		app.ui.cancel_timer_for(owner, timer);
 	}
 	app.inbox.sight = now.map(|pane| {
+		// Put to sleep while in sight, it stays asleep. Until its daemon answers
+		// (`instance` 0) a pane only looks awake.
+		let wakes = app
+			.session
+			.pane(pane)
+			.is_some_and(|p| p.hibernated || p.instance == 0);
 		let timer = app.ui.after_for(owner, READ_MS, move |doc| {
-			doc.emit(owner, Clock::Read(pane));
+			doc.emit(owner, Clock::Read { pane, wakes });
 		});
 		(pane, Some(timer))
 	});
@@ -1160,8 +1171,10 @@ pub(super) fn acknowledge_in_sight(app: &mut Tern) {
 	}
 }
 
-/// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go.
-fn read(app: &mut Tern, pane: u64) {
+/// Pane `pane` stayed in sight [`READ_MS`]: its alert and entries go, and
+/// under Wake on focus it wakes, if it `wakes` at all and no wake of it failed:
+/// trying that again is the user's call.
+fn read(app: &mut Tern, pane: u64, wakes: bool) {
 	if app.inbox.sight.map(|(p, _)| p) != Some(pane) {
 		return;
 	}
@@ -1170,6 +1183,15 @@ fn read(app: &mut Tern, pane: u64) {
 			sight.1 = None;
 		}
 		app.session.seen();
+		if wakes
+			&& app.session.settings.hibernate.wake_on_focus
+			&& app
+				.session
+				.pane(pane)
+				.is_some_and(|p| p.wake_error.is_none())
+		{
+			app.session.wake_pane(pane);
+		}
 		app.render();
 	} else {
 		// Out of sight since, with no render to notice: the next one starts

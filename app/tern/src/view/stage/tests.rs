@@ -1708,6 +1708,57 @@ fn typing_in_a_hibernated_composer_updates_locally_and_respects_wake_on_type() {
 	assert!(waking(&app, pane), "the first keystroke wakes it");
 }
 
+/// With Wake on focus a sleeping pane wakes once it has stayed in sight, not
+/// when passed through, behind an unfocused window, put to sleep in sight or
+/// after a failed wake; without it, staying never wakes it.
+#[test]
+fn a_hibernated_pane_wakes_on_focus_only_after_a_stay() {
+	let Asleep { mut app, pane, .. } = asleep();
+	let show = |app: &mut Tern, tab: usize, at: f64| {
+		app.session.select_tab(tab);
+		app.render();
+		frame_at(app, at);
+	};
+	frame_at(&mut app, 1_500.0);
+	assert!(!waking(&app, pane), "off by default");
+
+	app.session.settings.hibernate.wake_on_focus = true;
+	show(&mut app, 1, 1_600.0);
+	show(&mut app, 0, 1_700.0);
+	frame_at(&mut app, 2_500.0);
+	show(&mut app, 1, 2_600.0);
+	frame_at(&mut app, 4_000.0);
+	assert!(!waking(&app, pane), "passing through leaves it asleep");
+
+	show(&mut app, 0, 4_100.0);
+	stencil_window::Doc::window_focus(&mut app, false);
+	frame_at(&mut app, 6_000.0);
+	assert!(!waking(&app, pane), "a window in the background does not count");
+
+	stencil_window::Doc::window_focus(&mut app, true);
+	frame_at(&mut app, 6_100.0);
+	assert!(!waking(&app, pane), "coming back starts the wait over");
+	frame_at(&mut app, 7_200.0);
+	assert!(waking(&app, pane), "a stay wakes it");
+
+	let sleeps = |app: &mut Tern, asleep: bool, error: Option<String>| {
+		let p = app.session.pane_mut(pane).expect("the pane");
+		(p.instance, p.hibernated, p.waking, p.wake_error) = (1, asleep, false, error);
+	};
+	show(&mut app, 1, 7_300.0);
+	sleeps(&mut app, true, Some(String::from("gone")));
+	show(&mut app, 0, 7_400.0);
+	frame_at(&mut app, 8_600.0);
+	assert!(!waking(&app, pane), "a failed wake is not tried again");
+
+	show(&mut app, 1, 8_700.0);
+	sleeps(&mut app, false, None);
+	show(&mut app, 0, 8_800.0);
+	sleeps(&mut app, true, None);
+	frame_at(&mut app, 10_000.0);
+	assert!(!waking(&app, pane), "put to sleep in sight, it stays asleep");
+}
+
 #[test]
 fn a_whitespace_return_keeps_the_acp_draft_editable_while_waking() {
 	use super::super::composer;

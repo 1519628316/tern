@@ -91,6 +91,10 @@ versions (`src/changelog.rs`).
 
 - Processes shows native Windows application icons for running local executables
 
+#### omp & agent chats
+
+- **Wake on focus**: optionally wake a hibernated pane once you've stayed on it for a second (Settings › Agents › Wake on focus)
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct

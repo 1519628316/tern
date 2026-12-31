@@ -86,6 +86,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			"wake resume hibernate hibernation sleep typing keystroke",
 		),
 		(
+			stencil_i18n::tr!("prefs.agents.wake_on_focus"),
+			"wake resume hibernate hibernation sleep focus click switch",
+		),
+		(
 			stencil_i18n::tr!("prefs.agents.lazy_restore"),
 			"lazy restore startup launch hibernate hibernation sleep memory ram wake",
 		),
