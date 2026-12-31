@@ -472,7 +472,8 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	let odd: Settings = serde_json::from_str(r#"{"prompt_parts":"classic"}"#).expect("parse");
 	assert_eq!(odd.prompt_parts, Parts::default());
 	std::fs::write(dir.join(FILE), b"not json").expect("write");
-	assert_eq!(Settings::load_from(&dir), Settings::default());
+	// Whether the relay is allowed is not known, so it is not.
+	assert_eq!(Settings::load_from(&dir), Settings { relay: false, ..Settings::default() });
 	let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -978,4 +979,37 @@ fn hibernate_settings_route_host_and_viewer_sides() {
 	assert_eq!(side::of("hibernate.lazy_restore"), Some(Side::HOST));
 	assert_eq!(side::of("hibernate.wake_on_type"), Some(Side::VIEWER));
 	assert_eq!(side::of("hibernate.wake_on_focus"), Some(Side::VIEWER));
+}
+
+/// The relay setting fails closed, and what a dial reads is what the
+/// settings screen loads.
+#[test]
+fn the_relay_is_on_without_a_say_and_off_when_the_file_cannot_tell() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let file = dir.path().join(FILE);
+	let relay = || {
+		let loaded = Settings::load_from(dir.path()).relay;
+		assert_eq!(Settings::saved_relay_in(dir.path()), loaded, "load and light read agree");
+		loaded
+	};
+	assert!(relay(), "no file");
+	for (text, on) in [
+		(r#"{"font_size": 17}"#, true),
+		(r#"{"relay": true}"#, true),
+		(r#"{"relay": false}"#, false),
+		(r#"{"relay": "false"}"#, false),
+		(r#"{"relay": null}"#, false),
+		(r#"{"relay": 1}"#, false),
+		(r#"{"relay": true"#, false),
+		("[]", false),
+		("", false),
+	] {
+		std::fs::write(&file, text).expect("write");
+		assert_eq!(relay(), on, "{text:?}");
+	}
+	// A directory where the file goes: it exists and reading it fails,
+	// whoever runs the test.
+	std::fs::remove_file(&file).expect("remove");
+	std::fs::create_dir(&file).expect("dir");
+	assert!(!relay(), "unreadable");
 }

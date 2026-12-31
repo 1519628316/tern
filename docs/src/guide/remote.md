@@ -17,7 +17,7 @@ tern remote setup [user@]HOST[:SSH-PORT]
 ```
 
 Tern then connects over UDP port 8376, or through Stencil's relay when that
-port can't be reached.
+port can't be reached ([you can turn the relay off](#using-tern-without-the-relay)).
 
 When a Linux systemd user service runs with `--authorized-keys`, setup adds
 the key there instead of to `~/.ssh/authorized_keys`. If that file isn't
@@ -259,9 +259,55 @@ Settings › Hosts › Direct connections › **Built-in STUN servers**, turned
 off, asks your own servers instead: `stun_servers` in `settings.json`, such as
 `["stun.example.com", "192.0.2.1:3479"]` (port 3478 unless given). Name two or
 more, since telling how your router maps ports takes two answers. An empty
-list asks none, and more connections stay on the relay. `tern remote serve
+list asks none, and more connections stay on the relay. With the relay turned
+off no STUN server is asked, whatever `stun_servers` says. `tern remote serve
 --user` follows the setting from its next start; for the system service, use
 `--no-stun`.
+
+## Using Tern without the relay
+
+Turn off **Settings › Hosts › Sharing › Use Stencil's relay** to keep your
+connections on your own networks. It is each machine's own choice, set on that
+machine: a computer's covers both the sessions it serves and the hosts it
+connects to. With it off, that machine's Tern never contacts the relay or the
+public STUN servers, and never asks the router to forward a port. On a computer
+without a window, put `"relay": false` in `settings.json`; the running service
+follows at once. Phones have no switch.
+
+Devices then connect over a network they are both on: your LAN, or a VPN such
+as Tailscale, WireGuard, ZeroTier or Cloudflare Mesh. A pairing code offers
+the computer's addresses on these, so give the computer an address that does
+not change (a DHCP reservation on your router, or its VPN address): a paired
+phone finds it there.
+
+After turning it off, scan a new code (**Connect from mobile…**) on each phone
+already paired, unless the phone already connects over Tailscale, Mesh or
+directly: older codes do not carry LAN or VPN addresses.
+
+- A paired phone is not told of the setting: it may still try the relay, where
+  it no longer finds the computer.
+- Notifications to a phone whose app is closed use Tern's push service, not
+  the relay, so this switch does not stop them. See
+  [Notifications and the Live Activity](../guides/mobile.md#notifications-and-the-live-activity).
+- Send to cloud reaches its machines through the relay, so it is unavailable
+  while the relay is off.
+- The system service (`sudo tern remote install`) does not read the setting.
+  Add `--relay none --no-stun --no-portmap` to its `tern remote serve` command,
+  then apply the edit. On Linux, edit
+  `/etc/systemd/system/tern-remote.service` and run:
+
+  ```sh
+  sudo systemctl daemon-reload && sudo systemctl restart tern-remote.service
+  ```
+
+  On macOS, add each word as a `<string>` under `ProgramArguments` in
+  `/Library/LaunchDaemons/so.stencil.tern.remote.plist`, then reload it
+  (`kickstart` does not reread the file):
+
+  ```sh
+  sudo launchctl bootout system/so.stencil.tern.remote
+  sudo launchctl bootstrap system /Library/LaunchDaemons/so.stencil.tern.remote.plist
+  ```
 
 ## When a host doesn't connect
 

@@ -2661,6 +2661,189 @@ fn a_save_in_one_window_keeps_what_another_saved() {
 	assert!(Settings::load().widgets.is_empty());
 }
 
+/// A window over the config directory `dir`, saving there and following its
+/// relay switch.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn relay_window(dir: &std::path::Path) -> Session {
+	// SAFETY: nextest runs each test in a process of its own; nothing
+	// else reads the environment here.
+	unsafe { std::env::set_var(crate::settings::CONFIG_DIR_ENV, dir) };
+	let mut window = Session::new(Settings::load(), PathBuf::from("/tmp"), true);
+	window.ephemeral = false;
+	window
+}
+
+/// The file's relay switch once the window's saves are on disk.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn relay_on_disk(dir: &std::path::Path) -> bool {
+	crate::settings::flush();
+	Settings::saved_relay_in(dir)
+}
+
+/// A save writes the relay switch only when this window turned it: one that
+/// has not seen another writer turn it off does not turn it on, whether the
+/// file then reads, is broken, or a symlink was moved under it.
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn a_save_leaves_the_relay_to_the_file_unless_the_window_switched_it() {
+	let dir = tempfile::tempdir().expect("a config directory");
+	let file = dir.path().join("settings.json");
+	let mut window = relay_window(dir.path());
+	assert!(window.settings.relay);
+	std::fs::write(&file, r#"{"relay":false}"#).expect("another writer");
+	window.toggle_copy_on_select();
+	assert!(!relay_on_disk(dir.path()));
+	assert!(Settings::load().copy_on_select, "the save itself landed");
+	std::fs::write(&file, "half a fi").expect("broken");
+	window.toggle_copy_on_select();
+	assert!(!relay_on_disk(dir.path()), "what cannot tell stays off");
+	// The window's own switch is saved: off, then on again.
+	std::fs::write(&file, "{}").expect("on");
+	window.settings.relay = false;
+	window.save_settings();
+	assert!(!relay_on_disk(dir.path()));
+	window.settings.relay = true;
+	window.save_settings();
+	assert!(relay_on_disk(dir.path()));
+	// A dotfile setup: the file is a symlink, its target or the link swapped.
+	#[cfg(unix)]
+	{
+		let dots = tempfile::tempdir().expect("dotfiles");
+		let target = dots.path().join("settings.json");
+		std::fs::write(&target, "{}").expect("target");
+		std::fs::remove_file(&file).expect("removed");
+		std::os::unix::fs::symlink(&target, &file).expect("linked");
+		let next = dots.path().join("next");
+		std::fs::write(&next, r#"{"relay":false}"#).expect("next");
+		std::fs::rename(&next, &target).expect("replaced at the target");
+		window.toggle_copy_on_select();
+		assert!(!relay_on_disk(dir.path()));
+		std::fs::remove_file(&file).expect("unlinked");
+		std::os::unix::fs::symlink(dots.path().join("gone"), &file).expect("linked to nothing");
+		window.toggle_copy_on_select();
+		assert!(!relay_on_disk(dir.path()), "a link to nothing tells nothing");
+	}
+}
+
+/// An open window's relay switch follows the file, and only that setting;
+/// a value that is no boolean reads as off and turning it on sticks.
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn a_windows_relay_switch_follows_the_file() {
+	let dir = tempfile::tempdir().expect("a config directory");
+	let file = dir.path().join("settings.json");
+	std::fs::write(&file, "{}").expect("settings");
+	let mut window = relay_window(dir.path());
+	// Changed after the window loaded it, before the watch.
+	std::fs::write(&file, r#"{"relay":false}"#).expect("off");
+	window.watch_relay_switch();
+	let shows = |window: &mut Session, on: bool| {
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while window.settings.relay != on {
+			assert!(Instant::now() < deadline, "the window still shows relay {}", !on);
+			window.follow_relay_switch();
+			std::thread::sleep(Duration::from_millis(20));
+		}
+	};
+	shows(&mut window, false);
+	std::fs::write(&file, "{}").expect("on");
+	shows(&mut window, true);
+	std::fs::write(&file, r#"{"relay":false,"copy_on_select":true}"#).expect("off");
+	shows(&mut window, false);
+	assert!(!window.settings.copy_on_select, "nothing else is reloaded");
+	std::fs::write(&file, r#"{"relay":"false"}"#).expect("no boolean");
+	window.settings.relay = true;
+	window.save_settings();
+	assert!(relay_on_disk(dir.path()), "turning it on sticks");
+	#[cfg(unix)]
+	{
+		let dots = tempfile::tempdir().expect("dotfiles");
+		let target = dots.path().join("settings.json");
+		let next = dots.path().join("next");
+		std::fs::write(&target, "{}").expect("target");
+		std::fs::remove_file(&file).expect("removed");
+		std::os::unix::fs::symlink(&target, &file).expect("linked");
+		shows(&mut window, true);
+		// Nothing says when the watch has taken up the link: replace again
+		// until it has.
+		let deadline = Instant::now() + Duration::from_secs(20);
+		while window.settings.relay {
+			assert!(Instant::now() < deadline, "the target is not followed");
+			std::fs::write(&next, r#"{"relay":false}"#).expect("next");
+			std::fs::rename(&next, &target).expect("replaced at the target");
+			std::thread::sleep(Duration::from_millis(100));
+			window.follow_relay_switch();
+		}
+		let other = dots.path().join("other.json");
+		std::fs::write(&other, "{}").expect("other");
+		std::fs::remove_file(&file).expect("unlinked");
+		std::os::unix::fs::symlink(&other, &file).expect("linked anew");
+		shows(&mut window, true);
+	}
+}
+
+/// A write that fails says so and leaves the switch to the next one.
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn a_relay_switch_that_could_not_be_saved_goes_with_the_next_save() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let dir = tempfile::tempdir().expect("a config directory");
+	std::fs::write(dir.path().join("settings.json"), "{}").expect("settings");
+	let mut window = relay_window(dir.path());
+	let writable = |on: bool| {
+		let set = |path: &std::path::Path, mode: u32| {
+			std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+				.expect("permissions");
+		};
+		set(&dir.path().join("settings.json"), if on { 0o600 } else { 0o400 });
+		set(dir.path(), if on { 0o700 } else { 0o500 });
+	};
+	writable(false);
+	window.settings.relay = false;
+	window.save_settings();
+	assert!(relay_on_disk(dir.path()), "the write failed");
+	writable(true);
+	window.settings.copy_on_select = !window.settings.copy_on_select;
+	window.save_settings();
+	assert!(!relay_on_disk(dir.path()), "the switch is not lost");
+}
+
+/// A read of the file as it was before the window's own switch, its write
+/// not landed, does not turn the switch back: here a write that failed, and
+/// the watch's first read.
+#[test]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn a_read_of_the_file_before_the_windows_switch_landed_is_not_followed() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	let dir = tempfile::tempdir().expect("a config directory");
+	std::fs::write(dir.path().join("settings.json"), "{}").expect("settings");
+	let mut window = relay_window(dir.path());
+	let writable = |on: bool| {
+		let set = |path: &std::path::Path, mode: u32| {
+			std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+				.expect("permissions");
+		};
+		set(&dir.path().join("settings.json"), if on { 0o600 } else { 0o400 });
+		set(dir.path(), if on { 0o700 } else { 0o500 });
+	};
+	// The write cannot land: the file goes on saying on.
+	writable(false);
+	window.settings.relay = false;
+	window.save_settings();
+	assert!(relay_on_disk(dir.path()), "the write failed");
+	let (read_tx, read_rx) = flume::unbounded();
+	window.wakes.wake = stencil_thread::Wake::Channel(read_tx);
+	window.watch_relay_switch();
+	read_rx
+		.recv_timeout(Duration::from_secs(20))
+		.expect("the file is read");
+	window.follow_relay_switch();
+	assert!(!window.settings.relay, "the window shows its own switch");
+	writable(true);
+}
+
 #[test]
 fn command_words_skip_assignments_and_env() {
 	assert_eq!(command_word_of("FOO=1 agy -i"), Some("agy"));

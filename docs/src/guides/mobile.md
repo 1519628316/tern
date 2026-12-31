@@ -82,6 +82,12 @@ to an older Tern afterwards, pair the phone once more: it does not read
 A service started with `--authorized-keys FILE` reads only that file, and
 pairing adds to it.
 
+When none of those addresses answers, the phone reaches the computer through
+Stencil's relay. With **Settings › Hosts › Sharing › Use Stencil's relay** off
+on the computer it does not, so the phone has to be on the computer's network
+or your VPN; see
+[Using Tern without the relay](../guide/remote.md#using-tern-without-the-relay).
+
 ## Adding a host by address
 
 On the phone's first screen, **Add a host by address** connects to a host

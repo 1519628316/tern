@@ -1099,6 +1099,17 @@ pub struct Settings {
 	/// Prevent automatic system sleep while a remote client is active on this host.
 	#[section]
 	pub remote_sleep:            RemoteSleepSettings,
+	/// This machine may use Stencil's relay, to serve this user's sessions
+	/// and to reach other hosts. Off, its Tern contacts neither the relay
+	/// nor public STUN servers and asks the router for no port, so devices
+	/// connect only over a network both are on; `tern remote serve --user`
+	/// refuses a `--relay` URL, and nothing that needs the relay (a cloud
+	/// machine) is made. A running service starts again to follow a change,
+	/// and a running app drops its relay link. It is this machine's alone,
+	/// changed only here: no other machine reads or sets it, and `tern
+	/// remote serve` as root does not read it. A file that cannot be read
+	/// turns it off (`crate::daemon::remote` decides).
+	pub relay:                   bool = true,
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
@@ -2012,6 +2023,15 @@ impl Settings {
 		saved::<Saved>().share_sessions
 	}
 
+	/// The [`Settings::relay`] the settings in `dir` give, as
+	/// [`Self::load_from`] loads it: what every dial and the running service
+	/// ask again and again, without building every setting.
+	#[cfg(native)]
+	pub fn saved_relay_in(dir: &Path) -> bool {
+		let path = dir.join(FILE);
+		relay_in(&path, &std::fs::read(&path))
+	}
+
 	/// The settings the page's local storage keeps, or the defaults.
 	#[cfg(wasm)]
 	pub fn load() -> Self {
@@ -2024,7 +2044,9 @@ impl Settings {
 	pub fn load_from(dir: &Path) -> Self {
 		let _span = tracing::debug_span!("settings_load", path = %dir.display()).entered();
 		let path = dir.join(FILE);
-		let text = std::fs::read(&path).unwrap_or_else(|error| {
+		let read = std::fs::read(&path);
+		let relay = relay_in(&path, &read);
+		let text = read.unwrap_or_else(|error| {
 			if error.kind() != io::ErrorKind::NotFound {
 				tracing::warn!(path = %path.display(), error = %error, "cannot read settings");
 			}
@@ -2040,6 +2062,7 @@ impl Settings {
 		};
 		#[cfg(wasm)]
 		let settings = Self::parse(&text);
+		let settings = Self { relay, ..settings };
 		tracing::info!(path = %path.display(), "settings loaded");
 		settings
 	}
@@ -2307,6 +2330,21 @@ impl Settings {
 	}
 }
 
+/// What reading `settings.json` at `path` says of [`Settings::relay`], which
+/// fails closed: on when there is no file or it has no `relay`; off when it
+/// cannot be read (a symlink to nothing among these), is not a JSON object,
+/// or `relay` is no boolean.
+fn relay_in(path: &Path, read: &io::Result<Vec<u8>>) -> bool {
+	match read {
+		Ok(text) => serde_json::from_slice::<Map<String, Value>>(text).is_ok_and(|values| {
+			values
+				.get("relay")
+				.is_none_or(|relay| relay.as_bool() == Some(true))
+		}),
+		Err(error) => error.kind() == io::ErrorKind::NotFound && path.symlink_metadata().is_err(),
+	}
+}
+
 /// `value` as the settings JSON holding it at `path` then `key`
 /// (`{"cursor": {"glide": 120}}`).
 fn nest(path: &[&str], key: &str, value: Value) -> Value {
@@ -2454,6 +2492,13 @@ pub fn viewer_projection(settings: &Settings) -> serde_json::Value {
 #[cfg(native)]
 pub fn save_failure() -> Option<String> {
 	writer::take_failure()
+}
+
+/// How many saves turned the relay switch, `None` while one is not written
+/// yet: what a read of the file is checked against.
+#[cfg(native)]
+pub(crate) fn relay_turns() -> Option<u64> {
+	writer::relay_turns()
 }
 
 /// Waits until this process's queued saves are on disk: before reading

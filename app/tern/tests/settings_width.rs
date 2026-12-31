@@ -299,6 +299,27 @@ fn a_remote_tabs_machine_choice_shows_both_machines() {
 	}
 }
 
+/// The relay is each machine's own, changed only there: in a remote tab its
+/// row offers no choice of machines, and its switch changes this one's.
+#[test]
+fn a_remote_tabs_relay_switch_is_this_machines_alone() {
+	let (mut session, _dir) = booted("settings-relay", 1280.0, 3000.0, &["ready"]);
+	run(&mut session, "remote loopback can@devbox");
+	run(&mut session, "prefs hosts");
+	run(&mut session, "wait 600");
+	let ui = &session.app().ui;
+	let row = ui.query_all(".pf-row:nth-child(2)").expect("selector")[0];
+	assert!(
+		ui.query_all_in(row, ".pf-seg")
+			.expect("selector")
+			.is_empty(),
+		"no At host choice"
+	);
+	assert!(session.app().session.settings.relay, "on by default");
+	run(&mut session, "click \".pf-row:nth-child(2) [role=switch]\"");
+	assert!(!session.app().session.settings.relay, "this machine's relay is off");
+}
+
 #[test]
 fn a_large_font_in_a_narrow_window_keeps_settings_inside_their_cards() {
 	check("settings-narrow-font", 440.0, 560.0, &["ready", "ui-font-size 20"]);
@@ -588,10 +609,12 @@ fn a_hosts_hidden_buttons_leave_no_blank_line() {
 			"remote state gpu-box failed Timed out after 30 s",
 			"prefs hosts",
 		];
-		let (mut session, _dir) = booted("settings-hosts-blank", 1280.0, 1600.0, &setup);
+		// Tall enough that the page never scrolls: a scroll to the focused
+		// button would move what Tab's order is read from.
+		let (mut session, _dir) = booted("settings-hosts-blank", 1280.0, 3000.0, &setup);
 		// The rows follow the window both ways while the page is open.
 		for width in [1280, 680, 600, 520, 440, 1280] {
-			run(&mut session, &format!("size {width} 1600"));
+			run(&mut session, &format!("size {width} 3000"));
 			run(&mut session, "wait 600");
 			let at = format!("{locale}, {width}px at {font}");
 			let ui = &session.app().ui;

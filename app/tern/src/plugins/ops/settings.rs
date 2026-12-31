@@ -522,6 +522,11 @@ pub fn patched(app: &Tern, changes: &Map<String, Value>) -> Result<Settings, Str
 /// errors the current one has not.
 pub fn apply(app: &mut Tern, next: Settings) -> Result<(), String> {
 	let old = &app.session.settings;
+	// Plugins and Carly change preferences through here, the Settings screen
+	// does not: what this machine reaches the network through is the user's.
+	if next.relay != old.relay {
+		return Err(stencil_i18n::tr!("cli.plugins_ops_settings.yours_alone", key = "relay"));
+	}
 	let keys = old.keybinds != next.keybinds
 		|| old.keymap != next.keymap
 		|| old.keymap_prefix != next.keymap_prefix

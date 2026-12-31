@@ -36,6 +36,8 @@ use stencil_net::{Interfaces, Network, NodeKey};
 use stencil_sshkey::{self as sshkey, PublicKey};
 
 #[cfg(desktop)]
+use super::relay;
+#[cfg(desktop)]
 use super::{HOST_KEYS, user_keys::UserKeys};
 use super::{HostSpec, spec};
 
@@ -619,6 +621,50 @@ pub fn network_addrs() -> Vec<SocketAddr> {
 		.collect()
 }
 
+/// The addresses a pairing link carries: `network`'s when the relay reaches
+/// this computer too (`relayed`), else `direct`'s, the only way in: `None`, no
+/// code, when there are none.
+#[cfg(desktop)]
+fn offered(
+	relayed: bool,
+	network: impl FnOnce() -> Vec<SocketAddr>,
+	direct: impl FnOnce() -> Vec<SocketAddr>,
+) -> Option<Vec<SocketAddr>> {
+	if relayed {
+		return Some(network());
+	}
+	Some(direct()).filter(|addrs| !addrs.is_empty())
+}
+
+/// Where a phone reaches a host that uses no relay: the one address the
+/// service was told to listen on (`listen` with a specific IP; none when
+/// that is loopback, which only this computer reaches), else this
+/// computer's private addresses among `listed` ([`Interfaces::reachable`],
+/// `primary` the default route's interface) at the service's port, IPv4
+/// ones alone for a service listening on `0.0.0.0`.
+#[cfg(desktop)]
+fn direct_addrs(
+	listen: Option<SocketAddr>,
+	listed: &[stencil_os::net::Address],
+	primary: Option<&str>,
+) -> Vec<SocketAddr> {
+	if let Some(addr) = listen.filter(|addr| !addr.ip().is_unspecified()) {
+		return if addr.ip().is_loopback() {
+			Vec::new()
+		} else {
+			vec![addr]
+		};
+	}
+	let port = listen.map_or(spec::DEFAULT_PORT, |addr| addr.port());
+	let v4_only = listen.is_some_and(|addr| addr.is_ipv4());
+	Interfaces::reachable(listed, primary)
+		.into_iter()
+		.filter(|ip| !v4_only || ip.is_ipv4())
+		.take(MAX_ADDRS)
+		.map(|ip| SocketAddr::new(ip, port))
+		.collect()
+}
+
 /// Whether this user's own service is installed and running (and sharing
 /// sessions is on), so a code can be scanned now. Blocks (asks the
 /// service manager).
@@ -664,6 +710,16 @@ pub fn restart_replaced_service() {
 /// user has no name; for people.
 #[cfg(desktop)]
 pub fn code(dir: &Path, now: i64) -> Result<(Link, Offer), String> {
+	// The user's own service goes by their setting.
+	let direct = || {
+		let service = super::install::installed(true).unwrap_or_default();
+		let listed = stencil_os::net::addresses().unwrap_or_default();
+		let primary = stencil_os::net::primary();
+		let primary = primary.as_ref().map(|p| p.interface.as_str());
+		direct_addrs(service.listen, &listed, primary)
+	};
+	let addrs = offered(relay::allowed(), network_addrs, direct)
+		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_pair.no_address").into_owned())?;
 	let (id, fingerprint) = host_key(dir).map_err(|e| {
 		stencil_i18n::tr!("files_carly.pair_sheet.the_host_key_e", e = stencil_i18n::Arg::display(&e))
 	})?;
@@ -688,7 +744,7 @@ pub fn code(dir: &Path, now: i64) -> Result<(Link, Offer), String> {
 		user,
 		secret: offer.secret.clone(),
 		expires: Some(offer.expires),
-		addrs: network_addrs(),
+		addrs,
 	};
 	Ok((link, offer))
 }
@@ -747,6 +803,9 @@ pub(super) fn main(args: &[String]) -> std::process::ExitCode {
 			minutes = LIFETIME / 60,
 		)
 	);
+	if !relay::allowed() {
+		outln!("{}", stencil_i18n::tr!("daemon.remote_pair.relay_off"));
+	}
 	ExitCode::SUCCESS
 }
 
@@ -797,6 +856,132 @@ mod tests {
 				SocketAddr::from(([100, 96, 3, 4], 8376)),
 			],
 		}
+	}
+
+	/// A host that uses no relay is offered where a phone can reach it:
+	/// Tailscale, the default route's interface, then the other private
+	/// addresses of interfaces that are up, each IPv4 first; never loopback,
+	/// link-local, unspecified or public ones.
+	#[cfg(desktop)]
+	#[test]
+	fn a_host_with_no_relay_is_offered_at_its_private_addresses() {
+		use stencil_os::net::Link;
+
+		let on = |interface: &str, ip: &str, up: bool| stencil_os::net::Address {
+			interface: interface.to_owned(),
+			ip: ip.parse().expect("address"),
+			up,
+			link: if interface.starts_with("wg") {
+				Link::Tunnel
+			} else {
+				Link::Other
+			},
+		};
+		let listed = [
+			on("lo0", "127.0.0.1", true),
+			on("wg0", "10.8.0.2", true),
+			on("en0", "fe80::1", true),
+			on("en0", "fd12::5", true),
+			on("en0", "203.0.113.4", true),
+			on("en0", "169.254.3.3", true),
+			on("en0", "192.168.1.20", true),
+			on("en1", "192.168.9.9", false),
+			on("tailscale0", "100.101.102.103", true),
+			on("zt0", "0.0.0.0", true),
+			on("en0", "192.168.1.20", true),
+		];
+		let at = |listen: Option<&str>, listed: &[stencil_os::net::Address]| {
+			direct_addrs(listen.map(|a| a.parse().expect("address")), listed, Some("en0"))
+				.iter()
+				.map(ToString::to_string)
+				.collect::<Vec<_>>()
+		};
+		assert_eq!(at(None, &listed), [
+			"100.101.102.103:8376",
+			"192.168.1.20:8376",
+			"10.8.0.2:8376",
+			"[fd12::5]:8376",
+		]);
+		assert_eq!(at(Some("0.0.0.0:9000"), &listed), [
+			"100.101.102.103:9000",
+			"192.168.1.20:9000",
+			"10.8.0.2:9000",
+		]);
+		assert_eq!(at(Some("192.168.7.7:9001"), &listed), ["192.168.7.7:9001"]);
+		assert!(at(Some("127.0.0.1:9001"), &listed).is_empty());
+		assert!(at(Some("[::1]:9001"), &listed).is_empty());
+		assert!(at(None, &listed[..1]).is_empty());
+
+		// Privacy addresses and aliases do not crowd the VPN out.
+		let crowded = [
+			on("en0", "192.168.1.20", true),
+			on("en0", "192.168.1.21", true),
+			on("en0", "fd12::5", true),
+			on("en0", "fd12::6", true),
+			on("en1", "10.1.0.2", true),
+			on("wg0", "10.8.0.2", true),
+		];
+		assert_eq!(at(None, &crowded), [
+			"192.168.1.20:8376",
+			"10.8.0.2:8376",
+			"10.1.0.2:8376",
+			"[fd12::5]:8376",
+		]);
+	}
+
+	/// Container and VM networks never take a VPN's place in a code, and the
+	/// default route's address is never pushed out by either.
+	#[cfg(desktop)]
+	#[test]
+	fn a_vpn_address_is_offered_before_virtual_machines_and_containers() {
+		use stencil_os::net::Link::{self, Other, Tunnel, VirtualBridge};
+
+		let on = |interface: &str, ip: &str, link: Link| stencil_os::net::Address {
+			interface: interface.to_owned(),
+			ip: ip.parse().expect("address"),
+			up: true,
+			link,
+		};
+		let offered = |listed: &[stencil_os::net::Address], primary| {
+			direct_addrs(None, listed, Some(primary))
+				.iter()
+				.map(|addr| addr.ip().to_string())
+				.collect::<Vec<_>>()
+		};
+		let linux = [
+			on("eth0", "192.168.1.20", Other),
+			on("docker0", "172.17.0.1", VirtualBridge),
+			on("br-a", "172.18.0.1", VirtualBridge),
+			on("br-b", "172.19.0.1", VirtualBridge),
+			on("wg0", "10.8.0.2", Tunnel),
+		];
+		assert_eq!(offered(&linux, "eth0"), ["192.168.1.20", "10.8.0.2", "172.17.0.1", "172.18.0.1"]);
+		// A LAN bridge holding the default route leads, whatever it is.
+		let proxmox = [on("vmnet8", "172.16.9.1", Other), on("br0", "192.168.1.2", VirtualBridge)];
+		assert_eq!(offered(&proxmox, "br0"), ["192.168.1.2", "172.16.9.1"]);
+		// macOS: most `utun`s hold a link-local address alone and take no room.
+		let mac = [
+			on("bridge100", "192.168.64.1", Other),
+			on("vmnet1", "172.16.40.1", Other),
+			on("vmnet8", "172.16.41.1", Other),
+			on("utun0", "fe80::1", Tunnel),
+			on("utun1", "fe80::2", Tunnel),
+			on("utun2", "fe80::3", Tunnel),
+			on("utun3", "10.8.0.2", Tunnel),
+			on("en1", "192.168.2.2", Other),
+			on("feth12", "10.147.17.5", Other),
+			on("en0", "fd12::5", Other),
+		];
+		assert_eq!(offered(&mac, "en0"), ["fd12::5", "10.8.0.2", "10.147.17.5", "192.168.2.2"]);
+	}
+
+	#[cfg(desktop)]
+	#[test]
+	fn a_code_without_the_relay_needs_an_address() {
+		let at = |port| vec![SocketAddr::from(([192, 168, 1, 20], port))];
+		assert_eq!(offered(true, Vec::new, || at(2)), Some(Vec::new()));
+		assert_eq!(offered(false, || at(1), || at(2)), Some(at(2)));
+		assert_eq!(offered(false, || at(1), Vec::new), None, "no way in, no code");
 	}
 
 	#[test]

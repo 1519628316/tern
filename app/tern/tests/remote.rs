@@ -19,6 +19,10 @@
 //! A client or host from before the bound login still logs in with a
 //! current one.
 //!
+//! With the relay setting off neither side contacts the relay, and a running
+//! service follows the setting by starting again in place. What a relay saw is
+//! asserted on one of the test's own, which needs a process per test (nextest).
+//!
 //! The system service (root: a real login with PAM, `utmpx` and the user's
 //! uid) has its own test, ignored by default because it needs root:
 //! `sudo -E cargo test -p tern --test it remote:: -- --ignored`.
@@ -28,7 +32,7 @@ use std::{
 	io::{BufRead as _, BufReader, Read as _, Write as _},
 	os::unix::fs::PermissionsExt as _,
 	path::{Path, PathBuf},
-	process::{Child, Command, Stdio},
+	process::{Child, ChildStdout, Command, Stdio},
 	sync::{
 		Arc, LazyLock,
 		atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -38,7 +42,7 @@ use std::{
 };
 
 use stencil_color::Rgba8;
-use stencil_net::{pins::KnownHosts, testing::relay::LoopbackRelay};
+use stencil_net::{NodeId, pins::KnownHosts, testing::relay::LoopbackRelay};
 use stencil_sshkey::PrivateKey;
 use stencil_term::{Config, SurfaceEnv, SurfaceMode, Terminal, Theme};
 use stencil_window::{ClipboardData, Doc, Image};
@@ -47,7 +51,10 @@ use tern::{
 	daemon::{
 		client::{Client, LinkState, Update},
 		identity::Method,
-		remote::{Auth, ConnectError, HostSpec, Options, Unreachable, Way, connect_with, use_relay},
+		remote::{
+			Auth, ConnectError, HostSpec, Options, Unreachable, Way, connect_with, use_relay,
+			use_settings, warm_relay,
+		},
 		wire::{PluginLaunch, Spawn},
 	},
 	layout::Axis,
@@ -93,6 +100,10 @@ struct Server {
 	logins:      Arc<AtomicUsize>,
 	/// Every line of its log so far.
 	log:         Arc<parking_lot::Mutex<Vec<String>>>,
+	/// Where it says, one JSON line per start, how it serves.
+	stdout:      BufReader<ChildStdout>,
+	/// The relay it said it links to when it first started.
+	relay:       serde_json::Value,
 }
 
 impl Server {
@@ -107,6 +118,14 @@ impl Server {
 			}
 			thread::sleep(Duration::from_millis(20));
 		}
+	}
+
+	/// The line it says on standard output when it starts again in place.
+	fn started_again(&mut self) -> serde_json::Value {
+		let mut line = String::new();
+		self.stdout.read_line(&mut line).expect("it starts again");
+		assert!(self.child.try_wait().expect("asks").is_none(), "the same process");
+		serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line:?}: {e}"))
 	}
 
 	/// The first line of its log that `wanted` accepts, once there is one.
@@ -154,7 +173,8 @@ fn launch(command: &mut Command) -> Server {
 		})
 		.expect("spawn");
 	let mut line = String::new();
-	BufReader::new(child.stdout.take().expect("stdout"))
+	let mut stdout = BufReader::new(child.stdout.take().expect("stdout"));
+	stdout
 		.read_line(&mut line)
 		.expect("it says where it listens");
 	let said: serde_json::Value =
@@ -177,6 +197,8 @@ fn launch(command: &mut Command) -> Server {
 			.to_owned(),
 		logins,
 		log,
+		stdout,
+		relay: said["relay"].clone(),
 	}
 }
 
@@ -440,6 +462,8 @@ static RELAY: LazyLock<SharedRelay> = LazyLock::new(|| {
 		.expect("spawn");
 	let relay = rx.recv().expect("the relay starts");
 	use_relay(&relay.url, None).expect("the client dials through the relay");
+	// The relay setting is the default (no file), not the developer's.
+	use_settings(Path::new("/nonexistent/tern-remote-tests"));
 	relay
 });
 
@@ -786,6 +810,312 @@ fn a_host_behind_a_proxy_is_reached_by_endpoint_id_through_the_relay() {
 			&& error.contains(&format!("through the relay {} to endpoint {nobody}", relay.url)),
 		"{error}"
 	);
+}
+
+/// A relay of one test's own, the client told to dial through it and to
+/// read its setting from a `client` directory of the test's: what the relay
+/// saw is this test's alone.
+struct OwnRelay {
+	/// Serves it.
+	_runtime: tokio::runtime::Runtime,
+	relay:    LoopbackRelay,
+	/// Its URL.
+	url:      String,
+	/// The client's `settings.json`.
+	settings: PathBuf,
+}
+
+/// Starts an [`OwnRelay`] for the test in `dir`.
+fn own_relay(dir: &Path) -> OwnRelay {
+	let runtime = tokio::runtime::Runtime::new().expect("runtime");
+	let relay = runtime
+		.block_on(LoopbackRelay::start())
+		.expect("the relay starts");
+	let url = relay.url().to_string();
+	use_relay(&url, None).expect("the client dials through the relay");
+	std::fs::create_dir_all(dir.join("client")).expect("config directory");
+	use_settings(&dir.join("client"));
+	OwnRelay { _runtime: runtime, relay, url, settings: dir.join("client/settings.json") }
+}
+
+/// Writes the relay setting of the `settings.json` at `file`.
+fn set_relay(file: &Path, on: bool) {
+	std::fs::create_dir_all(file.parent().expect("a directory")).expect("config directory");
+	std::fs::write(file, format!(r#"{{"relay":{on}}}"#)).expect("settings");
+}
+
+/// Waits until `done`.
+fn eventually(what: &str, done: impl Fn() -> bool) {
+	let deadline = Instant::now() + WAIT;
+	while !done() {
+		assert!(Instant::now() < deadline, "waited for {what}");
+		thread::sleep(Duration::from_millis(20));
+	}
+}
+
+/// A UDP forwarder on loopback to port `to` that drops everything until
+/// opened: a direct way to a host that answers only from then on.
+fn gated(to: u16) -> (u16, Arc<AtomicBool>) {
+	let front = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("bind"));
+	let port = front.local_addr().expect("address").port();
+	let open = Arc::new(AtomicBool::new(false));
+	let gate = Arc::clone(&open);
+	stencil_thread::Builder::new("udp-gate", stencil_thread::Qos::User)
+		.spawn(move || {
+			let mut backs = std::collections::HashMap::new();
+			let mut buf = vec![0; 1 << 16];
+			while let Ok((n, from)) = front.recv_from(&mut buf) {
+				if !gate.load(Ordering::SeqCst) {
+					continue;
+				}
+				let back = backs.entry(from).or_insert_with(|| {
+					let back = Arc::new(std::net::UdpSocket::bind("127.0.0.1:0").expect("bind"));
+					back.connect(("127.0.0.1", to)).expect("connect");
+					let (replies, front) = (Arc::clone(&back), Arc::clone(&front));
+					stencil_thread::Builder::new("udp-gate-back", stencil_thread::Qos::User)
+						.spawn(move || {
+							let mut buf = vec![0; 1 << 16];
+							while let Ok(n) = replies.recv(&mut buf) {
+								let _ = front.send_to(&buf[..n], from);
+							}
+						})
+						.expect("spawn");
+					back
+				});
+				let _ = back.send(&buf[..n]);
+			}
+		})
+		.expect("spawn");
+	(port, open)
+}
+
+/// A pane on `client` that answers each line typed into it.
+fn answering_pane(client: &Client, pane: u64, dir: &Path) -> Terminal {
+	let script = "echo ready; while read x; do echo got $x; done";
+	let mut term = client.spawn(spawn(pane, dir, "/bin/sh", &["-c", script]), Config::default());
+	wait_for(&mut term, "the pane", |t| t.contains("ready"));
+	term
+}
+
+/// Waits for `client` to lose its link and have it back, then types `word`
+/// into `term`, whose program still runs.
+fn comes_back_with_its_pane(client: &Client, pane: u64, term: &mut Terminal, word: &str) {
+	wait_update(client, "the link coming back", |u| *u == Update::Link(LinkState::Connected));
+	eventually("the pane in sync", || client.in_sync(pane));
+	term.write(format!("{word}\r").as_bytes());
+	let got = format!("got {word}");
+	wait_for(term, "the pane answering", |t| t.contains(&got));
+}
+
+/// A service whose user turned the relay off starts with none, asking
+/// nobody; it refuses a relay named on its command line, and takes `--relay
+/// none`.
+#[test]
+fn a_service_whose_setting_is_off_has_no_relay_and_refuses_one() {
+	let (_tmp, dir) = scratch();
+	authorize(&dir, &[&key(&dir.join("id_me"))]);
+	set_relay(&dir.join("server/settings.json"), false);
+	// Anything the default relay were asked would come through here.
+	let proxy = proxy();
+	let server = serve_env(&dir, 0, &[], &[("HTTPS_PROXY", &proxy.url), ("NO_PROXY", "")]);
+	assert_eq!(server.relay, serde_json::Value::Null);
+	drop(server);
+	assert!(proxy.seen.lock().is_empty(), "{:?}", proxy.seen.lock());
+	assert_eq!(serve(&dir, 0).relay, serde_json::Value::Null);
+
+	let refused = Command::new(checkout::tern())
+		.args(["remote", "serve", "--user", "--listen", "127.0.0.1:0"])
+		.args(["--relay", "http://127.0.0.1:9"])
+		.env("TERN_CONFIG_DIR", dir.join("server"))
+		.env("TERN_DAEMON_SOCKET", dir.join(DAEMON_SOCKET))
+		.output()
+		.expect("tern remote serve");
+	assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+	let said = String::from_utf8_lossy(&refused.stderr);
+	assert!(said.contains("the relay is off in Settings"), "{said}");
+	assert!(said.contains("tern remote serve --help"), "{said}");
+}
+
+/// A proxy that only notes what was asked of it and hangs up: what would
+/// have gone to Stencil's relay, without going there.
+fn trap() -> (String, Arc<parking_lot::Mutex<Vec<String>>>) {
+	let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+	let url = format!("http://{}", listener.local_addr().expect("address"));
+	let asked = Arc::new(parking_lot::Mutex::new(Vec::new()));
+	let noted = Arc::clone(&asked);
+	stencil_thread::Builder::new("proxy-trap", stencil_thread::Qos::User)
+		.spawn(move || {
+			for stream in listener.incoming().map_while(Result::ok) {
+				let mut line = String::new();
+				if BufReader::new(stream).read_line(&mut line).is_ok() {
+					noted.lock().push(line);
+				}
+			}
+		})
+		.expect("spawn");
+	(url, asked)
+}
+
+/// A running service whose setting changes starts again in place, to use the
+/// relay as the setting says now; its client comes back directly each time,
+/// its pane running. A switch turned back at once restarts nothing, and a
+/// burst of writes restarts it once.
+#[test]
+fn a_running_service_follows_its_relay_setting() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let settings = dir.join("server/settings.json");
+	set_relay(&settings, false);
+	// A port of its own: the service listens on it again each start.
+	let port = std::net::UdpSocket::bind("127.0.0.1:0")
+		.and_then(|s| s.local_addr())
+		.expect("a free port")
+		.port();
+	// Its own arguments name no relay, so on it is Stencil's: the proxy keeps
+	// what it says to it here.
+	let (proxy, asked) = trap();
+	let env = [
+		("HTTPS_PROXY", proxy.as_str()),
+		("https_proxy", proxy.as_str()),
+		("NO_PROXY", ""),
+		("no_proxy", ""),
+	];
+	let mut server = serve_env(&dir, port, &["--no-stun", "--no-portmap"], &env);
+	assert_eq!(server.relay, serde_json::Value::Null);
+	let direct = pinned(&dir, &server, None);
+	let (client, welcome) =
+		connect_with(&direct, &options(&dir, &dir.join("id_me"))).expect("logs in");
+	let pane = welcome.ids + 1;
+	let mut term = answering_pane(&client, pane, &dir);
+	assert!(asked.lock().is_empty(), "{:?}", asked.lock());
+
+	set_relay(&settings, true);
+	let said = server.started_again();
+	assert!(
+		said["relay"]
+			.as_str()
+			.is_some_and(|url| url.contains("my.omp.sh")),
+		"{said}"
+	);
+	eventually("the host asking for its relay", || {
+		asked
+			.lock()
+			.iter()
+			.any(|line| line.starts_with("CONNECT my.omp.sh:443"))
+	});
+	comes_back_with_its_pane(&client, pane, &mut term, "on");
+
+	set_relay(&settings, false);
+	assert_eq!(server.started_again()["relay"], serde_json::Value::Null);
+	comes_back_with_its_pane(&client, pane, &mut term, "off");
+
+	let restarts = |server: &Server| {
+		let log = server.log.lock();
+		log.iter()
+			.filter(|line| line.contains("the relay setting changed"))
+			.count()
+	};
+	assert_eq!(restarts(&server), 2);
+	set_relay(&settings, true);
+	set_relay(&settings, false);
+	thread::sleep(Duration::from_secs(2));
+	assert_eq!(restarts(&server), 2, "it ended where it began");
+	set_relay(&settings, true);
+	set_relay(&settings, false);
+	set_relay(&settings, true);
+	assert!(server.started_again()["relay"].is_string());
+	thread::sleep(Duration::from_secs(2));
+	assert_eq!(restarts(&server), 3, "one restart for the burst");
+	client.detach();
+}
+
+/// The refusal of a `--relay` URL holds when a running service starts again:
+/// it leaves the relay and stops, saying why.
+#[test]
+fn a_service_given_a_relay_url_stops_with_the_refusal_when_the_setting_turns_off() {
+	let (_tmp, dir) = scratch();
+	authorize(&dir, &[&key(&dir.join("id_me"))]);
+	let relay = own_relay(&dir);
+	let mut server = serve_env(&dir, 0, &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	set_relay(&dir.join("server/settings.json"), false);
+	server.logged("the refusal", |l| l.contains("the relay is off in Settings"));
+	assert_eq!(server.child.wait().expect("it stops").code(), Some(2));
+	eventually("the host leaving the relay", || relay.relay.links() == 0);
+}
+
+/// A client whose own setting turns off drops its relay link and its
+/// sessions go on directly; on again, it may link again with no restart.
+#[test]
+fn a_client_turning_the_setting_off_drops_its_relay_link_and_goes_direct() {
+	let (_tmp, dir) = scratch();
+	let me = key(&dir.join("id_me"));
+	authorize(&dir, &[&me]);
+	let relay = own_relay(&dir);
+	let server = serve_env(&dir, 0, &["--relay", &relay.url], &[]);
+	server.logged("its relay link up", |l| l.contains("relay link up"));
+	// A direct way that answers only once the setting is off, so the first
+	// login goes through the relay.
+	let (front, open) = gated(server.port);
+	KnownHosts::at(dir.join("known_hosts"))
+		.trust(&format!("127.0.0.1:{front}"), &server.fingerprint)
+		.expect("pin");
+	let spec: HostSpec = server.endpoint_id.parse().expect("an endpoint id");
+	let opts = options(&dir, &dir.join("id_me"));
+	let (client, welcome) = connect_with(&spec, &opts).expect("logs in through the relay");
+	assert_eq!(welcome.identity.acting().from, "relay");
+	let pane = welcome.ids + 1;
+	let mut term = answering_pane(&client, pane, &dir);
+	assert_eq!(relay.relay.links(), 2, "the host's link and this client's");
+
+	open.store(true, Ordering::SeqCst);
+	set_relay(&relay.settings, false);
+	eventually("the client leaving the relay", || relay.relay.links() == 1);
+	comes_back_with_its_pane(&client, pane, &mut term, "again");
+	assert_eq!(relay.relay.links(), 1);
+
+	set_relay(&relay.settings, true);
+	warm_relay(&spec, &opts);
+	eventually("the client linking again", || relay.relay.links() == 2);
+	client.detach();
+}
+
+/// With the setting off, an endpoint id with no way but the relay says so,
+/// and a remembered direct address, the only way back then, outlives a failed
+/// dial.
+#[test]
+fn a_host_with_no_way_but_the_relay_says_it_is_off_and_keeps_its_address() {
+	let (_tmp, dir) = scratch();
+	key(&dir.join("id_me"));
+	let relay = own_relay(&dir);
+	let id = NodeId::from_seed(&[9; 32]).to_string();
+	let spec: HostSpec = id.parse().expect("an endpoint id");
+	let mut opts = options(&dir, &dir.join("id_me"));
+	opts.timeout = Duration::from_secs(2);
+	let why = |opts: &Options| connect_with(&spec, opts).expect_err("no way").to_string();
+
+	set_relay(&relay.settings, false);
+	let said = why(&opts);
+	assert!(said.contains("the relay is off in Settings"), "{said}");
+	assert!(said.contains("no direct address"), "{said}");
+
+	// A client of its own: a process reads each address memo once. TEST-NET-1:
+	// datagrams to it go nowhere.
+	let (_later_tmp, later) = scratch();
+	let stale = "192.0.2.1:9";
+	std::fs::write(later.join("direct_addresses"), format!("{id} {stale}\n")).expect("remembered");
+	let mut opts = options(&later, &dir.join("id_me"));
+	opts.timeout = Duration::from_secs(2);
+	let said = why(&opts);
+	assert!(said.contains("over UDP to 192.0.2.1:9"), "{said}");
+	// The relay is the other way there, and the message says why it is not
+	// taken.
+	assert!(said.contains("Use Stencil's relay is on in Settings › Hosts"), "{said}");
+	thread::sleep(Duration::from_millis(200));
+	let memo = std::fs::read_to_string(later.join("direct_addresses")).expect("memo");
+	assert!(memo.contains(stale), "{memo}");
+	assert_eq!(relay.relay.accepted(), 0);
 }
 
 /// The bound login is negotiated: a current client logs in to a host that

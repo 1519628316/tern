@@ -203,6 +203,33 @@ mod tests {
 	}
 
 	#[test]
+	fn neither_a_plugin_nor_carly_switches_the_relay() {
+		let mut app = settings_app();
+		app.session.settings.relay = false;
+		let size = app.session.settings.font_size;
+		let lua = mlua::Lua::new();
+		let carly = Caller::Carly { origin: tern_carly::Origin::User, turn: 1 };
+		for caller in [Caller::Plugin(String::from("settings-test")), carly] {
+			scoped(&lua, &mut app, &caller, |cx| {
+				lua.globals().set("cx", cx)?;
+				lua.load(
+					r#"
+					local s = cx.settings
+					assert(not pcall(function() s:set("relay", true) end))
+					assert(not pcall(function() s:set("relay", nil) end))
+					assert(not pcall(function() s:set_many({font_size = 31, relay = true}) end))
+					s:set_many({relay = s:get("relay")})
+				"#,
+				)
+				.exec()
+			})
+			.expect("settings Lua");
+			assert!(!app.session.settings.relay);
+			assert_eq!(app.session.settings.font_size, size, "a refused patch applies nothing");
+		}
+	}
+
+	#[test]
 	fn a_plugin_cannot_change_where_the_profile_digest_goes() {
 		let mut app = settings_app();
 		let mine = "https://example.com/intake/a/b";
