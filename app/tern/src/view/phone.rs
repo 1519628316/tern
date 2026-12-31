@@ -2,10 +2,10 @@
 //!
 //! The iOS client ([`CLIENT`], the web client in a phone's or tablet's
 //! browser, or any window a scenario's `phone on` makes one) under
-//! [`COMPACT`] px wide, or filling a foldable phone opened up ([`unfolded`]),
-//! trades its layout's chrome for a phone's
-//! (`html.tn-phone`, `styles/phone.css`; no `lay-*` class applies meanwhile
-//! and [`super::shell::layout`] is `None`):
+//! [`COMPACT`] px wide, or filling a foldable phone opened up ([`unfolded`])
+//! unless Settings › Appearance › Desktop layout when unfolded is on, trades
+//! its layout's chrome for a phone's (`html.tn-phone`, `styles/phone.css`; no
+//! `lay-*` class applies meanwhile and [`super::shell::layout`] is `None`):
 //!
 //! - **The top bar** (`#tn-ph-top`): the menu button, wearing the active tab's
 //!   Deck icon, which opens the drawer — or, in a child page of the focused
@@ -863,9 +863,10 @@ fn wanted(app: &Tern) -> bool {
 /// at least 600 dp across (Android's line for tablet layouts) whose window is
 /// shorter than [`UNFOLDED`] either way, as the software keyboard leaves it.
 /// Too small for the desktop's panes side by side and too wide for
-/// [`COMPACT`], it is a phone held in two hands. A phone on its side (under
-/// 600 dp across) and a tablet keep the desktop layouts. A scenario's `phone
-/// unfolded` stands in for one.
+/// [`COMPACT`], it is a phone held in two hands, unless its user has the
+/// desktop's panes there anyway (`desktop_when_unfolded`, [`wanted`]). A phone
+/// on its side (under 600 dp across) and a tablet keep the desktop layouts. A
+/// scenario's `phone unfolded` stands in for one.
 fn unfolded(app: &Tern) -> bool {
 	#[cfg(target_os = "android")]
 	if let Some(screen) = stencil_platform::android::screen_dp() {
