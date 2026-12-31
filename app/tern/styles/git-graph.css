@@ -576,9 +576,11 @@
 		.kg.has-minimap & {
 			margin-right: 13px;
 		}
-		&:focus,
-		&:focus-visible {
+		&:focus {
 			box-shadow: none;
+		}
+		&:focus-visible {
+			box-shadow: inset 0 0 0 1px var(--accent-ring);
 		}
 		/* the neutral selection plate steps up to --row-cur while the graph holds focus; the keyboard's ring is the
 	   plate's own edge (the house recipe, as the Files tree) */
@@ -822,7 +824,6 @@
 		height: 4px;
 		border-radius: 2px;
 		background: var(--fill-2);
-		animation: kgPulse 1.6s ease-in-out infinite;
 	}
 	.kg-c {
 		&.kg-date {
