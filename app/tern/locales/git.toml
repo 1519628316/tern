@@ -49191,6 +49191,12 @@ en = "The conflict takes the place of your resolution in the working tree."
 [git.dialog.no_undo]
 en = "This can't be undone."
 
+[git.dialog.take_side_title]
+en = "Replace your edits in {value}?"
+
+[git.dialog.take_side_body]
+en = "What was edited there since the conflict is replaced. This can't be undone."
+
 [git.dialog.unsaved_conflicts_title]
 en = "Discard unsaved conflict resolutions?"
 

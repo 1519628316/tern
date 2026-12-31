@@ -15,6 +15,7 @@ use std::{
 };
 
 use stencil_git::{
+	merge::ConflictSide,
 	model::{
 		Change, Commit, DiffRequest, Head, PullMode, ResetMode, ReviewSource, Scope, Snapshot,
 		SubmoduleState, Worktree, WorktreeKind,
@@ -1990,7 +1991,7 @@ fn confirm_delete(
 }
 
 /// `a`, `a and b`, `a, b and c`, or the first three `and N more`.
-fn names_line(names: &[String]) -> String {
+pub(super) fn names_line(names: &[String]) -> String {
 	const SHOWN: usize = 3;
 	match names {
 		[] => String::new(),
@@ -2626,18 +2627,18 @@ pub fn file_in_scope(
 		items.push(item(&take_current_label, Icon::Check, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| {
-				run(app, &o, Op::TakeConflictSide {
-					path: p.clone(),
-					side: stencil_git::merge::ConflictSide::Ours,
+				super::dialog::open(app, &o, Form::TakeSide {
+					paths: vec![p.clone()],
+					side:  ConflictSide::Ours,
 				});
 			}
 		}));
 		items.push(item(&take_incoming_label, Icon::Check, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| {
-				run(app, &o, Op::TakeConflictSide {
-					path: p.clone(),
-					side: stencil_git::merge::ConflictSide::Theirs,
+				super::dialog::open(app, &o, Form::TakeSide {
+					paths: vec![p.clone()],
+					side:  ConflictSide::Theirs,
 				});
 			}
 		}));
@@ -3060,25 +3061,19 @@ pub fn files(
 				items.push(item(&tr!("git.menus.take_current_count", count = n), Icon::Check, {
 					let (o, paths) = (origin.clone(), conflicted.clone());
 					move |app| {
-						for path in &paths {
-							super::run(app, &o, Op::TakeConflictSide {
-								path: path.clone(),
-								side: stencil_git::merge::ConflictSide::Ours,
-							});
-						}
-						app.render();
+						super::dialog::open(app, &o, Form::TakeSide {
+							paths: paths.clone(),
+							side:  ConflictSide::Ours,
+						});
 					}
 				}));
 				items.push(item(&tr!("git.menus.take_incoming_count", count = n), Icon::Check, {
 					let (o, paths) = (origin.clone(), conflicted.clone());
 					move |app| {
-						for path in &paths {
-							super::run(app, &o, Op::TakeConflictSide {
-								path: path.clone(),
-								side: stencil_git::merge::ConflictSide::Theirs,
-							});
-						}
-						app.render();
+						super::dialog::open(app, &o, Form::TakeSide {
+							paths: paths.clone(),
+							side:  ConflictSide::Theirs,
+						});
 					}
 				}));
 				items.push(item(&tr!("git.menus.mark_count_resolved", count = n), Icon::Check, {

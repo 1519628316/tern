@@ -23,6 +23,7 @@ use std::{
 
 use stencil_git::{
 	diagnostics::ssh_url_hint,
+	merge::ConflictSide,
 	model::{DiffRequest, Head, Oid, PullMode, Scope, Snapshot, WorktreeKind, short},
 	ops::{AuthInput, AuthPromptKind, Op},
 	repo::{OpenMode, RepoSession, RowAction, Travel},
@@ -118,6 +119,14 @@ pub enum Form {
 		danger: bool,
 		/// What confirming runs.
 		op:     Op,
+	},
+	/// Confirm resolving conflicted files by taking one side, which replaces
+	/// what was edited in them.
+	TakeSide {
+		/// The conflicted files.
+		paths: Vec<String>,
+		/// The side to take.
+		side:  ConflictSide,
 	},
 	/// Confirm discarding the picked diff rows.
 	DiscardRows,
@@ -1112,6 +1121,21 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			note: no_undo(app, op).then(no_undo_note),
 			..base(if *danger { Icon::Warn } else { Icon::Info }, title, String::new(), action)
 		},
+		Form::TakeSide { paths, side } => Spec {
+			danger: true,
+			body: Some(tr!("git.dialog.take_side_body").into_owned()),
+			..base(
+				Icon::Warn,
+				&tr!("git.dialog.take_side_title", value = super::menus::names_line(paths)),
+				String::new(),
+				&match side {
+					ConflictSide::Ours => tr!("git.merge.take_current"),
+					ConflictSide::Theirs => tr!("git.merge.take_incoming"),
+					ConflictSide::Base => tr!("git.merge.keep_base_version"),
+					ConflictSide::Delete => tr!("git.merge.delete_file"),
+				},
+			)
+		},
 		Form::AiStage => {
 			let n = repo(app).map_or_default(|r| r.snap.working.unstaged().count());
 			Spec {
@@ -1522,6 +1546,7 @@ fn build(app: &mut Tern) {
 		&& !matches!(
 			form,
 			Form::Confirm { .. }
+				| Form::TakeSide { .. }
 				| Form::DiscardRows
 				| Form::UnsavedChanges { .. }
 				| Form::UnsavedConflicts { .. }
@@ -1694,6 +1719,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 			true
 		},
 		Form::Confirm { .. }
+		| Form::TakeSide { .. }
 		| Form::DiscardRows
 		| Form::UnsavedChanges { .. }
 		| Form::UnsavedConflicts { .. }
@@ -2460,6 +2486,8 @@ enum Submit {
 	/// Clone the URL into the directory (on its host), with optional shallow
 	/// depth.
 	Clone(String, Place, Option<u32>),
+	/// Resolve these conflicted files by taking one side.
+	TakeSide { paths: Vec<String>, side: ConflictSide },
 	/// Discard the picked diff rows.
 	DiscardRows,
 	/// Start AI staging with this instruction.
@@ -2655,6 +2683,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			Ok(Submit::Op(Op::Stash((!message.is_empty()).then_some(message))))
 		},
 		Form::Confirm { op, .. } => Ok(Submit::Op(op.clone())),
+		Form::TakeSide { paths, side } => Ok(Submit::TakeSide { paths: paths.clone(), side: *side }),
 		Form::DiscardRows => Ok(Submit::DiscardRows),
 		Form::UnsavedChanges { block, after, .. } => {
 			Ok(Submit::SaveAndContinue { block: *block, after: after.clone() })
@@ -3047,6 +3076,11 @@ fn submit(app: &mut Tern) {
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 		},
 		Submit::Op(op) => super::run(app, &origin, op),
+		Submit::TakeSide { paths, side } => {
+			for path in paths {
+				super::run(app, &origin, Op::TakeConflictSide { path, side });
+			}
+		},
 		Submit::Init(dir) => app.session.repos.init(dir),
 		Submit::Clone(url, dest, depth) => {
 			app.session.repos.clone_repo_with_depth(url, dest, depth);
