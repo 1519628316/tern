@@ -3880,9 +3880,9 @@ fn ripple(
 	}
 }
 
-/// Makes `button`, the close button ending a browser or file block's own
-/// toolbar (`.tn-bar-x`), close block `id` at once, as the header's does;
-/// where the pane wears its header the toolbar's button hides (stage.css).
+/// Makes the close button at the end of a block's own toolbar close pane
+/// `id` as the header's does. Where the header shows, the toolbar button
+/// hides (`.tn-bar-x` in shell.css).
 pub(super) fn closes(doc: &mut Document, button: NodeId, id: u64) {
 	doc.add_class(button, "tn-bar-x");
 	doc.on_event(button, EventKind::PointerDown, |_, ev| ev.stop());
