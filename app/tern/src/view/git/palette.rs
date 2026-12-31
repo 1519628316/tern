@@ -479,46 +479,6 @@ impl Action {
 	}
 }
 
-impl Action {
-	/// Whether this action mutates git repository state (suppressed and blocked
-	/// during an external or unsupported rebase).
-	const fn is_mutating(&self) -> bool {
-		matches!(
-			self,
-			Self::AiStage
-				| Self::StageOpen(_)
-				| Self::Rows(_)
-				| Self::Commit { .. }
-				| Self::CreateBranch
-				| Self::Pull(_)
-				| Self::Push
-				| Self::ForcePush
-				| Self::StageAll
-				| Self::UnstageAll
-				| Self::Stash
-				| Self::StashMessage
-				| Self::PopStash
-				| Self::ApplyStash
-				| Self::ToggleAmend
-				| Self::Undo
-				| Self::Redo
-				| Self::ComposeAi
-				| Self::AddRemote
-				| Self::Continue
-				| Self::Abort
-				| Self::CheckoutCommit(_)
-				| Self::BranchHere(_)
-				| Self::TagHere(_)
-				| Self::CherryPick(_)
-				| Self::Revert(_)
-				| Self::Reset(_, _)
-				| Self::EditMessage
-				| Self::Lfs(_)
-				| Self::Checkout(_)
-		)
-	}
-}
-
 /// One palette row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
@@ -671,7 +631,7 @@ pub struct RepoCtx<'a> {
 	/// Changed working-tree files.
 	pub files:              &'a [WorkingFile],
 	/// Stash entries.
-	pub stashes:            usize,
+	pub stashes:    usize,
 	/// An in-progress merge / rebase / cherry-pick / revert.
 	pub operation:          Option<OperationKind>,
 	/// External or unsupported rebase is active (blocks mutating git actions).

@@ -36,7 +36,7 @@ use stencil_git::{
 	model::{
 		Branch, Commit, Head, Oid, PullMode, ResetMode, Snapshot, Tag as GitTag, WorktreeKind, short,
 	},
-	ops::Op,
+	ops::{Op, StashVerb},
 	repo::{PendingKind, Selection},
 };
 use stencil_hash::{HashMap, HashSet};
@@ -144,7 +144,10 @@ enum PagesAction {
 	OpenForm(Form),
 	OpenBranch(BranchRef),
 	HoldBranch(BranchRef, Vec2),
-	PopStash(usize),
+	PopStash {
+		index:  usize,
+		target: Oid,
+	},
 	Inspect(Oid),
 	HoldStash(usize, Vec2),
 	Jump(Oid),
@@ -438,9 +441,9 @@ fn handle_action(app: &mut Tern, id: u64, action: &PagesAction) {
 			touch::haptic(app, Haptic::Medium);
 			menu(app, Anchor::Point(*point), None, groups);
 		},
-		PagesAction::PopStash(index) => {
-			let index = *index;
-			act(app, id, |app, o| super::run(app, o, Op::StashPop(index)));
+		PagesAction::PopStash { index, target } => {
+			let op = Op::StashEntry { verb: StashVerb::Pop, index: *index, target: target.clone() };
+			act(app, id, |app, o| super::run(app, o, op));
 			touch::haptic(app, Haptic::Success);
 			app.render();
 		},
@@ -1347,6 +1350,7 @@ fn patch_ref(doc: &mut Document, node: NodeId, row: &RefRow) {
 			} else {
 				tr!("git.pages.stash_on_branch", stash = stash, branch = on)
 			};
+			let popped = target.clone();
 			ui!(patch doc, node =>
 				<div class="gp-row gp-stash tp-press" role="button" tabindex="0"
 					on:click={PagesAction::Inspect(target.clone())}
@@ -1365,7 +1369,7 @@ fn patch_ref(doc: &mut Document, node: NodeId, row: &RefRow) {
 					<button class="gp-mini tp-press tp-btn" title={tr!("git.pages.apply_and_drop_this_stash")}
 						on:click={move |doc, ev| {
 							ev.stop();
-							doc.emit(ev.current, PagesAction::PopStash(index));
+							doc.emit(ev.current, PagesAction::PopStash { index, target: popped.clone() });
 						}}>{tr!("git.pages.pop")}</button>
 					<span class="gp-chev"><i:chev-r/></span>
 				</div>
@@ -2218,8 +2222,7 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 }
 
 /// Opens the phone action menu for stash `index` at `point` (used by both the
-/// Refs list and inline stash rows in the graph). Disabled during an external
-/// or unsupported rebase.
+/// Refs list and inline stash rows in the graph).
 pub(super) fn hold_stash(app: &mut Tern, id: u64, index: usize, point: Vec2) {
 	if super::repo(app, id).is_some_and(|r| r.snap.is_unsupported_rebase()) {
 		return;
@@ -2229,12 +2232,22 @@ pub(super) fn hold_stash(app: &mut Tern, id: u64, index: usize, point: Vec2) {
 	menu(app, Anchor::Point(point), None, groups);
 }
 
+/// The commit of stash `index`.
+fn stash_target(app: &Tern, id: u64, index: usize) -> Option<Oid> {
+	let stashes = &super::repo(app, id)?.snap.stashes;
+	stashes
+		.iter()
+		.find(|s| s.index == index)
+		.map(|s| s.target.clone())
+}
+
 /// The actions on stash `index`.
 fn stash_actions(app: &Tern, id: u64, index: usize) -> Vec<Vec<Act>> {
-	let Some(origin) = Origin::block(app, id) else {
+	let (Some(origin), Some(target)) = (Origin::block(app, id), stash_target(app, id, index)) else {
 		return Vec::new();
 	};
-	let run = |op: Op| {
+	let run = |verb: StashVerb| {
+		let op = Op::StashEntry { verb, index, target: target.clone() };
 		let o = origin.clone();
 		move |app: &mut Tern| {
 			super::run(app, &o, op.clone());
@@ -2244,11 +2257,20 @@ fn stash_actions(app: &Tern, id: u64, index: usize) -> Vec<Vec<Act>> {
 	};
 	vec![
 		vec![
-			Act::new(tr!("git.pages.apply"), Icon::Download, run(Op::StashApply(index))),
-			Act::new(tr!("git.pages.pop"), Icon::Rewind, run(Op::StashPop(index))),
+			Act::new(tr!("git.pages.apply"), Icon::Download, run(StashVerb::Apply)),
+			Act::new(tr!("git.pages.pop"), Icon::Rewind, run(StashVerb::Pop)),
 		],
 		vec![
-			Act::new(tr!("git.pages.drop"), Icon::Trash, move |app| drop_stash(app, id, index)).bad(),
+			Act::new(tr!("git.pages.drop"), Icon::Trash, move |app| {
+				// Its index moves when another stash comes or goes.
+				let index = super::repo(app, id)
+					.and_then(|r| r.snap.stashes.iter().find(|s| s.target == target))
+					.map(|s| s.index);
+				if let Some(index) = index {
+					drop_stash(app, id, index);
+				}
+			})
+			.bad(),
 		],
 	]
 }
@@ -2624,6 +2646,8 @@ pub fn drop_stash(app: &mut Tern, id: u64, index: usize) {
 	let Some(stash) = repo.snap.stashes.iter().find(|s| s.index == index) else {
 		return;
 	};
+	let target = stash.target.clone();
+	let entry = move |verb| Op::StashEntry { verb, index, target: target.clone() };
 	let (on, message) = split_stash(&stash.message);
 	let lines = repo
 		.detail
@@ -2654,8 +2678,8 @@ pub fn drop_stash(app: &mut Tern, id: u64, index: usize) {
 		),
 		lines,
 		action: tr!("git.pages.drop_stash", stash = format!("stash@{{{index}}}")),
-		op: (origin, Op::StashDrop(index)),
-		safer: Some((tr!("git.pages.apply_then_drop_pop").into_owned(), Op::StashPop(index))),
+		op: (origin, entry(StashVerb::Drop)),
+		safer: Some((tr!("git.pages.apply_then_drop_pop").into_owned(), entry(StashVerb::Pop))),
 	});
 }
 

@@ -85,7 +85,7 @@ use std::{cell::RefCell, fmt::Write as _, time::Duration};
 use stencil_git::{
 	model::{Oid, PullMode, Scope},
 	notes::Notes,
-	ops::{Op, Outcome},
+	ops::{Op, Outcome, StashVerb},
 	repo::{RepoSession, Selection},
 	repos::{Located, Opening, Place},
 	settings::GitSettings,
@@ -1851,8 +1851,11 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 			| Op::Reset { .. }
 			| Op::Stash(_)
 			| Op::StashFile(_)
+			| Op::StashFiles { .. }
 			| Op::StashPop(_)
 			| Op::StashApply(_)
+			| Op::StashEntry { verb: StashVerb::Pop | StashVerb::Apply, .. }
+			| Op::CreateBranchFromStash { .. }
 			| Op::Pull(_)
 			| Op::Merge(_)
 			| Op::MergeInto { .. }

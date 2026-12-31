@@ -215,17 +215,21 @@ pub enum Form {
 		/// Existing annotation subject/message, if any.
 		message: String,
 	},
-	/// Edit the message of `stash@{index}`.
+	/// Edit the message of a stash.
 	EditStashMessage {
-		/// Stash index.
+		/// Its index when the form opened.
 		index:   usize,
+		/// Its commit.
+		target:  Oid,
 		/// Current stash message.
 		message: String,
 	},
-	/// Create a local branch from `stash@{index}` (`git stash branch`).
+	/// Create a local branch from a stash (`git stash branch`).
 	CreateBranchFromStash {
-		/// Stash index.
-		index: usize,
+		/// Its index when the form opened.
+		index:  usize,
+		/// Its commit.
+		target: Oid,
 	},
 	/// Apply a patch file to the working tree (`git apply`).
 	ApplyPatch,
@@ -976,6 +980,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			Spec {
 				danger: true,
 				body: Some(tr!("git.dialog.the_picked_lines_are_reverted_in").into_owned()),
+				note: (!app.session.settings.git.auto_stash).then(no_undo_note),
 				..base(
 					Icon::Trash,
 					&tr!("git.dialog.discard_count", count = n),
@@ -1135,7 +1140,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			format!("stash@{{{index}}}"),
 			&tr!("git.dialog.save"),
 		),
-		Form::CreateBranchFromStash { index } => Spec {
+		Form::CreateBranchFromStash { index, .. } => Spec {
 			note: Some((Icon::Info, tr!("git.dialog.create_branch_from_stash_note").into_owned())),
 			..base(
 				Icon::Branch,
@@ -1155,6 +1160,25 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			)
 		},
 	}
+}
+
+/// Whether confirming `op` loses uncommitted work without an Undo: with
+/// auto-stash off no backup is taken.
+fn no_undo(app: &Tern, op: &Op) -> bool {
+	!app.session.settings.git.auto_stash
+		&& matches!(
+			op,
+			Op::Discard(_)
+				| Op::DiscardLines { .. }
+				| Op::UnstageAndDiscard(_)
+				| Op::RestoreFilesFromCommit { .. }
+				| Op::DeleteFiles(_)
+		)
+}
+
+/// The note under a confirmation nothing undoes.
+fn no_undo_note() -> (Icon, String) {
+	(Icon::Info, tr!("git.dialog.no_undo").into_owned())
 }
 
 /// Hand the value back to its editor as the provider becomes active.
@@ -2611,20 +2635,20 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			}
 			Ok(Submit::Op(Op::AnnotateTag { name: name.clone(), message }))
 		},
-		Form::EditStashMessage { index, .. } => {
+		Form::EditStashMessage { target, .. } => {
 			let message = value(app, F::Message);
 			if message.is_empty() {
 				return Err(blank(tr!("git.dialog.enter_stash_message")));
 			}
-			Ok(Submit::Op(Op::EditStashMessage { index: *index, message }))
+			Ok(Submit::Op(Op::EditStashMessage { target: target.clone(), message }))
 		},
-		Form::CreateBranchFromStash { index } => {
+		Form::CreateBranchFromStash { target, .. } => {
 			let name = value(app, F::Name);
 			ref_name(&name, &tr!("git.dialog.name_the_branch"))?;
 			if local_exists(&name) {
 				return Err(bad(tr!("git.dialog.a_branch_named_name_already_exists", name = &name)));
 			}
-			Ok(Submit::Op(Op::CreateBranchFromStash { index: *index, name }))
+			Ok(Submit::Op(Op::CreateBranchFromStash { target: target.clone(), name }))
 		},
 		Form::ApplyPatch => {
 			let text = value(app, F::Path);

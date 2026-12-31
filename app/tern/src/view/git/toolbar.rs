@@ -321,22 +321,6 @@ fn act(app: &mut Tern, id: u64, f: impl FnOnce(&mut Tern, &Origin)) {
 
 /// Handles a [`ToolbarAction`] for git block `id`.
 fn on_action(app: &mut Tern, id: u64, action: &ToolbarAction) {
-	if super::repo(app, id).is_some_and(|r| r.snap.is_unsupported_rebase())
-		&& matches!(
-			action,
-			ToolbarAction::Branches
-				| ToolbarAction::Pull
-				| ToolbarAction::PullMenu(_)
-				| ToolbarAction::Push
-				| ToolbarAction::Undo
-				| ToolbarAction::Redo
-				| ToolbarAction::NewBranch
-				| ToolbarAction::Stash
-				| ToolbarAction::PopStash
-				| ToolbarAction::MoreMenu(_)
-		) {
-		return;
-	}
 	match action {
 		ToolbarAction::Back => super::back(app, id),
 		ToolbarAction::Branches => act(app, id, super::palette::branches),

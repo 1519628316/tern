@@ -20,7 +20,7 @@ use stencil_git::{
 		SubmoduleState, Worktree, WorktreeKind,
 	},
 	notes::Level,
-	ops::Op,
+	ops::{Op, StashVerb},
 	repo::{OpenMode, RowAction, Selection},
 };
 use stencil_i18n::tr;
@@ -2302,74 +2302,81 @@ pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
 
 /// The stash menu for `stash@{index}`.
 pub fn stash(app: &mut Tern, origin: &Origin, index: usize, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
-	let stash_entry = app
+	let Some((target, message)) = app
 		.session
 		.repos
 		.get(&origin.root)
 		.and_then(|r| r.snap.stashes.iter().find(|s| s.index == index))
-		.map(|s| (s.target.clone(), s.message.clone()));
-	let target = stash_entry.as_ref().map(|(t, _)| t.clone());
-	let message = stash_entry.map_or_default(|(_, m)| m);
+		.map(|s| (s.target.clone(), s.message.clone()))
+	else {
+		return;
+	};
+	let entry = |verb: StashVerb| Op::StashEntry { verb, index, target: target.clone() };
 	let mut items = vec![
 		item(&tr!("git.menus.apply"), Icon::Download, {
-			let o = origin.clone();
-			move |app| run(app, &o, Op::StashApply(index))
+			let (o, op) = (origin.clone(), entry(StashVerb::Apply));
+			move |app| run(app, &o, op.clone())
 		}),
 		item(&tr!("git.menus.pop"), Icon::Rewind, {
-			let o = origin.clone();
-			move |app| run(app, &o, Op::StashPop(index))
+			let (o, op) = (origin.clone(), entry(StashVerb::Pop));
+			move |app| run(app, &o, op.clone())
 		}),
 		MenuItem::separator(),
 		item(&tr!("git.menus.create_branch_from_stash"), Icon::Branch, {
-			let o = origin.clone();
-			move |app| super::dialog::open(app, &o, Form::CreateBranchFromStash { index })
+			let (o, target) = (origin.clone(), target.clone());
+			move |app| {
+				super::dialog::open(app, &o, Form::CreateBranchFromStash {
+					index,
+					target: target.clone(),
+				});
+			}
 		}),
 		item(&tr!("git.menus.edit_stash_message"), Icon::Pen, {
-			let (o, msg) = (origin.clone(), message);
+			let (o, target) = (origin.clone(), target.clone());
 			move |app| {
-				super::dialog::open(app, &o, Form::EditStashMessage { index, message: msg.clone() });
+				super::dialog::open(app, &o, Form::EditStashMessage {
+					index,
+					target: target.clone(),
+					message: message.clone(),
+				});
 			}
 		}),
 	];
-	if let Some(target) = target {
-		let vis = app
-			.session
-			.settings
-			.git
-			.visibility(&super::repo_settings_key(app, &origin.root));
-		let full_ref = format!("refs/stash/{target}");
-		let is_hidden = vis.is_ref_hidden(&full_ref, None, false);
-		let soloing = vis.is_soloing();
-		items.push(MenuItem::separator());
-		items.push(
-			MenuItem::new(tr!("git.refs.hide_in_graph"))
-				.checked(is_hidden)
-				.disabled(soloing)
-				.on_click({
-					let o = origin.clone();
-					move |doc| {
-						let (o, f_ref) = (o.clone(), full_ref.clone());
-						crate::view::defer(doc, move |app| {
-							super::edit_visibility(app, &o, |v| v.toggle_hide_ref(&f_ref));
-						});
-					}
-				}),
-		);
-	}
+	let dropped = entry(StashVerb::Drop);
+	let vis = app
+		.session
+		.settings
+		.git
+		.visibility(&super::repo_settings_key(app, &origin.root));
+	let full_ref = format!("refs/stash/{target}");
+	let is_hidden = vis.is_ref_hidden(&full_ref, None, false);
+	let soloing = vis.is_soloing();
+	items.push(MenuItem::separator());
+	items.push(
+		MenuItem::new(tr!("git.refs.hide_in_graph"))
+			.checked(is_hidden)
+			.disabled(soloing)
+			.on_click({
+				let o = origin.clone();
+				move |doc| {
+					let (o, f_ref) = (o.clone(), full_ref.clone());
+					crate::view::defer(doc, move |app| {
+						super::edit_visibility(app, &o, |v| v.toggle_hide_ref(&f_ref));
+					});
+				}
+			}),
+	);
 	items.extend([
 		MenuItem::separator(),
 		item(&tr!("git.menus.drop_ellipsis"), Icon::Trash, {
-			let o = origin.clone();
+			let (o, dropped) = (origin.clone(), dropped);
 			move |app| {
 				super::dialog::open(app, &o, Form::Confirm {
 					title:  tr!("git.menus.drop_stash_2", stash = format!("stash@{{{index}}}")),
 					body:   tr!("git.menus.the_stashed_changes_are_deleted").into_owned(),
 					action: tr!("git.menus.drop").into_owned(),
 					danger: true,
-					op:     Op::StashDrop(index),
+					op:     dropped.clone(),
 				});
 			}
 		})
@@ -2379,15 +2386,8 @@ pub fn stash(app: &mut Tern, origin: &Origin, index: usize, x: f32, y: f32) {
 }
 
 /// Batch context menu for multi-selected stashes in the Refs tab.
-pub fn stashes_batch(
-	app: &mut Tern,
-	origin: &Origin,
-	indices: Vec<usize>,
-	targets: Vec<String>,
-	x: f32,
-	y: f32,
-) {
-	if indices.is_empty() {
+pub fn stashes_batch(app: &mut Tern, origin: &Origin, targets: Vec<String>, x: f32, y: f32) {
+	if targets.is_empty() {
 		return;
 	}
 	let vis = app
@@ -2431,7 +2431,7 @@ pub fn stashes_batch(
 	if !items.is_empty() {
 		items.push(MenuItem::separator());
 	}
-	let count = indices.len();
+	let count = targets.len();
 	let label = tr!("git.refs.delete_count_stashes", count = count);
 	let o = origin.clone();
 	items.push(
@@ -2441,7 +2441,7 @@ pub fn stashes_batch(
 				body:   tr!("git.menus.the_stashed_changes_are_deleted").into_owned(),
 				action: tr!("git.menus.drop").into_owned(),
 				danger: true,
-				op:     Op::StashDropMany(indices.clone()),
+				op:     Op::StashDropMany(targets.clone()),
 			});
 		})
 		.danger(),
