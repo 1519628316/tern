@@ -2644,22 +2644,18 @@ pub fn file_in_scope(
 		items.push(item(&take_current_label, Icon::Check, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| {
-				let delete_orig = app.session.settings.git.delete_orig_after_merge;
 				run(app, &o, Op::TakeConflictSide {
 					path: p.clone(),
 					side: stencil_git::merge::ConflictSide::Ours,
-					delete_orig,
 				});
 			}
 		}));
 		items.push(item(&take_incoming_label, Icon::Check, {
 			let (o, p) = (origin.clone(), p.clone());
 			move |app| {
-				let delete_orig = app.session.settings.git.delete_orig_after_merge;
 				run(app, &o, Op::TakeConflictSide {
 					path: p.clone(),
 					side: stencil_git::merge::ConflictSide::Theirs,
-					delete_orig,
 				});
 			}
 		}));
@@ -3048,12 +3044,10 @@ pub fn files(
 				items.push(item(&tr!("git.menus.take_current_count", count = n), Icon::Check, {
 					let (o, paths) = (origin.clone(), conflicted.clone());
 					move |app| {
-						let delete_orig = app.session.settings.git.delete_orig_after_merge;
 						for path in &paths {
 							super::run(app, &o, Op::TakeConflictSide {
 								path: path.clone(),
 								side: stencil_git::merge::ConflictSide::Ours,
-								delete_orig,
 							});
 						}
 						app.render();
@@ -3062,12 +3056,10 @@ pub fn files(
 				items.push(item(&tr!("git.menus.take_incoming_count", count = n), Icon::Check, {
 					let (o, paths) = (origin.clone(), conflicted.clone());
 					move |app| {
-						let delete_orig = app.session.settings.git.delete_orig_after_merge;
 						for path in &paths {
 							super::run(app, &o, Op::TakeConflictSide {
 								path: path.clone(),
 								side: stencil_git::merge::ConflictSide::Theirs,
-								delete_orig,
 							});
 						}
 						app.render();
