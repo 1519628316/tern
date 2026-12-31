@@ -345,6 +345,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
+- Opt in to keep remote hosts awake during active use with `remote_sleep` in the host’s `settings.json`
 
 ### Changed
 

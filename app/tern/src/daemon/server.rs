@@ -162,6 +162,8 @@ mod prompt;
 mod push;
 mod put;
 mod recordings;
+#[cfg(desktop)]
+mod remote_sleep;
 mod reopen;
 mod replay;
 mod restart;
@@ -348,10 +350,9 @@ enum Note {
 	/// The prompt engine has fresh values for panes' bars
 	/// ([`Daemon::prompt_values`]).
 	Prompt,
-	/// `settings.json` changed: whether its user wants the tray icon now
-	/// (read off the loop, [`tray::Tray::of`]).
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	TrayIcon(bool),
+	/// `settings.json` changed; reapply the policies read off the loop.
+	#[cfg(desktop)]
+	HostPolicies { tray: bool, sleep: crate::settings::RemoteSleepSettings },
 	/// A hosted Carly queued replies ([`Daemon::carly_events`]).
 	#[cfg(hosts)]
 	Carly(CarlyKey),
@@ -501,6 +502,9 @@ struct Daemon {
 	sleep_states: HashMap<u64, (bool, bool)>,
 	/// Connections by id.
 	clients:      HashMap<u64, Client>,
+	/// Host sleep policy based on remote connections' last input.
+	#[cfg(desktop)]
+	remote_sleep: remote_sleep::RemoteSleep,
 	/// Waits not answered yet, oldest first.
 	waits:        Vec<Waiter>,
 	/// Window keys, their structures and whose sizes apply.
@@ -895,6 +899,12 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	if process {
 		daemon.sqlites.stage_in_cache();
 	}
+	#[cfg(desktop)]
+	let _settings_watch = if process {
+		host_settings::watch(&daemon.notes)
+	} else {
+		None
+	};
 	// Panes started before any window says (restored ones, scripts') follow
 	// the settings. Take the settings file stamp before reading so a save
 	// racing startup is still picked up on the next `scan_idle`.
@@ -909,9 +919,10 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 	// restored below get theirs again.
 	daemon.prompts.clear_files();
 	daemon.load_plugins(&settings);
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+	#[cfg(desktop)]
 	if process {
-		daemon.tray = tray::Tray::of(socket, settings.tray_icon, &daemon.notes);
+		daemon.tray = tray::Tray::of(socket, settings.tray_icon);
+		daemon.remote_sleep.configure(settings.remote_sleep);
 	}
 	accept(incoming, Arc::clone(&daemon.notes))?;
 	let mut gc_ok = true;
@@ -948,6 +959,8 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		});
 	}
 	let end = daemon.run(wakeup, &claim);
+	#[cfg(desktop)]
+	daemon.remote_sleep.release();
 	daemon.stop_plugins();
 	daemon.tmux_stop();
 	// What the programs showed last is saved for the next daemon to restore:
@@ -1209,6 +1222,8 @@ impl Daemon {
 			retired: HashMap::new(),
 			sleep_states: HashMap::new(),
 			clients: HashMap::new(),
+			#[cfg(desktop)]
+			remote_sleep: remote_sleep::RemoteSleep::default(),
 			waits: Vec::new(),
 			windows: Windows {
 				layouts:    BTreeMap::new(),
@@ -1649,6 +1664,8 @@ impl Daemon {
 			} else {
 				timeout
 			};
+			#[cfg(desktop)]
+			let timeout = self.remote_sleep.wait(Instant::now(), timeout);
 			if !self.wait(&mut wakeup, timeout) {
 				return End::Failed;
 			}
@@ -2496,6 +2513,8 @@ impl Daemon {
 					.insert(id, Client::new(tx, pid, self.local.clone()));
 			},
 			Note::Gone(id) => {
+				#[cfg(desktop)]
+				self.remote_sleep.left(id);
 				if let Some(hub) = &self.hubs.files {
 					hub.leave(id);
 				}
@@ -2689,8 +2708,11 @@ impl Daemon {
 			Note::TmuxControl { helper, events } => self.tmux_control(helper, events),
 			Note::TmuxCc { gateway, pane, ask } => self.cc_asked(gateway, pane, ask),
 			Note::Prompt => self.prompt_values(),
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			Note::TrayIcon(on) => self.tray.want(on),
+			#[cfg(desktop)]
+			Note::HostPolicies { tray, sleep } => {
+				self.tray.want(tray);
+				self.remote_sleep.configure(sleep);
+			},
 			#[cfg(hosts)]
 			Note::Carly(key) => self.carly_events(&key),
 			#[cfg(hosts)]
@@ -2746,7 +2768,10 @@ impl Daemon {
 		.entered();
 		// Nothing but a hello (or `tern whoami`'s question) before the
 		// hello: a connection that skips it is dropped.
-		let greeted = self.clients.get(&from).is_some_and(|c| c.conn.ready);
+		let client = self.clients.get(&from);
+		let greeted = client.is_some_and(|c| c.conn.ready);
+		#[cfg(desktop)]
+		let remote = client.is_some_and(|c| c.conn.kind == ClientKind::Remote);
 		if !greeted && !matches!(request, Request::Hello { .. } | Request::Whoami { .. }) {
 			tracing::warn!(id = from, "daemon request before hello");
 			self.note(Note::Gone(from));
@@ -2783,9 +2808,14 @@ impl Daemon {
 		// What the user does in a pane (keys, pastes, clicks, actions in its
 		// surface) answers the notice it waited with; focus reports, acks and
 		// the pointer's motion do not.
-		if let Some(p) = attention::acted_in(&request).and_then(|pane| self.panes.get_mut(&pane)) {
+		let acted = attention::acted_in(&request);
+		if let Some(p) = acted.and_then(|pane| self.panes.get_mut(&pane)) {
 			p.attention.answered();
 			p.attention.acted(Instant::now());
+		}
+		#[cfg(desktop)]
+		if remote && remote_sleep::user_input(&request, acted.is_some()) {
+			self.remote_sleep.input(from, Instant::now());
 		}
 		// Only user input changes the pane's last typist.
 		match &request {
@@ -3745,6 +3775,12 @@ impl Daemon {
 			client.conn.session_env = None;
 		}
 		client.conn.kind = kind;
+		#[cfg(desktop)]
+		if kind == ClientKind::Remote {
+			self.remote_sleep.joined(id, Instant::now());
+		} else {
+			self.remote_sleep.left(id);
+		}
 		if let Some(identity) = identity {
 			client.conn.identity = identity;
 		}

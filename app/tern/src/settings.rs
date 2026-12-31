@@ -1096,11 +1096,14 @@ pub struct Settings {
 	/// service (`tern remote serve` as root, `/etc/tern/access.toml`).
 	#[side(host)]
 	pub share_sessions:          bool = true,
+	/// Prevent automatic system sleep while a remote client is active on this host.
+	#[section]
+	pub remote_sleep:            RemoteSleepSettings,
 	/// The session daemon shows its icon in the menu bar (macOS) or the
 	/// system tray (Windows, Linux desktops with one) for as long as it
 	/// runs: what its panes do, and Tern's actions without a window
 	/// (`tern tray`, `crate::tray`). The daemon starts and ends that helper
-	/// as this changes (`Settings::saved_tray_icon`).
+	/// as this changes.
 	#[side(host)]
 	pub tray_icon:               bool = true,
 	/// Reconnect to the saved remote hosts, disconnected ones too, when Tern
@@ -1959,25 +1962,20 @@ impl Settings {
 		saved::<Saved>().background_profiling
 	}
 
-	/// The saved [`Settings::tray_icon`] alone, or the default: what the
-	/// session daemon reads again and again to start and end its tray
-	/// helper as the setting changes, without building every setting.
-	#[cfg(native)]
-	pub fn saved_tray_icon() -> bool {
-		/// The one field read of `settings.json`.
-		#[derive(Deserialize)]
-		#[serde(default)]
-		struct Saved {
-			/// [`Settings::tray_icon`].
-			tray_icon: bool,
-		}
-		impl Default for Saved {
-			/// On, as in [`Settings::default`].
-			fn default() -> Self {
-				Self { tray_icon: true }
-			}
-		}
-		saved::<Saved>().tray_icon
+	/// Tray and host sleep policies, re-read by the desktop daemon when the file
+	/// changes.
+	#[cfg(desktop)]
+	pub(crate) fn saved_host_policies() -> (bool, RemoteSleepSettings) {
+		let mut fields = saved::<Map<String, Value>>();
+		let tray = fields
+			.get("tray_icon")
+			.and_then(Value::as_bool)
+			.unwrap_or(true);
+		let sleep = fields
+			.remove("remote_sleep")
+			.and_then(|value| serde_json::from_value(value).ok())
+			.unwrap_or_default();
+		(tray, sleep)
 	}
 
 	/// Reads a pane's first-run answers without waiting for queued window
@@ -2550,6 +2548,20 @@ impl HibernateSettings {
 		self.visible_idle_minutes = self.visible_idle_minutes.min(MAX_HIBERNATE_IDLE_MINUTES);
 		self.min_rss_mb = self.min_rss_mb.min(MAX_HIBERNATE_RSS_MB);
 	}
+}
+
+/// Allow a desktop host to inhibit automatic system sleep during active remote
+/// use.
+#[settings]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteSleepSettings {
+	/// Off unless the host opts in.
+	#[side(host)]
+	pub enabled:      bool = false,
+	/// Minutes since a connection's last input, at least one.
+	#[side(host)]
+	pub idle_minutes: u32 = 45,
 }
 
 pub mod agents;

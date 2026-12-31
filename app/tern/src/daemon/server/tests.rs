@@ -1618,6 +1618,58 @@ fn every_protocol_level_is_welcomed_and_only_the_network_service_names_a_remote_
 	assert_eq!(daemon.clients[&3].conn.kind, ClientKind::Remote);
 }
 
+#[cfg(desktop)]
+#[test]
+fn remote_sleep_counts_remote_input_but_not_automatic_traffic_or_local_input() {
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	daemon.note(Note::HostPolicies {
+		tray:  false,
+		sleep: crate::settings::RemoteSleepSettings { enabled: true, idle_minutes: 1 },
+	});
+	let input = |bytes| Request::Input { pane: 0, bytes: Bytes::from_static(bytes) };
+	let hello = |identity| Request::Hello {
+		version: wire::VERSION,
+		identity,
+		kind: ClientKind::Window,
+		window: String::new(),
+		fresh: false,
+		every: false,
+		native: false,
+	};
+	let _local = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, hello(None)));
+	daemon.note(Note::Request(1, input(b"x")));
+	assert_eq!(daemon.remote_sleep.active_for(Instant::now()), None);
+
+	let _remote = join(&mut daemon, 2);
+	let peer = Identity::chain(
+		Vec::new(),
+		Hop::new("SHA256:k", Method::SshKey, "100.64.0.2", "server", "me"),
+	);
+	daemon.note(Note::Request(2, hello(Some(peer))));
+	assert!(daemon.remote_sleep.active_for(Instant::now()).is_some());
+
+	let now = Instant::now();
+	daemon.remote_sleep.input(2, now - Duration::from_secs(1));
+	let before = daemon.remote_sleep.active_for(now);
+	for request in [
+		Request::Inspect { id: 8 },
+		Request::PaneCredit { pane: 0, bytes: 42 },
+		Request::Screen { id: 1, request: screen::Request::Ack(1) },
+		input(b"\x1b[I"),
+		input(b"\x1b_tsp;e;{\"ev\":\"ack\"}\x1b\\"),
+	] {
+		daemon.note(Note::Request(2, request));
+		assert_eq!(daemon.remote_sleep.active_for(now), before);
+	}
+	daemon.note(Note::Request(2, input(b"x")));
+	assert_eq!(daemon.remote_sleep.active_for(now), Some(Duration::from_mins(1)));
+
+	daemon.note(Note::Gone(2));
+	assert_eq!(daemon.remote_sleep.active_for(now), None);
+}
+
 #[test]
 fn only_a_local_script_says_whom_it_acts_for() {
 	let (_wakeup, notes) = channel().expect("channel");

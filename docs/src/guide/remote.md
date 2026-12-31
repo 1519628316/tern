@@ -169,6 +169,33 @@ From a shell:
 - `tern remote hosts`, `tern remote discover` and `tern remote forget
   ADDRESS` list saved hosts, find hosts nearby and forget one.
 
+### Keeping the host awake
+
+On a macOS, Linux, or Windows host, add this to the host account's
+`settings.json` to prevent automatic system sleep during remote use.
+The setting is off by default.
+
+```json
+{
+  "remote_sleep": {
+    "enabled": true,
+    "idle_minutes": 45
+  }
+}
+```
+
+A new remote connection starts active. Input renews that connection's
+45-minute window (or the configured number of minutes, at least one).
+Output and keepalives do not renew it. When no active connection remains,
+Tern lets the host sleep again without disconnecting idle clients. Input
+can renew the request as long as the host is awake.
+
+The request does not keep the display on or prevent locking or shutdown.
+Linux uses GNOME's suspend inhibitor when available and falls back to
+systemd-logind's sleep inhibitor, which can also block manual suspend.
+OS power policy can override a request, and Tern continues serving if it
+cannot get one.
+
 ### Host keys and endpoint ids
 
 A host proves itself with a post-quantum host key: Ed448 and ML-DSA-44
