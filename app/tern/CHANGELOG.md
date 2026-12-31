@@ -51,6 +51,7 @@ versions (`src/changelog.rs`).
 - The Laravel version prompt reads the installed framework version without running project code, and prompt segments skip special files
 - Toggling, resizing or moving the Files sidebar, side tab bar, widget bar, Agent Inspector or parked pile in one window changed every other window; each window now keeps its own, also after a relaunch
 - On a shared computer, another user could run code in your account when you opened a binary with IDA, Ghidra or Binary Ninja
+- Opening EPUB files with repeated chapter references no longer uses excessive memory
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
