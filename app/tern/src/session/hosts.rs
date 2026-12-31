@@ -1358,24 +1358,7 @@ impl Session {
 	/// name), switches to it and opens its first tab (in the host's home
 	/// directory when it is remote); returns its id.
 	pub fn new_space_on(&mut self, host: HostId, name: Option<String>) -> u64 {
-		let name = name
-			.map(|n| n.trim().to_owned())
-			.filter(|n| !n.is_empty())
-			.unwrap_or_else(|| self.random_name());
-		let id = self.id_on(host);
-		self.spaces.push(Space {
-			id,
-			name,
-			color: None,
-			shared_tab: None,
-			key: super::webdata::space_key(),
-			start_folder: None,
-			locked: false,
-			protected: Vec::new(),
-			folded: false,
-			note: None,
-			park: Park::default(),
-		});
+		let id = self.add_space(host, name);
 		self.switch_space(id);
 		let cwd = if host == LOCAL {
 			self.start_dir()

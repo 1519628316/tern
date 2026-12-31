@@ -1168,6 +1168,23 @@ impl Script {
 		}
 	}
 
+	/// Where a new tab of session `session` starts: its focused block's
+	/// directory; when it has no tab, its Start folder, else the host's
+	/// (`~`).
+	fn tab_cwd(&self, session: u64) -> String {
+		if let Some(at) = self.structure.shown_tab_of(session) {
+			return self.cwd_of(self.structure.tabs[at].focus);
+		}
+		let space = self.structure.spaces.iter().find(|s| s.id == session);
+		crate::settings::Settings::start_folder_for(
+			space.and_then(|s| s.start_folder.as_deref()),
+			&crate::session::home_dir(),
+			|| PathBuf::from("~"),
+		)
+		.to_string_lossy()
+		.into_owned()
+	}
+
 	/// Block `pane`'s directory, for blocks started beside it.
 	fn cwd_of(&self, pane: u64) -> String {
 		self.block(pane, None).cwd
@@ -1337,21 +1354,50 @@ impl Script {
 			if s.structure.spaces.iter().any(|x| x.name == name) {
 				return Err(invalid(format!("a session is already called `{name}`")));
 			}
-			s.structure.spaces.push(SavedSpace {
-				id:           session,
-				name:         name.to_owned(),
-				color:        None,
-				shared_tab:   Some(tab),
-				key:          key.clone(),
-				start_folder: None,
-				locked:       false,
-				protected:    None,
-				folded:       false,
-				note:         None,
-				park:         Park::default(),
-			});
+			s.structure
+				.add_session(session, name, key.clone(), Some(tab));
 			s.structure.open_tab(session, tab, pane.clone());
 			Ok(())
+		})?;
+		Ok(Created { session, tab, block })
+	}
+
+	/// Opens a tab running `launch` in the session `name` names (its id or
+	/// name, any case, as [`Script::session`]), created with that tab as its
+	/// first when there is none. Several scripts doing so at once make one
+	/// session. A session made here keeps its name when its tab is renamed,
+	/// so the next call finds it.
+	///
+	/// # Errors
+	/// When the name is blank or the program cannot start.
+	pub(super) fn new_tab_in_named(
+		&mut self,
+		name: &str,
+		launch: &Launch,
+		words: &[String],
+	) -> io::Result<Created> {
+		let name = name.trim();
+		if name.is_empty() {
+			return Err(invalid("a session needs a name"));
+		}
+		let cwd = self
+			.structure
+			.session_named(name)
+			.map_or_else(|| String::from("~"), |session| self.tab_cwd(session));
+		let made = self.id();
+		let tab = self.id();
+		let pane = self.start(launch, words, cwd, None);
+		let block = pane.id;
+		let key = crate::session::webdata::space_key();
+		let session = self.commit(&[block], |s| {
+			// Looked up again: another client may have made or ended it
+			// meanwhile.
+			let session = s.structure.session_named(name).unwrap_or_else(|| {
+				s.structure.add_session(made, name, key.clone(), None);
+				made
+			});
+			s.structure.open_tab(session, tab, pane.clone());
+			Ok(session)
 		})?;
 		Ok(Created { session, tab, block })
 	}
@@ -1402,20 +1448,10 @@ impl Script {
 		launch: &Launch,
 		words: &[String],
 	) -> io::Result<Created> {
-		let Some(space) = self.structure.spaces.iter().find(|s| s.id == session) else {
+		if self.structure.spaces.iter().all(|s| s.id != session) {
 			return Err(invalid("no such session"));
-		};
-		let cwd = match self.structure.shown_tab_of(session) {
-			Some(at) => self.cwd_of(self.structure.tabs[at].focus),
-			// Nothing to inherit: the session's Start folder, else the host's (`~`).
-			None => crate::settings::Settings::start_folder_for(
-				space.start_folder.as_deref(),
-				&crate::session::home_dir(),
-				|| PathBuf::from("~"),
-			)
-			.to_string_lossy()
-			.into_owned(),
-		};
+		}
+		let cwd = self.tab_cwd(session);
 		let tab = self.id();
 		let pane = self.start(launch, words, cwd, None);
 		let block = pane.id;
@@ -2814,6 +2850,24 @@ impl Structure {
 		self.recent.retain(|&(s, _)| s != space);
 		self.recent.push((space, tab));
 		self.recent.sort_unstable();
+	}
+
+	/// Adds session `id` named `name`, without tabs; `shared_tab` is the tab
+	/// whose name it shares.
+	fn add_session(&mut self, id: u64, name: &str, key: String, shared_tab: Option<u64>) {
+		self.spaces.push(SavedSpace {
+			id,
+			name: name.to_owned(),
+			color: None,
+			shared_tab,
+			key,
+			start_folder: None,
+			locked: false,
+			protected: None,
+			folded: false,
+			note: None,
+			park: Park::default(),
+		});
 	}
 
 	/// Opens tab `tab` in session `space` holding `pane`; a structure that

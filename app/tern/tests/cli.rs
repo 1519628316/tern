@@ -555,7 +555,9 @@ fn structure_edits_made_at_once_all_land() {
 	let new_tab = ["new", "tab", "--json", "--", "sleep", "60"];
 	let split_right = ["split", one.as_str(), "right", "--json", "--", "sleep", "60"];
 	let split_down = ["split", two.as_str(), "down", "--json", "--", "sleep", "60"];
-	let commands: [&[&str]; 6] = [&new_tab, &new_tab, &new_tab, &new_tab, &split_right, &split_down];
+	let named = ["new", "tab", "Profiles", "--create", "--json", "--", "sleep", "60"];
+	let commands: [&[&str]; 8] =
+		[&new_tab, &new_tab, &new_tab, &new_tab, &split_right, &split_down, &named, &named];
 	for round in 0..3 {
 		let children: Vec<Child> = commands
 			.iter()
@@ -581,6 +583,50 @@ fn structure_edits_made_at_once_all_land() {
 		want.sort_unstable();
 		assert_eq!(placed(&d.socket), (want.clone(), Vec::new()), "round {round}");
 	}
+	// Those naming a session that was missing made one between them.
+	let ls = json_of(&d.socket, &["ls", "--json"]);
+	let sessions: Vec<(&str, usize)> = ls["sessions"]
+		.as_array()
+		.expect("sessions")
+		.iter()
+		.map(|s| (s["name"].as_str().expect("a name"), s["tabs"].as_array().expect("tabs").len()))
+		.collect();
+	assert_eq!(sessions, [("work", 15), ("Profiles", 6)], "{ls:#}");
+}
+
+#[test]
+fn new_tab_makes_a_missing_session_only_when_asked() {
+	let d = daemon("create");
+	let (_window, _) = connect(&d.socket);
+	let missing = tern(&d.socket, &["new", "tab", "Profiles", "--", "sleep", "60"]);
+	assert!(!missing.status.success(), "a mistyped session is not made");
+	let unnamed = tern(&d.socket, &["new", "tab", "--create", "--", "sleep", "60"]);
+	assert_eq!(unnamed.status.code(), Some(2), "--create needs a session to make");
+	assert_eq!(placed(&d.socket), (Vec::new(), Vec::new()));
+
+	let create = |name: &str| {
+		json_of(&d.socket, &["new", "tab", name, "--create", "--json", "--", "sleep", "60"])
+	};
+	let first = create("Profiles");
+	// Renaming its only tab leaves the session its name.
+	ok(&d.socket, &["rename", &first["block"].to_string(), "api"]);
+	let second = create("profiles");
+	assert_eq!(first["session"], second["session"]);
+	let ls = json_of(&d.socket, &["ls", "--json"]);
+	let made: Vec<&Value> = ls["sessions"]
+		.as_array()
+		.expect("sessions")
+		.iter()
+		.filter(|s| s["name"] == "Profiles")
+		.collect();
+	assert_eq!(made.len(), 1, "{ls:#}");
+	let blocks: Vec<&Value> = made[0]["tabs"]
+		.as_array()
+		.expect("tabs")
+		.iter()
+		.map(|t| &t["blocks"][0]["id"])
+		.collect();
+	assert_eq!(blocks, [&first["block"], &second["block"]], "no shell beside them: {ls:#}");
 }
 
 /// Waits until `window` hears that Tern restarts.

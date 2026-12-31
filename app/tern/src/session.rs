@@ -3713,11 +3713,23 @@ impl Session {
 	/// Creates and shows a session whose first tab starts in `cwd` (default:
 	/// new-tab directory).
 	pub fn new_space_in(&mut self, name: Option<String>, cwd: Option<PathBuf>) -> u64 {
+		let id = self.add_space(self.current_host(), name);
+		self.switch_space(id);
+		let cwd = cwd.or_else(|| self.tab_dir());
+		self.open_tab(id, cwd);
+		self.share_first_tab_name(id);
+		id
+	}
+
+	/// Adds a space without tabs on host `host`, named `name` (`None` or
+	/// blank: a random two-word name); returns its id. The caller opens its
+	/// first tab.
+	fn add_space(&mut self, host: hosts::HostId, name: Option<String>) -> u64 {
 		let name = name
 			.map(|n| n.trim().to_owned())
 			.filter(|n| !n.is_empty())
 			.unwrap_or_else(|| self.random_name());
-		let id = self.id();
+		let id = self.id_on(host);
 		self.spaces.push(Space {
 			id,
 			name,
@@ -3731,11 +3743,45 @@ impl Session {
 			note: None,
 			park: Park::default(),
 		});
-		self.switch_space(id);
-		let cwd = cwd.or_else(|| self.tab_dir());
-		self.open_tab(id, cwd);
-		self.share_first_tab_name(id);
 		id
+	}
+
+	/// Shows host `host`'s space called `name` (exactly, else in any case)
+	/// and runs `open`, which opens a tab in the current space. A host
+	/// without one gets it, with that tab as its first; the space's name
+	/// stays its own, so renaming that tab does not lose it. When `open`
+	/// opens no tab, the space made for it goes and the window shows what it
+	/// did before.
+	pub fn open_in_named<T>(
+		&mut self,
+		host: hosts::HostId,
+		name: &str,
+		open: impl FnOnce(&mut Self) -> T,
+	) -> T {
+		let name = name.trim();
+		let from = self.space;
+		let spaces = self.host_spaces(host);
+		let found = spaces
+			.iter()
+			.find(|s| s.name == name)
+			.or_else(|| {
+				let lower = name.to_lowercase();
+				spaces.iter().find(|s| s.name.to_lowercase() == lower)
+			})
+			.map(|s| s.id);
+		let id = found.unwrap_or_else(|| self.add_space(host, Some(name.to_owned())));
+		if id != from {
+			self.switch_space(id);
+		}
+		let tabs = self.tabs.len();
+		let opened = open(self);
+		if self.tabs.len() == tabs && id != from {
+			self.switch_space(from);
+			if found.is_none() {
+				self.spaces.retain(|s| s.id != id);
+			}
+		}
+		opened
 	}
 
 	/// Links a just-created session's first tab unless it came with its own

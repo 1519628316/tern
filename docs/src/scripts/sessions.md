@@ -167,6 +167,20 @@ alike:
 | `waiting_input` | A question or permission prompt waits for you, or a prompt could not be delivered. |
 | `idle` | It rests: it finished, failed or never started. |
 | `exited` | Its program exited. `status_changed` never says this; `pane_exited` does. |
+
+## Opening tabs from a shell
+
+`tern new tab [SESSION]` opens a tab in SESSION (its id or name), else in the
+session shown, and fails when there is no such session. With `--create` a
+missing session is made, with this tab as its first:
+
+```text
+$ tern new tab Profiles --create -- omp
+```
+
+Commands run at once make one session between them, and it keeps its name
+when its only tab is renamed.
+
 ## Parking blocks from a shell
 
 `tern park BLOCK` parks a block as Park pane does: it leaves its tab, its

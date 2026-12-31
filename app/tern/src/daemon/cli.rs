@@ -78,7 +78,7 @@ pub(crate) const SYNTAX: [(&str, &str); 54] = [
 	("ls", "tern ls [--json]                          "),
 	("inspect", "tern inspect [--json]                     "),
 	("new", "tern new session NAME [LAUNCH]                "),
-	("new", "tern new tab [SESSION] [--no-agent] [LAUNCH]  "),
+	("new", "tern new tab [SESSION [--create]] [--no-agent] [LAUNCH]  "),
 	("split", "tern split BLOCK right|down [--no-agent] [LAUNCH]  "),
 	("run", "tern run BLOCK COMMAND...                 "),
 	("move", "tern move BLOCK below|above|left-of|right-of BLOCK"),
@@ -311,6 +311,9 @@ const VALUED: [&str; 18] = [
 /// The flags of a block's launch.
 const SESSION_LAUNCH: [&str; 3] = ["--cwd", "--keep-open", "--end-on-success"];
 const LAUNCH: [&str; 4] = ["--cwd", "--keep-open", "--end-on-success", "--no-agent"];
+/// The flags of `tern new tab SESSION`: [`LAUNCH`]'s, and making SESSION
+/// when it is missing.
+const NEW_TAB: [&str; 5] = ["--create", "--cwd", "--keep-open", "--end-on-success", "--no-agent"];
 
 /// Whether `tern <name>` is one of these commands.
 pub fn handles(name: &str) -> bool {
@@ -580,6 +583,15 @@ fn run(name: &str, args: &Args) -> Result<ExitCode, Fail> {
 				args
 					.script()?
 					.new_session_with_args(session, &args.launch(true), &args.command)?;
+			print_created(created, json)?;
+			Ok(ExitCode::SUCCESS)
+		},
+		("new", ["tab", session]) if args.has("--create") => {
+			args.allow(&NEW_TAB)?;
+			let created =
+				args
+					.script()?
+					.new_tab_in_named(session, &args.launch(true), &args.command)?;
 			print_created(created, json)?;
 			Ok(ExitCode::SUCCESS)
 		},
