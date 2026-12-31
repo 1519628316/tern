@@ -279,22 +279,6 @@
 		object-fit: cover;
 	}
 
-	/* omp's .focused is the editor selected by the program, even while e.g. Find has the
-	   keyboard. The grid's input must have it too. Keep the caret's box for IME placement. */
-	.tv:has(> .tv-grid > .tv-input:focus)
-		> .tv-dock
-		> .sf-dock:not(.sf-unfocused, .sf-blurred, .sf-folded)
-		.sf-col[data-role^='omp.editor']:has(> [data-role='omp.composer.line'] > .sf-editor.focused) {
-		background-color: color-mix(in srgb, var(--composer-face), var(--t1) 7%);
-	}
-	.tv:not(:has(> .tv-grid > .tv-input:focus)) > .tv-dock > .sf-dock,
-	.tv > .tv-dock > .sf-dock:is(.sf-unfocused, .sf-blurred) {
-		[data-role='omp.composer.line'] > .sf-editor .sf-caret {
-			visibility: hidden;
-			animation: none;
-		}
-	}
-
 	/* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
    surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The wash
    is an opaque color at --tn-dim's opacity (Settings › Appearance › Panes › Dim unfocused panes, stage.rs), the

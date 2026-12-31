@@ -1262,9 +1262,16 @@ pub(super) fn refresh(app: &mut Tern) {
 	let _span = tracing::trace_span!("keys_publish").entered();
 	// Losing focus need not cause a full stage sync. Give an active composer
 	// the next keystroke if nothing took the keys, before publishing its
-	// bindings.
+	// bindings. An open layer (Settings) keeps Escape, and text selected
+	// outside the pane keeps Ctrl+C; a plain press leaves an empty selection.
 	if app.ui.focused().is_none()
 		&& app.session.window_focused
+		&& app.ui.top_layer().is_none()
+		&& app
+			.ui
+			.input()
+			.selection()
+			.is_none_or(|sel| sel.anchor == sel.focus)
 		&& app
 			.session
 			.focus_id()

@@ -30,6 +30,13 @@ const CTRL_G: &str = if stencil_termview::Keyboard::HOST.is_pc() {
 	"key Control+g"
 };
 
+/// Find as this host's keyboard reports it: ⌘F, or Ctrl+Shift+F on PCs.
+const FIND: &str = if stencil_termview::Keyboard::HOST.is_pc() {
+	"key Meta+Shift+f"
+} else {
+	"key Meta+f"
+};
+
 /// Runs control line `line`; panics on an error.
 fn run(session: &mut Session<Tern>, line: &str) -> Option<Json> {
 	let (result, _) = session.control(line);
@@ -129,12 +136,10 @@ fn keys_typed_as_ctrl_g_opens_the_editor_land_at_the_caret() {
 #[test]
 fn the_composer_recovers_unclaimed_keys_but_leaves_find_in_focus() {
 	let mut session = open_draft("draft-focus");
-	let caret = session.app().ui.query_all(".sf-editor .sf-caret").unwrap()[0];
-	for line in ["key Meta+f", "window-focus off", "window-focus on", "wait 100"] {
+	for line in [FIND, "window-focus off", "window-focus on", "wait 100"] {
 		run(&mut session, line);
 	}
 	let ui = &session.app().ui;
-	assert!(!ui.visible(caret), "no second caret while Find has the keys");
 	assert!(ui.focused().is_some_and(|f| ui.has_class(f, "find-in")));
 
 	run(&mut session, "key Escape");
@@ -142,7 +147,11 @@ fn the_composer_recovers_unclaimed_keys_but_leaves_find_in_focus() {
 	// changing.
 	session.app().ui.blur();
 	run(&mut session, "wait 50");
-	assert!(session.app().ui.visible(caret), "the composer has the caret again");
+	let ui = &session.app().ui;
+	assert!(
+		ui.focused().is_some_and(|f| ui.has_class(f, "tv-input")),
+		"the composer has the keys again"
+	);
 	for line in ["key Meta+a", "type \"x\""] {
 		run(&mut session, line);
 	}
