@@ -479,6 +479,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Uncommitted changes to files under 256 KB offered no unchanged lines to expand in the Git diff
+### Changed
+
+#### Windows
+
+- Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
 
 ## 1.0.6
 
