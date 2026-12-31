@@ -292,7 +292,7 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 			let valid = msg(app, *id).is_some_and(|m| {
 				m.reword
 					.as_ref()
-					.is_some_and(|rw| update_message_enabled(&rw.summary, &rw.body))
+					.is_some_and(|rw| rw.sha == *sha && update_message_enabled(&rw.summary, &rw.body))
 			});
 			if !valid {
 				return true;
@@ -352,7 +352,8 @@ pub struct MessageBox {
 	drag:           Option<(f32, f32, stencil_ui::Zoom)>,
 	/// Ref pill pages past the first opened, and the commit they are of.
 	refs:           Option<(Oid, usize)>,
-	/// Active inline historical reword draft (desktop only).
+	/// Inline historical reword draft (desktop only). One that was edited
+	/// outlives a look at another commit and shows again at its own.
 	reword:         Option<InlineReword>,
 	/// Monotonic stamp for opening inline reword drafts.
 	stamp:          u64,
@@ -431,17 +432,19 @@ impl MessageBox {
 	pub fn reset(&mut self) {
 		self.open = false;
 		self.drag = None;
-		self.reword = None;
-		self.reword_focused = 0;
+		self.reword.take_if(|rw| !rw.dirty);
 	}
 }
 
 /// Closes an active inline historical reword form inside block `id`'s
 /// inspector. Returns `true` if one was open.
 pub fn cancel_inline_reword(app: &mut Tern, id: u64) -> bool {
-	let was_open = msg(app, id).is_some_and(|m| {
-		m.reword_focused = 0;
-		m.reword.take().is_some()
+	let was_open = git::view_mut(app, id).is_some_and(|view| {
+		let Some(super::Frame::Commit(c)) = &view.inspector.shown else {
+			return false;
+		};
+		let m = &mut view.inspector.msg;
+		m.reword.take_if(|rw| rw.sha == c.id).is_some()
 	});
 	if was_open {
 		remount_message(app, id);
@@ -474,9 +477,14 @@ pub fn start_inline_reword(app: &mut Tern, id: u64) {
 	};
 	let sha = c.id.clone();
 	if let Some(m) = msg(app, id) {
-		m.stamp += 1;
-		m.reword_focused = 0;
-		m.reword = Some(InlineReword { sha, summary, body, stamp: m.stamp, hydrated, dirty: false });
+		// Asked for again, an open draft keeps its text and takes the focus.
+		if m.reword.as_ref().is_some_and(|rw| rw.sha == sha) {
+			m.reword_focused = 0;
+		} else {
+			m.stamp += 1;
+			m.reword =
+				Some(InlineReword { sha, summary, body, stamp: m.stamp, hydrated, dirty: false });
+		}
 	}
 	remount_message(app, id);
 }
@@ -872,8 +880,7 @@ fn mount_message(
 		m.sec = sec;
 		if phone || c.descendants.is_none() {
 			if c.descendants.is_none() {
-				m.reword = None;
-				m.reword_focused = 0;
+				m.reword.take_if(|rw| rw.sha == c.id);
 			}
 			None
 		} else {
@@ -1116,8 +1123,6 @@ fn mount_message(
 				app.ui.focus(input);
 			}
 		}
-	} else if let Some(m) = msg(app, id) {
-		m.reword_focused = 0;
 	}
 }
 
