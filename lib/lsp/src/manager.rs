@@ -825,12 +825,12 @@ impl LspManager {
 				}
 				let (tx, rx) = flume::unbounded();
 				let env = host_env(&worker_key.group);
-				let home = env
-					.var(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
-					.map(PathBuf::from)
+				let var = |name: &str| env.var(name);
+				let home = stencil_os::user::Env::new(&var)
+					.home()
 					.filter(|dir| dir.is_absolute());
 				let home = home.as_deref();
-				let zed = crate::registry::zed_languages(home, |name| env.var(name));
+				let zed = crate::registry::zed_languages(home, var);
 				let launch =
 					match resolve_server(&lang, &worker_key.workspace, &config, env.path(), home, &zed) {
 						Ok(spec) => {

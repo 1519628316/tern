@@ -170,6 +170,7 @@ In **Custom server commands**, use a name on the host’s PATH, an absolute path
 or a path from the host’s home folder, e.g. `rust=~/.cargo/bin/rust-analyzer; go=~/go/bin/gopls`.
 The same applies to `servers.*.command` in `settings.json`. Tern expands `~/`
 only at the start of the executable path. Arguments are literal; no shell runs.
+On a Windows host, include the extension, e.g. `~/go/bin/gopls.exe`.
 
 Spaces in your home folder are fine: Tern expands `~/` after splitting the
 command into words. If the path you **type** contains spaces, use
@@ -204,9 +205,9 @@ matching, not syntax highlighting.
 
 With `root_markers`, Tern starts the server in the nearest ancestor containing any listed
 file or directory; `*.ext` stands for any file with that extension. The list also works
-under a built-in server's name, such as `rust-analyzer`. If no marker matches or the list is omitted, Tern uses the language's
-normal markers (`.git` for a new language), then the file's directory. The host that
-owns the file looks for these markers.
+under a built-in server's name, such as `rust-analyzer`. If no marker matches or the list
+is omitted, Tern uses the language's normal markers (`.git` for a new language), then the
+file's directory. The host that owns the file looks for these markers.
 
 A server keeps running for a while after its last file (or plugin query) closes, so reopening
 a file doesn't restart it: 60 seconds by default, up to an hour. Settings › Files & Editor ›

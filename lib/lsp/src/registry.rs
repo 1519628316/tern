@@ -488,6 +488,7 @@ pub(crate) enum ResolveError {
 /// for itself into `zed` ([`zed_languages`]). A configured command is
 /// authoritative; a typo must not silently launch another server. Never
 /// search relative PATH entries (including the workspace via an empty entry).
+/// A command's leading `~/` is `home`, the host's home directory.
 #[cfg(native)]
 pub(crate) fn resolve_server(
 	lang: &str,
