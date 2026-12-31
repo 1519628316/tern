@@ -392,301 +392,299 @@ pub struct Regions {
 /// The app: its document, the session and every mounted view.
 pub struct Tern {
 	/// The document.
-	pub ui: Document,
+	pub ui:                   Document,
 	/// The host endpoint paired with this document at construction.
-	effects: std::rc::Rc<reactive::Channel>,
+	effects:                  std::rc::Rc<reactive::Channel>,
 	/// App state.
-	pub session: Session,
+	pub session:              Session,
 	/// The locale revision last applied to the document and plugins.
-	locale_rev: u64,
+	locale_rev:               u64,
 	/// The last active language tag announced to plugins.
-	last_locale: stencil_i18n::Locale,
+	last_locale:              stencil_i18n::Locale,
 	/// The setting last applied; harness overrides can change independently.
-	language: stencil_i18n::LanguagePref,
+	language:                 stencil_i18n::LanguagePref,
 	/// The applied theme.
-	pub theme: Theme,
+	pub theme:                Theme,
 	/// The system appearance is dark (for [`ThemePref::System`]).
-	pub dark: bool,
+	pub dark:                 bool,
 	/// The system's Reduce Motion setting is on (for
 	/// [`ReduceMotion::System`](crate::settings::ReduceMotion::System)).
-	pub system_motion: bool,
-	/// Last `-stencil-text-snap` state written to the root element.
-	text_snap: bool,
+	pub system_motion:        bool,
 	/// Whether the initial full render is still pending: windowed boot defers
 	/// it until [`Doc::preferences`](stencil_window::Doc::preferences)
 	/// delivers the system appearance so dark-mode launches render once.
 	pub(super) pending_initial_render: bool,
 	/// Mount points.
-	pub regions: Regions,
+	pub regions:              Regions,
 	#[cfg(native)]
 	pub(crate) subscriptions: crate::plugins::cx::cap::Subscriptions,
 	/// What `agents settled` asked the hosts of agents.
 	#[cfg(native)]
-	settled: sessworld::Settled,
+	settled:                  sessworld::Settled,
 	/// Native capabilities feature providers register (`procs`, `board`…),
 	/// reached by plugins only through their declared names.
-	pub(crate) capabilities: tern_plugins::replica::cap::Caps,
+	pub(crate) capabilities:  tern_plugins::replica::cap::Caps,
 	/// Where the window's own providers (`git`, `files`, `db`, `session`,
 	/// `settings`, `clipboard`) answer ([`crate::caps::window`]).
 	#[cfg(native)]
-	pub(crate) cap_backend: std::rc::Rc<crate::caps::window::Window>,
+	pub(crate) cap_backend:   std::rc::Rc<crate::caps::window::Window>,
 	/// A plugin gesture crossed a threshold since the last tick: one light
 	/// impact plays for it ([`touch::haptic`]).
-	pub(crate) replica_feel: std::rc::Rc<std::cell::Cell<bool>>,
+	pub(crate) replica_feel:  std::rc::Rc<std::cell::Cell<bool>>,
 	/// Tab bar refs.
-	pub tabbar: tabbar::Tabbar,
+	pub tabbar:               tabbar::Tabbar,
 	/// The card of the tab under the pointer.
-	pub tabcard: tabcard::TabCard,
+	pub tabcard:              tabcard::TabCard,
 	/// The widget bar, its editor and feeds.
-	pub widgets: widgets::Widgets,
+	pub widgets:              widgets::Widgets,
 	/// The top bar height the window's traffic lights were last centered
 	/// in (window px, [`tabbar::titlebar_height`]).
-	pub lights: Option<f64>,
+	pub lights:               Option<f64>,
 	/// How far the home indicator reaches up into the window (points), as
 	/// `--tn-home` on `<html>` ([`window::set_home_indicator`]).
-	pub home_indicator: f64,
+	pub home_indicator:       f64,
 	/// How far the status bar reaches down into the window (points), as
 	/// `--tn-top` on `<html>` ([`window::set_status_bar`]).
-	pub status_bar: f64,
+	pub status_bar:           f64,
 	/// How far the surface runs on past the window's right edge (points), as
 	/// `--tn-over` on `<html>` ([`window::set_overscan`]).
 	#[cfg(target_os = "ios")]
-	pub overscan: f64,
+	pub overscan:             f64,
 	/// The panes.
-	pub stage: stage::Stage,
+	pub stage:                stage::Stage,
 	/// The ⌘K palette.
-	pub palette: palette::Palette,
+	pub palette:              palette::Palette,
 	/// The find bar.
-	pub find: find::Find,
+	pub find:                 find::Find,
 	/// The project search.
-	pub search: search::Search,
+	pub search:               search::Search,
 	/// The open context menu or rename field.
-	pub menus: menus::Menus,
+	pub menus:                menus::Menus,
 	/// Input under way ([`Input`]).
-	pub input: Input,
+	pub input:                Input,
 	/// ⌘Q or the window asked to quit.
-	pub quit: bool,
+	pub quit:                 bool,
 	/// The running world command's real-time state.
 	#[cfg(native)]
-	pub script: world::Script,
+	pub script:               world::Script,
 	/// Shell calls to the system (open files and links).
-	pub system: stencil_window::system::System,
+	pub system:               stencil_window::system::System,
 	/// Quick pickers (interface style, go to directory, insert path, move
 	/// pane, send a selection to an agent).
-	pub picker: picker::Picker,
+	pub picker:               picker::Picker,
 	/// The agent blocks, the one focused most recently first: where Send
 	/// Selection to Agent goes ([`file::send::note_focus`]).
-	pub agents_seen: Vec<u64>,
+	pub agents_seen:          Vec<u64>,
 	/// The native shell completion popover.
-	pub complete: complete::Complete,
+	pub complete:             complete::Complete,
 	/// A file block's breadcrumb picker.
-	pub crumbs: crumbs::Crumbs,
+	pub crumbs:               crumbs::Crumbs,
 	/// The vertical tab list.
-	pub vtabs: vtabs::Vtabs,
+	pub vtabs:                vtabs::Vtabs,
 	/// The vertical tab column's auto-hide.
-	pub sidebar: sidebar::Sidebar,
+	pub sidebar:              sidebar::Sidebar,
 	/// A pane being dragged to a new place.
-	pub pane_drag: panedrag::PaneDrag,
+	pub pane_drag:            panedrag::PaneDrag,
 	/// A tab being dragged to a new place in its list.
-	pub tab_drag: tabdrag::TabDrag,
+	pub tab_drag:             tabdrag::TabDrag,
 	/// The theme picker.
-	pub theme_picker: theme_picker::ThemePicker,
+	pub theme_picker:         theme_picker::ThemePicker,
 	/// The HUD (glass, gaps).
-	pub hud: hud::Hud,
+	pub hud:                  hud::Hud,
 	/// The colors the window is tinted with (compared, not the catalog
 	/// index: omp's themes reload while Tern runs).
-	pub tint: Option<crate::themes::Variant>,
+	pub tint:                 Option<crate::themes::Variant>,
 	/// The CSS theme laid over [`Self::tint`] ([`crate::themes::Theme::sheet`]).
-	pub overlay: Option<Arc<str>>,
+	pub overlay:              Option<Arc<str>>,
 	/// The needs-attention inbox: its badges and the Notification Center.
-	pub inbox: inbox::Inbox,
+	pub inbox:                inbox::Inbox,
 	/// The notification banners announcing new inbox entries.
-	pub banners: banners::Banners,
+	pub banners:              banners::Banners,
 	/// The system notifications new inbox entries post while Tern is in
 	/// the background.
-	pub notices: notices::Notices,
+	pub notices:              notices::Notices,
 	/// What lets remote hosts notify a phone while Tern is closed: its
 	/// registration, the grants held and a pushed notification's click.
 	#[cfg(native)]
-	pub push: push::View,
+	pub push:                 push::View,
 	/// Pictures another app shared with Tern, waiting for the chat they go
 	/// to ([`received`]).
 	#[cfg(native)]
-	pub received: received::Received,
+	pub received:             received::Received,
 	/// Pane recordings: the clips this window uploads ([`record`]).
-	pub recorder: record::Recorder,
+	pub recorder:             record::Recorder,
 	/// The phone shell's views ([`PhoneUi`]).
-	pub phone_ui: PhoneUi,
+	pub phone_ui:             PhoneUi,
 	/// Tab peek and Mission Control.
-	pub peek: peek::Peek,
+	pub peek:                 peek::Peek,
 	/// Parked panes: the pile and the hand.
-	pub park: park::View,
+	pub park:                 park::View,
 	/// Retained tab frames, shared by both overview levels.
-	pub thumbs: thumbs::Thumbs,
+	pub thumbs:               thumbs::Thumbs,
 	/// Three fingers swiping between tabs.
-	pub tabswipe: tabswipe::TabSwipe,
+	pub tabswipe:             tabswipe::TabSwipe,
 	/// The command log and the History sheet ([`term_history`]).
-	pub history: term_history::History,
+	pub history:              term_history::History,
 	/// The window's wake until the first frame is up (then the session's
 	/// shells start; see [`window`]).
-	pub launch: window::Launch,
+	pub launch:               window::Launch,
 	/// When the window wakes ([`ViewWakes`]).
-	pub wakes: ViewWakes,
+	pub wakes:                ViewWakes,
 	/// The session buttons.
-	pub sessions: sessions::Sessions,
+	pub sessions:             sessions::Sessions,
 	/// The host buttons, popover and Add remote host dialog.
-	pub hosts: hosts::Hosts,
+	pub hosts:                hosts::Hosts,
 	/// The preferences page.
-	pub prefs: prefs::Prefs,
+	pub prefs:                prefs::Prefs,
 	/// The Files pane (the file tree).
-	pub tree: files::TreeView,
+	pub tree:                 files::TreeView,
 	/// The Agent Inspector's column beside the stage.
-	pub insp_dock: inspector_dock::Dock,
+	pub insp_dock:            inspector_dock::Dock,
 	/// The native menu bar ([`window::menu_bar`]).
-	pub bar: stencil_window::Menus,
+	pub bar:                  stencil_window::Menus,
 	/// Secure Keyboard Entry as the window last showed it.
-	pub secure: secure::Secure,
+	pub secure:               secure::Secure,
 	/// The window controls drawn without server-side decorations.
-	pub csd: stencil_kit::chrome::controls::WindowControls,
+	pub csd:                  stencil_kit::chrome::controls::WindowControls,
 	/// Pinching the font size.
-	pub zoom: zoom::Zoom,
+	pub zoom:                 zoom::Zoom,
 	/// Pictures in picture: drags, flights, decks, stash tabs.
-	pub pip: pip::Pips,
+	pub pip:                  pip::Pips,
 	/// The glimpse's scrim and light dismiss.
-	pub glimpse: glimpse::Glimpses,
+	pub glimpse:              glimpse::Glimpses,
 	/// Panes waiting on you summoned to the middle ([`summon`]).
-	pub summon: summon::Summons,
+	pub summon:               summon::Summons,
 	/// What waits on you across every tab and session ([`crate::needs`])
 	/// and its cards ([`needs`]); boxed, `Tern::new` builds it on the heap.
-	pub needs: Box<needs::Needs>,
+	pub needs:                Box<needs::Needs>,
 	/// A chat composer's draft in the editor ([`draft`]).
-	pub draft: draft::DraftEditor,
+	pub draft:                draft::DraftEditor,
 	/// Open files: their documents and the file service.
-	pub files: file::Files,
+	pub files:                file::Files,
 	/// The task-manager blocks' sampler and samples.
-	pub procs: procs::Procs,
+	pub procs:                procs::Procs,
 	/// The SQLite blocks' wake, native dialogs and pending projects.
-	pub sqlite: sqlite::Sqlite,
+	pub sqlite:               sqlite::Sqlite,
 	/// The notebook blocks' wake, native dialogs and image cache.
-	pub notebooks: notebook::Notebooks,
+	pub notebooks:            notebook::Notebooks,
 	/// New board block's look on another host, and plugins' closed boards.
-	pub boards: board::Boards,
+	pub boards:               board::Boards,
 	/// The canvas blocks' links to their hosts' canvases, dialogs and
 	/// closed canvases.
-	pub canvases: canvas::Canvases,
+	pub canvases:             canvas::Canvases,
 	/// The pointer lock and full screen the window holds for its screen
 	/// blocks.
-	pub screen_hold: screen::WindowHold,
+	pub screen_hold:          screen::WindowHold,
 	/// The profile blocks' recordings and file reads.
-	pub profiles: profiler::Profiles,
+	pub profiles:             profiler::Profiles,
 	/// The disassembler blocks' worker sessions and probes.
-	pub disasm: disasm::DisasmManager,
+	pub disasm:               disasm::DisasmManager,
 	/// Shared thumbnail cache and clipboard for Files (Explorer) blocks.
-	pub explorer: explorer::ExplorerManager,
+	pub explorer:             explorer::ExplorerManager,
 	/// What GitHub said, for the GitHub blocks ([`github`]).
-	pub github: crate::github::GitHub,
+	pub github:               crate::github::GitHub,
 	/// A GitHub list waiting for a remote pane's host to name its
 	/// repository ([`github::list`]).
-	pub github_finding: Option<github::Finding>,
+	pub github_finding:       Option<github::Finding>,
 	/// The force-click peek over a file block.
-	pub quicklook: quicklook::QuickLook,
+	pub quicklook:            quicklook::QuickLook,
 	/// A surface image shown large.
-	pub lightbox: lightbox::Lightbox,
+	pub lightbox:             lightbox::Lightbox,
 	/// The logs on their way to the share sheet.
 	#[cfg(native)]
-	pub share_logs: share_logs::ShareLogs,
+	pub share_logs:           share_logs::ShareLogs,
 	/// A surface image being drawn on ([`annotate`]).
-	pub annotator: annotate::Annotator,
+	pub annotator:            annotate::Annotator,
 	/// The media viewers in surfaces' `media` nodes.
-	pub surface_media: surface_media::SurfaceMedia,
+	pub surface_media:        surface_media::SurfaceMedia,
 	/// The file reads surface views asked for.
-	pub surface_reads: surface_read::SurfaceReads,
+	pub surface_reads:        surface_read::SurfaceReads,
 	/// Commit lookups surface views asked for ([`surface_commit`]).
-	pub surface_commits: surface_commit::SurfaceCommits,
+	pub surface_commits:      surface_commit::SurfaceCommits,
 	/// Recordings playing at their recorded pace (`surface-play … paced`).
 	#[cfg(native)]
-	pub plays: surface::Plays,
+	pub plays:                surface::Plays,
 	/// `tern record` recordings playing back (`session-replay`).
 	#[cfg(native)]
-	pub replays: replay::Replays,
+	pub replays:              replay::Replays,
 	/// Shell code blocks' runs ([`runs`]).
-	pub runs: runs::Runs,
+	pub runs:                 runs::Runs,
 	/// Scripts driving browser blocks' pages ([`automation`]).
-	pub automation: automation::Automation,
+	pub automation:           automation::Automation,
 	/// `tern open --wait` commands of the programs this window runs.
 	#[cfg(native)]
-	pub opens: open::Opens,
+	pub opens:                open::Opens,
 	/// ⌘-click on file paths in terminal output.
-	pub links: termlinks::TermLinks,
+	pub links:                termlinks::TermLinks,
 	/// Confirmations of programs' requests and pastes, waiting for answers.
-	pub asks: ask::Asks,
+	pub asks:                 ask::Asks,
 	/// An approved close ([`guard`]), to finish during the host sync.
-	pub close_window: bool,
+	pub close_window:         bool,
 	/// The window's questions and offers about this machine's daemon
 	/// ([`DaemonPrompts`]).
 	#[cfg(native)]
-	pub daemon_ux: DaemonPrompts,
+	pub daemon_ux:            DaemonPrompts,
 	/// The GPUs that stopped responding while windows drew ([`hangs`]).
 	#[cfg(native)]
-	pub hangs: hangs::Hangs,
+	pub hangs:                hangs::Hangs,
 	/// The release notes since the version launched before this one
 	/// ([`crate::changelog`]), waiting to open as a note once the window
 	/// has settled.
-	pub whats_new: Option<String>,
+	pub whats_new:            Option<String>,
 	/// The Stencil account and its sign-in card.
-	pub account: account::View,
+	pub account:              account::View,
 	/// What only a desktop window runs ([`Desktop`]).
 	#[cfg(desktop)]
-	pub desktop: Desktop,
+	pub desktop:              Desktop,
 	/// Report performance issue's recording and the Report issue dialog
 	/// ([`report`]).
 	#[cfg(native)]
-	pub report: report::View,
+	pub report:               report::View,
 	/// The signed-in account's profile picture on its avatars.
-	pub picture: picture::Picture,
+	pub picture:              picture::Picture,
 	/// This window among the process's windows.
-	pub windows: windows::Window,
+	pub windows:              windows::Window,
 	/// This machine's files on their way to a remote host's pane or Carly
 	/// ([`upload`]).
 	#[cfg(native)]
-	pub uploads: upload::Uploads,
+	pub uploads:              upload::Uploads,
 	/// The searches Google predicts for what is typed into browser blocks'
 	/// address fields ([`browser::Predictions`]).
 	#[cfg(native)]
-	pub predictions: browser::Predictions,
+	pub predictions:          browser::Predictions,
 	/// The icons browser blocks' pages name, loaded for their tabs
 	/// ([`favicons::Icons`]).
 	#[cfg(native)]
-	pub icons: favicons::Icons,
+	pub icons:                favicons::Icons,
 	/// The in-app scanner for pairing codes ([`scan`]).
 	#[cfg(native)]
-	pub scan: scan::Sheet,
+	pub scan:                 scan::Sheet,
 	/// The demo computer's guided tour ([`tour`]).
 	#[cfg(unix)]
-	pub tour: tour::Tour,
+	pub tour:                 tour::Tour,
 	/// What the git blocks and the Files pane's git tabs share.
-	pub git: git::Git,
+	pub git:                  git::Git,
 	/// Carly, the assistant: her pill, last answer and agent.
-	pub carly: carly::Carly,
+	pub carly:                carly::Carly,
 	/// The window half of this machine's plugins ([`crate::plugins`]).
-	pub plugins: crate::plugins::Window,
+	pub plugins:              crate::plugins::Window,
 	/// The remote hosts' plugin style sheets ([`plugins::sync_css`]).
-	pub plugin_sheets: plugins::Sheets,
+	pub plugin_sheets:        plugins::Sheets,
 	/// This window among those the grammars' changes re-highlight
 	/// ([`crate::syntaxes`]).
 	#[cfg(native)]
-	pub syntaxes: crate::syntaxes::Listener,
+	pub syntaxes:             crate::syntaxes::Listener,
 	/// The fonts of `tern web serve`'s host a browser tab loads for the
 	/// characters its own lack ([`crate::web::fonts`]).
 	#[cfg(wasm)]
-	pub web_fonts: crate::web::fonts::Fonts,
+	pub web_fonts:            crate::web::fonts::Fonts,
 	/// The browser page driving this document, rather than a daemon.
 	#[cfg(wasm)]
-	pub embed: Option<crate::web::embed::State>,
+	pub embed:                Option<crate::web::embed::State>,
 	/// The session's private home ([`Session::private_home`]). The last field:
 	/// it goes after everything above ended its programs.
 	#[cfg(unix)]
-	_home: Option<Arc<stencil_login::home::Home>>,
+	_home:                    Option<Arc<stencil_login::home::Home>>,
 }
 
 /// The phone shell's views: its top bar and drawer, bottom sheet, agent
@@ -927,7 +925,6 @@ impl Tern {
 			theme: Theme::Light,
 			dark: false,
 			system_motion: false,
-			text_snap: false,
 			pending_initial_render: !initial_render,
 			regions: Regions::default(),
 			#[cfg(native)]
@@ -1330,37 +1327,26 @@ impl Tern {
 		plugins::sync_css(self);
 		phone::apply(self);
 		let root = self.ui.root();
-		let glyphs = prompt_glyphs();
-		let plain_links = self.session.settings.link_click == LinkClick::Click;
-		let touch_select = phone::client(self);
-		let needs_policy = self.ui.context::<TermPolicy>(root).is_none_or(|current| {
-			current.prompt_glyphs != glyphs
-				|| current.plain_links != plain_links
-				|| current.touch_select != touch_select
-				|| !current.custom_paste
-		});
-		if needs_policy {
-			let mut policy = self
-				.ui
-				.context::<TermPolicy>(root)
-				.cloned()
-				.unwrap_or_else(|| TermPolicy {
-					keeps: Some(std::rc::Rc::new(keys::grid_keeps)),
-					pages: Some(std::rc::Rc::new(grid_pages)),
-					holds: Some(std::rc::Rc::new(grid_holds)),
-					take_text: Some(std::rc::Rc::new(grid_text)),
-					hold_gesture: Some(std::rc::Rc::new(grid_hold)),
-					queue_input: Some(std::rc::Rc::new(queue_grid_input)),
-					sending: Some(std::rc::Rc::new(before_grid_send)),
-					select_text: Some(std::rc::Rc::new(grid_select)),
-					..TermPolicy::default()
-				});
-			policy.prompt_glyphs = glyphs;
-			policy.plain_links = plain_links;
-			policy.touch_select = touch_select;
-			policy.custom_paste = true;
-			self.ui.provide(root, policy);
-		}
+		let mut policy = self
+			.ui
+			.context::<TermPolicy>(root)
+			.cloned()
+			.unwrap_or_else(|| TermPolicy {
+				keeps: Some(std::rc::Rc::new(keys::grid_keeps)),
+				pages: Some(std::rc::Rc::new(grid_pages)),
+				holds: Some(std::rc::Rc::new(grid_holds)),
+				take_text: Some(std::rc::Rc::new(grid_text)),
+				hold_gesture: Some(std::rc::Rc::new(grid_hold)),
+				queue_input: Some(std::rc::Rc::new(queue_grid_input)),
+				sending: Some(std::rc::Rc::new(before_grid_send)),
+				select_text: Some(std::rc::Rc::new(grid_select)),
+				..TermPolicy::default()
+			});
+		policy.prompt_glyphs = prompt_glyphs();
+		policy.plain_links = self.session.settings.link_click == LinkClick::Click;
+		policy.touch_select = phone::client(self);
+		policy.custom_paste = true;
+		self.ui.provide(root, policy);
 		true
 	}
 
@@ -1570,10 +1556,6 @@ impl Tern {
 	/// on the root, which elements inherit unless CSS sets their own.
 	fn apply_text_snap(&mut self) {
 		let snap = self.session.settings.snap_text;
-		if self.text_snap == snap {
-			return;
-		}
-		self.text_snap = snap;
 		let root = self.ui.root();
 		let mut style = self.ui.style(root);
 		if snap {
@@ -1591,6 +1573,25 @@ impl Tern {
 		if self.apply_theme(fade) {
 			self.render();
 		}
+	}
+
+	/// Whether the shown theme ([`theme_picker::shown`]) differs from the
+	/// colors or the appearance the window wears.
+	fn theme_differs(&mut self) -> bool {
+		theme_picker::catalog(self);
+		let shown = theme_picker::shown(self);
+		self.session.themes.get(shown).is_some_and(|chosen| {
+			let theme = if chosen.dark {
+				Theme::Dark
+			} else {
+				Theme::Light
+			};
+			self.tint != Some(chosen.variant)
+				|| self.overlay != chosen.sheet
+				|| theme != self.theme
+				|| Theme::current(&self.ui) != theme
+				|| self.ui.preferences().dark != chosen.dark
+		})
 	}
 
 	/// Sets `data-theme` to the shown look's appearance (the picker's
@@ -1613,23 +1614,7 @@ impl Tern {
 	/// motion). No element transitions its colors: a flip restyles once. Out of
 	/// sight the window paints nothing to capture: the change lands at once.
 	pub(crate) fn apply_theme(&mut self, fade: bool) -> bool {
-		theme_picker::catalog(self);
-		let shown = theme_picker::shown(self);
-		let Some(chosen) = self.session.themes.get(shown) else {
-			return false;
-		};
-		let variant = chosen.variant;
-		let theme = if chosen.dark {
-			Theme::Dark
-		} else {
-			Theme::Light
-		};
-		let theme_turned = theme != self.theme || Theme::current(&self.ui) != theme;
-		let scheme_changed = self.ui.preferences().dark != chosen.dark;
-		let tint_changed =
-			self.tint != Some(variant) || self.overlay.as_deref() != chosen.sheet.as_deref();
-		let differs = theme_turned || scheme_changed || tint_changed;
-		if fade && !self.ui.occluded() && self.tint.is_some() && differs {
+		if fade && !self.ui.occluded() && self.tint.is_some() && self.theme_differs() {
 			// One capture covers every change asked for before it lands:
 			// the change applies whatever the shown theme is by then.
 			if !stencil_effects::screen::capture_pending(&self.ui) {
@@ -1641,21 +1626,35 @@ impl Tern {
 			}
 			return false;
 		}
-		let next_sheet = tint_changed.then(|| chosen.sheet.clone());
-		let mut turned = theme_turned;
-		if theme_turned {
+		theme_picker::catalog(self);
+		let shown = theme_picker::shown(self);
+		let Some(chosen) = self.session.themes.get(shown) else {
+			return false;
+		};
+		let (variant, sheet, theme) = (
+			chosen.variant,
+			chosen.sheet.clone(),
+			if chosen.dark {
+				Theme::Dark
+			} else {
+				Theme::Light
+			},
+		);
+		let mut turned = theme != self.theme || Theme::current(&self.ui) != theme;
+		if turned {
 			self.theme = theme;
 			theme.apply(&mut self.ui);
 			git::theme_changed(self);
 		}
-		if scheme_changed {
+		let scheme = theme == Theme::Dark;
+		if self.ui.preferences().dark != scheme {
 			let preferences = self.ui.preferences();
 			self
 				.ui
-				.set_preferences(stencil_ui::Preferences { dark: theme == Theme::Dark, ..preferences });
+				.set_preferences(stencil_ui::Preferences { dark: scheme, ..preferences });
 			turned = true;
 		}
-		if let Some(sheet) = next_sheet {
+		if self.tint != Some(variant) || self.overlay != sheet {
 			self.tint = Some(variant);
 			theme_picker::tint(self, &variant, sheet.as_deref());
 			picker::sync_style(self);
