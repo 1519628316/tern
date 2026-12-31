@@ -2209,8 +2209,9 @@ fn side_button(doc: &mut Document, root: NodeId, ev: &mut Event) {
 /// the shown page through its history instead of reaching the window (which
 /// switches tabs with it), the way `WebKit` reads it: a positive `deltaX`,
 /// which the platform reports as [`SwipeDirection::Left`], goes back
-/// (`WebViewImpl::swipeWithEvent`). A claimed three-finger swipe passes by:
-/// its `Changed` steps come before its end.
+/// (`WebViewImpl::swipeWithEvent`). It claims the swipe only when the history
+/// goes that way. A claimed three-finger swipe passes by: its `Changed` steps
+/// come before its end.
 fn swipe(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if ev.swipe_kind != SwipeKind::Fingers {
 		return;
@@ -2229,12 +2230,17 @@ fn swipe(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	if phased || phase != ScrollPhase::Ended {
 		return;
 	}
-	let nav = match ev.swipe {
-		Some(SwipeDirection::Left) => WebNav::Back,
-		Some(SwipeDirection::Right) => WebNav::Forward,
+	let Some(page) = view_ref(doc, root).map(|view| view.tabs.shown()) else {
+		return;
+	};
+	let (nav, goes) = match ev.swipe {
+		Some(SwipeDirection::Left) => (WebNav::Back, page.back),
+		Some(SwipeDirection::Right) => (WebNav::Forward, page.forward),
 		_ => return,
 	};
-	ev.prevent();
+	if goes {
+		ev.prevent();
+	}
 	ev.stop();
 	go(doc, root, Some(nav));
 }

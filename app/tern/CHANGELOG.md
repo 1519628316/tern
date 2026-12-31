@@ -725,6 +725,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A browser in picture in picture could ignore drags on its resize edges.
+### Fixed
+
+- A file path clicked in a terminal could still open after you chose a menu item, dropped something, swiped with three fingers or clicked a notification
 
 ## 1.0.6
 

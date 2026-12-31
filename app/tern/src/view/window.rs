@@ -2016,6 +2016,9 @@ impl HasSystem for Tern {
 	fn system_event(&mut self, event: &SystemEvent) {
 		self.stage.reclaim_terms(&mut self.session);
 		self.edited();
+		if matches!(event, SystemEvent::NotificationClicked { .. }) {
+			super::termlinks::interrupt(self);
+		}
 		match event {
 			SystemEvent::OpenFiles(paths) => {
 				super::file::open_files(self, paths);

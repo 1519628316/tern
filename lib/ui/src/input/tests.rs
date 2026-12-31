@@ -5153,6 +5153,28 @@ fn three_fingers_swipe_vertically_over_a_scroller_and_swallow_the_discrete_repea
 }
 
 #[test]
+fn an_ended_three_finger_swipe_is_claimed_only_by_a_handler_preventing_it() {
+	use ScrollPhase::{Began, Changed, Ended};
+	let discrete = |direction| InputEvent::Swipe { x: 1.0, y: 1.0, direction };
+	let (mut app, _, item) = swipe_app(true);
+	let body = app.ui.body();
+	app.ui
+		.on(body, EventKind::Swipe, |_: &mut Document, e: &mut Event| {
+			if e.swipe == Some(SwipeDirection::Left) {
+				e.prevent();
+			}
+		});
+	send(&mut app, discrete(SwipeDirection::Left), Some(item));
+	assert!(app.ui.input().swipe_claimed());
+	send(&mut app, discrete(SwipeDirection::Up), Some(item));
+	assert!(!app.ui.input().swipe_claimed(), "nobody acted on it");
+	for (dy, phase) in [(0.0, Began), (200.0, Changed), (0.0, Ended)] {
+		send(&mut app, InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase }, Some(item));
+	}
+	assert!(app.ui.input().swipe_claimed(), "its `Began` was");
+}
+
+#[test]
 fn three_touches_while_two_fingers_scroll_are_no_swipe() {
 	use ScrollPhase::{Began, Changed, Ended};
 	let fingers = |dy, phase| InputEvent::FingerSwipe { x: 1.0, y: 1.0, dx: 0.0, dy, phase };
