@@ -162,6 +162,7 @@ versions (`src/changelog.rs`).
 - The Timewarrior prompt could crash on an incomplete interval starting with a non-ASCII character
 - Opening a program’s settings could crash Tern if a number’s minimum was higher than its maximum
 - Extracting text from a PDF could use excessive memory when a font mapped many characters to long strings
+- Linux: turning the mouse wheel over a browser block scrolls smoothly instead of jumping
 
 #### omp & agent chats
 
