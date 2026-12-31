@@ -169,7 +169,6 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
-- Your account picture now sits at the far right of the tab bar, after Inbox
 - Inactive colored tabs show a tint instead of a dot on desktop; selected tabs in Rail and the vertical list keep their dot, as does the phone drawer
 
 #### Git
