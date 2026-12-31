@@ -315,6 +315,36 @@ mod tests {
 		assert!(page2.annotations().expect("empty annotations").is_empty());
 	}
 
+	fn alphabetic_labels(style: &str, start: u32) -> Vec<String> {
+		let mut pdf = PdfBuilder::new();
+		for _ in 0..3 {
+			pdf.add_object(b"<< /Type /Page /Parent 4 0 R /MediaBox [0 0 612 792] >>");
+		}
+		pdf.add_object(b"<< /Type /Pages /Kids [1 0 R 2 0 R 3 0 R] /Count 3 >>");
+		let catalog = format!(
+			"<< /Type /Catalog /Pages 4 0 R /PageLabels << /Nums [0 << /S /{style} /P (Part-) /St \
+			 {start} >>] >> >>"
+		);
+		let catalog_id = pdf.add_object(catalog.as_bytes());
+		let doc =
+			get_document(pdf.finish(catalog_id, None), DocumentOptions::default()).expect("open PDF");
+		doc.page_labels().expect("page labels")
+	}
+
+	#[test]
+	fn alphabetic_page_labels_repeat_the_letter_after_z() {
+		assert_eq!(alphabetic_labels("A", 26), ["Part-Z", "Part-AA", "Part-BB"]);
+		assert_eq!(alphabetic_labels("a", 52), ["Part-zz", "Part-aaa", "Part-bbb"]);
+	}
+
+	#[test]
+	fn large_alphabetic_page_labels_keep_the_prefix_and_count_in_decimal() {
+		let labels = alphabetic_labels("A", 3999);
+		assert_eq!(labels[0], format!("Part-{}", "U".repeat(154)));
+		assert_eq!(labels[1..], ["Part-4000", "Part-4001"]);
+		assert_eq!(alphabetic_labels("a", 10000), ["Part-10000", "Part-10001", "Part-10002"]);
+	}
+
 	#[test]
 	fn destinations_nest_to_the_depth_limit_and_no_deeper() {
 		let nested =

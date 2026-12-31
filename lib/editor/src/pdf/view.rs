@@ -2522,6 +2522,16 @@ fn submit_password(ui: &mut Document, root: NodeId) {
 	});
 }
 
+/// Prefer an in-range physical number. Otherwise a decimal PDF label
+/// can name a different page; clamp the number only when no label matches.
+fn goto_index(query: &str, pages: usize, labels: Option<&[String]>) -> Option<usize> {
+	let number = query.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+	number
+		.filter(|&i| i < pages)
+		.or_else(|| labels?.iter().position(|s| s.eq_ignore_ascii_case(query)))
+		.or(number)
+}
+
 /// Handles [`FindAction`] emitted by the PDF viewer's [`FindBar`].
 fn on_find_action(ui: &mut Document, root: NodeId, action: &FindAction) -> bool {
 	PdfHandle::from_root(root)
@@ -2544,14 +2554,8 @@ fn on_find_action(ui: &mut Document, root: NodeId, action: &FindAction) -> bool 
 				true
 			},
 			FindAction::SubmitGoto => {
-				let raw = view.find.query(ui).trim().to_owned();
-				if let Ok(page_num) = raw.parse::<usize>()
-					&& page_num >= 1
-				{
-					view.close_find(ui);
-					view.go_to_page(ui, page_num - 1);
-				} else if let Some(labels) = &view.page_labels
-					&& let Some(idx) = labels.iter().position(|l| l.eq_ignore_ascii_case(&raw))
+				if let Some(idx) =
+					goto_index(view.find.query(ui).trim(), view.num_pages(), view.page_labels.as_deref())
 				{
 					view.close_find(ui);
 					view.go_to_page(ui, idx);
@@ -2981,6 +2985,17 @@ mod tests {
 
 	use super::*;
 	use crate::{ContextCommand, EditorSource, FileHandle, FileView, context_command};
+
+	#[test]
+	fn goto_uses_large_numeric_labels_before_clamping() {
+		let labels = ["4000".to_owned(), "1".to_owned(), "Part-A".to_owned()];
+		let goto = |q| goto_index(q, 3, Some(&labels));
+		assert_eq!(goto("4000"), Some(0));
+		assert_eq!(goto("1"), Some(0));
+		assert_eq!(goto("part-a"), Some(2));
+		assert_eq!(goto("4001"), Some(4000));
+		assert_eq!(goto("0"), None);
+	}
 
 	type Menus = Vec<(f32, f32, MenuContext)>;
 
