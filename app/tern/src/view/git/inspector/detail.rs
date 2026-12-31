@@ -141,6 +141,13 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 		},
 		DetailAction::JumpTo(id, commit) => {
 			peek::close_hover(app);
+			if let Some(origin) = Origin::block(app, *id)
+				&& dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::Jump {
+					target: commit.clone(),
+				}) {
+				app.render();
+				return true;
+			}
 			git::with_repo(app, *id, |repo, _| {
 				repo.close_file();
 				repo.jump(commit);
@@ -148,6 +155,12 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 			app.render();
 		},
 		DetailAction::JumpToWip(id) => {
+			if let Some(origin) = Origin::block(app, *id)
+				&& dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::ShowWip)
+			{
+				app.render();
+				return true;
+			}
 			git::with_repo(app, *id, |repo, _| {
 				repo.close_file();
 				repo.select_wip();
