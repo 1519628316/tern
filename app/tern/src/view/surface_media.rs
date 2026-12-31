@@ -1010,8 +1010,11 @@ fn show_bytes(app: &mut Tern, id: u64, bytes: &Arc<[u8]>) {
 		ReadFrom::Disk => return show(app, id, Media::on_disk(kind, &file.path)),
 		ReadFrom::Nowhere => return not_in_browser(app, id),
 		ReadFrom::Memory => {
-			if kind == Kind::Video && bytes.len() as u64 > file::WEB_VIDEO_MAX {
-				return too_large(app, id, bytes.len() as u64, file::WEB_VIDEO_MAX);
+			if kind == Kind::Video {
+				if bytes.len() as u64 > file::WEB_VIDEO_MAX {
+					return too_large(app, id, bytes.len() as u64, file::WEB_VIDEO_MAX);
+				}
+				return show(app, id, Media::VideoBytes(bytes));
 			}
 			h.shot = Some(Arc::clone(bytes));
 			return show(app, id, Media::of(kind, bytes, None));

@@ -1333,9 +1333,12 @@ impl Files {
 		let docs = &self.doc_index;
 		let live =
 			|owner: ReadOwner| !matches!(owner, ReadOwner::Document(id) if !docs.contains_key(&id));
-		self
+		for fetch in self
 			.fetches
-			.retain(|f| !matches!(f.what, Fetching::Read(owner, _) if !live(owner)));
+			.extract_if(.., |f| matches!(f.what, Fetching::Read(owner, _) if !live(owner)))
+		{
+			self.client.cancel_bytes(fetch.ticket);
+		}
 		self.io.retain(|(owner, _)| owner.is_none_or(live));
 	}
 

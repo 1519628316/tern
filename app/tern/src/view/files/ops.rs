@@ -1234,8 +1234,16 @@ pub fn download(app: &mut Tern) {
 	}
 }
 
-/// On web, an entire selection must consist of regular files. Check the
-/// listed kind rather than treating everything that isn't a folder as a file.
+/// Whether the browser can save a tree row listed as `kind`: a file or a
+/// link to one, never a folder, socket or device.
+#[cfg(wasm)]
+pub(super) const fn web_downloadable(kind: stencil_files::listing::Kind) -> bool {
+	use stencil_files::listing::Kind;
+	matches!(kind, Kind::File | Kind::SymlinkFile)
+}
+
+/// The rows Download takes on the web: the whole selection, only when every
+/// row of it is a file.
 #[cfg(wasm)]
 fn web_download_rows(app: &Tern) -> Option<Vec<usize>> {
 	let root = app.session.files.root()?;
@@ -1249,12 +1257,12 @@ fn web_download_rows(app: &Tern) -> Option<Vec<usize>> {
 		.all(|&i| {
 			flat
 				.get(i)
-				.is_some_and(|row| tree.kind(row.tail) == stencil_files::listing::Kind::File)
+				.is_some_and(|row| web_downloadable(tree.kind(row.tail)))
 		})
 		.then_some(rows)
 }
 
-/// Give the selected regular files to the browser's Downloads flow.
+/// Gives the selected files to the browser's Downloads flow.
 #[cfg(wasm)]
 pub fn download(app: &mut Tern) {
 	let files = if super::super::phone::on(app) {

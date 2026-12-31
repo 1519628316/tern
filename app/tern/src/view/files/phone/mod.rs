@@ -1046,7 +1046,7 @@ fn abs(app: &Tern, rel: &[u8]) -> Option<(hosts::HostId, PathBuf)> {
 	Some((root.key.host, root.abs(rel)))
 }
 
-/// The phone's selected regular files for the web client's Download command.
+/// The phone's selected files for the web client's Download command.
 #[cfg(wasm)]
 pub(super) fn download_selection(app: &Tern) -> Option<(&filetree::Root, &[Vec<u8>])> {
 	let root = app.session.files.root()?;
@@ -1060,7 +1060,7 @@ fn is_downloadable(root: &filetree::Root, rel: &[u8]) -> bool {
 	root
 		.tree
 		.resolve(rel)
-		.is_some_and(|node| root.tree.kind(node) == stencil_files::listing::Kind::File)
+		.is_some_and(|node| super::ops::web_downloadable(root.tree.kind(node)))
 }
 
 /// The repository the page follows ([`crate::view::git::focused_root`]),
