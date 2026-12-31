@@ -164,7 +164,9 @@ fn early_refusal(host: &str, job: &Job) -> Option<Event> {
 		Job::MergeConflict { .. } => {
 			failed("merge conflict", &tr!("daemon.client_git_link.resolve_conflicts_there"))
 		},
-		Job::Blame { .. } => failed("blame", &tr!("daemon.client_git_link.show_blame_there")),
+		Job::Blame { .. } => {
+			failed("blame unsupported", &tr!("daemon.client_git_link.show_blame_there"))
+		},
 		Job::Batch { .. } => {
 			failed("range", &tr!("daemon.client_git_link.show_picked_commits_there"))
 		},
