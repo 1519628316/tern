@@ -417,6 +417,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - iPhone and iPad: pages in browser blocks fill the block at every text size, instead of ending short of its right edge or running past it
+- A long question from an omp extension could push its Yes and No out of reach below the chat; its text now scrolls and the answers stay in view
 
 ## 1.0.7
 
