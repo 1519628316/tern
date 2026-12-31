@@ -29,6 +29,7 @@
 //! [`Settings::hyperlinks`]: crate::settings::Settings::hyperlinks
 
 use std::{
+	borrow::Cow,
 	cell::{Cell, RefCell},
 	rc::Rc,
 };
@@ -144,6 +145,15 @@ enum Ask {
 		pastes:  Vec<(u64, Paste)>,
 		/// The clipboard's other flavors ([`Tern::paste_into`]).
 		flavors: Vec<(String, Vec<u8>)>,
+	},
+	/// The caption of files pasted into pane `pane` ([`caption`]): button 0
+	/// pastes `text`, its control codes already made harmless.
+	#[cfg(native)]
+	Caption {
+		/// The pane.
+		pane: u64,
+		/// The caption.
+		text: String,
 	},
 	/// Ending processes: button 0 quits them (button 1 force quits them
 	/// where the box offers both), expanded only once confirmed.
@@ -290,50 +300,113 @@ pub fn hyperlink(app: &mut Tern, url: &str, open: impl FnOnce(&mut Tern) + 'stat
 /// goes to its other shown terminals too, each prepared for its own
 /// program; one question covers them all, asking what the riskiest asks.
 pub fn paste(app: &mut Tern, pane: u64, text: &str, flavors: Vec<(String, Vec<u8>)>) {
+	let panes = std::iter::once(pane).chain(super::broadcast::peers(app, pane));
+	let pastes = prepare_pastes(app, panes, text);
+	confirm_pastes(app, pastes, flavors);
+}
+
+/// A share goes only to the chat chosen for it, even in a broadcasting tab.
+#[cfg(native)]
+pub(super) fn shared_text(app: &mut Tern, pane: u64, text: &str) {
+	let pastes = prepare_pastes(app, std::iter::once(pane), text);
+	confirm_pastes(app, pastes, Vec::new());
+}
+
+fn prepare_pastes(app: &Tern, panes: impl Iterator<Item = u64>, text: &str) -> Vec<(u64, Paste)> {
 	let actions = &app.session.settings.paste;
-	let pastes: Vec<(u64, Paste)> = std::iter::once(pane)
-		.chain(super::broadcast::peers(app, pane))
+	panes
 		.filter_map(|id| {
 			let screen = app.session.pane(id)?.term.as_ref()?.screen();
 			let target = Target { at_prompt: screen.at_prompt(), bracketed: screen.bracketed_paste() };
 			Some((id, paste::prepare(text, actions, target)))
 		})
-		.collect();
-	let (message, detail, buttons) = if pastes
+		.collect()
+}
+
+fn confirm_pastes(app: &mut Tern, pastes: Vec<(u64, Paste)>, flavors: Vec<(String, Vec<u8>)>) {
+	let question = if pastes
 		.iter()
 		.any(|(_, p)| matches!(p, Paste::Dangerous { .. }))
 	{
-		(
-			tr!("stage.ask.the_text_to_paste_holds_control_codes"),
-			tr!("stage.ask.a_program_that_does_not_expect_them"),
-			vec![
-				tr!("stage.ask.sanitize_and_paste"),
-				tr!("stage.ask.paste_anyway"),
-				tr!("stage.ask.cancel"),
-			],
-		)
+		dangerous_paste(&[tr!("stage.ask.sanitize_and_paste"), tr!("stage.ask.paste_anyway")])
 	} else if pastes.iter().any(|(_, p)| matches!(p, Paste::Large(_))) {
-		(
-			tr!("stage.ask.the_text_to_paste_is_very_large"),
-			tr!("stage.ask.pasting_this_much_into_a_shell_can"),
-			vec![tr!("stage.ask.paste"), tr!("stage.ask.cancel")],
-		)
+		large_paste()
 	} else {
 		paste_all(app, pastes, flavors, 0);
 		return;
 	};
-	let cancel = buttons.len() - 1;
-	let question = MessageBox {
+	ask(app, question, Ask::Paste { pastes, flavors });
+}
+
+/// Pastes `text`, the caption of files just pasted into pane `pane`, into
+/// that pane alone ([`Tern::paste_caption`]) through the paste settings, as
+/// [`paste`] does. Where it goes in as input, its control codes only ever go
+/// sanitized: the question about them offers no Paste anyway.
+#[cfg(native)]
+pub fn caption(app: &mut Tern, pane: u64, text: &str) {
+	let Some(screen) = app
+		.session
+		.pane(pane)
+		.and_then(|p| p.term.as_ref())
+		.map(stencil_term::Terminal::screen)
+	else {
+		return;
+	};
+	if !Pane::brackets_caption(screen) {
+		paste(app, pane, text, Vec::new());
+		return;
+	}
+	let target = Target { at_prompt: screen.at_prompt(), bracketed: true };
+	let (question, text) = match paste::prepare(text, &app.session.settings.paste, target) {
+		Paste::Ready(text) => {
+			app.paste_caption(pane, &text);
+			return;
+		},
+		Paste::Dangerous { sanitized, .. } => {
+			(dangerous_paste(&[tr!("stage.ask.sanitize_and_paste")]), sanitized)
+		},
+		Paste::Large(text) => (large_paste(), text),
+	};
+	ask(app, question, Ask::Caption { pane, text });
+}
+
+/// Asks about a paste that holds control codes, offering `choices` and
+/// Cancel.
+fn dangerous_paste(choices: &[Cow<'static, str>]) -> MessageBox {
+	paste_question(
+		&tr!("stage.ask.the_text_to_paste_holds_control_codes"),
+		&tr!("stage.ask.a_program_that_does_not_expect_them"),
+		choices,
+	)
+}
+
+/// Asks about a paste longer than [`paste::LARGE`]: Paste or Cancel.
+fn large_paste() -> MessageBox {
+	paste_question(
+		&tr!("stage.ask.the_text_to_paste_is_very_large"),
+		&tr!("stage.ask.pasting_this_much_into_a_shell_can"),
+		&[tr!("stage.ask.paste")],
+	)
+}
+
+/// Asks whether to allow a paste, for the reason `message` and `detail` give,
+/// offering `choices` and Cancel.
+fn paste_question(message: &str, detail: &str, choices: &[Cow<'static, str>]) -> MessageBox {
+	MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("stage.ask.allow_paste").into_owned()),
-		message:  message.into_owned(),
-		detail:   Some(detail.into_owned()),
-		buttons:  buttons.into_iter().map(String::from).collect(),
+		message:  message.to_owned(),
+		detail:   Some(detail.to_owned()),
+		buttons:  choices
+			.iter()
+			.cloned()
+			.chain([tr!("stage.ask.cancel")])
+			.map(String::from)
+			.collect(),
 		default:  0,
-		cancel:   Some(cancel),
+		cancel:   Some(choices.len()),
 		checkbox: None,
-	};
-	ask(app, question, Ask::Paste { pastes, flavors });
+	}
 }
 
 /// The buttons before Cancel that a paste question about `pastes` shows
@@ -1178,6 +1251,8 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		Ask::Paste { pastes, flavors } if button < paste_choices(&pastes) => {
 			paste_all(app, pastes, flavors, button);
 		},
+		#[cfg(native)]
+		Ask::Caption { pane, text } if button == 0 => app.paste_caption(pane, &text),
 		Ask::Quit { host, targets, force } => {
 			let signal = match (force, button) {
 				(false, 0) => stencil_os::process::Signal::Terminate,

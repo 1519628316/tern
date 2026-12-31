@@ -2916,6 +2916,35 @@ fn wake_preserves_a_multiline_draft_and_non_ascii_caret() {
 	assert_eq!(edit["text"], text);
 }
 
+/// A caption held with its picture while the chat wakes is bracketed as the
+/// woken program asks, never a second paste event.
+#[test]
+fn wake_types_a_held_caption_as_its_program_takes_it() {
+	use super::super::composer;
+	for (modes, caption) in [("\x1b[?2004h\x1b[?5522h", "\x1b[200~look\x1b[201~"), ("", "look")] {
+		let Asleep { mut app, pane, .. } = asleep();
+		let file = omp_chat(&mut app, pane);
+		assert!(composer::insert(&mut app, "unfinished"));
+		app.session
+			.paste_into(pane, "", vec![("image/png".into(), vec![0x89, b'P'])]);
+		app.session.paste_caption(pane, "look");
+		let mut screen = replacement_chat(&file);
+		screen.feed(modes.as_bytes());
+		let (term, rx) = capture_terminal(screen);
+		let p = app.session.pane_mut(pane).unwrap();
+		p.waking = false;
+		p.hibernated = false;
+		p.hibernate_meta = None;
+		p.install_mirror(term);
+		app.session.poll();
+		let bytes: Vec<u8> = rx.drain().flatten().collect();
+		let received = std::str::from_utf8(&bytes).unwrap();
+		let draft = received.find("unfinished");
+		assert!(draft.is_some() && draft < received.find(caption), "{received:?}");
+		assert_eq!(received.contains("\x1b[200~"), !modes.is_empty(), "{received:?}");
+	}
+}
+
 #[test]
 fn wake_replays_each_return_and_the_remaining_draft_off_tab_once_ready() {
 	use super::super::composer;

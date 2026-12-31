@@ -1034,6 +1034,10 @@ versions (`src/changelog.rs`).
 
 - **`/btw` in Antigravity chats**: ask a side question and read the answer in a note, without touching the running turn or the chat
 - Chats can show model logos in a draft and the sent message, with the original symbol for models without a logo.
+#### iOS & Android
+
+- **Share links and text to Tern**: send a web page or selected text from another app to an agent chat, as you can with pictures
+- **New chat in the share chooser**: start an agent with what you share waiting in its prompt
 
 ## 1.0.6
 

@@ -403,6 +403,8 @@ pub enum WakeInput {
 	Move(String),
 	Bytes(Vec<u8>),
 	Paste(String, Vec<(String, Vec<u8>)>),
+	/// The caption of files pasted before it ([`Session::paste_caption`]).
+	Caption(String),
 }
 
 impl WakeInput {
@@ -505,7 +507,7 @@ impl WakeQueue {
 		let queue = self.0.read();
 		matches!(
 			queue.items[queue.restart.unwrap_or_default()..].last(),
-			Some(WakeInput::Bytes(_) | WakeInput::Paste(..))
+			Some(WakeInput::Bytes(_) | WakeInput::Paste(..) | WakeInput::Caption(_))
 		)
 	}
 
@@ -583,6 +585,7 @@ impl WakeQueue {
 					canceled |= !flavors.is_empty();
 					text
 				},
+				WakeInput::Caption(text) => text,
 				WakeInput::Bytes(bytes) => {
 					let Ok(text) = String::from_utf8(bytes) else {
 						canceled = true;
@@ -1033,9 +1036,25 @@ impl Pane {
 		true
 	}
 
+	/// Whether the program on `screen` takes a caption as a bracketed paste:
+	/// it reads pastes itself (mode 5522) and takes bracketed ones too (mode
+	/// 2004).
+	pub(crate) const fn brackets_caption(screen: &stencil_term::Screen) -> bool {
+		screen.paste_events() && screen.bracketed_paste()
+	}
+
+	/// What types `text`, the caption of files just pasted, into the program
+	/// on `screen` that [`Self::brackets_caption`]; `None` for any other. Its
+	/// control codes go as their symbols: written as input, the text has
+	/// nothing else to keep them from ending the bracket.
+	pub(super) fn caption_input(screen: &stencil_term::Screen, text: &str) -> Option<Vec<u8>> {
+		Self::brackets_caption(screen)
+			.then(|| stencil_term::encode_paste(&crate::paste::replace_controls(text), true))
+	}
+
 	/// A dialog can be the prerequisite for the editor becoming sendable.
 	/// Its keystrokes and pastes must go to it, never into a pending prompt.
-	fn prerequisite(surface: &stencil_term::Surface) -> bool {
+	pub(crate) fn prerequisite(surface: &stencil_term::Surface) -> bool {
 		use stencil_term::surface::{Kind, part};
 		let doc = surface.doc();
 		if doc
@@ -1193,6 +1212,10 @@ impl Pane {
 				},
 				WakeInput::Bytes(bytes) => term.write(&bytes),
 				WakeInput::Paste(text, flavors) => term.paste(&text, flavors),
+				WakeInput::Caption(text) => match Self::caption_input(term.screen(), &text) {
+					Some(input) => term.write(&input),
+					None => term.paste(&text, Vec::new()),
+				},
 			}
 		}
 		true
