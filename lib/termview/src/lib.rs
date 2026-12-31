@@ -850,6 +850,17 @@ pub enum BidiMode {
 	Off,
 }
 
+impl BidiMode {
+	/// Whether the rows `screen` shows reorder.
+	const fn reorders(self, screen: &stencil_term::Screen) -> bool {
+		match self {
+			Self::Auto => !screen.alt_screen(),
+			Self::Always => true,
+			Self::Off => false,
+		}
+	}
+}
+
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
 /// `default_pointer_shape`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

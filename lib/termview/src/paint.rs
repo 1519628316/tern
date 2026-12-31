@@ -679,7 +679,7 @@ pub struct Row {
 	pub runs: Option<Vec<Run>>,
 	/// How they map to the ones read, when right-to-left text moved them.
 	bidi:     Option<Bidi>,
-	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
+	/// Where [`Row::set_from_with`] read the runs (`None`: set otherwise).
 	source:   Option<Source>,
 	/// How the row reorders its runs, when last set.
 	mode:     RowMode,
@@ -733,15 +733,9 @@ impl Row {
 		true
 	}
 
-	/// [`Row::set`] with the runs `read` returns, called only when `source`
-	/// is not where the runs shown were read: false when they are unchanged.
-	pub fn set_from(&mut self, source: Source, read: impl FnOnce() -> Vec<Run>) -> bool {
-		self.set_from_with(source, RowMode::default(), &[], read)
-	}
-
-	/// [`Row::set_from`] with `mode` and the columns marked in `fixed` (OSC 66
-	/// continuation columns); false when both `source` and `mode` are
-	/// unchanged.
+	/// [`Row::set_with`] with the runs `read` returns, called only when
+	/// `source` is not where the runs shown were read or `mode` changed: false
+	/// when they are unchanged.
 	pub fn set_from_with(
 		&mut self,
 		source: Source,
@@ -854,7 +848,8 @@ impl Row {
 			if self.reads_rtl(shown) {
 				shown
 			} else {
-				shown.saturating_add(width(prev))
+				// `prev` is its cell's last column.
+				shown.saturating_add(1)
 			}
 		}
 	}
@@ -1032,7 +1027,8 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
-	// Cells hold text in logical order: no bidi reordering on the grid.
+	// The runs are in drawn order already: only those marked right to left
+	// are laid out that way.
 	let para = ParagraphStyle {
 		white_space: WhiteSpace::Pre,
 		direction: text::Direction::LtrOverride,
@@ -2450,7 +2446,7 @@ mod tests {
 		frame.rows.resize_with(4, Row::default);
 		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
 		for (r, row) in (10..).zip(&mut frame.rows) {
-			row.set_from(Source { stamp: r + 10, abs: r }, || runs(&r.to_string()));
+			row.set_from_with(Source { stamp: r + 10, abs: r }, RowMode::default(), &[], || runs(&r.to_string()));
 		}
 		// Mismatched stamps at the top move nothing.
 		assert!(!frame.align(11, |_| 999));
@@ -2465,7 +2461,7 @@ mod tests {
 		// The rows shifted up keep their cached runs; only the bottom is read.
 		for (r, row) in (11..).zip(&mut frame.rows) {
 			let kept = r < 14;
-			let read = row.set_from(Source { stamp: r + 10, abs: r }, || {
+			let read = row.set_from_with(Source { stamp: r + 10, abs: r }, RowMode::default(), &[], || {
 				assert!(!kept, "abs line {r} is read again");
 				runs(&r.to_string())
 			});

@@ -187,11 +187,7 @@ impl Grid {
 		// A held synchronized update draws the frame it began on.
 		let drawn = screen.shown();
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
-		let reorder = match self.options.bidi {
-			BidiMode::Auto => !screen.alt_screen(),
-			BidiMode::Always => true,
-			BidiMode::Off => false,
-		};
+		let reorder = self.options.bidi.reorders(screen);
 		let input = screen
 			.input_start()
 			.map(|(row, col)| (i64::from(row) - offset, col));
@@ -405,7 +401,7 @@ impl Grid {
 			for ((top, runs, plates), row) in styled.into_iter().zip(&mut frame.rows[n..]) {
 				changed |= match plates {
 					Some(plates) => row.set_shaped(runs, plates),
-					None => row.set(runs),
+					None => row.set_with(runs, RowMode { reorder, input_start: None }, &[]),
 				};
 				tops.push(top);
 			}
@@ -557,12 +553,15 @@ impl Grid {
 		};
 		// The row that holds cursor cell (`r`, `c`), its logical column there
 		// and the one it is drawn at. A composition has a row of its own and
-		// lies where the cells around it are drawn, so does the caret after it.
+		// lies where the cells around it are drawn, so does the caret after it,
+		// which covers the character underneath.
 		let cell = |(r, c): (u16, u16)| {
 			let under = usize::from(r);
 			let shown = |row: usize| frame.rows.get(row).map_or(c, |row| row.shown(c));
 			match (composed, frame.composed) {
-				(Some((_, start, end, _)), Some(own)) if c >= start && c <= end => {
+				(Some((_, start, end, _)), Some(own))
+					if c >= start && (c < end || frame.rows[own].caret(start, c) != c) =>
+				{
 					(own, c, frame.rows[own].caret(start, c))
 				},
 				(Some(_), _) => {

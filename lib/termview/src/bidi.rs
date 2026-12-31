@@ -257,17 +257,16 @@ fn order(cells: &mut [Cell<'_>], command: bool) {
 /// right to left as a whole: never for a prompt or command line, otherwise
 /// when no other letter comes before that one, or when prose that only starts
 /// with foreign words is mostly right to left (a wrapped line starts with any
-/// word of its paragraph). `command` marks a shell's input line, which reads
-/// left to right from its first strong letter.
+/// word of its paragraph). `command` marks a shell's input line, which always
+/// reads left to right.
 fn reads_rtl(text: &str, first: usize, command: bool) -> bool {
 	let ltr = |c: char| strong(c) == Some(Direction::Ltr);
 	let lead = &text[..first];
-	if lead.contains(COMMAND) {
+	if command || lead.contains(COMMAND) {
 		return false;
 	}
 	!lead.contains(ltr)
-		|| !command
-			&& text.chars().filter(|&c| is_rtl(c)).count() > text.chars().filter(|&c| ltr(c)).count()
+		|| text.chars().filter(|&c| is_rtl(c)).count() > text.chars().filter(|&c| ltr(c)).count()
 }
 
 /// The part of `run` that `cells[range]` hold, at the columns they show at.
@@ -730,6 +729,9 @@ mod tests {
 		assert_eq!(drawn_of(&screen, 1), "$ ls בא");
 		screen.feed("גדה".as_bytes());
 		assert_eq!(drawn_of(&screen, 1), "$ ls הדגבא");
+		// Nor does one that starts right to left.
+		screen.feed("\r\n\x1b]133;A\x07$ \x1b]133;B\x07אב x".as_bytes());
+		assert_eq!(drawn_of(&screen, 2), "$ בא x");
 		// Without a shell input boundary the prose policy still reads a
 		// right-to-left-only line right to left.
 		assert_eq!(drawn("ls אבגדה"), "הדגבא ls");

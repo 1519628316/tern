@@ -43,8 +43,8 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics,
-	paint::{Frame, Row, Source},
+	BidiMode, Metrics,
+	paint::{Frame, Row, RowMode, Source},
 	pathlink::{self, Found, MAX_ROWS},
 	pointer::shown_scale,
 };
@@ -158,6 +158,8 @@ impl Blanks {
 struct Inner {
 	/// A mirrored screen has only a viewport; paint its changed rows by stamp.
 	mirrored: bool,
+	/// Whether the mirrored rows show right-to-left text in reading order.
+	reorder:  bool,
 	/// The output, parsed.
 	screen:   Screen,
 	/// The cell size, once set (the painted [`Frame`]'s too).
@@ -201,6 +203,7 @@ impl Mini {
 		let tab_width = NonZeroU8::new(tab_width).unwrap_or(NonZeroU8::MIN);
 		let inner = Rc::new(RefCell::new(Inner {
 			mirrored: false,
+			reorder: true,
 			screen: screen(80, tab_width),
 			metrics: None,
 			rows_el,
@@ -234,12 +237,14 @@ impl Mini {
 	}
 
 	/// Show a live terminal's current viewport without attaching an input
-	/// route. Its cells are mirrored; the selection belongs to this view.
-	pub fn mirror(&mut self, doc: &mut Document, source: &Screen) {
+	/// route. Its cells are mirrored, right-to-left text ordered as `bidi`
+	/// says for that terminal; the selection belongs to this view.
+	pub fn mirror(&mut self, doc: &mut Document, source: &Screen, bidi: BidiMode) {
 		{
 			let mut inner = self.inner.borrow_mut();
 			inner.screen.mirror_cells(source);
 			inner.mirrored = true;
+			inner.reorder = bidi.reorders(source);
 			inner.stale = true;
 			let recolor = doc
 				.painted_mut::<Frame>(inner.rows_el)
@@ -460,6 +465,7 @@ impl Inner {
 		let (first, count) = self.window;
 		if self.mirrored {
 			let screen = self.screen.shown();
+			let mode = RowMode { reorder: self.reorder, input_start: None };
 			let changed = doc
 				.painted_mut::<Frame>(self.rows_el)
 				.is_some_and(|mut frame| {
@@ -467,8 +473,10 @@ impl Inner {
 					frame.rows.resize_with(count, Row::default);
 					for (i, row) in frame.rows.iter_mut().enumerate() {
 						let at = u16::try_from(first + i).expect("visible row");
-						changed |= row.set_from(
+						changed |= row.set_from_with(
 							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) },
+							mode,
+							&[],
 							|| screen.runs(at),
 						);
 					}
@@ -832,7 +840,7 @@ mod tests {
 		let (mut doc, mut mini) = mounted();
 		let mut source = Screen::new(12, 3);
 		source.feed(b"alpha beta\r\nsecond");
-		mini.mirror(&mut doc, &source);
+		mini.mirror(&mut doc, &source, BidiMode::Auto);
 		let cells = cells(&mini);
 		let (from, to) = cells.word(at(12, 0, 7));
 		assert_eq!((from, to), (at(12, 0, 6), at(12, 0, 10)));
