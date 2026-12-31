@@ -1248,6 +1248,20 @@ pub(super) fn refresh(app: &mut Tern) {
 		return;
 	}
 	let _span = tracing::trace_span!("keys_publish").entered();
+	// Losing focus need not cause a full stage sync. Give an active composer
+	// the next keystroke if nothing took the keys, before publishing its
+	// bindings.
+	if app.ui.focused().is_none()
+		&& app.session.window_focused
+		&& app
+			.session
+			.focus_id()
+			.and_then(|id| app.stage.grid(&app.ui, id))
+			.is_some_and(|grid| grid.at_composer())
+		&& !super::surface::web_focused(app)
+	{
+		super::stage::focus_grid(app);
+	}
 	publish(app);
 	// After publishing, which may have bumped the generation itself.
 	let after = Published { generation: app.ui.generation(), ..now };

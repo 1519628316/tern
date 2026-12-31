@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Changed
+
+#### omp & agent chats
+
+- The omp composer changes shade when it has the keyboard and takes focus in the active pane when no other control needs it
+
 ## 1.0.8
 
 ### Breaking Changes
