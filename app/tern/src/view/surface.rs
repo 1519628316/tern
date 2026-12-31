@@ -1271,12 +1271,13 @@ impl Views {
 				m.view.pace_hidden(why == Hidden::Warm);
 			}
 			m.view.set_offline(offline, ui.now);
-			if Some(key) == live_id {
-				if let Some(queue) = &self.wake_queue {
+			// A surface that closed under held input (its host was lost) shows
+			// what its document has.
+			match &self.wake_queue {
+				Some(queue) if Some(key) == live_id => {
 					queue.with_preview(|draft| m.view.queued(ui, surface, draft));
-				} else {
-					m.view.queued(ui, surface, None);
-				}
+				},
+				_ => m.view.queued(ui, surface, None),
 			}
 			let resumed = transferring && Some(key) == surfaces.active_inline_id();
 			if (switching || resumed) && Some(key) == tail && surface.chat() {

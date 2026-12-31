@@ -4862,7 +4862,11 @@ fn input_waiting_for_a_wake_goes_with_its_lost_host() {
 		play(&mut app);
 		let field = app.ui.query_all(".tn-pane [data-id='ed']").unwrap()[0];
 		let shown = app.ui.text_content(field);
-		assert!(shown.contains(more) && !shown.contains("deploy"), "{shown:?}, sent={sent}");
+		// The held draft with the typing in it, once; a sent one left the field.
+		let held = if sent { "next" } else { "deploy it now" };
+		assert!(shown.contains(held), "{shown:?} lacks {held:?}");
+		assert_eq!(shown.matches(more).count(), 1, "{shown:?}, sent={sent}");
+		assert_eq!(shown.contains("deploy"), !sent, "{shown:?}");
 
 		client.lose();
 		app.session.poll();
@@ -5641,6 +5645,8 @@ fn a_draft_typed_before_the_host_was_lost_stays_on_screen() {
 #[cfg(desktop)]
 #[test]
 fn a_lost_hosts_text_answers_page_keys_and_menus() {
+	use crate::settings::ScrollbackTarget;
+
 	let (mut app, client, pane, _rx) = remote_pane(numbered_screen());
 	app.session.settings.pane_headers = crate::settings::PaneHeaders::Always;
 	app.session
@@ -5724,12 +5730,41 @@ fn a_lost_hosts_text_answers_page_keys_and_menus() {
 	deliver(&mut app);
 	assert_eq!(app.ui.copied(), Some("line 0"));
 
-	Command::OpenScrollback.run(&mut app);
-	let path =
-		std::env::temp_dir().join(format!("tern-scrollback-{}-{pane}.txt", std::process::id()));
-	let written = std::fs::read_to_string(&path).expect("the scrollback opens");
-	std::fs::remove_file(&path).unwrap();
-	assert!(written.starts_with("line 0\n") && written.contains("needle"), "{written}");
+	app.session.settings.git.external_editor.clear();
+	let mut t = 300.0;
+	for target in [ScrollbackTarget::External, ScrollbackTarget::Tern] {
+		app.session.settings.scrollback_target = target;
+		app.session.focus(pane);
+		Command::OpenScrollback.run(&mut app);
+		// Written on a thread of its own: a hang guard, not a timing.
+		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let path = loop {
+			t += 16.0;
+			frame_at(&mut app, t);
+			deliver(&mut app);
+			let opened = match target {
+				ScrollbackTarget::Tern => app
+					.session
+					.panes
+					.iter()
+					.find_map(|p| Some(p.file()?.file.path.clone())),
+				ScrollbackTarget::External => app.system.json()["log"]
+					.as_array()
+					.unwrap()
+					.iter()
+					.find(|call| call["op"] == "open-path")
+					.map(|call| std::path::PathBuf::from(call["path"].as_str().unwrap())),
+			};
+			if let Some(path) = opened {
+				break path;
+			}
+			assert!(std::time::Instant::now() < deadline, "the scrollback opens, {target:?}");
+			std::thread::sleep(std::time::Duration::from_millis(1));
+		};
+		let written = std::fs::read_to_string(&path).expect("its snapshot");
+		std::fs::remove_file(&path).unwrap();
+		assert!(written.starts_with("line 0\n") && written.contains("needle"), "{written}");
+	}
 }
 
 /// The card over the text pane `id` keeps is titled `why`, which stays in sight

@@ -270,6 +270,16 @@ impl View {
 		else {
 			return;
 		};
+		// The host still holds what it sends a waking program and shows it
+		// itself ([`View::queued`]): expected here too, it would draw twice.
+		if st
+			.editing
+			.queued
+			.as_deref()
+			.is_some_and(|(held, _)| held == id)
+		{
+			return;
+		}
 		if kinds::editor::sent(ui, m, sent) {
 			st.refit.push(id.clone());
 			st.dirty = true;
