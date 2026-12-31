@@ -159,12 +159,21 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 				signed_move(repo, &["revert", "--no-edit"], id, HeadMove::Revert)
 			})
 		},
-		Op::Reset { to, mode } => head_move(
-			repo,
-			&["reset", &format!("--{}", mode.as_str()), operand(to)?, "--"],
-			HeadMove::Reset,
-			*mode,
-		),
+		Op::Reset { to, mode } => {
+			let git_dir = repo.git_dir()?;
+			let paused = paused_operation(repo, &git_dir)?;
+			let result = head_move(
+				repo,
+				&["reset", &format!("--{}", mode.as_str()), operand(to)?, "--"],
+				HeadMove::Reset,
+				*mode,
+			);
+			// A reset ends a paused merge or cherry-pick as an abort does.
+			match paused {
+				Some(paused) => settle_auto_stash(repo, &git_dir, &paused, result),
+				None => result,
+			}
+		},
 		Op::CreateTag { name, at, message } => create_tag(repo, name, at, message.as_deref()),
 		Op::DeleteTag(name) => {
 			simple(repo, &["tag", "-d", "--", operand(name)?], tr!("outcome.deleted-tag", name = name))
@@ -690,11 +699,11 @@ fn is_stash_index_conflict(error: &str) -> bool {
 		|| lower.contains("index was not unstashed")
 }
 
-/// Pops `stash@{0}`, trying `--index` first to preserve staged changes and
+/// Pops stash `entry`, trying `--index` first to preserve staged changes and
 /// falling back to plain `git stash pop` if `--index` fails cleanly on index
 /// conflicts without leaving unmerged worktree entries.
-fn pop_auto_stash(repo: &Repo) -> Result<(), GitError> {
-	match git(repo, &["stash", "pop", "--index"]) {
+fn pop_auto_stash(repo: &Repo, entry: &str) -> Result<(), GitError> {
+	match git(repo, &["stash", "pop", "--index", entry]) {
 		Ok(_) => Ok(()),
 		Err(err) => {
 			let unmerged = !repo
@@ -703,7 +712,7 @@ fn pop_auto_stash(repo: &Repo) -> Result<(), GitError> {
 				.trim()
 				.is_empty();
 			if !unmerged && is_stash_index_conflict(&err.to_string()) {
-				return git(repo, &["stash", "pop"]).map(|_| ());
+				return git(repo, &["stash", "pop", entry]).map(|_| ());
 			}
 			Err(err)
 		},
@@ -747,7 +756,10 @@ fn save_pending_auto_stash(
 	let _ = std::fs::remove_file(&path);
 	let kind_str = op_kind.map_or("", OperationKind::as_str);
 	let head_str = orig_head.unwrap_or("");
-	let _ = create_private_file(&path, format!("{oid}\n{kind_str}\n{head_str}\n").as_bytes(), 0o600);
+	let text = format!("{oid}\n{kind_str}\n{head_str}\n");
+	if let Err(error) = create_private_file(&path, text.as_bytes(), 0o600) {
+		tracing::warn!(error = %error, "cannot note the auto-stash; it stays in the stash list");
+	}
 }
 
 /// Reads pending auto-stash metadata from `.git/stencil-auto-stash`, if any
@@ -773,11 +785,32 @@ fn clear_pending_auto_stash(git_dir: &Path) {
 	let _ = std::fs::remove_file(git_dir.join(PENDING_AUTO_STASH_FILE));
 }
 
-/// Returns whether `oid` is still present in the `refs/stash` reflog.
-fn stash_contains_oid(repo: &Repo, oid: &str) -> bool {
-	repo
-		.git(&["stash", "list", "--format=%H"])
-		.is_ok_and(|out| out.lines().any(|line| line.trim() == oid))
+/// The stash list's commits, newest first.
+fn stash_oids(repo: &Repo) -> Result<Vec<Oid>, GitError> {
+	let out = repo.git(&["stash", "list", "--format=%H"])?;
+	Ok(out
+		.lines()
+		.map(str::trim)
+		// `log.showSignature` prints lines of its own.
+		.filter(|line| line.len() >= 40 && line.bytes().all(|b| b.is_ascii_hexdigit()))
+		.map(str::to_owned)
+		.collect())
+}
+
+/// The present index of the stash entry whose commit is `target`.
+///
+/// # Errors
+/// [`GitError::Invalid`] when it is no longer in the list; the git error.
+fn known_stash(repo: &Repo, target: &str) -> Result<usize, GitError> {
+	stash_oids(repo)?
+		.iter()
+		.position(|oid| oid == target)
+		.ok_or_else(|| GitError::Invalid(tr!("error.stash-gone").into_owned()))
+}
+
+/// `stash@{index}`.
+fn stash_name(index: usize) -> String {
+	format!("stash@{{{index}}}")
 }
 
 /// Reads `orig-head` from an in-progress `rebase-merge` or `rebase-apply`
@@ -837,48 +870,83 @@ fn append_error_note(err: GitError, note: &str) -> GitError {
 	}
 }
 
-/// Restores a pending auto-stash recorded in `.git/stencil-auto-stash` once a
-/// paused operation finishes (`Op::Continue`, `Op::Abort`, `Op::Skip`, or
-/// `Op::Commit` completing a merge), validating that the recorded operation
-/// matches before popping and only emitting a kept-stash note when the stash
-/// OID is still present in `refs/stash`.
-fn restore_pending_auto_stash(
+/// Adds `note` to what an operation reports, whether it worked or not.
+fn with_note(result: Result<Outcome, GitError>, note: Option<String>) -> Result<Outcome, GitError> {
+	let Some(note) = note else {
+		return result;
+	};
+	match result {
+		Ok(mut outcome) => {
+			outcome.message = format!("{} {note}", outcome.message);
+			Ok(outcome)
+		},
+		Err(error) => Err(append_error_note(error, &note)),
+	}
+}
+
+/// Where the auto-stash `oid` is kept, to tell the user; `None` once it is no
+/// longer in the stash list (the user took it).
+fn kept_note(repo: &Repo, oid: &str) -> Option<String> {
+	let entry = match stash_oids(repo) {
+		Ok(oids) => stash_name(oids.iter().position(|known| known == oid)?),
+		Err(_) => short(oid).to_owned(),
+	};
+	Some(tr!("outcome.auto-stash-kept", entry = entry))
+}
+
+/// Puts the auto-stashed changes of `oid` back; what to tell the user when
+/// they stay in the stash list.
+fn put_back_auto_stash(repo: &Repo, oid: &str) -> Option<String> {
+	let Ok(index) = known_stash(repo, oid) else {
+		return kept_note(repo, oid);
+	};
+	let error = pop_auto_stash(repo, &stash_name(index)).err()?;
+	tracing::warn!(error = %error, "cannot put the auto-stashed changes back");
+	let entry = stash_name(known_stash(repo, oid).unwrap_or(index));
+	Some(tr!("outcome.auto-stash-pop-conflict", entry = entry))
+}
+
+/// A merge, rebase, cherry-pick or revert git stopped in the middle of.
+struct Paused {
+	kind:      OperationKind,
+	/// The commit it started from, when known.
+	orig_head: Option<String>,
+}
+
+/// The operation the repository is in the middle of.
+fn paused_operation(repo: &Repo, git_dir: &Path) -> Result<Option<Paused>, GitError> {
+	Ok(in_progress(repo)?
+		.map(|kind| Paused { kind, orig_head: active_op_orig_head(repo, git_dir, kind) }))
+}
+
+/// Once the operation that was `paused` is over (continued, aborted, skipped,
+/// committed or reset, also when that failed half way), puts the changes
+/// auto-stashed before it back. Changes stashed for another operation, which
+/// ended outside this app, stay in the stash list, and the user is told.
+fn settle_auto_stash(
 	repo: &Repo,
 	git_dir: &Path,
-	completed_kind: Option<OperationKind>,
-	completed_orig_head: Option<&str>,
-	message: &mut String,
-) {
+	paused: &Paused,
+	result: Result<Outcome, GitError>,
+) -> Result<Outcome, GitError> {
+	if !matches!(in_progress(repo), Ok(None)) {
+		return result;
+	}
 	let Some(pending) = load_pending_auto_stash(git_dir) else {
-		return;
+		return result;
+	};
+	let same_kind = pending.op_kind.is_none_or(|kind| kind == paused.kind);
+	let same_head = match (&pending.orig_head, &paused.orig_head) {
+		(Some(stashed), Some(paused)) => stashed == paused,
+		_ => true,
+	};
+	let note = if same_kind && same_head {
+		put_back_auto_stash(repo, &pending.oid)
+	} else {
+		kept_note(repo, &pending.oid)
 	};
 	clear_pending_auto_stash(git_dir);
-	if let (Some(expected_kind), Some(actual_kind)) = (pending.op_kind, completed_kind)
-		&& expected_kind != actual_kind
-	{
-		return;
-	}
-	if let (Some(expected_head), Some(actual_head)) =
-		(pending.orig_head.as_deref(), completed_orig_head)
-		&& expected_head != actual_head
-	{
-		return;
-	}
-	if rev(repo, "refs/stash").ok().flatten().as_deref() == Some(pending.oid.as_str()) {
-		if pop_auto_stash(repo).is_err() {
-			let note = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-			if !message.is_empty() {
-				message.push(' ');
-			}
-			message.push_str(&note);
-		}
-	} else if stash_contains_oid(repo, &pending.oid) {
-		let note = tr!("outcome.auto-stash-kept", entry = short(&pending.oid));
-		if !message.is_empty() {
-			message.push(' ');
-		}
-		message.push_str(&note);
-	}
+	with_note(result, note)
 }
 
 /// Runs `f` with automatic stash-and-pop around working-tree mutations when
@@ -888,101 +956,64 @@ fn with_auto_stash<F>(repo: &Repo, label: &str, f: F) -> Result<Outcome, GitErro
 where
 	F: FnOnce() -> Result<Outcome, GitError>,
 {
-	with_auto_stash_with(repo, label, |_| f())
+	if in_progress(repo)?.is_some() {
+		return f();
+	}
+	let git_dir = repo.git_dir()?;
+	// Left by an operation that ended outside this app.
+	let stale = load_pending_auto_stash(&git_dir).and_then(|pending| {
+		clear_pending_auto_stash(&git_dir);
+		kept_note(repo, &pending.oid)
+	});
+	let result = if repo.config.auto_stash {
+		run_auto_stashed(repo, &git_dir, label, f)
+	} else {
+		f()
+	};
+	with_note(result, stale)
 }
 
-/// Like [`with_auto_stash`], passing `true` to `f` when an auto-stash entry
-/// was pushed at `stash@{0}` (shifting any existing stash indices by `+1`).
-fn with_auto_stash_with<F>(repo: &Repo, label: &str, f: F) -> Result<Outcome, GitError>
+/// [`with_auto_stash`] with the setting on and no operation in progress.
+fn run_auto_stashed<F>(repo: &Repo, git_dir: &Path, label: &str, f: F) -> Result<Outcome, GitError>
 where
-	F: FnOnce(bool) -> Result<Outcome, GitError>,
+	F: FnOnce() -> Result<Outcome, GitError>,
 {
-	let was_in_progress = in_progress(repo)?.is_some();
-	if !was_in_progress && let Ok(git_dir) = repo.git_dir() {
-		clear_pending_auto_stash(&git_dir);
-	}
-	let orig_head = if was_in_progress {
-		None
-	} else {
-		rev(repo, "HEAD")?
+	let Some(head) = rev(repo, "HEAD")? else {
+		return f();
 	};
-	let should_stash = repo.config.auto_stash
-		&& !was_in_progress
-		&& orig_head.is_some()
-		&& has_stashable_changes(repo)?;
-	let created_oid = if should_stash {
-		let stash_before = rev(repo, "refs/stash")?;
-		let msg = format!("Auto-stash before {label}");
-		git(repo, &["stash", "push", "--include-untracked", "-m", &msg])?;
-		let stash_after = rev(repo, "refs/stash")?;
-		if stash_after.is_some() && stash_after != stash_before {
-			stash_after
-		} else {
-			None
-		}
-	} else {
-		None
-	};
-
-	let stashed = created_oid.is_some();
-	match f(stashed) {
-		Ok(mut outcome) => {
-			if let Some(expected_oid) = created_oid {
-				if let Some(active_kind) = in_progress(repo)? {
-					if let Ok(git_dir) = repo.git_dir() {
-						let bound_head =
-							active_op_orig_head(repo, &git_dir, active_kind).or_else(|| orig_head.clone());
-						save_pending_auto_stash(
-							&git_dir,
-							&expected_oid,
-							Some(active_kind),
-							bound_head.as_deref(),
-						);
-					}
-					let note = tr!("outcome.auto-stash-kept", entry = "stash@{0}");
-					outcome.message = format!("{} {note}", outcome.message);
-				} else if rev(repo, "refs/stash")?.as_deref() == Some(expected_oid.as_str()) {
-					if pop_auto_stash(repo).is_err() {
-						let note = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-						outcome.message = format!("{} {note}", outcome.message);
-					}
-				} else if stash_contains_oid(repo, &expected_oid) {
-					let note = tr!("outcome.auto-stash-kept", entry = short(&expected_oid));
-					outcome.message = format!("{} {note}", outcome.message);
-				}
-			}
-			Ok(outcome)
-		},
-		Err(mut err) => {
-			if let Some(expected_oid) = created_oid {
-				if let Some(active_kind) = in_progress(repo).ok().flatten() {
-					if let Ok(git_dir) = repo.git_dir() {
-						let bound_head =
-							active_op_orig_head(repo, &git_dir, active_kind).or_else(|| orig_head.clone());
-						save_pending_auto_stash(
-							&git_dir,
-							&expected_oid,
-							Some(active_kind),
-							bound_head.as_deref(),
-						);
-					}
-					let note = tr!("outcome.auto-stash-kept", entry = "stash@{0}");
-					err = append_error_note(err, &note);
-				} else if rev(repo, "refs/stash").ok().flatten().as_deref()
-					== Some(expected_oid.as_str())
-				{
-					if pop_auto_stash(repo).is_err() {
-						let note = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-						err = append_error_note(err, &note);
-					}
-				} else if stash_contains_oid(repo, &expected_oid) {
-					let note = tr!("outcome.auto-stash-kept", entry = short(&expected_oid));
-					err = append_error_note(err, &note);
-				}
-			}
-			Err(err)
-		},
+	if !has_stashable_changes(repo)? {
+		return f();
 	}
+	let before = rev(repo, "refs/stash")?;
+	let message = format!("Auto-stash before {label}");
+	let pushed = git(repo, &["stash", "push", "--include-untracked", "-m", &message]);
+	let after = rev(repo, "refs/stash")?;
+	let Some(oid) = after.filter(|after| Some(after) != before.as_ref()) else {
+		pushed?;
+		return f();
+	};
+	if let Err(error) = pushed {
+		// Stashed, but git could not clear every file from the worktree.
+		return with_note(Err(error), put_back_auto_stash(repo, &oid));
+	}
+	// Noted before the operation: if the app dies during it, Continue or Abort
+	// still find the changes.
+	save_pending_auto_stash(git_dir, &oid, None, None);
+	let result = f();
+	let note = match paused_operation(repo, git_dir) {
+		Ok(None) => {
+			let note = put_back_auto_stash(repo, &oid);
+			clear_pending_auto_stash(git_dir);
+			note
+		},
+		Ok(Some(paused)) => {
+			let orig_head = paused.orig_head.unwrap_or(head);
+			save_pending_auto_stash(git_dir, &oid, Some(paused.kind), Some(&orig_head));
+			kept_note(repo, &oid)
+		},
+		Err(_) => kept_note(repo, &oid),
+	};
+	with_note(result, note)
 }
 
 /// Runs `git <args>` with `GIT_INDEX_FILE` pointed at `index_path` so the
@@ -1403,16 +1434,27 @@ fn commit(
 	gpg_sign: Option<bool>,
 ) -> Result<Outcome, GitError> {
 	let message = commit_message(summary, body)?;
-	let was_merge = in_progress(repo).ok().flatten() == Some(OperationKind::Merge);
+	let git_dir = repo.git_dir()?;
+	let paused = paused_operation(repo, &git_dir)?;
+	if paused
+		.as_ref()
+		.is_some_and(|paused| paused.kind == OperationKind::CherryPick)
+		&& let Some(state) = load_cp_seq(&git_dir)
+		&& cp_seq_matches_active(repo, &state)
+		&& state.needs_continue()
+	{
+		// A plain commit would end the cherry-pick and lose the later steps.
+		return Err(GitError::Invalid(tr!("error.commit-during-sequence").into_owned()));
+	}
 	let before = rev(repo, "HEAD")?;
 	let args = commit_args(amend, no_verify, gpg_sign, repo.config.sign_commits);
 	git_input(repo, &args, Some(message.as_bytes()))?;
 	let label = if amend { "amend" } else { "commit" };
-	let record = head_record(repo, before.clone(), label, ResetMode::Soft)?;
+	let record = head_record(repo, before, label, ResetMode::Soft)?;
 	let head = rev(repo, "HEAD")?;
 	let id = head.as_deref().map_or_default(short);
 	let pushed = push_after.then(|| push(repo, false));
-	let mut message = if let Some(result) = &pushed {
+	let message = if let Some(result) = &pushed {
 		match (amend, result) {
 			(false, Ok(_)) => tr!("outcome.committed-and-pushed", id = id),
 			(true, Ok(_)) => tr!("outcome.amended-and-pushed", id = id),
@@ -1428,24 +1470,17 @@ fn commit(
 	} else {
 		tr!("outcome.committed", id = id)
 	};
-	if was_merge
-		&& in_progress(repo).ok().flatten().is_none()
-		&& let Ok(git_dir) = repo.git_dir()
-	{
-		restore_pending_auto_stash(
-			repo,
-			&git_dir,
-			Some(OperationKind::Merge),
-			before.as_deref(),
-			&mut message,
-		);
-	}
-	Ok(Outcome {
+	let result = Ok(Outcome {
 		message,
 		record,
 		commit: head.map(|id| CommitOutcome { id, amend, push: pushed.map(|result| result.is_ok()) }),
 		unchanged: false,
-	})
+	});
+	match paused {
+		// The commit may have finished it.
+		Some(paused) => settle_auto_stash(repo, &git_dir, &paused, result),
+		None => result,
+	}
 }
 
 /// Rewrites `HEAD`'s message only: `--only` without paths keeps staged
@@ -1910,6 +1945,18 @@ struct CherryPickSeqState {
 	steps:            Vec<CherryPickSeqStep>,
 }
 
+impl CherryPickSeqState {
+	/// Whether only [`Op::Continue`] finishes the sequence: steps follow the
+	/// paused one, or it goes into the commit before it.
+	fn needs_continue(&self) -> bool {
+		self.paused_index + 1 < self.steps.len()
+			|| self
+				.steps
+				.get(self.paused_index)
+				.is_some_and(|step| step.operation == RebaseOperation::Squash)
+	}
+}
+
 fn cp_seq_dir(git_dir: &Path) -> PathBuf {
 	git_dir.join(CP_SEQ_DIR)
 }
@@ -1930,8 +1977,7 @@ fn save_cp_seq(git_dir: &Path, state: &CherryPickSeqState) -> Result<(), GitErro
 		}
 		builder.create(&dir)?;
 	}
-	let json = serde_json::to_vec(state)
-		.map_err(|err| GitError::Invalid(format!("failed to serialize cherry-pick plan: {err}")))?;
+	let json = serde_json::to_vec(state).map_err(std::io::Error::other)?;
 	let dest = dir.join(CP_SEQ_PLAN_FILE);
 	let tmp = dir.join(format!("{CP_SEQ_PLAN_FILE}.tmp"));
 	let _ = std::fs::remove_file(&tmp);
@@ -2202,15 +2248,8 @@ fn head_move(
 	kind: HeadMove,
 	mode: ResetMode,
 ) -> Result<Outcome, GitError> {
-	let was_in_progress = in_progress(repo).ok().flatten().is_some();
 	let before = rev(repo, "HEAD")?;
 	git(repo, args)?;
-	if in_progress(repo).ok().flatten().is_none()
-		&& (was_in_progress || matches!(kind, HeadMove::Reset))
-		&& let Ok(git_dir) = repo.git_dir()
-	{
-		clear_pending_auto_stash(&git_dir);
-	}
 	let record = head_record(repo, before, kind.record_label(), mode)?;
 	let message = match (kind, &record) {
 		(HeadMove::FastForward, Some(Record::Head { after, .. })) => {
@@ -2891,197 +2930,186 @@ fn continue_cherry_pick_allow_empty(repo: &Repo) -> Result<(), GitError> {
 	}
 }
 
-/// Continues (`proceed`) or aborts the in-progress operation.
+/// Continues (`proceed`) or aborts the in-progress operation, then puts the
+/// changes auto-stashed before it back.
 fn resume(repo: &Repo, proceed: bool) -> Result<Outcome, GitError> {
-	let kind = in_progress(repo)?
-		.ok_or_else(|| GitError::Invalid(tr!("error.no-operation").into_owned()))?;
-	let name = kind.as_str();
 	let git_dir = repo.git_dir()?;
-	let op_orig_head = active_op_orig_head(repo, &git_dir, kind);
-	if !proceed {
-		let cp_state = (kind == OperationKind::CherryPick)
-			.then(|| load_cp_seq(&git_dir))
-			.flatten();
-		let cp_matches = cp_state
-			.as_ref()
-			.is_some_and(|s| cp_seq_matches_active(repo, s));
-		git(repo, &[name, "--abort"])?;
-		if kind == OperationKind::Rebase {
-			cleanup_rebase_seq(&git_dir);
-		} else if kind == OperationKind::CherryPick {
-			let reset_res = if cp_matches
-				&& let Some(orig) = cp_state.as_ref().and_then(|s| s.orig_head.as_deref())
-				&& rev(repo, "HEAD")?.as_deref() != Some(orig)
-			{
-				git(repo, &["reset", "--merge", "-q", orig, "--"]).map(|_| ())
-			} else {
-				Ok(())
-			};
-			cleanup_cp_seq(&git_dir);
-			if let Err(mut err) = reset_res {
-				if in_progress(repo).ok().flatten().is_none()
-					&& let Some(pending) = load_pending_auto_stash(&git_dir)
-				{
-					clear_pending_auto_stash(&git_dir);
-					if pending.op_kind.is_none_or(|k| k == kind)
-						&& stash_contains_oid(repo, &pending.oid)
-					{
-						let entry = if rev(repo, "refs/stash").ok().flatten().as_deref()
-							== Some(pending.oid.as_str())
-						{
-							String::from("stash@{0}")
-						} else {
-							short(&pending.oid).to_owned()
-						};
-						let note = tr!("outcome.auto-stash-kept", entry = entry);
-						err = append_error_note(err, &note);
-					}
-				}
-				return Err(err);
-			}
-		}
-		let mut message = tr!("outcome.aborted", operation = kind.label());
-		if in_progress(repo)?.is_none() {
-			let check_head = rev(repo, "HEAD").ok().flatten().or(op_orig_head);
-			restore_pending_auto_stash(
-				repo,
-				&git_dir,
-				Some(kind),
-				check_head.as_deref(),
-				&mut message,
-			);
-		}
-		return Ok(toast(message));
-	}
-	if kind == OperationKind::Merge {
-		let mut args = vec!["commit", "--no-edit"];
-		if repo.config.sign_commits {
-			args.push("-S");
-		}
-		git(repo, &args)?;
-	} else if kind == OperationKind::Rebase {
-		let args = [name, "--continue"];
-		let mut command = repo.command(&args)?;
-		let editor = active_rebase_seq_dir(&git_dir)
-			.as_deref()
-			.and_then(rebase_msg_editor_cmd)
-			.unwrap_or_else(|| String::from("true"));
-		command.env("GIT_EDITOR", editor);
-		let res = run(command, &repo.config.program, &args, None);
-		if in_progress(repo)?.is_none() {
-			cleanup_rebase_seq(&git_dir);
-		}
-		res?;
-	} else if kind == OperationKind::CherryPick
-		&& let Some(mut state) = load_cp_seq(&git_dir)
-	{
-		if !cp_seq_matches_active(repo, &state) || state.paused_index >= state.steps.len() {
-			cleanup_cp_seq(&git_dir);
-			git(repo, &[name, "--continue"])?;
-		} else {
-			let paused = state.steps[state.paused_index].clone();
-			match paused.operation {
-				RebaseOperation::Drop => {},
-				RebaseOperation::Pick => {
-					continue_cherry_pick_allow_empty(repo)?;
-					state.chain_has_reword = false;
-				},
-				RebaseOperation::Reword => {
-					continue_cherry_pick_allow_empty(repo)?;
-					state.chain_has_reword = apply_reword_amend(repo, paused.message.as_deref())?;
-				},
-				RebaseOperation::Squash => {
-					if !repo
-						.git(&["ls-files", "-u"])
-						.unwrap_or_default()
-						.trim()
-						.is_empty()
-					{
-						return Err(GitError::Failed {
-							args:    String::from("cherry-pick --continue"),
-							code:    Some(1),
-							message: String::from(
-								"error: Committing is not possible because you have unmerged files.",
-							),
-						});
-					}
-					let cp_head_path = git_dir.join("CHERRY_PICK_HEAD");
-					let merge_msg_path = git_dir.join("MERGE_MSG");
-					let saved_cp_head = std::fs::read(&cp_head_path).ok();
-					let saved_merge_msg = std::fs::read(&merge_msg_path).ok();
-					let _ = std::fs::remove_file(&cp_head_path);
-					let _ = std::fs::remove_file(&merge_msg_path);
-					if let Err(err) = finish_squash_amend(repo, &paused.oid, state.chain_has_reword) {
-						if let Some(bytes) = saved_cp_head {
-							let _ = std::fs::write(&cp_head_path, bytes);
-						}
-						if let Some(bytes) = saved_merge_msg {
-							let _ = std::fs::write(&merge_msg_path, bytes);
-						}
-						return Err(err);
-					}
-				},
-			}
-			let next_idx = state.paused_index + 1;
-			run_cp_seq_from(repo, &git_dir, &mut state, next_idx)?;
-		}
+	let paused = paused_operation(repo, &git_dir)?
+		.ok_or_else(|| GitError::Invalid(tr!("error.no-operation").into_owned()))?;
+	let kind = paused.kind;
+	let result = if proceed {
+		continue_operation(repo, &git_dir, kind)
+			.map(|()| toast(tr!("outcome.continued", operation = kind.label())))
 	} else {
-		git(repo, &[name, "--continue"])?;
-	}
-	let mut message = tr!("outcome.continued", operation = kind.label());
-	if in_progress(repo)?.is_none() {
-		restore_pending_auto_stash(repo, &git_dir, Some(kind), op_orig_head.as_deref(), &mut message);
-	}
-	Ok(toast(message))
+		abort_operation(repo, &git_dir, kind)
+			.map(|()| toast(tr!("outcome.aborted", operation = kind.label())))
+	};
+	settle_auto_stash(repo, &git_dir, &paused, result)
 }
 
-/// Skips the current commit during an in-progress rebase (`git rebase --skip`),
-/// preserving the persisted sequence `GIT_EDITOR` for subsequent `reword` steps
-/// and cleaning up sequence state once the rebase finishes.
-fn skip_rebase(repo: &Repo) -> Result<Outcome, GitError> {
-	let kind = in_progress(repo)?
-		.ok_or_else(|| GitError::Invalid(tr!("error.no-operation").into_owned()))?;
-	if kind != OperationKind::Rebase {
-		return Err(GitError::Invalid(tr!("error.skip-requires-rebase").into_owned()));
+/// Aborts the in-progress operation of `kind`.
+fn abort_operation(repo: &Repo, git_dir: &Path, kind: OperationKind) -> Result<(), GitError> {
+	// Where an interactive cherry-pick started: git knows only its last step.
+	let start = (kind == OperationKind::CherryPick)
+		.then(|| load_cp_seq(git_dir))
+		.flatten()
+		.filter(|state| cp_seq_matches_active(repo, state))
+		.and_then(|state| state.orig_head);
+	git(repo, &[kind.as_str(), "--abort"])?;
+	match kind {
+		OperationKind::Rebase => cleanup_rebase_seq(git_dir),
+		OperationKind::CherryPick => cleanup_cp_seq(git_dir),
+		OperationKind::Merge | OperationKind::Revert => {},
 	}
-	let git_dir = repo.git_dir()?;
-	let op_orig_head = read_rebase_orig_head(&git_dir);
-	let args = ["rebase", "--skip"];
-	let mut command = repo.command(&args)?;
-	let editor = active_rebase_seq_dir(&git_dir)
-		.as_deref()
-		.and_then(rebase_msg_editor_cmd)
-		.unwrap_or_else(|| String::from("true"));
-	command.env("GIT_EDITOR", editor);
-	let res = run(command, &repo.config.program, &args, None);
-	if in_progress(repo)?.is_none() {
-		cleanup_rebase_seq(&git_dir);
-	}
-	res?;
-	let mut message = tr!("outcome.skipped-commit").into_owned();
-	if in_progress(repo)?.is_none() {
-		restore_pending_auto_stash(repo, &git_dir, Some(kind), op_orig_head.as_deref(), &mut message);
-	}
-	Ok(toast(message))
-}
-
-/// Git index mode for symbolic links.
-const MODE_SYMLINK: u32 = 0o120_000;
-/// Git index mode for submodules (gitlinks).
-const MODE_GITLINK: u32 = 0o160_000;
-
-/// Unlinks `abs` if it is currently a symbolic link so writing to `abs` can
-/// never follow a symlink outside the repository.
-fn unlink_if_symlink(abs: &Path) -> Result<(), GitError> {
-	if let Ok(meta) = std::fs::symlink_metadata(abs)
-		&& meta.file_type().is_symlink()
+	if let Some(start) = start
+		&& rev(repo, "HEAD")?.as_deref() != Some(start.as_str())
 	{
-		std::fs::remove_file(abs)?;
+		git(repo, &["reset", "--merge", "-q", &start, "--"])?;
 	}
 	Ok(())
 }
 
-/// Writes resolved bytes to `path` and optionally stages `path`.
+/// Continues the in-progress operation of `kind`.
+fn continue_operation(repo: &Repo, git_dir: &Path, kind: OperationKind) -> Result<(), GitError> {
+	match kind {
+		OperationKind::Merge => {
+			let mut args = vec!["commit", "--no-edit"];
+			if repo.config.sign_commits {
+				args.push("-S");
+			}
+			git(repo, &args)?;
+			return Ok(());
+		},
+		OperationKind::Rebase => return resume_rebase(repo, git_dir, "--continue"),
+		OperationKind::CherryPick | OperationKind::Revert => {},
+	}
+	if kind == OperationKind::CherryPick
+		&& let Some(mut state) = load_cp_seq(git_dir)
+	{
+		if let Some(paused) = state.steps.get(state.paused_index).cloned()
+			&& cp_seq_matches_active(repo, &state)
+		{
+			continue_cp_step(repo, git_dir, &mut state, &paused)?;
+			let next = state.paused_index + 1;
+			return run_cp_seq_from(repo, git_dir, &mut state, next);
+		}
+		cleanup_cp_seq(git_dir);
+	}
+	git(repo, &[kind.as_str(), "--continue"])?;
+	Ok(())
+}
+
+/// Finishes the step an interactive cherry-pick paused at.
+fn continue_cp_step(
+	repo: &Repo,
+	git_dir: &Path,
+	state: &mut CherryPickSeqState,
+	paused: &CherryPickSeqStep,
+) -> Result<(), GitError> {
+	match paused.operation {
+		RebaseOperation::Drop => {},
+		RebaseOperation::Pick => {
+			continue_cherry_pick_allow_empty(repo)?;
+			state.chain_has_reword = false;
+		},
+		RebaseOperation::Reword => {
+			continue_cherry_pick_allow_empty(repo)?;
+			state.chain_has_reword = apply_reword_amend(repo, paused.message.as_deref())?;
+		},
+		RebaseOperation::Squash => {
+			if let Some(path) = unmerged_paths(repo, None)?.first() {
+				return Err(GitError::Invalid(tr!("error.unresolved-conflict", path = path)));
+			}
+			let cp_head_path = git_dir.join("CHERRY_PICK_HEAD");
+			let merge_msg_path = git_dir.join("MERGE_MSG");
+			let saved_cp_head = std::fs::read(&cp_head_path).ok();
+			let saved_merge_msg = std::fs::read(&merge_msg_path).ok();
+			let _ = std::fs::remove_file(&cp_head_path);
+			let _ = std::fs::remove_file(&merge_msg_path);
+			if let Err(err) = finish_squash_amend(repo, &paused.oid, state.chain_has_reword) {
+				if let Some(bytes) = saved_cp_head {
+					let _ = std::fs::write(&cp_head_path, bytes);
+				}
+				if let Some(bytes) = saved_merge_msg {
+					let _ = std::fs::write(&merge_msg_path, bytes);
+				}
+				return Err(err);
+			}
+		},
+	}
+	Ok(())
+}
+
+/// Skips the current commit during an in-progress rebase (`git rebase --skip`),
+/// then puts the changes auto-stashed before it back if that finished it.
+fn skip_rebase(repo: &Repo) -> Result<Outcome, GitError> {
+	let git_dir = repo.git_dir()?;
+	let paused = paused_operation(repo, &git_dir)?
+		.ok_or_else(|| GitError::Invalid(tr!("error.no-operation").into_owned()))?;
+	if paused.kind != OperationKind::Rebase {
+		return Err(GitError::Invalid(tr!("error.skip-requires-rebase").into_owned()));
+	}
+	let result =
+		resume_rebase(repo, &git_dir, "--skip").map(|()| toast(tr!("outcome.skipped-commit")));
+	settle_auto_stash(repo, &git_dir, &paused, result)
+}
+
+/// Git index mode for regular files.
+const MODE_FILE: u32 = 0o100_644;
+/// Git index mode for submodules (gitlinks).
+const MODE_GITLINK: u32 = 0o160_000;
+
+/// Fails when a folder stands where conflicted file `path` goes: writing the
+/// file would delete what is in it.
+fn refuse_folder(abs: &Path, path: &str) -> Result<(), GitError> {
+	if std::fs::symlink_metadata(abs).is_ok_and(|meta| meta.is_dir()) {
+		return Err(GitError::Invalid(tr!("error.folder-in-the-way", path = path)));
+	}
+	Ok(())
+}
+
+/// Writes `bytes` to worktree file `abs`, replacing a symlink rather than
+/// following it out of the repository.
+fn write_worktree_file(abs: &Path, bytes: &[u8]) -> Result<(), GitError> {
+	if let Some(parent) = abs.parent() {
+		std::fs::create_dir_all(parent)?;
+	}
+	if std::fs::symlink_metadata(abs).is_ok_and(|meta| meta.is_symlink()) {
+		std::fs::remove_file(abs)?;
+	}
+	std::fs::write(abs, bytes)?;
+	Ok(())
+}
+
+/// Makes blob `oid` the resolved version of `path`: in the index, and in the
+/// worktree through git's own filters (line endings, encoding, LFS), mode and
+/// links included.
+fn check_out_resolved(repo: &Repo, path: &str, mode: u32, oid: &str) -> Result<(), GitError> {
+	let entry = format!("{mode:o},{oid},{path}");
+	git(repo, &["update-index", "--add", "--cacheinfo", &entry])?;
+	if mode != MODE_GITLINK {
+		git(repo, &["checkout-index", "-f", "-u", "--", path])?;
+	}
+	Ok(())
+}
+
+/// The mode of a resolved text file: the one side's that changed it, else
+/// ours; never a link's.
+fn resolved_mode(repo: &Repo, path: &str) -> Result<u32, GitError> {
+	let mode = |stage| Ok::<_, GitError>(stage_entry(repo, path, stage)?.map(|(mode, _)| mode));
+	let (base, ours, theirs) = (mode("1")?, mode("2")?, mode("3")?);
+	let picked = if ours.is_some() && ours != base {
+		ours
+	} else {
+		theirs.or(ours)
+	};
+	Ok(picked
+		.filter(|mode| mode & 0o170_000 == 0o100_000)
+		.unwrap_or(MODE_FILE))
+}
+
+/// Writes resolved bytes to `path` and optionally stages `path`; refused when
+/// the conflict or the file is no longer the one they were made from.
 fn save_conflict_resolution(
 	repo: &Repo,
 	path: &str,
@@ -7946,8 +7974,7 @@ pub mod tests {
 		t.git(&["checkout", "--", "a.txt"]);
 		t.git(&["stash", "drop", "-q"]);
 
-		// 2. Failed operation where `refs/stash` moved surfaces the kept-stash
-		//    note in the returned error instead of silently skipping restore.
+		// 2. Another stash pushed meanwhile stays; the changes come back.
 		t.write("a.txt", "dirty local 2\n");
 		let err = with_auto_stash(&t.repo, "mismatch op", || {
 			t.write("extra.txt", "unrelated\n");
@@ -7957,7 +7984,9 @@ pub mod tests {
 		.unwrap_err();
 		let msg = err.to_string();
 		assert!(msg.contains("bad operand"), "missing original error: {msg}");
-		assert!(msg.contains("kept"), "missing kept-stash note: {msg}");
+		assert_eq!(t.read("a.txt").as_deref(), Some("dirty local 2\n"));
+		assert!(t.git(&["stash", "list"]).contains("unrelated stash"));
+		assert_eq!(t.git(&["stash", "list"]).lines().count(), 1);
 	}
 
 	#[test]
@@ -8123,10 +8152,7 @@ pub mod tests {
 		assert!(load_pending_auto_stash(&git_dir).is_none());
 		assert_eq!(t.read("other.txt").as_deref(), Some("base other\n"));
 		assert_eq!(t.git(&["stash", "list"]).lines().count(), 1);
-		assert_eq!(
-			outcome.message,
-			tr!("outcome.aborted", operation = OperationKind::CherryPick.label())
-		);
+		assert!(outcome.message.contains("stash@{0}"), "tells where they are: {}", outcome.message);
 
 		// 3. Stale 1-line legacy `.git/stencil-auto-stash` is tolerated on load
 		//    and cleared when `with_auto_stash` starts with no op in progress or
@@ -8140,18 +8166,140 @@ pub mod tests {
 
 		let mut no_stash_repo = t.repo.clone();
 		no_stash_repo.config.auto_stash = false;
-		let _ = with_auto_stash(&no_stash_repo, "noop", || Ok(toast("ok")));
+		let noop = with_auto_stash(&no_stash_repo, "noop", || Ok(toast("ok"))).unwrap();
+		assert!(noop.message.contains("stash@{0}"), "tells where they are: {}", noop.message);
 		assert!(load_pending_auto_stash(&git_dir).is_none());
 
-		// `Op::Reset` clearing a conflicted merge clears
-		// `.git/stencil-auto-stash`.
+		// `Op::Reset` ends a conflicted merge as an abort does.
 		t.git(&["switch", "-q", "main"]);
 		assert!(t.repo.git(&["merge", "side"]).is_err());
 		save_pending_auto_stash(&git_dir, &stash_oid, Some(OperationKind::Merge), None);
 		t.exec(Op::Reset { to: String::from("HEAD"), mode: ResetMode::Hard });
 		assert_eq!(in_progress(&t.repo).unwrap(), None);
 		assert!(load_pending_auto_stash(&git_dir).is_none());
-		assert_eq!(t.git(&["stash", "list"]).lines().count(), 1);
+		assert_eq!(t.read("other.txt").as_deref(), Some("dirty wip\n"));
+		assert!(t.git(&["stash", "list"]).trim().is_empty());
+	}
+
+	#[test]
+	fn auto_stash_comes_back_when_the_app_died_during_the_operation() {
+		let mut t = TempRepo::conflicting();
+		t.repo.config.auto_stash = true;
+		t.write("other.txt", "dirty wip\n");
+		let git_dir = t.repo.git_dir().unwrap();
+		let mut noted = None;
+		let _ = with_auto_stash(&t.repo, "merge", || {
+			noted = load_pending_auto_stash(&git_dir);
+			assert!(t.repo.git(&["merge", "side"]).is_err());
+			Ok(toast("ok"))
+		});
+		// What was on disk had the app died while git merged.
+		let noted = noted.expect("noted before the merge starts");
+		save_pending_auto_stash(&git_dir, &noted.oid, noted.op_kind, noted.orig_head.as_deref());
+		t.exec(Op::Abort);
+		assert_eq!(t.read("other.txt").as_deref(), Some("dirty wip\n"));
+		assert!(t.git(&["stash", "list"]).trim().is_empty());
+	}
+
+	#[test]
+	fn interactive_rebase_refuses_to_flatten_merges() {
+		let t = TempRepo::with_commit();
+		let base = t.head();
+		t.git(&["switch", "-q", "-c", "side"]);
+		t.write("side.txt", "side\n");
+		let side = t.commit("side");
+		t.git(&["switch", "-q", "main"]);
+		t.write("main.txt", "main\n");
+		let main = t.commit("main");
+		t.git(&["merge", "-q", "--no-edit", "side"]);
+		let head = t.head();
+		let op = Op::InteractiveRebase {
+			base:          Some(base),
+			steps:         vec![RebasePlanStep::pick(main), RebasePlanStep::pick(side)],
+			auto_stash:    true,
+			expected_head: Some(head.clone()),
+		};
+		assert!(matches!(execute(&t.repo, &op), Err(GitError::Invalid(_))));
+		assert_eq!(t.head(), head);
+	}
+
+	#[test]
+	fn rebase_messages_keep_lines_starting_with_a_hash() {
+		let t = TempRepo::with_commit();
+		t.write("b.txt", "b\n");
+		let commit = t.commit("b");
+		t.write("c.txt", "c\n");
+		t.commit("c");
+		t.exec(Op::RewordCommit {
+			sha:     commit,
+			summary: String::from("#12: fix"),
+			body:    String::from("# Why\ntext"),
+		});
+		assert_eq!(
+			t.git(&["log", "-1", "--format=%B", "HEAD~1"]).trim_end(),
+			"#12: fix\n\n# Why\ntext"
+		);
+	}
+
+	#[test]
+	fn dropping_the_newest_commits_keeps_uncommitted_changes() {
+		let t = TempRepo::with_commit();
+		let first = t.head();
+		t.write("b.txt", "b\n");
+		let second = t.commit("b");
+		t.write("a.txt", "wip\n");
+		t.exec(Op::DropCommits(vec![second.clone()]));
+		assert_eq!(t.head(), first);
+		assert_eq!(t.read("a.txt").as_deref(), Some("wip\n"));
+
+		// In the way: refused, nothing lost.
+		t.git(&["reset", "-q", "--keep", &second]);
+		t.write("b.txt", "wip b\n");
+		let refused = execute(&t.repo, &Op::DropCommits(vec![second.clone()]));
+		assert!(matches!(refused, Err(GitError::Invalid(_))));
+		assert_eq!(t.head(), second);
+		assert_eq!(t.read("b.txt").as_deref(), Some("wip b\n"));
+	}
+
+	#[test]
+	fn deleting_and_discarding_refuse_folders_with_a_repository() {
+		let t = TempRepo::with_commit();
+		let nested = t.repo.root.join("tools/clone");
+		init(&GitConfig::default(), &nested, "main").unwrap();
+		t.write("tools/clone/work.txt", "only here\n");
+		for op in [
+			Op::Discard(vec![String::from("tools/clone/")]),
+			Op::UnstageAndDiscard(vec![String::from("tools/clone/")]),
+			Op::DeleteFiles(vec![String::from("tools")]),
+		] {
+			assert!(matches!(execute(&t.repo, &op), Err(GitError::Invalid(_))), "{op:?}");
+			assert_eq!(t.read("tools/clone/work.txt").as_deref(), Some("only here\n"));
+		}
+	}
+
+	#[test]
+	fn committing_does_not_end_a_cherry_pick_with_steps_left() {
+		let t = TempRepo::conflicting();
+		t.git(&["switch", "-q", "side"]);
+		let first = t.head();
+		t.write("tail.txt", "tail\n");
+		let second = t.commit("tail");
+		t.git(&["switch", "-q", "main"]);
+		let steps = vec![RebasePlanStep::pick(first), RebasePlanStep::pick(second)];
+		assert!(execute(&t.repo, &Op::InteractiveCherryPick { steps }).is_err());
+		t.write("a.txt", "resolved\n");
+		t.exec(Op::StageAll);
+		let commit = Op::Commit {
+			summary:   String::from("resolved"),
+			body:      String::new(),
+			amend:     false,
+			push:      false,
+			no_verify: false,
+			gpg_sign:  None,
+		};
+		assert!(matches!(execute(&t.repo, &commit), Err(GitError::Invalid(_))));
+		t.exec(Op::Continue);
+		assert_eq!(t.read("tail.txt").as_deref(), Some("tail\n"));
 	}
 
 	#[cfg(unix)]
