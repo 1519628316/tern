@@ -6142,7 +6142,7 @@ mod tests {
 		assert_eq!(kept, [true, true, false]);
 	}
 
-	/// The hub restarts with a file's unsaved text, and the window closes the
+	/// The hub restores a file's unsaved text, and the window closes the
 	/// file before it hears of it there: text it had shown, and so asked about,
 	/// goes, also when it was reading the file again, and whether the hub hears
 	/// of the close before it knows the text went out or after; text that had
@@ -6165,6 +6165,8 @@ mod tests {
 				}
 				let mut hub = Stepped::new(true);
 				hub.restores(&file, SHOWN + 1);
+				let entry = hub.state.files.get_mut(&(SHOWN + 1)).expect("held");
+				entry.restored = true;
 				window.in_process(LOCAL, &hub.hub);
 				if again {
 					window.resync(doc);

@@ -1629,9 +1629,10 @@ impl Files {
 		// after typing keeps its last keystrokes), as does text a lost
 		// buffer had not written; the hub lets go after.
 		let gives = d.keeps() && self.links.get(&d.host).is_none_or(Link::recovers);
-		// So does the user's answer while the file is read again: a restarted hub
-		// keeps what it restored otherwise. Nothing else held is sent any more.
-		// Text that had not all come was not what the user answered about.
+		// So does the user's answer while the file is read again, even one the
+		// hub has yet to name: a restarted hub keeps what it restored otherwise.
+		// Nothing else held is sent any more. Text that had not all come was not
+		// what the user answered about.
 		let discards = d.sync.is_synced()
 			&& !matches!(self.tickets.get(&doc), Some(Ticket::Open))
 			&& self.links.get(&d.host).is_some_and(Link::up)
@@ -1643,7 +1644,8 @@ impl Files {
 			d.held = vec![Held::Discard];
 			d.settling = false;
 		}
-		if d.handle.is_some() && !d.refused && (gives || discards || !d.sync.is_synced()) {
+		let waits = discards || d.handle.is_some() && (gives || !d.sync.is_synced());
+		if waits && !d.refused {
 			self.hold(doc, Held::Close);
 			return;
 		}
