@@ -286,3 +286,17 @@ fn side_questions_sessions_are_neither_listed_nor_continued() {
 	chat.app.answer(&mut chat.ui, request, Ok(sessions));
 	assert_eq!(chat.app.session.opening, Some(acp::SessionId::new("s1")));
 }
+
+#[test]
+fn a_page_of_side_questions_alone_is_followed_to_the_chats_behind_it() {
+	let mut chat = Chat::with(init());
+	chat.ask_aside("why?", "fork");
+	chat.app.session.id = None;
+	chat.app.list(None, Pending::Newest);
+	let forks = json!({"sessions": [{"sessionId": "fork", "cwd": "/w"}], "nextCursor": "p2"});
+	chat.reply(|p| matches!(p, Pending::Newest), Ok(forks));
+	assert_eq!(chat.app.session.opening, None);
+	let chats = json!({"sessions": [{"sessionId": "s1", "cwd": "/w"}]});
+	chat.reply(|p| matches!(p, Pending::Newest), Ok(chats));
+	assert_eq!(chat.app.session.opening, Some(acp::SessionId::new("s1")));
+}

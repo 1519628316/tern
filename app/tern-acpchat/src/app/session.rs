@@ -618,7 +618,7 @@ impl App {
 
 	/// `session/list` from `cursor`: the chat's folder's sessions, or every
 	/// folder's for the sessions picker scoped to all.
-	fn list(&mut self, cursor: Option<String>, what: Pending) {
+	pub(super) fn list(&mut self, cursor: Option<String>, what: Pending) {
 		let scope = match what {
 			Pending::Sessions => self.session.scope,
 			_ => overlay::Scope::Here,

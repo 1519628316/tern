@@ -190,13 +190,20 @@ impl App {
 				}
 			},
 			Pending::Newest => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
-				Ok(r) => match self
-					.without_asides(r.sessions)
-					.into_iter()
-					.max_by(|a, b| a.updated_at.cmp(&b.updated_at))
-				{
-					Some(newest) => self.reopen(newest.session_id),
-					None => self.new_session(),
+				Ok(r) => {
+					let listed = !r.sessions.is_empty();
+					let newest = self
+						.without_asides(r.sessions)
+						.into_iter()
+						.max_by(|a, b| a.updated_at.cmp(&b.updated_at));
+					match (newest, r.next_cursor) {
+						(Some(newest), _) => self.reopen(newest.session_id),
+						// Only side questions' forks so far: the chats come later.
+						(None, Some(next)) if listed && !next.is_empty() => {
+							self.list(Some(next), Pending::Newest);
+						},
+						(None, _) => self.new_session(),
+					}
 				},
 				Err(err) => {
 					self.malformed("session/list", &err);
@@ -205,10 +212,18 @@ impl App {
 			},
 			Pending::Sessions => match serde_json::from_value::<acp::ListSessionsResponse>(result) {
 				Ok(r) => {
+					let listed = !r.sessions.is_empty();
 					let list = self.without_asides(r.sessions);
-					self
-						.overlays
-						.feed(picker::SESSIONS, Feed::Sessions { list, next: r.next_cursor });
+					match r.next_cursor {
+						// A page of side questions' forks alone leaves no row to
+						// scroll past, so the picker would never ask for the next.
+						Some(next) if listed && list.is_empty() && !next.is_empty() => {
+							self.list(Some(next), Pending::Sessions);
+						},
+						next => self
+							.overlays
+							.feed(picker::SESSIONS, Feed::Sessions { list, next }),
+					}
 				},
 				Err(err) => self
 					.overlays
