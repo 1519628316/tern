@@ -173,6 +173,7 @@ versions (`src/changelog.rs`).
 - Rendering a PDF with complex shading or spot colors could freeze or crash Tern
 - Some PDFs could hang when opened or searched because a page kept including the same drawing inside itself
 - Numbered and bulleted lists line up in rendered Markdown files
+- Markdown menus and Keyboard settings no longer mislabel the view switch shortcut as Use Selection for Find
 
 #### omp & agent chats
 
