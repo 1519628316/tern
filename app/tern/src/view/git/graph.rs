@@ -1271,10 +1271,17 @@ impl Chip {
 		matches!(self.kind, ChipKind::Local) && !self.ghost && (self.ahead > 0 || self.behind > 0)
 	}
 
-	/// Tooltip for the upstream ahead/behind badge.
+	/// Tooltip for the upstream ahead/behind badge: what a double click on it
+	/// does ([`upstream_sync`]).
 	fn upstream_title(&self) -> String {
 		let upstream = self.upstream.as_deref().unwrap_or("upstream");
 		match (self.behind > 0, self.ahead > 0) {
+			(true, true) if !self.head => tr!(
+				"git.graph.upstream_behind_ahead_checkout",
+				behind = self.behind,
+				ahead = self.ahead,
+				upstream = upstream
+			),
 			(true, true) => tr!(
 				"git.graph.upstream_behind_ahead_pull",
 				behind = self.behind,
@@ -6196,18 +6203,12 @@ fn noun(kind: WorktreeKind) -> std::borrow::Cow<'static, str> {
 	}
 }
 
-/// Double-click on a chip in git block `id`: disambiguates checkout vs
-/// upstream sync — checked-out `HEAD` syncs with upstream when ahead/behind,
-/// other branches/tags check out, worktrees/checkouts open. Disabled during an
-/// external or unsupported rebase.
+/// Double-click on a chip in git block `id`: checks the branch or tag out
+/// (nothing for the checked-out branch: only its ahead/behind badge pushes or
+/// pulls), opens the worktree or checkout. Disabled during an external or
+/// unsupported rebase.
 fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
-	if is_unsupported_rebase(app, id) {
-		return;
-	}
-	if chip.kind == ChipKind::Local && chip.head {
-		if chip.has_upstream_badge() {
-			upstream_sync(app, id, &chip.name, chip.ahead, chip.behind, true);
-		}
+	if is_unsupported_rebase(app, id) || (chip.kind == ChipKind::Local && chip.head) {
 		return;
 	}
 	if matches!(chip.kind, ChipKind::Local | ChipKind::Remote)
@@ -6236,12 +6237,20 @@ fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
 }
 
 /// Pulls or pushes in response to double-clicking an upstream ahead/behind
-/// badge (or the checked-out branch chip): pulls when behind, else pushes
-/// when ahead.
+/// badge: pulls when behind, else pushes when ahead. A branch that is not
+/// checked out is fast-forwarded or pushed where it is; one that diverged
+/// from its upstream is checked out, to be integrated there.
 fn upstream_sync(app: &mut Tern, id: u64, branch: &str, ahead: u32, behind: u32, is_head: bool) {
 	let Some(origin) = Origin::block(app, id) else {
 		return;
 	};
+	let upstream = super::repo(app, id).and_then(|r| {
+		r.snap
+			.branches
+			.iter()
+			.find(|b| b.remote.is_none() && b.name == branch)
+			.and_then(|b| b.upstream.clone())
+	});
 	let op = if behind > 0 {
 		if is_head {
 			Op::Pull(app.session.settings.git.pull_mode)
@@ -6253,13 +6262,6 @@ fn upstream_sync(app: &mut Tern, id: u64, branch: &str, ahead: u32, behind: u32,
 				open_worktree(app, id, &path);
 				return;
 			}
-			let upstream = super::repo(app, id).and_then(|r| {
-				r.snap
-					.branches
-					.iter()
-					.find(|b| b.remote.is_none() && b.name == branch)
-					.and_then(|b| b.upstream.clone())
-			});
 			match upstream {
 				Some(source) if ahead == 0 => Op::FastForwardTo { source, target: branch.to_owned() },
 				_ => Op::Checkout(branch.to_owned()),
@@ -6269,14 +6271,17 @@ fn upstream_sync(app: &mut Tern, id: u64, branch: &str, ahead: u32, behind: u32,
 		if is_head {
 			Op::Push { force: false }
 		} else {
-			if let Some(path) = super::repo(app, id)
-				.and_then(|r| menus::worktree_holding_branch(&r.snap, branch))
-				.map(|w| w.path.clone())
-			{
-				open_worktree(app, id, &path);
+			let Some((remote, remote_branch)) = upstream.and_then(|upstream| {
+				super::repo(app, id)?
+					.snap
+					.branches
+					.iter()
+					.filter(|b| b.name == upstream)
+					.find_map(|b| Some((b.remote.clone()?, b.short().to_owned())))
+			}) else {
 				return;
-			}
-			Op::Checkout(branch.to_owned())
+			};
+			Op::PushBranch { local: branch.to_owned(), remote, remote_branch }
 		}
 	} else {
 		return;

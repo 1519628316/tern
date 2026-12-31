@@ -22422,6 +22422,9 @@ en = "Open"
 [git.graph.upstream_ahead_push]
 en = "{ahead} ahead of {upstream} — double-click to push"
 
+[git.graph.upstream_behind_ahead_checkout]
+en = "{behind} behind, {ahead} ahead of {upstream} — double-click to check out"
+
 [git.graph.upstream_behind_ahead_pull]
 en = "{behind} behind, {ahead} ahead of {upstream} — double-click to pull"
 
