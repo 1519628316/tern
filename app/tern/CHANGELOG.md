@@ -173,6 +173,7 @@ versions (`src/changelog.rs`).
 - A VRML shape with coordinates too large to draw could crash Tern instead of leaving the rest of the model visible
 - Split and other rows with buttons line up with the rest of their menu when it has a checkable item, like Keep pane awake
 - Some glTF, FBX and COLLADA files could crash the model preview
+- Opening an Excel `.xls` file could exhaust memory when sheets shared data or repeated long strings
 
 #### omp & agent chats
 
