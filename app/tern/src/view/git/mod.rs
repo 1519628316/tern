@@ -80,7 +80,9 @@ mod roots;
 pub mod toolbar;
 pub mod travel;
 
-use std::{cell::RefCell, fmt::Write as _, time::Duration};
+#[cfg(native)]
+use std::cell::RefCell;
+use std::{fmt::Write as _, time::Duration};
 
 use stencil_git::{
 	model::{Oid, PullMode, Scope},
@@ -183,8 +185,6 @@ pub struct Git {
 	folders:              Option<folders::Folders>,
 	/// Command-palette frecency scores (frequency + exponential recency decay).
 	pub frecency:         palette::Frecency,
-	/// Cached commit ancestry lookup for palette selected-commit commands.
-	ancestry:             RefCell<palette::AncestryCache>,
 	/// Document time (`ui.now`, ms) of the last keyboard commit-step action.
 	nav_step_at:          f64,
 	/// Generation counter for the fallback detail-flush timer.

@@ -18,10 +18,7 @@
 //! the graph's search) use the focused block, else reveal one
 //! ([`super::reveal`]).
 
-use std::{
-	borrow::Cow,
-	rc::{Rc, Weak},
-};
+use std::borrow::Cow;
 
 use stencil_git::{
 	model::{
@@ -668,18 +665,6 @@ pub fn search_with_frecency(
 	query: &str,
 	frecency: Option<&Frecency>,
 ) -> Vec<Section> {
-	search_inner(ctx, scope, query, frecency, None)
-}
-
-type AncestryCheck<'a> = &'a dyn Fn(&str, &str) -> bool;
-
-fn search_inner(
-	ctx: &Context<'_>,
-	scope: Scope,
-	query: &str,
-	frecency: Option<&Frecency>,
-	ancestry: Option<AncestryCheck<'_>>,
-) -> Vec<Section> {
 	let _span = tracing::trace_span!("git_palette_search").entered();
 	let q = query.trim();
 	if matches!(scope, Scope::All | Scope::Git)
@@ -707,7 +692,7 @@ fn search_inner(
 			let (mut hits, total) = match group {
 				Group::Editor => counted(rank(editor_items(ctx), q)),
 				Group::Commands => {
-					let mut hits = rank(commands(ctx, q, ancestry), q);
+					let mut hits = rank(commands(ctx, q), q);
 					apply_frecency(&mut hits, frecency, ctx.now, querying);
 					counted(hits)
 				},
@@ -1032,11 +1017,11 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 }
 
 /// Git commands in suggestion order; only those that apply now.
-fn commands(ctx: &Context<'_>, query: &str, ancestry: Option<AncestryCheck<'_>>) -> Vec<Item> {
+fn commands(ctx: &Context<'_>, query: &str) -> Vec<Item> {
 	let g = Group::Commands;
 	let mut items = Vec::new();
 	if let Some(repo) = &ctx.repo {
-		repo_commands(ctx, repo, query, ancestry, &mut items);
+		repo_commands(ctx, repo, query, &mut items);
 	}
 	items.extend([
 		Item::new(g, tr!("git.palette.clone_repository"), Icon::Download, Action::CloneRepo)
@@ -1048,13 +1033,7 @@ fn commands(ctx: &Context<'_>, query: &str, ancestry: Option<AncestryCheck<'_>>)
 }
 
 /// Commands that need a repository.
-fn repo_commands(
-	ctx: &Context<'_>,
-	repo: &RepoCtx<'_>,
-	query: &str,
-	ancestry: Option<AncestryCheck<'_>>,
-	items: &mut Vec<Item>,
-) {
+fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, query: &str, items: &mut Vec<Item>) {
 	let g = Group::Commands;
 	let staged = repo.files.iter().filter(|f| f.staged.is_some()).count();
 	let unstaged = repo.files.iter().filter(|f| f.unstaged.is_some()).count();
@@ -1222,7 +1201,7 @@ fn repo_commands(
 			.keys("find graph"),
 	);
 	if let Some(id) = repo.selected {
-		selected_commands(repo, id, query, ctx.phone, ancestry, items);
+		selected_commands(repo, id, query, ctx.phone, items);
 	}
 	if staged > 0 {
 		items.push(
@@ -1454,7 +1433,6 @@ fn selected_commands(
 	id: &str,
 	query: &str,
 	phone: bool,
-	ancestry: Option<AncestryCheck<'_>>,
 	items: &mut Vec<Item>,
 ) {
 	let g = Group::Commands;
@@ -1511,11 +1489,7 @@ fn selected_commands(
 			let matches_query = query.is_empty()
 				|| score_parts(query, &rebase_label, Some(short.as_str()), rebase_keys).is_some()
 				|| score_parts(query, &reword_label, Some(short.as_str()), reword_keys).is_some();
-			if matches_query
-				&& ancestry.map_or_else(
-					|| stencil_git::rebase::descendants_of(repo.commits, h, id).is_some(),
-					|check| check(h, id),
-				) {
+			if matches_query && menus::linear_since(repo.commits, h, id) {
 				items.push(
 					Item::new(g, rebase_label, Icon::Rebase, Action::InteractiveRebase {
 						base:  Some(oid()),
@@ -1819,7 +1793,6 @@ pub fn rows(app: &Tern, scope: Scope, query: &str) -> Vec<Section> {
 	let repo = origin
 		.as_ref()
 		.and_then(|o| Some((o, app.session.repos.get(&o.root)?)));
-	let snap = repo.map(|(_, r)| Rc::clone(&r.snap));
 	let git = &app.session.settings.git;
 	let ctx = Context {
 		repo:    repo.map(|(o, r)| repo_context(app, o, r)),

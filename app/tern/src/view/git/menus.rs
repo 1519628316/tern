@@ -16,7 +16,7 @@ use std::{
 
 use stencil_git::{
 	model::{
-		Change, DiffRequest, Head, PullMode, ResetMode, ReviewSource, Scope, Snapshot,
+		Change, Commit, DiffRequest, Head, PullMode, ResetMode, ReviewSource, Scope, Snapshot,
 		SubmoduleState, Worktree, WorktreeKind,
 	},
 	notes::Level,
@@ -497,7 +497,10 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	let is_ancestor = head
 		.and_then(|head| stencil_git::rebase::descendants_of(&snap.commits, head, id))
 		.is_some();
-	let can_interactive_rebase = !phone && !is_head && repo.rebase.is_none() && is_ancestor;
+	let can_interactive_rebase = !phone
+		&& !is_head
+		&& repo.rebase.is_none()
+		&& head.is_some_and(|head| linear_since(&snap.commits, head, id));
 	let can_reword = !phone
 		&& repo.rebase.is_none()
 		&& head
@@ -5008,8 +5011,6 @@ mod tests {
 
 	#[test]
 	fn commit_web_url_and_can_drop_commit_cover_linear_root_merge_and_off_branch() {
-		use stencil_git::model::Commit;
-
 		assert_eq!(
 			commit_web_url("https://github.com/team/repo", "abc123"),
 			"https://github.com/team/repo/commit/abc123"
@@ -5069,6 +5070,13 @@ mod tests {
 		};
 		assert!(!can_drop_commit(&merge_snap, &merge), "merge commit cannot be dropped");
 		assert!(!can_drop_commit(&merge_snap, &c1), "commit below a merge cannot be dropped");
+
+		// A rebase flattens the merges it goes over: it is offered only where
+		// there are none.
+		assert!(linear_since(&linear_snap.commits, &c2, &root));
+		assert!(!linear_since(&linear_snap.commits, &c2, &side), "not below HEAD");
+		assert!(linear_since(&merge_snap.commits, &merge, &merge));
+		assert!(!linear_since(&merge_snap.commits, &merge, &c1), "a merge lies between");
 	}
 
 	#[test]
