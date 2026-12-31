@@ -1612,8 +1612,10 @@ declare extern type GitCx with
 	function stage(self, repo: GitTarget, paths: { string }): Awaitable<string>
 	--- Unstages literal paths without changing worktree files; include both paths of a rename.
 	function unstage(self, repo: GitTarget, paths: { string }): Awaitable<string>
-	--- Commits staged changes with a full message; amend=true rewrites HEAD, not the worktree.
-	function commit(self, repo: GitTarget, message: string, opts: { amend: boolean? }?): Awaitable<string>
+	--- Commits staged changes with a full message; amend=true rewrites HEAD, not the worktree. no_verify=true skips hooks;
+	--- gpg_sign signs or not, else as the repository is configured.
+	function commit(self, repo: GitTarget, message: string,
+		opts: { amend: boolean?, no_verify: boolean?, gpg_sign: boolean? }?): Awaitable<string>
 	--- Fills a local Git pane's commit message for the user to review and commit; runs nothing.
 	--- `pane` nil is the focused or newest local Git pane. False for a missing, non-Git or remote pane; raises when the
 	--- user has written a message there. An unedited earlier proposal is replaced.

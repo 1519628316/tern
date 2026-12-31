@@ -211,7 +211,12 @@ impl UserData for GitCx<'_> {
 				if plan.loading {
 					return None;
 				}
-				let steps = match proposed_steps(&plan.steps, &draft.steps) {
+				let steps = if draft.mode == RebaseMode::Rebase && !linear(&repo.snap, &plan.steps) {
+					Err(String::from("a merge lies after the base, which a rebase would flatten"))
+				} else {
+					proposed_steps(&plan.steps, &draft.steps)
+				};
+				let steps = match steps {
 					Ok(steps) => steps,
 					Err(why) => {
 						repo.cancel_rebase();
@@ -993,6 +998,24 @@ fn open_rebase_proposal(app: &mut Tern, id: u64, draft: &RebaseProposal) -> Resu
 		.as_ref()
 		.map(|plan| plan.session_id)
 		.ok_or_else(|| String::from("the plan could not be opened"))
+}
+
+/// Whether the commits `listed` from a base to `HEAD` follow one another: git
+/// lists none of the merges between, and a rebase leaves them out.
+fn linear(snap: &Snapshot, listed: &[RebaseStep]) -> bool {
+	let mut below: Option<&str> = None;
+	for step in listed {
+		let Some(commit) = snap.commits.iter().find(|c| c.id == step.sha) else {
+			return false;
+		};
+		if commit.parents.len() > 1
+			|| below.is_some_and(|below| commit.parents.first().map(String::as_str) != Some(below))
+		{
+			return false;
+		}
+		below = Some(&step.sha);
+	}
+	below == snap.head.oid()
 }
 
 /// The steps of the plan git listed as `proposed` orders and changes them.
@@ -2293,6 +2316,9 @@ mod tests {
 		assert_eq!(plan.session_id, session);
 		assert_eq!(plan.base, oldest, "the parent of the oldest commit named");
 		assert!(plan.auto_stash);
+
+		assert!(linear(&repo.snap, &plan.steps));
+		assert!(!linear(&repo.snap, &plan.steps[..1]), "the commit at HEAD is not listed");
 
 		// A squash keeps the whole messages.
 		let steps = proposed_steps(&plan.steps, &draft.steps).unwrap();
