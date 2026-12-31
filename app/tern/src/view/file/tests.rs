@@ -807,6 +807,7 @@ fn a_waited_on_file_may_show_as_its_page() {
 		database:         None,
 		crash:            None,
 		transfer:         None,
+		feedback:         None,
 		activation_token: None,
 	};
 	let listener = Listener::start(stencil_thread::Wake::Noop).expect("listener");

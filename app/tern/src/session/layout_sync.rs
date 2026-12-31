@@ -111,11 +111,11 @@ impl LayoutSync {
 /// stays closed, and one theirs closed does not come back. A session or
 /// tab only the window changed is the window's; one both changed is
 /// theirs, with the window's blocks opened and closed in it. The Files
-/// width merges separately: theirs wins only if they resized it. So does
-/// what a block shows: the window's where only the window changed it (a file
-/// block that became a notebook), else theirs. Each block ends up in one tab
-/// at most. What the window shows (its session, tab and size) stays its own
-/// as it adopts the result.
+/// width merges separately: theirs wins only if they resized it. So does a
+/// block that went from a file's text to its viewer or page, or back: the
+/// window's stands where only the window did that. Each block ends up in one
+/// tab at most. What the window shows (its session, tab and size) stays its
+/// own as it adopts the result.
 pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) -> Structure {
 	let ids = |s: &Structure| -> HashSet<u64> { s.panes.iter().map(|p| p.id).collect() };
 	let (before, now, there) = (ids(base), ids(mine), ids(&theirs));
@@ -185,8 +185,9 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 	for pane in &mut theirs.panes {
 		if let Some(shown) = mine.panes.iter().find(|p| p.id == pane.id)
 			&& let Some(was) = base.panes.iter().find(|p| p.id == pane.id)
-			// Only the window changed it; or it made a viewer or page of the
-			// file, where the other one merely moved its caret or scrolled.
+			&& was.file.is_some() != shown.file.is_some()
+			// Theirs left it as it was; or it became the file's viewer or page
+			// here, where theirs merely moved its caret or scrolled.
 			&& (same(was, pane) || (shown.file.is_none() && same_file(was, pane)))
 		{
 			*pane = shown.clone();
