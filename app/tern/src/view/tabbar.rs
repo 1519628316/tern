@@ -1656,7 +1656,17 @@ fn animate_tabs(
 	let old_size = zoom.local_size(app.ui.client_size(host));
 	let was: HashMap<u64, Rect> = old
 		.iter()
-		.map(|&(id, node)| (id, drawn(app, node, zoom) + tabdrag::shift(app, node)))
+		.map(|&(id, node)| {
+			// A drop's offset was measured as drawn: it already includes a
+			// slide under way.
+			let held = tabdrag::shift(app, node);
+			let at = if held == Vec2::ZERO {
+				drawn(app, node, zoom)
+			} else {
+				place(app, node, zoom) + held - scrolled(app, zoom)
+			};
+			(id, at)
+		})
 		.collect();
 	let active_was =
 		previous.map(|(tab, root)| Spot { tab, rect: was[&tab], color: tint_of(&app.ui, root) });
