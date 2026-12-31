@@ -14,27 +14,6 @@ On Windows, run in PowerShell:
 irm https://stencil.so/tern.ps1 | iex
 ```
 
-With Nix (Linux x86-64/ARM64 and Apple silicon macOS):
-
-```sh
-nix profile install github:stencil-hq/tern
-```
-
-or
-
-```nix
-# Add the input to your flake:
-{
-  inputs.tern.url = "github:stencil-hq/tern";
-}
-# Add to your packages e.g.
-{
-  environment.systemPackages = [ inputs.tern.packages.${pkgs.stdenv.hostPlatform.system}.tern ];
-}
-```
-
-Or run without installing via `nix run github:stencil-hq/tern`. Nix manages updates for Nix-installed builds (the built-in updater is disabled).
-
 The installer downloads the newest release for your machine, checks it
 against the release's signed manifest and installs it where Tern keeps itself
 up to date:
@@ -84,6 +63,33 @@ iPhone, iPad and Android are also on
   `sha256sum`.
 - **Phones and tablets:** see [Tern on iPhone, iPad and
   Android](../guides/mobile.md).
+
+### Nix
+
+On Linux (x86-64, ARM64) and Apple silicon macOS, the repository's flake
+compiles Tern on your machine. Name the release to install:
+
+```sh
+nix profile install github:stencil-hq/tern/v<version>
+```
+
+or add it to your own flake:
+
+```nix
+{
+  inputs.tern.url = "github:stencil-hq/tern/v<version>";
+}
+```
+
+```nix
+{
+  environment.systemPackages = [ inputs.tern.packages.${pkgs.stdenv.hostPlatform.system}.tern ];
+}
+```
+
+Releases after 1.0.8 have the flake. Without a version, Nix builds the newest
+development code instead. A Tern that Nix installed doesn't update itself:
+update it with Nix.
 
 ### Check your copy
 

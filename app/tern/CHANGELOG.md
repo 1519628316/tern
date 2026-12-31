@@ -45,6 +45,7 @@ versions (`src/changelog.rs`).
 - Close a GitHub block with the × at the right end of its toolbar
 - `tern new tab SESSION --create` makes the session when it is missing, with the new tab as its first
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
+- **Nix flake**: install or run Tern with Nix on Linux (x86-64, ARM64) and Apple silicon macOS; Nix compiles it on your machine and manages its updates
 
 #### omp & agent chats
 
@@ -1158,7 +1159,6 @@ versions (`src/changelog.rs`).
 - **Session films**: turn a `tern record` session into a video with `tern film DIR` or a Lua script, and preview or export it in the DevTools Recorder; recordings can show private terminal output
 - Markdown links with a program's own scheme, such as omp extension links, now open in that program instead of doing nothing
 - `tern remote serve --no-stun --no-portmap` keeps a host from contacting public STUN servers or asking the router to forward a port
-- **Nix flake**: install or run Tern with Nix on Linux (x86-64, ARM64) and Apple silicon macOS, with Nix managing updates
 
 #### omp & agent chats
 
