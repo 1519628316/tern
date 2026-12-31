@@ -3778,6 +3778,7 @@
 		}
 		/* the options: the console's rows, ❯ in the gutter where the head's text starts */
 		> .sf-list[data-role='omp.hook-select.options'] {
+			min-height: calc(1.4em + 4px);
 			padding: 4px 0;
 			.sf-item {
 				min-height: 0;

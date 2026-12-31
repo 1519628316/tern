@@ -21,6 +21,7 @@
 //! omp's ask over the composer (`omp-ask.jsonl`) collapses to a line that
 //! gives its room to the transcript, and on a phone a finger on its grabber
 //! moves the sheet alone, not the transcript behind it.
+//!
 //! An extension's yes/no question with 80 lines under its title
 //! (`omp-panel-confirm-long.jsonl`) used to put its answers below the
 //! window: its text scrolls, and the answers stay in the pane. A pick with
