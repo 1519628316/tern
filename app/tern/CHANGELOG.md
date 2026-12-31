@@ -169,6 +169,7 @@ versions (`src/changelog.rs`).
 - The Find box closes when you switch from a floating Markdown editor to another file in the Files sidebar
 - Expanding unchanged lines in a chat diff could show the wrong lines or crash after a deletion at the start of the file
 - A stylesheet with repeated `&` selectors could freeze Tern while loading
+- Opening a JSON or JSONL table with different keys on every row could run out of memory
 
 #### omp & agent chats
 
