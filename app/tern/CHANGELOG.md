@@ -172,6 +172,7 @@ versions (`src/changelog.rs`).
 - Opening a USD model with instances that referred back to themselves could crash the viewer
 - A VRML shape with coordinates too large to draw could crash Tern instead of leaving the rest of the model visible
 - Split and other rows with buttons line up with the rest of their menu when it has a checkable item, like Keep pane awake
+- Some glTF, FBX and COLLADA files could crash the model preview
 
 #### omp & agent chats
 
