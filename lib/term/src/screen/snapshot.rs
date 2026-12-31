@@ -701,7 +701,7 @@ fn grid_of(
 	rows: usize,
 	cols: usize,
 ) -> Result<VecDeque<Line>, Corrupt> {
-	let mut lines = pack::decode_lines(packed)?;
+	let mut lines = pack::decode_untrusted(packed)?;
 	if lines.len() != rows {
 		return Err(Corrupt);
 	}
