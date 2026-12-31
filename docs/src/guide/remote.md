@@ -291,6 +291,11 @@ directly: older codes do not carry LAN or VPN addresses.
   [Notifications and the Live Activity](../guides/mobile.md#notifications-and-the-live-activity).
 - Send to cloud reaches its machines through the relay, so it is unavailable
   while the relay is off.
+- A service of your own that you gave a `--relay URL` refuses to run while the
+  switch is off, so this computer can no longer be reached: take `--relay` out
+  of its command first.
+- A `settings.json` that cannot be read (a typo in it, say) also counts as off,
+  until it can be read again.
 - The system service (`sudo tern remote install`) does not read the setting.
   Add `--relay none --no-stun --no-portmap` to its `tern remote serve` command,
   then apply the edit. On Linux, edit

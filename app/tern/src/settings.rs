@@ -2333,8 +2333,12 @@ impl Settings {
 /// What reading `settings.json` at `path` says of [`Settings::relay`], which
 /// fails closed: on when there is no file or it has no `relay`; off when it
 /// cannot be read (a symlink to nothing among these), is not a JSON object,
-/// or `relay` is no boolean.
+/// or `relay` is no boolean. Always on for a phone or a browser tab, which
+/// has no switch to turn it on again.
 fn relay_in(path: &Path, read: &io::Result<Vec<u8>>) -> bool {
+	if !cfg!(desktop) {
+		return true;
+	}
 	match read {
 		Ok(text) => serde_json::from_slice::<Map<String, Value>>(text).is_ok_and(|values| {
 			values
