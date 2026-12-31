@@ -155,6 +155,12 @@ versions (`src/changelog.rs`).
 
 - `/model Gemini Neon (High)` did nothing in an Antigravity chat that had switched to another model or thinking level
 ### Fixed
+- Antigravity's model picker offered thinking levels the highlighted model doesn't have, and picking it could warn about a missing effort level
+- Long agent chats could freeze or drop frames while receiving large updates or running with Clawdi open
+- Text just typed in omp's composer disappeared for a moment after an arrow key, a paste or a word delete while omp was busy
+- Code blocks in your own messages showed dark or light squares behind their top corners in the Reader chat style
+- The light around an agent working on Carly's prompt ran through green, the color for done, in some themes
+- Very long timelines in the Work Tape could crowd the ruler or freeze Tern
 
 - curl output picked the wrong view or stayed plain when options were bundled (`curl -so -`) or values started with `-` (`curl -d -h`)
 
