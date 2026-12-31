@@ -618,6 +618,9 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Right-click a session heading, a tab or empty space in the sidebar to start a new session
+#### Plugins
+
+- `cx.agents:list()` names the session of each agent chat (Antigravity, Claude, Codex and others) as `acp_session`, so a plugin can reopen the same conversation
 
 ## 1.0.4
 

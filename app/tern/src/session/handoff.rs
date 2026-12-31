@@ -157,11 +157,12 @@ impl Session {
 			.retain(|&(block, under)| block != pane && under != pane);
 		let at = self.panes.iter().position(|p| p.id == pane)?;
 		let mut moving = self.panes.remove(at);
-		// The omp session its screen reported goes along: the next window's
+		// The chat session its screen reported goes along: the next window's
 		// screen starts without it.
 		#[cfg(desktop)]
 		{
 			moving.agent.listed_omp_session = moving.omp_session().map(str::to_owned);
+			moving.agent.listed_acp_session = moving.acp_session().map(str::to_owned);
 		}
 		// Its inbox entries stay behind, and with them what tells an agent's
 		// end from a plain command's once the command's own alert is the mark:

@@ -730,6 +730,7 @@ impl Pane {
 		self.hibernate_meta = None;
 		self.commands.handles.command_started();
 		self.agent.listed_omp_session = None;
+		self.agent.listed_acp_session = None;
 		self.cold_search = None;
 		self.pending_chunks.clear();
 		self.can_sleep = false;
@@ -1126,6 +1127,9 @@ pub struct AgentTurn {
 	/// the window it moved from knew: what an omp that reported its session
 	/// before this window saw its output runs (`Pane::omp_session`).
 	pub listed_omp_session: Option<String>,
+	/// The `tern acp` chat its daemon listed it with, as
+	/// `listed_omp_session` is for omp (`Pane::acp_session`).
+	pub listed_acp_session: Option<String>,
 }
 
 /// What a pane's program signalled: alerts, bells, finished turns and
@@ -1287,6 +1291,7 @@ impl Pane {
 				carly_turn: false,
 				launching: false,
 				listed_omp_session: None,
+				listed_acp_session: None,
 			},
 			commands: PaneCommands {
 				handles:    shell_events::HandleTracker::new(),
@@ -1761,6 +1766,32 @@ impl Pane {
 			})
 			.and_then(|(_, file)| shell_events::parse_omp_session(file))
 			.or(self.agent.listed_omp_session.as_deref())
+	}
+
+	/// The `<agent>:<session>` of the `tern acp` chat it runs: the one the
+	/// chat reported since this window saw its output (the OSC 1337 user
+	/// variable [`ACP_SESSION_VAR`](shell_events::ACP_SESSION_VAR)), else the
+	/// one its daemon listed it with ([`Pane::listed_acp_session`]); `None`
+	/// when neither said one.
+	#[cfg(native)]
+	pub fn acp_session(&self) -> Option<&str> {
+		match &self.commands.handles.handle {
+			Some(shell_events::SessionHandle::Acp(session)) => return Some(session.as_str()),
+			// An omp started where a chat ended without taking its report back.
+			Some(shell_events::SessionHandle::Omp(_)) => return None,
+			None => {},
+		}
+		self
+			.term
+			.as_ref()
+			.and_then(|t| {
+				t.screen()
+					.user_vars()
+					.iter()
+					.find(|(name, _)| name == shell_events::ACP_SESSION_VAR)
+			})
+			.and_then(|(_, session)| shell_events::parse_acp_session(session))
+			.or(self.agent.listed_acp_session.as_deref())
 	}
 
 	/// Where the omp session it runs keeps its `local://` files, when this

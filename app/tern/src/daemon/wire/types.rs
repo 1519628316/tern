@@ -550,6 +550,9 @@ pub struct PaneInfo {
 	/// The session file the omp it runs reported (`omp_session_file`);
 	/// `None` from daemons that don't say.
 	pub omp_session_file: Option<String>,
+	/// The `<agent>:<session>` the `tern acp` chat it runs reported
+	/// (`tern_acp_session`); `None` from daemons that don't say.
+	pub acp_session:      Option<String>,
 	/// Milliseconds since its program last wrote output (0 from daemons that
 	/// don't say).
 	pub quiet_ms:         u64,
