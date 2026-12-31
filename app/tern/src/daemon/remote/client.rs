@@ -31,7 +31,7 @@ use stencil_hash::HashMap;
 use stencil_net::PathKind;
 use stencil_net::{
 	Conn, Interfaces, Network, NodeId, NodeIdKind,
-	frame::{read_frame, read_stream_header, write_frame},
+	frame::{read_frame, read_frame_or_eof, read_stream_header, write_frame},
 	live::{self, Liveness, Watchdog},
 	pins::KnownHosts,
 	proof::{
@@ -49,7 +49,7 @@ use tokio::{sync::mpsc, time::Instant};
 #[cfg(desktop)]
 use super::proto::Build;
 use super::{
-	HostSpec, addresses,
+	HostSpec, addresses, media_route,
 	pages::{PageProxy, Tunnels},
 	profile,
 	proto::{self, ClientMsg, ServerMsg},
@@ -2983,32 +2983,46 @@ fn receive(
 			while let Ok(mut stream) = conn.accept_uni().await {
 				let tx = tx.clone();
 				let tally = Arc::clone(&tally);
+				let conn = conn.clone();
 				tokio::spawn(tracing::Instrument::instrument(
 					async move {
-						if read_stream_header(&mut stream).await.is_err() {
-							return;
+						let stream_id = stream.id();
+						let mut id = None;
+						let mut route = None;
+						let read: io::Result<()> = async {
+							id = Some(read_stream_header(&mut stream).await?);
+							let mut stream = proto::Reader::new(stream, codec, tally)?;
+							while let Some(payload) =
+								read_frame_or_eof(&mut stream, wire::MAX_FRAME).await?
+							{
+								match Reply::decode(Bytes::from(payload)) {
+									Ok(reply) => {
+										// The wire header names only an id, not its
+										// route.
+										route = route.or_else(|| reply.route());
+										if tx.send(reply).is_err() {
+											break;
+										}
+									},
+									Err(DecodeError::Unknown) => {
+										tracing::debug!("reply of a newer protocol ignored");
+									},
+									Err(error @ DecodeError::Malformed) => {
+										return Err(io::Error::new(io::ErrorKind::InvalidData, error));
+									},
+								}
+							}
+							Ok(())
 						}
-						let mut stream = match proto::Reader::new(stream, codec, tally) {
-							Ok(stream) => stream,
-							Err(error) => {
-								tracing::warn!(error = %error, "cannot read a remote stream");
-								return;
-							},
-						};
-						while let Ok(payload) = read_frame(&mut stream, wire::MAX_FRAME).await {
-							let bytes = payload.len();
-							match Reply::decode(Bytes::from(payload)) {
-								Ok(reply) => {
-									if tx.send(reply).is_err() {
-										return;
-									}
-								},
-								Err(DecodeError::Unknown) => {
-									tracing::debug!("reply of a newer protocol ignored");
-								},
-								Err(error @ DecodeError::Malformed) => {
-									tracing::warn!(error = %error, bytes, "malformed remote stream reply");
-								},
+						.await;
+						if let Err(error) = read
+							&& conn.close_reason().is_none()
+						{
+							tracing::warn!(%stream_id, ?id, ?route, %error, "remote reply stream failed");
+							// Until we know it's media, it could carry ordered pane
+							// data.
+							if !route.is_some_and(media_route) {
+								conn.close(1, b"reply stream failed");
 							}
 						}
 					},
@@ -3097,6 +3111,114 @@ mod tests {
 		assert!(message.contains("`journalctl --user -u tern-remote`"));
 		assert!(message.contains("`--authorized-keys`"));
 	}
+
+	#[cfg(desktop)]
+	async fn reply_link(codec: proto::Codec) -> (Conn, SendStream, mpsc::UnboundedReceiver<Reply>) {
+		let (host, peer) = super::super::loopback_link().await;
+		let (mut opening, control) = peer.open_bi().await.expect("control stream");
+		opening.write_all(b"!").await.expect("opens control");
+		let (send, _recv) = host.accept_bi().await.expect("server control");
+		let replies = receive(&peer, control, codec, &Arc::default()).expect("start readers");
+		(host, send, replies)
+	}
+
+	#[cfg(desktop)]
+	#[tokio::test]
+	async fn a_failed_reply_reader_closes_the_connection_for_resync() {
+		let oversized = (u32::try_from(wire::MAX_FRAME).expect("wire limit") + 1).to_le_bytes();
+		let cases: &[(&str, proto::Codec, &[u8])] = &[
+			("reset", proto::Codec::None, &[]),
+			("truncated stream header", proto::Codec::None, &[7]),
+			("truncated prefix", proto::Codec::None, &[1, 0]),
+			("truncated payload", proto::Codec::None, &[2, 0, 0, 0, 1]),
+			("oversize", proto::Codec::None, &oversized),
+			("malformed protobuf", proto::Codec::None, &[1, 0, 0, 0, 0]),
+			("invalid Zstd data", proto::Codec::Zstd, &[0; 8]),
+		];
+		for &(case, codec, bytes) in cases {
+			tokio::time::timeout(Duration::from_secs(3), async {
+				let (host, _control, mut replies) = reply_link(codec).await;
+				let mut pane = host.open_uni().await.expect("pane stream");
+				if case != "truncated stream header" {
+					pane
+						.write_all(&7u64.to_le_bytes())
+						.await
+						.expect("stream header");
+				}
+				if case == "reset" {
+					let frame = Reply::Output { pane: 7, seq: 1, bytes: Bytes::new(), credit: 0 };
+					write_frame(&mut pane, &frame.encode())
+						.await
+						.expect("output frame");
+					assert!(matches!(replies.recv().await, Some(Reply::Output { pane: 7, .. })));
+					pane.reset(9u32.into()).expect("reset pane stream");
+				} else {
+					pane.write_all(bytes).await.expect("bad frame");
+					pane.finish().expect("FIN");
+				}
+				assert!(replies.recv().await.is_none(), "the pump must see the reply inbox close");
+				assert!(matches!(
+					host.closed().await,
+					noq::ConnectionError::ApplicationClosed(close) if close.reason == b"reply stream failed"[..]
+				));
+			})
+			.await
+			.unwrap_or_else(|_| panic!("failed stream case {case} left the reply inbox open"));
+		}
+	}
+
+	#[cfg(desktop)]
+	#[tokio::test]
+	async fn pane_eof_and_a_failed_media_reader_leave_sibling_replies_live() {
+		tokio::time::timeout(Duration::from_secs(3), async {
+			let (host, _control, mut replies) = reply_link(proto::Codec::None).await;
+			let mut pane = host.open_uni().await.expect("pane stream");
+			pane
+				.write_all(&7u64.to_le_bytes())
+				.await
+				.expect("pane header");
+			let output = |pane| Reply::Output { pane, seq: 1, bytes: Bytes::new(), credit: 0 };
+			write_frame(&mut pane, &output(7).encode())
+				.await
+				.expect("pane output");
+			pane.finish().expect("orderly pane EOF");
+			assert!(matches!(replies.recv().await, Some(Reply::Output { pane: 7, .. })));
+
+			let mut media = host.open_uni().await.expect("screen stream");
+			media
+				.write_all(&7u64.to_le_bytes())
+				.await
+				.expect("screen header");
+			let screen = Reply::Screen { id: 7, event: stencil_screen::proto::Event::Cursor(None) };
+			write_frame(&mut media, &screen.encode())
+				.await
+				.expect("screen reply");
+			assert!(matches!(replies.recv().await, Some(Reply::Screen { id: 7, .. })));
+			write_frame(&mut media, &[0])
+				.await
+				.expect("malformed reply");
+			assert!(
+				media
+					.stopped()
+					.await
+					.expect("connection stays open")
+					.is_some()
+			);
+
+			let mut sibling = host.open_uni().await.expect("sibling stream");
+			sibling
+				.write_all(&8u64.to_le_bytes())
+				.await
+				.expect("sibling header");
+			write_frame(&mut sibling, &output(8).encode())
+				.await
+				.expect("sibling output");
+			assert!(matches!(replies.recv().await, Some(Reply::Output { pane: 8, .. })));
+		})
+		.await
+		.expect("media failure must not stop sibling output");
+	}
+
 	fn input(value: &str) -> tern_plugins::replica::UiInput {
 		tern_plugins::replica::UiInput::new(
 			42,

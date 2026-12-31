@@ -486,6 +486,9 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - A web page in a plugin's block could load again and lose its work when a phone or remote window caught up with its host
+#### Remote
+
+- Remote panes reconnect and resync if their output stream fails instead of staying frozen while input still works
 
 ## 1.0.7
 
