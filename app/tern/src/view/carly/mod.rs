@@ -1096,7 +1096,9 @@ fn show(app: &mut Tern) {
 		.filter(|p| !p.is_carly())
 		.map_or_else(
 			|| stencil_i18n::tr!("files_carly.carly_mod.ask_carly").into_owned(),
-			|p| format!("Ask Carly about “{}”", clip(&p.label(), 32)),
+			|p| {
+				format!("Ask Carly about “{}”", marked(&clip(&p.label(), 32), HiddenText::Mark))
+			},
 		);
 	let root = c.root;
 	c.placeholder = placeholder;
