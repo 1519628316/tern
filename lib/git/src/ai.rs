@@ -349,6 +349,24 @@ const CONFLICT_SYSTEM: &str = "You are a careful software engineer resolving 3-w
                                compatible, never leave conflict markers, and never invent \
                                unrelated code. Reply ONLY with valid JSON.";
 
+/// The leading `hunks` that fit a request whole: a side cut short would come
+/// back as a resolution without the rest of its lines.
+fn whole_hunks(hunks: &[AiConflictHunk]) -> &[AiConflictHunk] {
+	let mut size = 0;
+	let fit = hunks
+		.iter()
+		.take_while(|hunk| {
+			size += hunk.ancestor.len()
+				+ hunk.head.len()
+				+ hunk.incoming.len()
+				+ hunk.context_before.len()
+				+ hunk.context_after.len();
+			size <= MAX_PATCH
+		})
+		.count();
+	&hunks[..fit]
+}
+
 /// Formats the user prompt for [`AiTask::ResolveConflict`].
 fn conflict_prompt(
 	path: &str,
@@ -365,7 +383,7 @@ fn conflict_prompt(
 		 `confidence`: number in `0.0..=1.0`.\n- `explanation`: 1-2 concise sentences explaining \
 		 why this resolution was chosen.\n\n"
 	);
-	for hunk in hunks {
+	for hunk in whole_hunks(hunks) {
 		let _ = writeln!(out, "=== Conflict {} ===", hunk.index);
 		if !hunk.context_before.is_empty() {
 			let _ = writeln!(out, "<context_before>\n{}\n</context_before>", hunk.context_before);
@@ -378,7 +396,7 @@ fn conflict_prompt(
 		}
 		out.push('\n');
 	}
-	cut_patch(&out)
+	out
 }
 /// llm-git's single-call commit prompt (`prompts/fast.md`), verbatim.
 const CONVENTIONAL_SYSTEM: &str =
@@ -652,8 +670,8 @@ pub fn parse_reply(task: &AiTask, content: &str) -> Result<AiReply, AiError> {
 			Ok(AiReply::Message { summary, body })
 		},
 		AiTask::ResolveConflict { hunks, .. } => {
-			let resolved =
-				parse_conflict_resolutions(content, hunks.len()).ok_or(AiError::NoContent)?;
+			let resolved = parse_conflict_resolutions(content, whole_hunks(hunks).len())
+				.ok_or(AiError::NoContent)?;
 			Ok(AiReply::ConflictResolutions(resolved))
 		},
 		AiTask::StashMessage { .. } => {
