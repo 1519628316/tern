@@ -218,6 +218,15 @@ versions (`src/changelog.rs`).
 - Open logs and app state left your session for the connect a computer page; it is now Share logs…, which shares Tern's log without the addresses of links
 - On phones, expanding unchanged lines in a chat diff could show the wrong lines or crash after a hunk that only deletes lines
 - Server-rendered React pages in a browser block reported a hydration mismatch, such as Next.js's "1 Issue" badge
+#### Windows
+
+- Native Windows builds of tmux work in a pane as on macOS and Linux: its status line, programs such as omp and new panes' directories are Tern's own
+
+### Fixed
+
+#### omp & agent chats
+
+- omp in a tmux pane sometimes started in plain text instead of drawing natively
 
 ## 1.0.8
 
