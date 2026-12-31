@@ -248,6 +248,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Changed words in git and pull request diffs showed as a row of small blocks, one per token, instead of one highlight
+### Fixed
+
+- Rule counts and path checks no longer hang on a `.gitattributes` file whose macros nest or repeat heavily
 
 ## 1.0.6
 
