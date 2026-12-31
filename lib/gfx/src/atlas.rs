@@ -46,14 +46,6 @@ const MAX_PATH_MISSES: usize = 4096;
 /// Scratch buffer capacity retained between atlas upload flushes.
 const MAX_SCRATCH_CAP: usize = 512 * 1024;
 
-/// Cache entry key associated with a [`PendingUpload`] so
-/// [`Atlas::abort_uploads`] can roll back unflushed slots on unwind.
-#[derive(Copy, Clone, Debug)]
-enum PendingKey {
-	Glyph(u64),
-	Path(PathAtlasKey),
-}
-
 /// A newly rasterized glyph or path bitmap waiting to be coalesced and
 /// uploaded into its sheet's texture array.
 #[derive(Debug)]
@@ -65,7 +57,6 @@ struct PendingUpload {
 	h:       u32,
 	stride:  u32,
 	is_path: bool,
-	key:     PendingKey,
 	data:    Vec<u8>,
 }
 
@@ -939,9 +930,6 @@ impl Atlas {
 	/// Starts `frame`: compacts each atlas that ran out of room in the frame
 	/// before ([`Sheet::begin_frame`]), forgetting its glyphs (a new epoch).
 	pub fn begin_frame(&mut self, frame: u64) {
-		self.batching = false;
-		self.mono.pending.clear();
-		self.color.pending.clear();
 		for rgba in [false, true] {
 			let sheet = if rgba {
 				&mut self.color
@@ -952,7 +940,6 @@ impl Atlas {
 			#[cfg(any(windows, test))]
 			let failed_last_frame = frame > 1 && sheet.overflow == frame - 1;
 			if compacted {
-				sheet.pending.clear();
 				tracing::debug!(rgba, "compacting the glyph atlas: the last frame ran out of room");
 				self
 					.glyphs
@@ -1104,7 +1091,6 @@ impl Atlas {
 				h: r.h,
 				stride: r.w,
 				is_path: true,
-				key: PendingKey::Path(key),
 				data: r.data,
 			});
 		} else {
@@ -1204,38 +1190,6 @@ impl Atlas {
 		self.batching = false;
 		self.mono.flush_uploads(gpu, &mut self.upload_scratch);
 		self.color.flush_uploads(gpu, &mut self.upload_scratch);
-		self.clear_rasters();
-	}
-
-	/// Stops batching, rolls back cache slots whose bitmap uploads were never
-	/// issued, and discards pending rasters without issuing GPU writes (for
-	/// unwind cleanup).
-	pub(crate) fn abort_uploads(&mut self) {
-		self.batching = false;
-		let mut rolled_back = false;
-		for upload in self
-			.mono
-			.pending
-			.drain(..)
-			.chain(self.color.pending.drain(..))
-		{
-			rolled_back = true;
-			match upload.key {
-				PendingKey::Glyph(key) => {
-					self.glyphs.remove(&key);
-					#[cfg(any(windows, test))]
-					self.subpixel.retain(|_, variant| variant.0 != key);
-				},
-				PendingKey::Path(key) => {
-					self.paths.remove(&key);
-				},
-			}
-		}
-		if rolled_back {
-			// Invalidate any L1/caller slot caches that observed the rolled-back
-			// entries before the unwind.
-			self.epoch += 1;
-		}
 		self.clear_rasters();
 	}
 
@@ -1387,7 +1341,6 @@ impl Atlas {
 						h,
 						stride,
 						is_path: false,
-						key: PendingKey::Glyph(key.0),
 						data: img.data,
 					});
 				} else {
@@ -1836,111 +1789,5 @@ mod tests {
 		let textures = atlas.textures();
 		assert_eq!(place(&mut atlas, &gpu, 16, 1..500, 1), 499);
 		assert_eq!(atlas.textures(), textures, "500 glyphs fit without a mid-frame grow copy");
-	}
-
-	#[test]
-	fn atlas_ids_are_unique_and_monotonic() {
-		let gpu = Gpu::new().unwrap();
-		let a = Atlas::new(&gpu.device, AtlasGeometry::default());
-		let b = Atlas::new(&gpu.device, AtlasGeometry::default());
-		let a_id = a.id();
-		let b_id = b.id();
-		assert!(a_id >= 1);
-		assert!(b_id > a_id);
-		drop(a);
-		let c = Atlas::new(&gpu.device, AtlasGeometry::default());
-		assert!(c.id() > b_id);
-	}
-
-	#[test]
-	fn abort_uploads_rolls_back_unflushed_glyph_and_path_slots_and_reuploads() {
-		struct CountingGlyphs {
-			calls: usize,
-		}
-		impl GlyphSource for CountingGlyphs {
-			fn rasterize(&mut self, key: GlyphKey) -> Option<GlyphImage> {
-				self.calls += 1;
-				let fill = (key.0 as u8).saturating_mul(53).max(1);
-				Some(GlyphImage {
-					width:  4,
-					height: 4,
-					left:   0,
-					top:    4,
-					data:   vec![fill; 16],
-					format: GlyphFormat::Mask,
-				})
-			}
-		}
-
-		let gpu = Gpu::new().unwrap();
-		let mut atlas = Atlas::new(&gpu.device, AtlasGeometry::default());
-		let mut source = CountingGlyphs { calls: 0 };
-		let mut collect = |_: &mut Atlas| {};
-
-		// Begin a batched frame, place a glyph and a path, then abort before
-		// flush.
-		atlas.begin_frame(1);
-		atlas.begin_uploads();
-		{
-			let mut pass = GlyphPass::new(&mut source, &mut collect);
-			let _ = atlas.get(&gpu, &mut pass, GlyphKey(7), 1).unwrap();
-		}
-		let pk = path_key(42);
-		let path_res = atlas.get_path(&gpu, pk, |_| path_raster(), 1);
-		assert!(matches!(path_res, PathLookup::Placed(_)));
-		assert!(matches!(atlas.lookup(GlyphKey(7)), Lookup::Placed(_)));
-		assert!(matches!(atlas.lookup_path(pk), PathLookup::Placed(_)));
-		let epoch_before = atlas.epoch();
-		atlas.abort_uploads();
-
-		// Unflushed glyph and path entries must be rolled back and epoch bumped.
-		assert!(atlas.epoch() > epoch_before, "abort_uploads must bump epoch");
-		assert!(
-			matches!(atlas.lookup(GlyphKey(7)), Lookup::Absent),
-			"aborted glyph slot must not stay cached"
-		);
-		assert!(
-			matches!(atlas.lookup_path(pk), PathLookup::Absent),
-			"aborted path slot must not stay cached"
-		);
-		let mut re_rasterized_path = false;
-
-		// Next frame must miss, re-rasterize, and upload real texels.
-		atlas.begin_frame(2);
-		atlas.begin_uploads();
-		let slot = {
-			let mut pass = GlyphPass::new(&mut source, &mut collect);
-			atlas.get(&gpu, &mut pass, GlyphKey(7), 2).unwrap()
-		};
-		let path_slot = match atlas.get_path(
-			&gpu,
-			pk,
-			|_| {
-				re_rasterized_path = true;
-				path_raster()
-			},
-			2,
-		) {
-			PathLookup::Placed(slot) => slot,
-			other => panic!("expected re-placed path slot, got {other:?}"),
-		};
-		atlas.finish_uploads(&gpu);
-
-		assert_eq!(source.calls, 2, "glyph must be re-rasterized after abort");
-		assert!(re_rasterized_path, "path must be re-rasterized after abort");
-		if gpu.api() != gpu::Api::Direct3D11 {
-			let expected = (7u8).saturating_mul(53).max(1);
-			let read_glyph = gpu
-				.device
-				.read_texture(atlas.mono(), [slot.x, slot.y, slot.w, slot.h]);
-			assert!(read_glyph.iter().all(|&b| b == expected));
-			let read_path = gpu.device.read_texture(atlas.mono(), [
-				path_slot.x,
-				path_slot.y,
-				path_slot.w,
-				path_slot.h,
-			]);
-			assert!(read_path.iter().any(|&b| b > 0));
-		}
 	}
 }

@@ -3476,9 +3476,9 @@ fn sense_under(ground: Rgba, clear: Rgba) -> [f32; 3] {
 	[out.0[0], out.0[1], out.0[2]]
 }
 
-/// RAII guard for [`Atlas::begin_uploads`]..[`Atlas::finish_uploads`] so an
-/// unwound panic during prepass preparation never leaves `Atlas::batching`
-/// stuck `true`.
+/// The prepass's [`Atlas::begin_uploads`] until [`Atlas::finish_uploads`].
+/// When a panic cuts it short (hosts catch those a frame raises), the atlas
+/// starts over: slots it placed hold no bitmap yet.
 struct UploadBatch<'a> {
 	shared: &'a mut Shared,
 	done:   bool,
@@ -3499,7 +3499,8 @@ impl<'a> UploadBatch<'a> {
 impl Drop for UploadBatch<'_> {
 	fn drop(&mut self) {
 		if !self.done {
-			self.shared.atlas.abort_uploads();
+			self.shared.atlas.clear();
+			self.shared.atlas.clear_rasters();
 		}
 	}
 }
