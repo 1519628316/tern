@@ -184,11 +184,14 @@ $ tern unpark nvim work --no-focus --json
 
 BLOCK is named as for every `tern` command (an id, `@focused`, a title, a
 program name, `SESSION/BLOCK`), parked blocks included; SESSION by id or
-name. Parking lives in the window, so both commands hand
-[`park block` and `park unpark`](terminal.md) to the window on this machine
-that shows the sessions, as `tern ctl` does, and fail with its reason: a block
-parked already, one that has its tab to itself, a block that is not parked.
-With no such window they fail at once.
+name. Both fail, saying why, for a block parked already, one that has its tab
+to itself, and a block that is not parked.
+
+While a window on this machine shows the sessions, both commands hand
+[`park block` and `park unpark`](terminal.md) to it, as `tern ctl` does. With
+none, as on a remote host, they change the sessions in the daemon: windows and
+phones attached from other machines follow at once, and with nobody attached
+the next one to connect finds the block where the command left it.
 
 ## Examples
 

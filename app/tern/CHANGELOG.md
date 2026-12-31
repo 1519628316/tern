@@ -16,6 +16,9 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Session start folder**: give a session its own folder to use instead of the computer’s Global start folder.
+- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
+- With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
+- `tern park` and `tern unpark` work on a remote host with no Tern window of its own, even while nobody is connected to it
 
 ### Changed
 
