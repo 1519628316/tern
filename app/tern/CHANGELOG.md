@@ -259,6 +259,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - In Claude Code ACP chats, `/resume` opens the session list when the agent has no command of its own by that name
+### Fixed
+
+#### omp & agent chats
+
+- The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
 
 ## 1.0.8
 
