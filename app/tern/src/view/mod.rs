@@ -1612,6 +1612,7 @@ impl Tern {
 		if self.tint != Some(variant) || self.overlay != sheet {
 			self.tint = Some(variant);
 			theme_picker::tint(self, &variant, sheet.as_deref());
+			picker::sync_style(self);
 			self.overlay = sheet;
 			self.session.set_colors(crate::profile::theme(&variant));
 		}

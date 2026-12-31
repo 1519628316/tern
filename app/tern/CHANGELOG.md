@@ -1081,6 +1081,11 @@ versions (`src/changelog.rs`).
 
 - A note whose Save As failed showed the new file anyway, and its latest text could stay unsaved
 - Files dropped on a Markdown file had broken links when their name held `#`, `?` or `%`
+### Fixed
+
+#### macOS
+
+- Tab names, session names and the title bar washed out on see-through windows over a bright desktop, or a dark one in light themes
 
 ## 1.0.6
 
