@@ -362,6 +362,7 @@ impl kit::Page for Page {
 pub struct Shape {
 	hosts:     Rc<[HostSnapshot]>,
 	attached:  bool,
+	android:   bool,
 	dark_slot: bool,
 	widgets:   bool,
 	git:       Option<git::Key>,
@@ -453,6 +454,8 @@ pub struct TernPrefsModel {
 	pub(super) phone: bool,
 	/// Whether this client is a phone/mobile build.
 	pub(super) phone_client: bool,
+	/// Whether to show Android's unfolded layout preference.
+	pub(super) android: bool,
 	/// Where focus was outside the sheet as it opened.
 	pub(super) scope: Option<NodeId>,
 	/// Whether the active slot is in dark appearance.
@@ -978,6 +981,7 @@ impl PrefsModel for TernPrefsModel {
 		Shape {
 			hosts: Rc::clone(&self.hosts),
 			attached: self.attached,
+			android: self.android,
 			dark_slot: self.dark_slot,
 			widgets: self.has_widget_bar,
 			git,
@@ -1220,6 +1224,7 @@ fn sync_from_app(app: &mut Tern, force_git: bool) {
 	m.session_counts = (app.session.spaces.len(), app.session.tabs.len(), app.session.panes.len());
 	m.phone = stacked;
 	m.phone_client = super::phone::client(app);
+	m.android = super::phone::android_layouts(app);
 	m.dark_slot = app.dark_slot();
 	m.has_widget_bar = super::widgets::has_bar(app);
 	m.gpu = app.prefs.gpu.clone();

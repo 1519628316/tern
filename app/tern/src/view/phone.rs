@@ -843,14 +843,20 @@ pub const fn touch_first(app: &mut Tern, touch_first: bool) {
 	app.phone_ui.bar.client = touch_first;
 }
 
+/// Whether to offer Android's unfolded layout preference, also in scenarios
+/// emulating a large Android screen (`phone large`).
+pub(super) const fn android_layouts(app: &Tern) -> bool {
+	cfg!(target_os = "android") || app.phone_ui.bar.large
+}
+
 /// Whether the window should show the shell: a phone client's, at most
-/// [`COMPACT`] px wide or filling a foldable phone opened up ([`unfolded`]).
+/// [`COMPACT`] px wide or unfolded without the desktop layout override.
 fn wanted(app: &Tern) -> bool {
 	let width = app.ui.viewport.w;
 	!app.is_embed()
-		&& (CLIENT || app.phone_ui.bar.client)
+		&& client(app)
 		&& width > 0.0
-		&& (width <= COMPACT || unfolded(app))
+		&& (width <= COMPACT || (!app.session.settings.desktop_when_unfolded && unfolded(app)))
 }
 
 /// Whether the window fills a foldable phone opened up: on Android, a screen

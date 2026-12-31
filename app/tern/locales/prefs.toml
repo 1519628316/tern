@@ -18786,6 +18786,12 @@ vi = "Kiểu giao diện"
 zh-Hans = "界面样式"
 zh-Hant = "介面樣式"
 
+[prefs.appearance.desktop_when_unfolded]
+en = "Desktop layout when unfolded"
+
+[prefs.appearance.show_split_panes_on_the_inner_screen]
+en = "Show split panes together on the inner screen."
+
 [prefs.appearance.density]
 en = "Density"
 ar = "الكثافة"
