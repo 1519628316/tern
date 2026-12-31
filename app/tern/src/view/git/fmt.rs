@@ -49,7 +49,7 @@ pub fn short_date(secs: i64, now: i64) -> String {
 /// `custom`.
 pub fn commit_date(secs: i64, now: i64, format: DateFormat, custom: &str) -> String {
 	match format {
-		DateFormat::Relative => relative_date(secs, now),
+		DateFormat::Relative => stencil_time::ago(now, secs, stencil_time::Format::COMPACT),
 		DateFormat::Short => short_date(secs, now),
 		DateFormat::Iso => {
 			let Ok(ts) = Timestamp::from_second(secs) else {
@@ -68,43 +68,6 @@ pub fn commit_date(secs: i64, now: i64, format: DateFormat, custom: &str) -> Str
 			format_custom(&ts.to_zoned(zone()), pattern)
 		},
 	}
-}
-
-/// Compact relative timestamp (`just now`, `5m ago`, `2h ago`, `yesterday`,
-/// `3d ago`, `2w ago`, `4mo ago`, `2y ago`).
-pub fn relative_date(secs: i64, now: i64) -> String {
-	let diff = now.saturating_sub(secs);
-	if diff < 0 {
-		return short_date(secs, now);
-	}
-	if diff < 60 {
-		return String::from("just now");
-	}
-	let mins = diff / 60;
-	if mins < 60 {
-		return format!("{mins}m ago");
-	}
-	let hours = mins / 60;
-	if hours < 24 {
-		return format!("{hours}h ago");
-	}
-	let days = hours / 24;
-	if days == 1 {
-		return String::from("yesterday");
-	}
-	if days < 7 {
-		return format!("{days}d ago");
-	}
-	let weeks = days / 7;
-	if weeks < 5 {
-		return format!("{weeks}w ago");
-	}
-	let months = days / 30;
-	if months < 12 {
-		return format!("{months}mo ago");
-	}
-	let years = (days / 365).max(1);
-	format!("{years}y ago")
 }
 
 /// Formats `at` with Moment-style custom date/time tokens (`YYYY`, `YY`,
@@ -262,9 +225,7 @@ mod tests {
 	use jiff::{Timestamp, tz::TimeZone};
 	use stencil_git::settings::DateFormat;
 
-	use super::{
-		commit_date, count, format_custom, relative_date, replace_emoji_shortcodes, split_path,
-	};
+	use super::{commit_date, count, format_custom, replace_emoji_shortcodes, split_path};
 
 	#[test]
 	fn paths_split_at_the_last_slash() {
@@ -286,19 +247,6 @@ mod tests {
 	}
 
 	#[test]
-	fn relative_date_formats_expected_buckets() {
-		let now = 1_772_633_220; // 2026-03-04 14:07:00 UTC
-		assert_eq!(relative_date(now - 20, now), "just now");
-		assert_eq!(relative_date(now - 5 * 60, now), "5m ago");
-		assert_eq!(relative_date(now - 2 * 3600, now), "2h ago");
-		assert_eq!(relative_date(now - 26 * 3600, now), "yesterday");
-		assert_eq!(relative_date(now - 4 * 86_400, now), "4d ago");
-		assert_eq!(relative_date(now - 14 * 86_400, now), "2w ago");
-		assert_eq!(relative_date(now - 95 * 86_400, now), "3mo ago");
-		assert_eq!(relative_date(now - 740 * 86_400, now), "2y ago");
-	}
-
-	#[test]
 	fn custom_date_tokens_and_presets_format_cleanly() {
 		let ts = Timestamp::from_second(1_772_633_220).unwrap(); // 2026-03-04 14:07:00 UTC
 		let at = ts.to_zoned(TimeZone::UTC);
@@ -310,11 +258,6 @@ mod tests {
 		// Empty custom pattern falls back to short_date without panicking.
 		let fallback = commit_date(1_772_633_220, 1_772_633_220, DateFormat::Custom, "  ");
 		assert_eq!(fallback, commit_date(1_772_633_220, 1_772_633_220, DateFormat::Short, ""));
-		// Relative preset delegates to relative_date.
-		assert_eq!(
-			commit_date(1_772_633_220 - 120, 1_772_633_220, DateFormat::Relative, ""),
-			"2m ago"
-		);
 		// ISO preset matches YYYY-MM-DD HH:MM structure.
 		let iso = commit_date(1_772_633_220, 1_772_633_220, DateFormat::Iso, "");
 		assert_eq!(iso.len(), 16);
