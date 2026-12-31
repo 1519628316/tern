@@ -2749,6 +2749,9 @@ en = "The Word document contains a table with too many rows or columns"
 [data_docx.output_too_large]
 en = "The Word document is too large to display as Markdown"
 
+[data_docx.truncated]
+en = "… (document truncated: size limit reached)"
+
 [data_docx.part_too_large]
 en = "the part is too large"
 ar = "حجم الجزء أكبر من المسموح"

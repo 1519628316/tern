@@ -201,7 +201,7 @@ fn parse_with_budgets(
 		if last_block {
 			markdown.push_str("\n\n");
 		}
-		markdown.push_str("*… (document truncated: size limit reached)*");
+		let _ = write!(markdown, "*{}*", stencil_i18n::tr!("data_docx.truncated"));
 	}
 
 	if !markdown.is_empty() {
@@ -1224,7 +1224,7 @@ impl<'a> ChapterWriter<'a> {
 			return;
 		}
 		self.start(Last::Block);
-		render(&mut self.out, inline, "\\\n", true);
+		render(&mut self.out, inline, "\\\n", true, self.max_bytes);
 		inline.clear();
 	}
 
@@ -1305,7 +1305,7 @@ impl<'a> ChapterWriter<'a> {
 		self.start(Last::Block);
 		let hashes = "#".repeat(usize::from(level.clamp(1, 6)));
 		let _ = write!(self.out, "{hashes} ");
-		render(&mut self.out, &inline, " ", false);
+		render(&mut self.out, &inline, " ", false, self.max_bytes);
 	}
 
 	/// Records a heading anchor for the chapter and binds `ids` and pending
@@ -1520,7 +1520,7 @@ impl<'a> ChapterWriter<'a> {
 					if matches_tag(tag, &["ul", "ol"]) {
 						if !inline.is_blank() {
 							sub.start(Last::Item);
-							render(&mut sub.out, &inline, "\\\n", true);
+							render(&mut sub.out, &inline, "\\\n", true, sub.max_bytes);
 							inline.clear();
 						}
 						// Tightly attach nested list directly under the item text.
@@ -1590,6 +1590,7 @@ impl<'a> ChapterWriter<'a> {
 		}
 		let tr_nodes = collect_table_rows(self.tree, tbl);
 		let mut rows: Vec<Vec<String>> = Vec::new();
+		let mut used = 0usize;
 		for tr in tr_nodes {
 			let mut row = Vec::new();
 			for cell in self.tree.children(tr) {
@@ -1606,7 +1607,12 @@ impl<'a> ChapterWriter<'a> {
 				self.collect_cell_inline(cell, &mut inline);
 				let mut text = String::new();
 				if !inline.is_blank() {
-					render(&mut text, &inline, " ", false);
+					render(&mut text, &inline, " ", false, self.max_bytes);
+				}
+				used = used.saturating_add(text.len()).saturating_add(span * 3);
+				if self.out.len().saturating_add(used) > self.max_bytes {
+					self.overflowed = true;
+					return;
 				}
 				row.push(text);
 				row.extend(std::iter::repeat_n(String::new(), span - 1));
@@ -1617,6 +1623,17 @@ impl<'a> ChapterWriter<'a> {
 		}
 		let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
 		if columns == 0 {
+			return;
+		}
+		// Every row is padded to the widest one, so a few wide cells can make
+		// a small table huge.
+		let needed = rows
+			.len()
+			.saturating_mul(columns.saturating_mul(3).saturating_add(2))
+			.saturating_add(columns.saturating_mul(6).saturating_add(2))
+			.saturating_add(used);
+		if self.out.len().saturating_add(needed) > self.max_bytes {
+			self.overflowed = true;
 			return;
 		}
 		self.start(Last::Block);
@@ -2304,12 +2321,16 @@ impl Marks {
 	}
 }
 
-/// Renders `inline` as Markdown into `out`.
-fn render(out: &mut String, inline: &Inline, brk: &str, block: bool) {
+/// Renders `inline` as Markdown into `out`, stopping once `out` is longer than
+/// `max`: a link broken by `<br>` or images repeats its target each time.
+fn render(out: &mut String, inline: &Inline, brk: &str, block: bool, max: usize) {
 	let mut marks =
 		Marks { open: InlineMarks::default(), pending: false, line_start: block };
 	let mut link: Option<usize> = None;
 	for piece in trim_pieces(&inline.pieces) {
+		if out.len() > max {
+			return;
+		}
 		let next = match &piece {
 			Piece::Text { link, .. } | Piece::Code { link, .. } => *link,
 			Piece::Break | Piece::Picture { .. } => None,
@@ -2964,8 +2985,8 @@ mod tests {
 
 		let opf = format!(
 			r#"<?xml version="1.0" encoding="utf-8"?>
-<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
-  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>Dup Spine</dc:title>
   </metadata>
   <manifest>
@@ -2997,8 +3018,8 @@ mod tests {
 	#[test]
 	fn epub_chapter_and_markdown_budgets_truncate_and_error_cleanly() {
 		let opf = r#"<?xml version="1.0" encoding="utf-8"?>
-<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
-  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>Budget Book</dc:title>
   </metadata>
   <manifest>
@@ -3012,7 +3033,7 @@ mod tests {
     <itemref idref="ch2"/>
   </spine>
 </package>"#;
-		let nav = r#"<html xmlns="[http://www.w3.org/1999/xhtml](http://www.w3.org/1999/xhtml)" xmlns:epub="[http://www.idpf.org/2007/ops](http://www.idpf.org/2007/ops)">
+		let nav = r#"<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
 <body><nav epub:type="toc"><ol>
   <li><a href="ch1.xhtml">First</a></li>
   <li><a href="ch2.xhtml">Second</a></li>
@@ -3083,8 +3104,8 @@ mod tests {
 		}
 		nested.push_str("</body></html>");
 		let bq_opf = r#"<?xml version="1.0" encoding="utf-8"?>
-<package xmlns="[http://www.idpf.org/2007/opf](http://www.idpf.org/2007/opf)" version="3.0">
-  <metadata xmlns:dc="[http://purl.org/dc/elements/1.1/](http://purl.org/dc/elements/1.1/)">
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
     <dc:title>Nested Quotes</dc:title>
   </metadata>
   <manifest>
