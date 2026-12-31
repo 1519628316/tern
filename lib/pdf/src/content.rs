@@ -226,8 +226,8 @@ struct PageWork {
 
 impl PageWork {
 	const MAX_FORM_BYTES: usize = 64 << 20;
-	const MAX_FORM_CALLS: usize = 16_384;
-	const MAX_FORM_TOKENS: usize = 1_000_000;
+	const MAX_FORM_CALLS: usize = 262_144;
+	const MAX_FORM_TOKENS: usize = 8_000_000;
 
 	fn can_enter_form(&self, reference: Option<ObjRef>) -> bool {
 		self.form_calls < Self::MAX_FORM_CALLS
@@ -352,9 +352,6 @@ fn interpret_inner(
 	let tokens = parse_content_tokens(content);
 	if !work.active_forms.is_empty() {
 		work.form_tokens = work.form_tokens.saturating_add(tokens.len());
-		if work.form_tokens > PageWork::MAX_FORM_TOKENS {
-			return;
-		}
 	}
 	let mut operands: Vec<Object> = Vec::with_capacity(16);
 	let mut state = GraphicsState::initial(initial_ctm);
@@ -1172,7 +1169,12 @@ fn resolve_scn_paint(
 
 		// Type 1 tiling pattern.
 		let stream = resolved.as_stream()?;
+		if !work.can_enter_form(obj_ref) {
+			return None;
+		}
+		work.form_calls += 1;
 		let bytes = xref.resolve_stream_bytes(stream, obj_ref).ok()?;
+		work.form_bytes = work.form_bytes.saturating_add(bytes.len());
 		let colored = pat_dict.get_i64("PaintType").unwrap_or(1) == 1;
 		let bbox = pat_dict
 			.get("BBox")
@@ -1192,6 +1194,7 @@ fn resolve_scn_paint(
 
 		let mut pat_ops = OperatorList::new();
 		let mut ignored_text = RawText::default();
+		work.active_forms.push(obj_ref);
 		interpret_inner(
 			&bytes,
 			pat_resources.as_ref().or(resources),
@@ -1206,6 +1209,7 @@ fn resolve_scn_paint(
 			&mut pat_ops,
 			&mut ignored_text,
 		);
+		work.active_forms.pop();
 
 		return Some(PdfPaint::Tiling(Arc::new(TilingPattern {
 			colored,
@@ -1377,7 +1381,12 @@ fn compile_soft_mask(
 	let g_ref = g_obj.as_ref();
 	let g_resolved = xref.resolve(g_obj).ok()?;
 	let stream = g_resolved.as_stream()?;
+	if !work.can_enter_form(g_ref) {
+		return None;
+	}
+	work.form_calls += 1;
 	let bytes = xref.resolve_stream_bytes(stream, g_ref).ok()?;
+	work.form_bytes = work.form_bytes.saturating_add(bytes.len());
 
 	let bbox = stream
 		.dict
@@ -1408,6 +1417,7 @@ fn compile_soft_mask(
 
 	let mut mask_ops = OperatorList::new();
 	let mut ignored_text = RawText::default();
+	work.active_forms.push(g_ref);
 	interpret_inner(
 		&bytes,
 		form_resources.as_ref().or(resources),
@@ -1422,6 +1432,7 @@ fn compile_soft_mask(
 		&mut mask_ops,
 		&mut ignored_text,
 	);
+	work.active_forms.pop();
 
 	Some(SoftMask { luminosity, bbox, backdrop, ops: Arc::new(mask_ops) })
 }
@@ -1495,9 +1506,6 @@ fn execute_xobject(
 			};
 			// Even cached streams have to be tokenized again for each call.
 			work.form_bytes = work.form_bytes.saturating_add(bytes.len());
-			if work.form_bytes > PageWork::MAX_FORM_BYTES {
-				return;
-			}
 			work.active_forms.push(obj_ref);
 			let matrix = stream
 				.dict
