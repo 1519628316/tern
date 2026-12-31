@@ -592,6 +592,9 @@ versions (`src/changelog.rs`).
 - Swiping after selecting terminal text cleared the selection instead of scrolling
 - Samsung phones could stay at 60 Hz on 120 Hz displays
 - Android dropped multiline pastes that needed confirmation
+### Fixed
+
+- In Files, symbols on folders such as `apps` and `images` overlapped the folder outline
 
 ## 1.0.4
 
