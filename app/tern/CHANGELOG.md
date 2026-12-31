@@ -399,6 +399,16 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - GitHub blocks and pull request badges now fall back to `gh` in WSL when `gh` is not installed on Windows
+- **Show all unchanged lines**: a button in the Git diff header (⇧Z) opens the whole file around the changes and folds it again
+- The Git diff scrollbar marks the changes while every unchanged line shows; click a mark to jump to it
+
+### Changed
+
+- Hunk headers in diffs step back once the lines around them are open
+
+### Fixed
+
+- Uncommitted changes to files under 256 KB offered no unchanged lines to expand in the Git diff
 
 ## 1.0.6
 

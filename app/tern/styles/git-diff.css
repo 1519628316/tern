@@ -619,7 +619,8 @@
 	}
 
 	/* ---------- scrollbar: kit's shared .kit-bar (kit/styles/scrollbar.css)
-   over the rows, carrying find hits while searching */
+   over the rows, carrying find hits while searching and change bands while every
+   unchanged line shows */
 	.gb-surface {
 		.kd-body.nomini .kd-mini {
 			display: none;
