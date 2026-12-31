@@ -82,9 +82,7 @@ fn a_markdown_image_with_a_long_svg_prologue_copies_as_pixels() {
 	expect_image(&mut session, 0, [192, 104]);
 }
 
-#[test]
-fn copy_image_uses_the_pressed_picture_or_the_one_visible_in_the_viewer() {
-	let dir = tempfile::tempdir().unwrap();
+fn gallery(dir: &tempfile::TempDir, folded: bool) -> Session<Tern> {
 	let here = crate::checkout::crate_dir().display().to_string();
 	let play = format!(r#"surface-play "{here}/goldens/fixtures/omp-images-gallery.jsonl" until 4"#);
 	let mut session = Session::<Tern>::new(vec![String::from("--dir"), here]).unwrap();
@@ -92,18 +90,40 @@ fn copy_image_uses_the_pressed_picture_or_the_one_visible_in_the_viewer() {
 	session
 		.open("image-menu", dir.path().to_owned(), size, false, "")
 		.unwrap();
-	for step in ["ready", "palette \"Fold work\"", "key Enter", &play, "wait 300"] {
-		session.control(step).0.unwrap();
+	session.control("ready").0.unwrap();
+	if !folded {
+		session.control("palette \"Fold work\"").0.unwrap();
+		session.control("key Enter").0.unwrap();
 	}
+	session.control(&play).0.unwrap();
+	session.control("wait 300").0.unwrap();
+	session
+}
 
+const CONTEXT: &str = if cfg!(target_os = "macos") {
+	"ctrl"
+} else {
+	"right"
+};
+
+#[test]
+fn folded_work_copies_the_clicked_original_not_the_cropped_thumbnail() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut session = gallery(&dir, true);
+	copy_from_menu(&mut session, ".sf-work-shot.sf-thumb-ready:first-child", CONTEXT);
+	expect_image(&mut session, 0, [390, 844]);
+	session.control("wait 300").0.unwrap();
+	copy_from_menu(&mut session, ".sf-work-shot.sf-thumb-ready:nth-child(2)", CONTEXT);
+	expect_image(&mut session, 1, [400, 119]);
+}
+
+#[test]
+fn copy_image_uses_the_pressed_picture_or_the_one_visible_in_the_viewer() {
+	let dir = tempfile::tempdir().unwrap();
+	let mut session = gallery(&dir, false);
 	// The first picture advertises a 1170×2532 display size but its PNG
 	// is 390×844. The other picture must copy its own bytes, not the first's.
-	let context = if cfg!(target_os = "macos") {
-		"ctrl"
-	} else {
-		"right"
-	};
-	for (index, button, expected) in [(0, context, [390, 844]), (1, "right", [400, 119])] {
+	for (index, button, expected) in [(0, CONTEXT, [390, 844]), (1, "right", [400, 119])] {
 		let selector = format!(".sf-zoom[data-id='rd.img{index}']");
 		copy_from_menu(&mut session, &selector, button);
 		expect_image(&mut session, index, expected);

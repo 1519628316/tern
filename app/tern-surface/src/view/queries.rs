@@ -550,7 +550,7 @@ impl View {
 		surfaces: &Surfaces,
 		hit: NodeId,
 	) -> Option<Arc<[u8]>> {
-		let el = ui.closest(hit, ".sf-image,.sf-img-over")?;
+		let el = ui.closest(hit, ".sf-image,.sf-img-over,.sf-thumb-ready")?;
 		kinds::media::image_bytes(ui, &self.st.borrow(), surfaces, el)
 	}
 

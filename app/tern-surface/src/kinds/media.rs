@@ -1164,11 +1164,15 @@ pub(crate) fn image_bytes(
 	surfaces: &Surfaces,
 	el: NodeId,
 ) -> Option<Arc<[u8]>> {
-	let id = ui.attr(el, "data-id")?.text()?;
-	let m = st.nodes.get(id.as_ref()).filter(|m| m.el == el)?;
-	let image = m.get::<ImageState>().filter(|s| s.blob_drawn())?;
-	let blob = surfaces.blob(&image.shown.as_ref()?.blob)?;
-	Some(zoomed(ui, el, blob))
+	let blob = if ui.has_class(el, "sf-thumb-ready") {
+		thumb::blob(&st.resources.images, el)?
+	} else {
+		let id = ui.attr(el, "data-id")?.text()?;
+		let m = st.nodes.get(id.as_ref()).filter(|m| m.el == el)?;
+		let image = m.get::<ImageState>().filter(|s| s.blob_drawn())?;
+		&image.shown.as_ref()?.blob
+	};
+	Some(zoomed(ui, el, surfaces.blob(blob)?))
 }
 
 /// What zooming image blob `blob`, drawn in element `el`, shows
