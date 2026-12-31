@@ -83,7 +83,7 @@ use stencil_kit::{
 	Empty, Kbd, Kbds, PaletteAfter, PaletteHandle, PaletteRow, PaletteSource, TabsHandle,
 	browser::address,
 };
-use stencil_textbuf::fuzzy::{fuzzy, long_match};
+use stencil_textbuf::fuzzy::{Fit, Match, fuzzy, long_match};
 use stencil_ui::{Document, Event, Key, NodeId, Shortcut, Tag, ui};
 use tern_icons::Icon;
 
@@ -106,11 +106,64 @@ const FILE_ROWS: usize = 80;
 /// Most rows (matching lines) the Search scope lists.
 const SEARCH_ROWS: usize = 200;
 
-/// What a command found by a keyword, or a pane by its tab's name or its
-/// place, gives up against the same match in a label: a word-start hit's
-/// bonus (`stencil_textbuf::fuzzy`), so an exact keyword still beats a
-/// scattered label match.
-const KEYWORD_COST: f64 = 4.0;
+/// What a better [`Fit`] adds to a row's score: more than any [`Field`].
+pub(super) const FIT: f64 = 1e6;
+
+/// What a more telling [`Field`] adds: more than any [`Match::score`].
+const FIELD: f64 = 1e4;
+
+/// Where a row matched, the least telling first.
+#[derive(Clone, Copy)]
+pub(super) enum Field {
+	/// A word that finds it but isn't shown.
+	Keyword,
+	/// The line beside its label, or a file's path.
+	Detail,
+	/// A pane's directory.
+	Place,
+	/// A pane's tab.
+	Tab,
+	/// Its label.
+	Label,
+}
+
+/// Scores match `m` in a row's `text`: by how much of the text it takes,
+/// then by the field, then by [`Match::score`].
+pub(super) fn rate(m: &Match, text: &str, field: Field) -> f64 {
+	if m.hits.is_empty() {
+		return m.score;
+	}
+	let fit = match field {
+		// A row isn't called by these: "theme" lists Change theme… before
+		// Toggle appearance, "config" tsconfig.json before config/a.rs.
+		Field::Keyword | Field::Detail => m.fit(text).min(Fit::Run),
+		// Nor by its folder, which many panes share: "theme" lists Change
+		// theme… before a pane in ~/code/theme.
+		Field::Place => m.fit(text).min(Fit::Word),
+		_ => m.fit(text),
+	};
+	FIT * f64::from(fit as u8) + FIELD * f64::from(field as u8) + m.score
+}
+
+/// Scores `query` in a row by its label or the best of `others` (its
+/// details and keywords), with the label's matched characters.
+pub(super) fn rate_row<'a>(
+	query: &str,
+	label: &str,
+	others: impl IntoIterator<Item = (&'a str, Field)>,
+) -> Option<(f64, Vec<usize>)> {
+	let on_label = fuzzy(query, label);
+	let mut best = on_label.as_ref().map(|m| rate(m, label, Field::Label));
+	// Nothing in the others beats a run in the label.
+	if !query.is_empty() && best.is_none_or(|score| score < FIT) {
+		best = others
+			.into_iter()
+			.filter_map(|(text, field)| Some(rate(&fuzzy(query, text)?, text, field)))
+			.chain(best)
+			.reduce(f64::max);
+	}
+	Some((best?, on_label.map_or_default(|m| m.hits)))
+}
 
 /// The selected session row's rename key.
 const RENAME: &str = "f2";
@@ -2278,42 +2331,33 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 				return Some((item, marks, score, i));
 			}
 			// Pane titles run long (an agent's task, a command line): a
-			// scattered subsequence of one is noise. A pane found by its
-			// tab's name or the place its row shows, each on its own, is
-			// unmarked.
+			// scattered subsequence of one is noise. Its tab's name and the
+			// place its row shows count too, each on its own, unmarked.
 			if let Action::Pane(id) = item.action {
-				if let Some(m) = long_match(query, &item.label) {
-					return Some((item, m.hits, m.score, i));
-				}
 				let s = &app.session;
 				let name = s.tab_of(id).and_then(|i| s.tabs[i].name.as_deref());
 				let place = s
 					.pane(id)
 					.filter(|_| !s.is_pip(id))
 					.map(|p| s.place(p).label);
-				let score = name
+				let title = long_match(query, &item.label);
+				let score = [(name, Field::Tab), (place.as_deref(), Field::Place)]
 					.into_iter()
-					.chain(place.as_deref())
-					.filter_map(|text| long_match(query, text).map(|m| m.score))
+					.filter_map(|(text, field)| Some(rate(&long_match(query, text?)?, text?, field)))
+					.chain(title.as_ref().map(|m| rate(m, &item.label, Field::Label)))
 					.reduce(f64::max)?;
-				return Some((item, Vec::new(), score - KEYWORD_COST, i));
+				return Some((item, title.map_or_default(|m| m.hits), score, i));
 			}
-			if let Some(m) = fuzzy(query, &item.label) {
-				return Some((item, m.hits, m.score, i));
-			}
-			// A command found by one of its keywords ("docs"), unmarked, after
-			// the commands whose labels hold the query as well ("theme": Change
-			// theme… before Toggle appearance).
-			let Action::Run(command) = item.action else {
-				return None;
+			// A command is found by its keywords ("docs") too, unmarked.
+			let (score, marks) = if let Action::Run(command) = item.action {
+				let english = command.english_label();
+				let aliases = command.aliases();
+				let words = std::iter::once(&*english).chain(aliases.iter().map(String::as_str));
+				rate_row(query, &item.label, words.map(|word| (word, Field::Keyword)))?
+			} else {
+				rate_row(query, &item.label, [])?
 			};
-			let english = command.english_label();
-			let aliases = command.aliases();
-			let score = std::iter::once(&*english)
-				.chain(aliases.iter().map(String::as_str))
-				.filter_map(|word| fuzzy(query, word).map(|m| m.score))
-				.reduce(f64::max)?;
-			Some((item, Vec::new(), score - KEYWORD_COST, i))
+			Some((item, marks, score, i))
 		})
 		.collect();
 	// Recent files and the rows standing for the query itself lead; the
@@ -2998,9 +3042,12 @@ fn file_score(query: &str, path: &str) -> f64 {
 		return 0.0;
 	}
 	let name = path.rsplit('/').next().unwrap_or(path);
-	let on_name = fuzzy(q, name).map_or_default(|m| m.score * 2.0);
-	let on_path = fuzzy(q, path).map_or_default(|m| m.score);
-	on_name.max(on_path)
+	let on = |text, field| {
+		fuzzy(q, text)
+			.filter(|m| m.score > 0.0)
+			.map_or_default(|m| rate(&m, text, field))
+	};
+	on(name, Field::Label).max(on(path, Field::Detail))
 }
 
 /// The Files scope's rows: recently opened files first, then the walk's
@@ -3785,19 +3832,89 @@ mod tests {
 		assert_eq!(app.ui.focused(), None, "no pane out of sight has the keys");
 	}
 
+	/// Titles the focused pane and puts it in `dir`.
+	fn set(app: &mut Tern, title: &str, dir: &str) -> Action {
+		let id = app.session.focus_id().expect("a pane");
+		let pane = app.session.pane_mut(id).expect("the pane");
+		pane.title = title.to_owned();
+		pane.dir.path = dir.into();
+		Action::Pane(id)
+	}
+
+	/// A row the query names whole leads one where it starts a word, which
+	/// leads one that holds it anywhere else. Within each, a label leads the
+	/// other fields.
+	#[test]
+	fn rows_go_by_whole_word_and_part_before_field() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		let home = app.session.space;
+		let part_title = set(&mut app, "redeploys api", "/srv");
+		// Not the only tab, whose name its session would share.
+		app.session.new_tab();
+		let part_tab = set(&mut app, "run checks", "/srv");
+		app.session.rename_tab(Some("redeploys"));
+		let mut tab = |title, dir| {
+			app.session.new_tab();
+			set(&mut app, title, dir)
+		};
+		tab("run checks", "/srv/theme");
+		let place = tab("run checks", "/srv/deploys");
+		let word_title = tab("deploys watcher", "/srv");
+		let whole_tab = tab("run checks", "/srv");
+		app.session.rename_tab(Some("deploys"));
+		let session = Action::Space(app.session.new_space(Some("Deploys".to_owned())));
+		app.session.switch_space(home);
+		super::open(&mut app);
+
+		let found: Vec<Action> = super::find(&mut app, Scope::All, "deploys")
+			.into_iter()
+			.map(|f| f.action)
+			.filter(|a| matches!(a, Action::Pane(_) | Action::Space(_)))
+			.collect();
+		assert_eq!(found, [session, whole_tab, word_title, place, part_title, part_tab]);
+
+		// A pane's folder isn't its name, however whole, nor a keyword a
+		// command's.
+		let first = super::find(&mut app, Scope::All, "theme")
+			.first()
+			.and_then(|f| f.command());
+		assert_eq!(first, Some(Command::Theme));
+		let theme = super::find(&mut app, Scope::Commands, "theme");
+		let at = |command| {
+			theme
+				.iter()
+				.position(|f| f.command() == Some(command))
+				.expect("the command")
+		};
+		assert!(at(Command::Theme) < at(Command::ToggleAppearance));
+	}
+
+	#[test]
+	fn a_files_whole_name_leads_a_longer_one_and_a_directory() {
+		let score = |path| super::file_score("palette.rs", path);
+		assert!(score("app/view/palette.rs") > score("palette.rs.bak"));
+		assert!(score("palette.rs.bak") > score("palette.rs/notes"));
+		let score = |path| super::file_score("config", path);
+		assert!(score("tsconfig.json") > score("config/a.rs"));
+	}
+
+	/// A keyword finds a row, but no row by it leads one whose label holds
+	/// the query, or its words' initials.
+	#[test]
+	fn a_label_leads_a_keyword() {
+		let score = |query, label, keyword| {
+			super::rate_row(query, label, [(keyword, super::Field::Keyword)]).map(|(score, _)| score)
+		};
+		assert!(score("view", "Review changes", "") > score("view", "Install ABKit", "web view"));
+		assert!(score("sw", "some-work", "switch") > score("sw", "main", "switch"));
+		assert!(score("docs", "Help", "docs") > score("docs", "Undo close session", ""));
+	}
+
 	/// A pane is found by its tab's name and the place its row shows too,
-	/// below an equal match in a title, but not by a query running across
-	/// both.
+	/// but not by a query running across both.
 	#[test]
 	fn panes_are_found_by_their_tabs_name_and_place() {
 		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		let set = |app: &mut Tern, title: &str, dir: &str| {
-			let id = app.session.focus_id().expect("a pane");
-			let pane = app.session.pane_mut(id).expect("the pane");
-			pane.title = title.to_owned();
-			pane.dir.path = dir.into();
-			Action::Pane(id)
-		};
 		let placed = set(&mut app, "fix flaky test", "/srv/atlas");
 		app.session.rename_tab(Some("deploys"));
 		app.session.new_tab();
@@ -3812,7 +3929,7 @@ mod tests {
 					.map(|f| (f.action, f.marks.is_empty()))
 					.collect()
 			};
-			assert_eq!(panes("deploys"), [(titled, false), (placed, true)], "the tab's name");
+			assert_eq!(panes("deploys"), [(placed, true), (titled, false)], "the tab's name");
 			assert_eq!(panes("atlas"), [(titled, false), (placed, true)], "its directory");
 			assert_eq!(panes("ingest"), [(titled, true)]);
 			assert_eq!(panes("srv").len(), 2, "the folders above, which the rows show");
