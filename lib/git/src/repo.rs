@@ -40,7 +40,7 @@ use crate::{
 		Scope, Signature, Snapshot, UntrustedRepo, Update, Whitespace, Working, WorkingFile,
 	},
 	notes::{Level, Notes},
-	ops::{AuthInput, AuthPromptKind, Op, Outcome},
+	ops::{AuthInput, AuthPromptKind, Op, Outcome, StashVerb},
 	rebase::{RebaseMode, RebaseOperation, RebaseSession, RebaseStep},
 	repos::Place as RepoPlace,
 	undo::{UndoGuard, preview_redo, preview_undo},
@@ -677,6 +677,9 @@ pub struct Open {
 	/// Land on the last hunk once the diff loads (stepping back from the
 	/// next file's first hunk).
 	pub land_last:       bool,
+	/// The view holds unsaved edits of it: a status neither closes it nor
+	/// moves it to its other scope.
+	pub held:            bool,
 }
 
 impl Open {
@@ -745,6 +748,7 @@ impl Open {
 			search: None,
 			error: None,
 			land_last: false,
+			held: false,
 		}
 	}
 
@@ -1129,6 +1133,16 @@ impl MergeSession {
 		}
 	}
 
+	/// Whether it holds picks or edits no save has written yet.
+	pub fn is_dirty(&self) -> bool {
+		self.binary_selection != BinarySelection::None
+			|| self.doc.as_ref().is_some_and(|doc| {
+				matches!(&doc.kind, ConflictKind::Text { hunks } if hunks.iter().any(|hunk| {
+					matches!(hunk, MergeHunk::Conflict(chunk) if !chunk.has_unresolved_conflict())
+				}))
+			})
+	}
+
 	/// Whether an AI merge summary is available to display.
 	pub const fn has_ai_summary(&self) -> bool {
 		!self.ai_summaries.is_empty()
@@ -1211,7 +1225,7 @@ pub struct RepoSession {
 	/// The commit composer.
 	pub composer: Composer,
 	/// Working-tree paths checked for "Stage selected".
-	pub checked: BTreeSet<String>,
+	pub checked:           BTreeSet<String>,
 	/// The kind of change each working-tree list shows alone.
 	pub only: Only,
 	/// Undo journal, newest last.
@@ -1731,7 +1745,7 @@ impl RepoSession {
 					open.blame_requested = None;
 					self.tickets.blame = 0;
 				}
-				self.after_snapshot(changed);
+				self.after_snapshot(changed, notes);
 			},
 			Event::Worktree { path, changes, diff_counts } => {
 				let index = self.snap.worktrees.iter().position(|tree| {
@@ -2106,7 +2120,7 @@ impl RepoSession {
 		}
 		if what == "commit stats" {
 			let batch = self.stats_batches.remove(&ticket);
-			if error.contains("read commit diffstats there") {
+			if error == "unsupported" {
 				self.stats_unsupported = true;
 				self.stats_batches.clear();
 				self.stats_in_flight.clear();
@@ -2150,10 +2164,13 @@ impl RepoSession {
 			}
 			return;
 		}
-		if what == "blame" {
+		if matches!(what, "blame" | "blame unsupported") {
 			if let Some(open) = self.open.as_mut().filter(|_| ticket == t.blame) {
 				open.blame = None;
 				self.tickets.blame = 0;
+				if what == "blame unsupported" && !std::mem::replace(&mut self.blame_noted, true) {
+					notes.push(Level::Info, tr!("repo.load-blame-failed"), error);
+				}
 			}
 			tracing::debug!(error, "git blame unavailable");
 			return;
@@ -2185,7 +2202,7 @@ impl RepoSession {
 		}
 		let title = match what {
 			"detail" => tr!("repo.load-detail-failed").into_owned(),
-			"range" => tr!("repo.load-range-failed").into_owned(),
+			"range" | "batch" => tr!("repo.load-range-failed").into_owned(),
 			"review" => tr!("repo.load-review-failed").into_owned(),
 			"peek" => tr!("repo.load-peek-failed").into_owned(),
 			"file" => tr!("repo.load-file-failed").into_owned(),
@@ -2415,7 +2432,7 @@ impl RepoSession {
 	/// Keeps selection, detail and the open diff consistent with a new
 	/// snapshot; `changed`: the open file's status entry changed
 	/// ([`Self::open_changed`]).
-	fn after_snapshot(&mut self, changed: bool) {
+	fn after_snapshot(&mut self, changed: bool, notes: &mut Notes) {
 		self.recompute_search_hits();
 		// A truncated or history-only preview can't tell us a selected
 		// commit or an open working-tree file is gone.
@@ -2544,6 +2561,13 @@ impl RepoSession {
 		if !matches!(scope, Scope::Staged | Scope::Unstaged) {
 			return;
 		}
+		if open.held {
+			if changed {
+				let (request, mode) = (open.request.clone(), open.mode);
+				self.load_open(request, mode, true);
+			}
+			return;
+		}
 		let file = self
 			.snap
 			.working
@@ -2571,9 +2595,6 @@ impl RepoSession {
 				self.tickets.blame = 0;
 			},
 		}
-		self
-			.checked
-			.retain(|p| self.snap.working.files.iter().any(|f| &f.path == p));
 	}
 
 	// ---------------------------------------------------------------- reads
@@ -5638,7 +5659,7 @@ pub fn op_label(op: &Op) -> String {
 		Op::FastForward(b) => tr!("op.fast-forward", target = b),
 		Op::FastForwardTo { target, .. } => tr!("op.fast-forward-to", target = target),
 		Op::Merge(b) => tr!("op.merge", target = b),
-		Op::MergeInto { source, target } => format!("Merging {source} into {target}"),
+		Op::MergeInto { source, target } => tr!("op.merge-into", source = source, target = target),
 		Op::Rebase(b) => tr!("op.rebase", target = b),
 		Op::RebaseOnto { source, target } => tr!("op.rebase-onto", source = source, target = target),
 		Op::InteractiveRebase { .. } => tr!("op.interactive-rebase").into_owned(),
@@ -5655,6 +5676,9 @@ pub fn op_label(op: &Op) -> String {
 		Op::StashPop(_) => tr!("op.stash-pop").into_owned(),
 		Op::StashApply(_) => tr!("op.stash-apply").into_owned(),
 		Op::StashDrop(_) => tr!("op.stash-drop").into_owned(),
+		Op::StashEntry { verb: StashVerb::Pop, .. } => tr!("op.stash-pop").into_owned(),
+		Op::StashEntry { verb: StashVerb::Apply, .. } => tr!("op.stash-apply").into_owned(),
+		Op::StashEntry { verb: StashVerb::Drop, .. } => tr!("op.stash-drop").into_owned(),
 		Op::StashDropMany(indices) => tr!("op.stash-drop-many", count = indices.len()),
 		Op::Fetch { .. } => tr!("op.fetch").into_owned(),
 		Op::Pull(_) => tr!("op.pull").into_owned(),
@@ -5726,16 +5750,16 @@ pub fn op_label(op: &Op) -> String {
 		Op::DeleteFiles(paths) => tr!("op.delete-files", count = paths.len()),
 		Op::IgnoreMany(_) => tr!("op.ignore-many").into_owned(),
 		Op::RestoreFilesFromCommit { paths, .. } if paths.len() == 1 => {
-			format!("Restoring {}", file_name(&paths[0]))
+			tr!("op.restore-file", path = file_name(&paths[0]))
 		},
-		Op::RestoreFilesFromCommit { paths, .. } => format!("Restoring {} files", paths.len()),
+		Op::RestoreFilesFromCommit { paths, .. } => tr!("op.restore-files", count = paths.len()),
 		Op::UnstageAndDiscard(_) => tr!("op.discard").into_owned(),
 		Op::MarkConflicted(paths) if paths.len() == 1 => {
-			format!("Marking {} conflicted", file_name(&paths[0]))
+			tr!("op.mark-conflicted-file", path = file_name(&paths[0]))
 		},
-		Op::MarkConflicted(paths) => format!("Marking {} files conflicted", paths.len()),
-		Op::SubmoduleEditUrl { path, .. } => format!("Updating submodule {path} URL…"),
-		Op::SubmoduleCommit { path, .. } => format!("Committing submodule {path}…"),
+		Op::MarkConflicted(paths) => tr!("op.mark-conflicted", count = paths.len()),
+		Op::SubmoduleEditUrl { path, .. } => tr!("op.submodule-edit-url", path = path),
+		Op::SubmoduleCommit { path, .. } => tr!("op.submodule-commit", path = path),
 		Op::Undo(_) => tr!("op.undo").into_owned(),
 		Op::Redo(_) => tr!("op.redo").into_owned(),
 	}
