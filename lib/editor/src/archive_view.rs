@@ -23,7 +23,7 @@ use crate::{EditorAction, host::with_state, human_size};
 /// Indentation per nesting level in the archive tree (CSS px).
 const INDENT_PX: usize = 16;
 /// Keep indents from pushing entry names out of a narrow block.
-const MAX_INDENT: usize = 6;
+const MAX_INDENT: usize = 12;
 /// Base left padding for depth-0 rows in the archive tree (CSS px).
 const BASE_PAD_PX: usize = 14;
 /// Bound both recursive tree walks and retained path prefixes. Any deeper

@@ -8,7 +8,6 @@
 		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		container: ed-archive / inline-size;
 		overflow: hidden;
 		outline: none;
 		font: 13px/1.4 var(--sans);
@@ -379,17 +378,5 @@
 		text-align: center;
 		font-size: 13px;
 		color: var(--t3);
-	}
-
-	@container ed-archive (width < 600px) {
-		.ed-arch-col-packed, .ed-arch-packed,
-		.ed-arch-col-method, .ed-arch-method {
-			display: none;
-		}
-	}
-	@container ed-archive (width < 340px) {
-		.ed-arch-col-size, .ed-arch-size {
-			display: none;
-		}
 	}
 }
