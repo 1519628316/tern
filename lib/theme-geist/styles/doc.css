@@ -461,11 +461,15 @@
    code chip never touches a bullet and `1. ` fits. Views widen a list with longer numbers
    (`stencil_markdown::extra_digits`). Doc surfaces only: a surface's chat Markdown (`.sf-md`) sets
    its own hang and bullets */
-:is(.md, .prose):not(.sf-md, .sf-md *) :is(ul:not(.tasks), ol) {
+:is(.md, .prose):not(.sf-md, .sf-md *) :is(ul:not(.tasks), ol:not(.md-stepper)) {
 	padding-inline-start: 0;
 	> li {
 		padding-inline-start: 16px;
 	}
+}
+/* the editor sets `--ol-digits` to the room its longer numbers need */
+:is(.md, .prose):not(.sf-md, .sf-md *) ol:not(.md-stepper) {
+	padding-inline-start: var(--ol-digits, 0px);
 }
 /* the one bullet: a 4px --t3 dot centred on the first line's x-height. `--li-dot-y` is
    half the list's line-height minus the dot's radius (1.5 here). The item keeps its disc marker,

@@ -452,19 +452,16 @@ impl Renderer<'_> {
 					Attrs::OrderedList { start, .. } => Some(*start),
 					_ => None,
 				};
-				// Padding, not the reader's margin: the list's box, which a
-				// selected block shows, keeps holding its numbers. The sheet
-				// gives lists none of their own (theme-geist's doc.css).
-				match first.and_then(|n| extra_digits(u64::from(n), children.len())) {
-					Some(extra) => {
-						self
-							.ui
-							.style(dom)
-							.set(P::PaddingInlineStart, Length::Ch(extra as f32));
-					},
-					None => {
-						self.ui.style(dom).clear(P::PaddingInlineStart);
-					},
+				// The sheet (theme-geist's doc.css) turns this into padding, not
+				// the reader's margin: the list's box, which a selected block
+				// shows, keeps holding its numbers. Skins with their own hang
+				// ignore it. Set at 0 too, or a nested list would inherit it.
+				if let Some(n) = first {
+					let extra = extra_digits(u64::from(n), children.len()).unwrap_or(0);
+					self
+						.ui
+						.style(dom)
+						.var("--ol-digits", Length::Ch(extra as f32));
 				}
 				let start = first.filter(|&n| n != 1);
 				for (k, &li) in children.iter().enumerate() {
