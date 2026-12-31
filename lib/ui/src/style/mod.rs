@@ -85,6 +85,7 @@ use self::{
 };
 pub(crate) use self::{
 	cascade::{departs_undeclared, undeclared_style, zoom_lengths},
+	conditions::QueryFlips,
 	groups::group_mask,
 	inline::typed_declaration,
 	sheet::{SheetKeyframes, confinement_allows},

@@ -3235,6 +3235,33 @@ fn inline_size_containment_contributes_no_content_width() {
 	assert_eq!(rect(&d, f).w, 4.0, "a contained float shrinks to its padding");
 }
 
+/// A contained box that shrinks to fit a definite space (an absolute box, an
+/// unstretched flex or grid item) is as wide as an empty one.
+#[test]
+fn inline_size_containment_applies_to_shrink_to_fit_widths() {
+	let mut d = doc(
+		".p{width:400px}.c{contain:inline-size;padding:0 2px;white-space:nowrap}
+		 .rel{position:relative}.abs{position:absolute}
+		 .col{display:flex;flex-direction:column;align-items:flex-start}
+		 .grid{display:grid;justify-items:start}.min{min-width:30px}",
+	);
+	let body = d.body();
+	for (parent, own, width) in [
+		("p", "c", 400.0),
+		("p rel", "c abs", 4.0),
+		("p col", "c", 4.0),
+		("p grid", "c", 4.0),
+		("p col", "c min", 30.0),
+	] {
+		let p = el(&mut d, body, Tag::Div, parent);
+		let c = el(&mut d, p, Tag::Div, own);
+		d.append_text(c, "a caption wider than its padding");
+		d.flush();
+		assert_eq!(rect(&d, c).w, width, "{own:?} in {parent:?}");
+		assert!(rect(&d, c).h > 0.0, "{own:?} in {parent:?}: its height follows content");
+	}
+}
+
 /// `contain: size` also sizes the block axis as if empty.
 #[test]
 fn size_containment_ignores_content_height() {

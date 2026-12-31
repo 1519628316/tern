@@ -779,9 +779,9 @@ impl<'a> Tree<'a> {
 	/// `inline-size`): in a contained axis its content-based size is that of
 	/// an empty box (its `contain-intrinsic-*` size, padding and border,
 	/// under its sizing properties), imposed as a known size so its contents
-	/// lay out inside it. The inline axis is contained where it would be
-	/// sized from content alone (a min-/max-content request); the block axis
-	/// whenever it is not imposed.
+	/// lay out inside it. An axis is contained whenever its size is not
+	/// imposed: a definite available inline size only caps a shrink-to-fit
+	/// width, which comes from the content all the same.
 	fn size_contained(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
 		let node = &self.doc.nodes[n];
 		if node.layout.data.kind == Kind::Skipped {
@@ -792,9 +792,7 @@ impl<'a> Tree<'a> {
 		let inline = block || cs.contains(K::InlineSize);
 		let axes = node.layout.data.style.flow;
 		let mut logical_known = axes.size(inputs.known_dimensions);
-		let inline = inline
-			&& logical_known.width.is_none()
-			&& !matches!(axes.size(inputs.available_space).width, AvailableSpace::Definite(_));
+		let inline = inline && logical_known.width.is_none();
 		let block = block && logical_known.height.is_none();
 		if !inline && !block {
 			return inputs;

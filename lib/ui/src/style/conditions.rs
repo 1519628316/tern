@@ -1052,6 +1052,21 @@ impl QueryTest {
 	}
 }
 
+/// Answer changes a container gets each time a flush settles. Even, so one
+/// whose size follows its own answer ends on the answer it began with
+/// instead of alternating between frames.
+const MAX_FLIPS: u32 = 4;
+
+/// How often each container's answers changed while a flush settles them
+/// ([`Document::invalidate_container_sizes`]).
+///
+/// `inline-size` containment leaves the block size to the content, and the
+/// inline size can follow it: a taller item takes a new line of a wrapping
+/// column and narrows both. Such a query has no answer that agrees with its
+/// layout, so its changes are counted and it is held at [`MAX_FLIPS`].
+#[derive(Default)]
+pub(crate) struct QueryFlips(HashMap<NodeId, u32>);
+
 /// Only containers observed by matching rule candidates, and only the
 /// breakpoints those candidates tested. An ordinary layout needs no scan.
 #[derive(Debug, Default)]
@@ -1118,8 +1133,9 @@ impl Document {
 	/// After layout, schedule a descendant re-match for observed breakpoints
 	/// whose truth changed. The query never observes the subject's own size.
 	/// A container that lost its box keeps its answers ([`answers_queries`]);
-	/// getting one again reports its geometry as changed.
-	pub(crate) fn invalidate_container_sizes(&mut self) -> bool {
+	/// getting one again reports its geometry as changed. One at its limit in
+	/// `flips` keeps them too, so repeated calls with the same `flips` end.
+	pub(crate) fn invalidate_container_sizes(&mut self, flips: &mut QueryFlips) -> bool {
 		let queue = &mut self.styles.container_sizes.get_mut().changed;
 		if queue.is_empty() {
 			return false;
@@ -1127,7 +1143,8 @@ impl Document {
 		let mut changed = std::mem::take(queue);
 		let mut dirty = false;
 		while let Some(id) = changed.pop() {
-			let boxed = self.nodes[id].layout.has_box;
+			let answers = self.nodes[id].layout.has_box
+				&& flips.0.get(&id).is_none_or(|&count| count < MAX_FLIPS);
 			let mut flipped = false;
 			{
 				let mut sizes = self.styles.container_sizes.borrow_mut();
@@ -1139,7 +1156,7 @@ impl Document {
 					if !eligible(self, id, &test.query) {
 						return false;
 					}
-					flipped |= boxed && test.update(self, id);
+					flipped |= answers && test.update(self, id);
 					true
 				});
 				if watch.tests.is_empty() {
@@ -1147,6 +1164,7 @@ impl Document {
 				}
 			}
 			if flipped {
+				*flips.0.entry(id).or_default() += 1;
 				self.nodes[id].style.cache.rematch_below = true;
 				self.mark_own_style(id);
 				dirty = true;
