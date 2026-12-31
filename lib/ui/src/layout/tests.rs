@@ -3070,6 +3070,28 @@ fn a_formatting_context_root_goes_beside_floats_or_below_them() {
 }
 
 #[test]
+fn a_flex_box_pulled_back_from_a_distant_block_clears_a_fractional_float() {
+	let mut d = doc(concat!(
+		".w{width:100px}.f{float:left;width:80px;height:0.5px}",
+		".spacer{height:16777216px}.wrapper{padding-top:4px}",
+		".box{display:flex;width:50px;height:10px;margin-top:-16777220px}",
+	));
+	let body = d.body();
+	let w = el(&mut d, body, Tag::Div, "w");
+	let float = el(&mut d, w, Tag::Div, "f");
+	el(&mut d, w, Tag::Div, "spacer");
+	let wrapper = el(&mut d, w, Tag::Div, "wrapper");
+	let child = el(&mut d, wrapper, Tag::Div, "box");
+	d.flush();
+	// In the wrapper's coordinates the first representable position
+	// below the float is a whole pixel below the top of the document.
+	assert_eq!(rect(&d, child), gfx::Rect::new(0.0, 1.0, 50.0, 10.0));
+	d.set_style(float, "height:2px");
+	d.flush();
+	assert_eq!(rect(&d, child), gfx::Rect::new(0.0, 2.0, 50.0, 10.0));
+}
+
+#[test]
 fn a_float_in_a_table_cell_sits_at_the_cells_right() {
 	let mut d = doc(concat!(
 		"table{width:300px;border-collapse:collapse}td{padding:0;line-height:20px}",

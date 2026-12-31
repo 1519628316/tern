@@ -145,6 +145,7 @@ versions (`src/changelog.rs`).
 - PDFs with an unexpectedly large embedded JPEG could run out of memory before the image appeared
 - A PDF could freeze while drawing a character from an embedded Type 1 font
 - On a phone, the question before deleting, discarding, quitting or forgetting something could cut a long name: it now wraps, and scrolls when it is taller than the screen
+- Laying out content beside a floating element in a very tall page could freeze Tern
 
 #### omp & agent chats
 
