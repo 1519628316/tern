@@ -1794,9 +1794,7 @@ fn handle_row_action(
 			};
 			let paths = targets(app, sheet, &kind, at, item.paths(&list.entries));
 			if let Some(origin) = sheet.origin(app) {
-				for path in paths {
-					git::run(app, &origin, Op::TakeConflictSide { path, side });
-				}
+				git::dialog::open(app, &origin, git::dialog::Form::TakeSide { paths, side });
 			}
 			app.render();
 		},
@@ -2028,22 +2026,7 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		return;
 	}
 	if !own {
-		if git::block_for(app, &root)
-			.or_else(|| glimpsed(app, &root))
-			.is_none()
-		{
-			// Presses on the sheet show another file in the glimpse.
-			let from = match sheet {
-				Sheet::Changes => Some(app.tree.root),
-				Sheet::Block(id) => app.stage.pane_root(id),
-			};
-			if let Some(from) = from {
-				crate::view::glimpse::set_invoker(app, from);
-			}
-			app.session
-				.new_git(root.clone(), crate::view::file::Where::Glimpse);
-		}
-		app.session.repos.with(&root, |repo, _| repo.select_wip());
+		show_elsewhere(app, sheet, &root);
 	}
 	// The file already open in this block: a second click closes it, back
 	// to the commit list (a review keeps its diff).
@@ -2055,11 +2038,10 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 			.get(&root)
 			.and_then(|r| r.open.as_ref())
 			.is_some_and(|o| o.request.path == request.path && o.request.scope == request.scope);
+	let Some(origin) = sheet.origin(app) else {
+		return;
+	};
 	if shown {
-		let origin = match sheet {
-			Sheet::Block(id) => Origin::block(app, id).unwrap_or_else(|| Origin::repo(root.clone())),
-			_ => Origin::repo(root.clone()),
-		};
 		if git::dialog::guard_unsaved(app, &origin, git::dialog::AfterUnsaved::CloseFile) {
 			app.render();
 			return;
@@ -2068,10 +2050,6 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 		app.render();
 		return;
 	}
-	let origin = match sheet {
-		Sheet::Block(id) => Origin::block(app, id).unwrap_or_else(|| Origin::repo(root.clone())),
-		_ => Origin::repo(root.clone()),
-	};
 	if git::dialog::guard_unsaved(app, &origin, git::dialog::AfterUnsaved::OpenFile {
 		request: request.clone(),
 		mode,
@@ -2091,6 +2069,28 @@ fn open(app: &mut Tern, sheet: Sheet, request: DiffRequest, mode: OpenMode) {
 	app.render();
 }
 
+/// Has a git block show the working tree of `root`, which `sheet` lists
+/// without a block of its own on it: the tab's, else a new one glimpsed over
+/// the tab.
+fn show_elsewhere(app: &mut Tern, sheet: Sheet, root: &Place) {
+	if git::block_for(app, root)
+		.or_else(|| glimpsed(app, root))
+		.is_none()
+	{
+		// Presses on the sheet show another file in the glimpse.
+		let from = match sheet {
+			Sheet::Changes => Some(app.tree.root),
+			Sheet::Block(id) => app.stage.pane_root(id),
+		};
+		if let Some(from) = from {
+			crate::view::glimpse::set_invoker(app, from);
+		}
+		app.session
+			.new_git(root.clone(), crate::view::file::Where::Glimpse);
+	}
+	app.session.repos.with(root, |repo, _| repo.select_wip());
+}
+
 /// Opens conflicted `path` in the desktop 3-pane merge conflict resolver.
 fn open_conflict(app: &mut Tern, sheet: Sheet, path: String) {
 	let Some(root) = sheet.root(app) else {
@@ -2098,14 +2098,7 @@ fn open_conflict(app: &mut Tern, sheet: Sheet, path: String) {
 	};
 	let own = matches!(sheet, Sheet::Block(id) if git::root(app, id).as_ref() == Some(&root));
 	if !own {
-		if git::block_for(app, &root)
-			.or_else(|| glimpsed(app, &root))
-			.is_none()
-		{
-			app.session
-				.new_git(root.clone(), crate::view::file::Where::Glimpse);
-		}
-		app.session.repos.with(&root, |repo, _| repo.select_wip());
+		show_elsewhere(app, sheet, &root);
 	}
 	let shown = own
 		&& app
@@ -2122,6 +2115,15 @@ fn open_conflict(app: &mut Tern, sheet: Sheet, path: String) {
 				.repos
 				.with(&root, |repo, _| repo.close_conflict());
 		}
+		app.render();
+		return;
+	}
+	let Some(origin) = sheet.origin(app) else {
+		return;
+	};
+	if git::dialog::guard_unsaved(app, &origin, git::dialog::AfterUnsaved::OpenConflict {
+		path: path.clone(),
+	}) {
 		app.render();
 		return;
 	}
