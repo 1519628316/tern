@@ -509,6 +509,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Swipe sideways on an omp question to go to the next or previous one; a swipe never answers or submits
+### Changed
+
+#### omp & agent chats
+
+- The Agents tray shows the finished count in a narrow bar to the right of its other cards, leaving more room for running and failed agents
 
 ## 1.0.5
 
