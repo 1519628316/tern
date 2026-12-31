@@ -1340,13 +1340,17 @@ impl Gesture for Select {
 			self.state = State::Idle;
 			return;
 		}
-		// ⌘ or ⌃ reaches into groups: the shape itself, not its group.
+		// ⌘ or ⌃ reaches into groups: the shape itself, not its group. A
+		// plain press on a shape picked that way keeps it, so a drag moves
+		// the picks rather than the group around one of them.
 		let hit = || {
-			if p.mods.primary || p.mods.secondary {
-				core.leaf_at(page)
+			let leaf = core.leaf_at(page)?;
+			let picked = !p.mods.shift && !self.lasso && core.selection.contains(&leaf);
+			Some(if p.mods.primary || p.mods.secondary || picked {
+				leaf
 			} else {
-				core.shape_at(page)
-			}
+				core.selectable(leaf)
+			})
 		};
 		let press = if let Some(h) = Self::handle_at(core, p.pos, p.device) {
 			Press::Handle(h)
@@ -1493,7 +1497,10 @@ impl Gesture for Select {
 			},
 			State::Pointing { press: Press::Shape { id, click }, primary, .. } => match click {
 				Click::Toggle => Self::toggle(core, id, primary),
-				Click::Narrow => core.set_selection(vec![id]),
+				Click::Narrow => {
+					core.focus = core.parent(id);
+					core.set_selection(vec![id]);
+				},
 				Click::Enter(child) => {
 					core.focus = Some(id);
 					core.set_selection(vec![child]);
@@ -1503,13 +1510,14 @@ impl Gesture for Select {
 				Click::Keep => {},
 			},
 			// Ctrl can also toggle a hollow interior or a shape beneath a
-			// handle. The handle still takes a drag.
+			// handle (not the interior around one: a rotate handle lies in
+			// whatever encloses the selection). The handle still takes a drag.
 			State::Pointing { page, press, primary: true, .. } => {
 				let hit = match press {
 					Press::Handle(_) => core.leaf_at(page),
-					_ => None,
+					_ => core.hollow_leaf_at(page),
 				};
-				if let Some(id) = hit.or_else(|| core.hollow_leaf_at(page)) {
+				if let Some(id) = hit {
 					Self::toggle(core, id, true);
 				}
 			},
@@ -2190,6 +2198,36 @@ mod tests {
 		click(&mut core, &mut select, primary, 750.0, 600.0);
 		assert_eq!(core.selection, [a]);
 		assert_eq!(core.focus, Some(inner));
+	}
+
+	#[test]
+	fn a_plain_drag_moves_picks_from_different_groups_without_their_siblings() {
+		let mut core = core();
+		let a = solid(&mut core, 100.0, 100.0, 100.0, 100.0);
+		let b = solid(&mut core, 300.0, 100.0, 100.0, 100.0);
+		let g = group(&mut core, &[a, b]);
+		let c = solid(&mut core, 500.0, 100.0, 100.0, 100.0);
+		let mut select = Select::default();
+		let primary = Modifiers { primary: true, ..Modifiers::default() };
+		for (x, t) in [(150.0, 0.0), (550.0, 100.0)] {
+			let p = with(primary, mouse(x, 150.0, t));
+			drag(&mut select, &mut core, &[p.clone(), p]);
+		}
+		assert_eq!((core.selection.clone(), core.focus), (vec![a, c], None));
+		drag(&mut select, &mut core, &[
+			mouse(150.0, 150.0, 1000.0),
+			mouse(170.0, 160.0, 1010.0),
+			mouse(180.0, 175.0, 1020.0),
+		]);
+		assert_eq!(at(&core, a), DVec2::new(130.0, 125.0));
+		assert_eq!(at(&core, c), DVec2::new(530.0, 125.0));
+		assert_eq!(at(&core, b), DVec2::new(300.0, 100.0), "the group's other child stays");
+		assert_eq!(core.selection, [a, c]);
+
+		// A plain click then narrows to the shape, inside its group.
+		let p = mouse(180.0, 175.0, 2000.0);
+		drag(&mut select, &mut core, &[p.clone(), p]);
+		assert_eq!((core.selection.clone(), core.focus), (vec![a], Some(g)));
 	}
 
 	#[test]
