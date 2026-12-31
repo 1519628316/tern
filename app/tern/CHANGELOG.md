@@ -26,6 +26,8 @@ versions (`src/changelog.rs`).
 - **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
 - **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file
 - **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
+- **Function folders in the disassembler**: folders made in IDA show in the Functions list; right-click a function or folder to create, rename, delete or move
+- Disassembler: hide functions without a name of their own from the Functions list
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
 - Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`
@@ -54,6 +56,7 @@ versions (`src/changelog.rs`).
 - Each tab remembers its own Files pane width
 - Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 - Pairing a phone no longer lets it log in over SSH too; for phones you paired before, `tern remote doctor --host` says what to do
+- Disassembler: Functions, Names, Strings and the other lists load more as you scroll
 - The tab bar's Find button opens the focused block's own find, such as the editor's, and pressing it again closes it
 - Find in the editor, notebooks and diffs shares the scrollback bar’s capsule shape, with centered controls
 
@@ -69,6 +72,10 @@ versions (`src/changelog.rs`).
 
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
+- Disassembler: lists stopped loading after a few thousand rows
+- Disassembler: a list kept showing an old filter's results after the filter was cleared in another list
+- Disassembler: a rename or other edit the database refuses now says why
+- Disassembler: jumping to a function not loaded in the list yet could leave the graph or pseudocode on the previous one
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
 - Typing in a find box moved its buttons as the clear button appeared
 - Find in selection keeps the text it searches highlighted, and opening Replace no longer narrows it to the current match
