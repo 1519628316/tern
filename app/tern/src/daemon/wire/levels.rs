@@ -248,6 +248,8 @@ use super::*;
 /// 111: the file hub keeps images with notes, and a failed Save As says which
 /// it was (`crate::files::wire::Reply::SaveFailed`'s `to`;
 /// [`NOTE_IMAGE_LEVEL`]).
+/// 112: windows say when restored text is not saved
+/// (`crate::files::wire::Request::Discard`).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve

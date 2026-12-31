@@ -581,6 +581,8 @@ enum Held {
 	},
 	/// Revert.
 	Revert,
+	/// Let go of restored text.
+	Discard,
 	/// Reopen in an encoding.
 	Reopen(String),
 	/// Let go of the buffer (after the window's last changes reached it).
@@ -1596,6 +1598,13 @@ impl Files {
 		self.hold(doc, Held::Revert);
 	}
 
+	/// The user does not save `doc`'s unsaved changes: those restored after a
+	/// restart go too once the last window closes it. Until then every window
+	/// keeps its text, unlike [`Self::revert`].
+	pub fn discard(&mut self, doc: u64) {
+		self.hold(doc, Held::Discard);
+	}
+
 	/// Reads `doc`'s file again in `encoding` (an `encoding_rs` label),
 	/// dropping unsaved changes.
 	pub fn reopen(&mut self, doc: u64, encoding: &str) {
@@ -1603,7 +1612,8 @@ impl Files {
 	}
 
 	/// The window no longer shows `doc`: the last window closing a file
-	/// drops its buffer, saved or not (ask before closing a dirty one).
+	/// drops its buffer, saved or not (ask before closing a dirty one), except
+	/// restored text nobody changed or let go of ([`Self::discard`]).
 	pub fn close(&mut self, doc: u64) {
 		if let Some(Ticket::Watch(host, ..)) = self.tickets.get(&doc) {
 			if let Some(link) = self.links.get(host) {
@@ -1612,14 +1622,28 @@ impl Files {
 			self.tickets.remove(&doc);
 			return;
 		}
-		let Some(d) = self.docs.get(&doc) else {
+		let Some(d) = self.docs.get_mut(&doc) else {
 			return;
 		};
 		// Changes not acknowledged yet still go first (a note closed right
 		// after typing keeps its last keystrokes), as does text a lost
 		// buffer had not written; the hub lets go after.
 		let gives = d.keeps() && self.links.get(&d.host).is_none_or(Link::recovers);
-		if d.handle.is_some() && !d.refused && (gives || !d.sync.is_synced()) {
+		// So does the user's answer while the file is read again: a restarted hub
+		// keeps what it restored otherwise. Nothing else held is sent any more.
+		// Text that had not all come was not what the user answered about.
+		let discards = d.sync.is_synced()
+			&& !matches!(self.tickets.get(&doc), Some(Ticket::Open))
+			&& self.links.get(&d.host).is_some_and(Link::up)
+			&& d
+				.held
+				.iter()
+				.any(|h| matches!(h, Held::Revert | Held::Discard));
+		if discards {
+			d.held = vec![Held::Discard];
+			d.settling = false;
+		}
+		if d.handle.is_some() && !d.refused && (gives || discards || !d.sync.is_synced()) {
 			self.hold(doc, Held::Close);
 			return;
 		}
@@ -1772,6 +1796,7 @@ impl Files {
 					Request::Save { handle, version: d.sync.version(), to, over, create_dirs }
 				},
 				Held::Revert => Request::Revert { handle },
+				Held::Discard => Request::Discard { handle },
 				Held::Reopen(encoding) => Request::Reopen { handle, encoding },
 				Held::Close => Request::Close { handle, replica: d.replica, unseen },
 			});
@@ -2459,8 +2484,14 @@ impl Doc {
 	/// Has what is held wait for the app to put its text back.
 	fn hold_back(&mut self) {
 		if self.held.iter().any(|h| matches!(h, Held::Close)) {
-			// No block shows it any more: only that is left to do.
-			self.held.retain(|h| matches!(h, Held::Close));
+			// No block shows it any more: only that is left to do, and to let go
+			// of what the hub restored if the user did.
+			self.held.retain_mut(|h| {
+				if matches!(h, Held::Revert) {
+					*h = Held::Discard;
+				}
+				matches!(h, Held::Discard | Held::Close)
+			});
 		} else if self.is_note() {
 			// Asked of the text before; a note saves itself.
 			self.held.clear();

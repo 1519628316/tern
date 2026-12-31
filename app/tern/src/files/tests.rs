@@ -321,6 +321,31 @@ fn a_window_that_was_away_catches_up_and_resends_what_it_typed() {
 	assert!(!a.heard(|e| matches!(e, FileEvent::Reopened { .. })));
 }
 
+/// Unsaved text discarded while a restarted hub is still asked for the file:
+/// it does not come back with the journal.
+#[test]
+fn text_discarded_as_its_hub_restarts_stays_discarded() {
+	let (dir, path) = fixture("w.txt", "saved\n");
+	let old = hub_in(dir.path());
+	let mut w = Window::open(&old, &path);
+	w.type_at(0, "typed ");
+	w.until(|w| w.heard(|e| matches!(e, FileEvent::Edited { ack: true, .. })));
+	w.files.disconnect(LOCAL);
+	drop(old);
+	let hub = hub_in(dir.path());
+	w.files.in_process(LOCAL, &hub);
+	w.files.revert(w.doc);
+	w.files.close(w.doc);
+	w.heard.clear();
+	// Once the hub answered, it has heard of the discard and the close.
+	let start = Instant::now();
+	while !w.heard(|e| matches!(e, FileEvent::Loaded { .. })) && start.elapsed() < PATIENCE {
+		w.drive();
+		thread::sleep(Duration::from_millis(2));
+	}
+	assert_eq!(Window::open(&hub, &path).text(), "saved\n");
+}
+
 /// The path `w` was last told its file has.
 fn told(w: &Window) -> Option<&Path> {
 	w.heard.iter().rev().find_map(|e| match e {
