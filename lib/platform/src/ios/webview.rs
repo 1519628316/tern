@@ -509,7 +509,10 @@ impl WebView {
 	/// `width=device-width` page ends short of the view's edge below 1 and
 	/// past it above. The view scale divides the viewport too. A `WebKit`
 	/// without that private property shows the page unzoomed.
+	/// Any `zoom` that is not positive and finite counts as 1: `WebKit` raises
+	/// an exception for it.
 	fn zoom_page(&self, zoom: f64) {
+		let zoom = if zoom > 0.0 && zoom.is_finite() { zoom } else { 1.0 };
 		if self.class().responds_to(sel!(_setViewScale:)) {
 			// SAFETY: selector presence checked on the line above; it takes a
 			// positive CGFloat (does nothing when unchanged), on the main
