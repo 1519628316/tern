@@ -162,6 +162,7 @@ versions (`src/changelog.rs`).
 - Accepting a deeply nested code snippet or cycling through choices repeated in the same snippet could crash the editor
 - Replaying a Vim macro that called other macros could freeze the editor
 - Loading a stylesheet with very large groups of nested selectors could crash Tern
+- Deeply nested `light-dark()` colors in a stylesheet could stall or crash Tern
 
 #### omp & agent chats
 
