@@ -1,8 +1,8 @@
 import { Resvg } from '@resvg/resvg-js';
 
-const CLOSED = 'M14.25 5.25a1 1 0 0 0-1-1h-6l-1.4-1.5h-3.1a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H5';
+const CLOSED = 'M14.25 5.75a1 1 0 0 0-1-1h-6l-1.4-1.5h-3.1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1H5';
 const OPEN =
-   'M13.25 5.25a1 1 0 0 0-1-1h-5l-1.4-1.5h-3.1a1 1 0 0 0-1 1v8.5a1 1 0 0 0 1 1H5M2.75 13.25l1.5-5a1 1 0 0 1 1-.75h.5';
+   'M13.25 5.75a1 1 0 0 0-1-1h-5l-1.4-1.5h-3.1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1H5M2.75 13.25l1.5-5a1 1 0 0 1 1-.75h.5';
 const ROOT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="currentColor">';
 
 /** Celestial paints the folder first. Strip it after recoloring so the badge keeps its tones. */
