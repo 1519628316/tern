@@ -180,7 +180,7 @@ pub fn menu(app: &mut Tern, id: u64, x: f32, y: f32, at: &MenuContext) {
 					"",
 					C::FindSelection,
 				);
-				let caps = if is_block {
+				let caps = if is_block && mode.is_some_and(|m| m.is_code() || m == Mode::Rendered) {
 					keys::available_caps(app, &Action::Code(stencil_code::keys::Chord::UseSelection))
 				} else {
 					Vec::new()
