@@ -1085,7 +1085,14 @@ fn a_followed_link_does_not_wait_for_the_disk() {
 	let follow = |app: &mut Tern, target: &Path| {
 		let target = target.to_string_lossy();
 		let asked = Instant::now();
-		crate::view::follow_link(app, block, &target, Modifiers::default(), true);
+		crate::view::follow_link(
+			app,
+			block,
+			&target,
+			Modifiers::default(),
+			true,
+			crate::view::LinkOrigin::InApp,
+		);
 		asked.elapsed()
 	};
 	let shown = |app: &Tern, file: &FileRef| !app.session.blocks_showing(file).is_empty();

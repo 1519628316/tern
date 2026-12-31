@@ -109,8 +109,10 @@ fn route(app: &mut Tern, mut open: Open, origin: plugins::Origin) -> Routed {
 		},
 		Some(Decision::Url(url)) => {
 			let focus = app.session.focus_id().unwrap_or_default();
-			if !crate::view::routed_link(app, focus, &url, Modifiers::default()) {
-				crate::view::follow_link(app, focus, &url, Modifiers::default(), false);
+			let mods = Modifiers::default();
+			let source = crate::view::LinkOrigin::InApp;
+			if !crate::view::routed_link(app, focus, &url, mods, source) {
+				crate::view::follow_link(app, focus, &url, mods, false, source);
 			}
 			Routed::Taken(Opened::Routed)
 		},

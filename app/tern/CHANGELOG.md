@@ -178,6 +178,9 @@ versions (`src/changelog.rs`).
 - Numbered and bulleted lists line up in rendered Markdown files
 - Markdown menus and Keyboard settings no longer mislabel the view switch shortcut as Use Selection for Find
 - A slow disk could freeze the window shortly after launch
+- Tern could open repeatedly when a `tern:` link went unhandled or a plugin redirected it back to Tern
+- Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- A malformed TIFF image could crash Tern by running it out of memory
 
 #### omp & agent chats
 

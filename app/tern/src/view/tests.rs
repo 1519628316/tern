@@ -613,6 +613,83 @@ fn plugin_scheme_links_are_never_handed_to_the_system() {
 	assert!(!super::plugin_scheme("file:///tmp/tern-x"));
 }
 
+/// Neither an unclaimed link nor a plugin redirect may send a system-delivered
+/// `tern:` link back to Tern. A click can still reach the registered instance.
+#[cfg(desktop)]
+#[test]
+fn an_own_link_the_system_hands_over_never_goes_back_to_it() {
+	use stencil_ui::Modifiers;
+	use stencil_window::system::{HasSystem, SystemEvent};
+
+	fn opened(app: &super::Tern) -> Vec<String> {
+		app.system.json()["log"]
+			.as_array()
+			.expect("a log")
+			.iter()
+			.filter(|entry| entry["op"] == "open-url")
+			.map(|entry| entry["url"].as_str().expect("a url").to_owned())
+			.collect()
+	}
+	let (mut app, _dir) = probe_window(
+		r#"
+		local tern = require("tern")
+		tern.route.link(function(link)
+			if link.url == "tern://probe/go" then
+				tern.command({id = "took", title = "Took", run = function() end})
+				return { handled = true }
+			elseif link.url == "tern://probe/echo" then
+				return { url = link.url }
+			elseif link.url == "tern://probe/other" then
+				return { url = "TeRn://other" }
+			elseif link.url == "tern://probe/contact" then
+				return { url = "mailto:help@example.com" }
+			end
+			return nil
+		end)
+	"#,
+	);
+	let hand_over = |app: &mut super::Tern, url: &str| {
+		app.system_event(&SystemEvent::OpenUrl(url.to_owned()));
+	};
+
+	hand_over(&mut app, "tern://probe/go");
+	assert!(
+		app.plugins
+			.commands()
+			.iter()
+			.any(|c| c.action == "plugin.probe.took"),
+		"a plugin still takes the link"
+	);
+	let shows_error = |app: &super::Tern| {
+		let message = stencil_i18n::tr!("stage.session_link.tern_can_t_open_this_link");
+		app.ui
+			.query_all(".toast[role=alert]")
+			.unwrap()
+			.into_iter()
+			.any(|el| app.ui.text_content(el).contains(message.as_ref()))
+	};
+	assert!(!shows_error(&app), "no error for a handled link");
+	hand_over(&mut app, "tern://something/else?x=1");
+	assert!(shows_error(&app), "an unclaimed link shows the error alert");
+	for url in
+		["TERN://Something", "tern:", "tern://ompx?v=1", "tern://probe/echo", "tern://probe/other"]
+	{
+		hand_over(&mut app, url);
+	}
+	assert_eq!(opened(&app), Vec::<String>::new());
+
+	hand_over(&mut app, "mailto:me@example.com");
+	hand_over(&mut app, "tern://probe/contact");
+	super::open_url(&mut app, 0, "tern://omp?v=1&pane=7", Modifiers::default());
+	super::open_url(&mut app, 0, "tern://probe/echo", Modifiers::default());
+	assert_eq!(opened(&app), [
+		"mailto:me@example.com",
+		"mailto:help@example.com",
+		"tern://omp?v=1&pane=7",
+		"tern://probe/echo"
+	]);
+}
+
 /// Live edits parse without errors, whether the source parser reads
 /// declarations with their rules or separately.
 #[test]
@@ -1254,7 +1331,7 @@ fn clicks_forward_remote_localhost_links_only_with_the_setting_on() {
 		let toasts = |app: &super::Tern| app.ui.query_all(".toast").expect("a selector").len();
 		let before = toasts(app);
 		let mods = Modifiers { alt, ..Modifiers::default() };
-		super::follow_link(app, tagged(host, 1), url, mods, true);
+		super::follow_link(app, tagged(host, 1), url, mods, true, super::LinkOrigin::InApp);
 		let forwarded = toasts(app) > before;
 		assert_ne!(app.session.browser_showing(url).is_some(), forwarded, "{url}: one place");
 		if forwarded {
