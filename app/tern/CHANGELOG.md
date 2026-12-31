@@ -314,6 +314,7 @@ versions (`src/changelog.rs`).
 - A thinking level given with `--model` is now matched against the new model's levels
 - On the main session, the Agents tray highlighted the first subagent's card instead of its Main tab
 - Spotlight totals beside "Worked for" and on a step's line no longer count tokens that held-out results only would have saved
+- In a long bash command an agent runs, selected text was deselected and indented lines jumped to the left edge once the command passed 32 lines
 - A code block indented slightly under a list in a reply lost the lines after its first blank line
 
 #### Tabs
