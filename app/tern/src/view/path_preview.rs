@@ -496,7 +496,12 @@ fn acts(app: &Tern, target: &Target) -> Vec<(String, Icon, bool, Act)> {
 				(Some(l), Some(c)) => {
 					tr!("phone.path_preview.open_at_column", line = l.first, column = *c)
 				},
-				(Some(l), None) => tr!("phone.path_preview.open_at_line", line = Arg::display(l)),
+				(Some(l), None) if l.is_single() => {
+					tr!("phone.path_preview.open_at_line", line = l.first)
+				},
+				(Some(l), None) => {
+					tr!("phone.path_preview.open_at_lines", lines = Arg::display(l))
+				},
 				_ => tr!("phone.path_preview.open").into_owned(),
 			};
 			let icon = if *dir { Icon::Folder } else { Icon::File };

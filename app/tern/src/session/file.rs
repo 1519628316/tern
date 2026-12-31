@@ -838,10 +838,16 @@ pub(crate) fn line_mode(kind: Kind, path: &Path, mode: Mode, line: LineRange) ->
 		Mode::Form | Mode::Packages | Mode::Rules => line.is_single(),
 		_ => true,
 	};
-	if shown || !kind.modes(true).contains(&Mode::Source) {
-		mode
+	// Code's own view is its text; it has no other source.
+	let text = if kind == Kind::Code {
+		Mode::Text
 	} else {
 		Mode::Source
+	};
+	if shown || !kind.modes(true).contains(&text) {
+		mode
+	} else {
+		text
 	}
 }
 
@@ -1907,6 +1913,8 @@ mod tests {
 		assert_eq!(mode("notes.md", range), Mode::Rendered);
 		assert_eq!(mode("main.rs", range), Mode::Text);
 		assert_eq!(mode("photo.png", range), Mode::Image);
+		// Bytes have no lines, but a code file's text does.
+		assert_eq!(line_mode(Kind::Code, Path::new("main.rs"), Mode::Hex, line), Mode::Text);
 	}
 
 	#[test]
