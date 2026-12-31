@@ -1684,7 +1684,7 @@ fn a_restart_launch_restores_window_geometry_before_starting_programs() {
 		.recv_timeout(Duration::from_secs(5))
 		.expect("welcome before first frame");
 	assert!(s.poll_attach());
-	assert_eq!(s.take_open_place(), Place { size: Some(size), at, zoomed: false });
+	assert_eq!(s.take_open_place(), Place { size: Some(size), at, zoomed: false, full: false });
 	assert!(!s.local_settled());
 	assert!(s.panes.iter().all(|p| p.term.is_none()), "no shell before the first frame");
 	let (tx, rx) = flume::bounded(1);
