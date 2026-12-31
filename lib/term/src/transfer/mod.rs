@@ -2893,19 +2893,6 @@ mod tests {
 		// 100ns aligned, the resolution Windows file systems store.
 		let mtime = -2_000_000_000_i64;
 		let expected = std::time::UNIX_EPOCH - Duration::from_nanos(mtime.unsigned_abs());
-		let probe = dir.join("probe");
-		std::fs::write(&probe, []).unwrap();
-		let times = std::fs::FileTimes::new().set_modified(expected);
-		#[cfg(unix)]
-		let times = times.set_accessed(expected);
-		let probe_write = std::fs::File::options()
-			.write(true)
-			.open(&probe)
-			.and_then(|file| file.set_times(times));
-		let probe_mtime = std::fs::metadata(&probe)
-			.ok()
-			.and_then(|meta| meta.modified().ok());
-		let expects_ok = probe_write.is_ok();
 		let actions = step(&mut t, &[
 			("ac", "file"),
 			("id", "s1"),
@@ -2916,18 +2903,11 @@ mod tests {
 		assert_eq!(statuses(&actions), vec![("f1".to_owned(), "STARTED".to_owned(), -1)]);
 		let data = b"pre-epoch";
 		let actions = send_file_data(&mut t, "s1", "f1", data);
+		assert_eq!(one_status(&actions), "OK");
 		assert_eq!(std::fs::read(&dest).unwrap(), data);
-		if expects_ok {
-			assert_eq!(one_status(&actions), "OK");
-		} else {
-			assert_ne!(one_status(&actions), "OK");
-		}
+		assert_eq!(std::fs::metadata(&dest).unwrap().modified().unwrap(), expected);
 		let actions = step(&mut t, &[("ac", "finish"), ("id", "s1")]);
 		assert_eq!(dones(&actions), vec![("s1".to_owned(), true)]);
-		if expects_ok && let Some(probe_mtime) = probe_mtime {
-			let meta = std::fs::metadata(&dest).unwrap();
-			assert_eq!(meta.modified().unwrap(), probe_mtime);
-		}
 	}
 
 	#[test]
