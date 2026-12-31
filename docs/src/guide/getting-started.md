@@ -64,6 +64,27 @@ iPhone, iPad and Android are also on
 - **Phones and tablets:** see [Tern on iPhone, iPad and
   Android](../guides/mobile.md).
 
+### Check your copy
+
+Tern's official sources are [stencil.so/tern](https://stencil.so/tern),
+[build.stencil.so/tern](https://build.stencil.so/tern) and
+[github.com/stencil-hq/tern](https://github.com/stencil-hq/tern). The app at
+tern.build is an unrelated project that also installs a `Tern.app` and a
+`tern` command.
+
+Stencil's macOS builds are signed with an Apple Developer ID and notarized
+by Apple. macOS may ask you to confirm opening an app downloaded from the
+internet, but it doesn't warn that it can't check Tern for malware, and you
+never need **Open Anyway** in System Settings. If you see that warning, don't
+bypass it. Check which app you have:
+
+```sh
+codesign -dv /Applications/Tern.app
+```
+
+Stencil's Tern shows `Identifier=so.stencil.tern` and
+`TeamIdentifier=VTLHGQC72S`.
+
 ## First launch
 
 Tern opens a window with a shell block: a terminal running your login shell
