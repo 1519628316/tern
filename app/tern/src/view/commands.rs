@@ -3370,8 +3370,7 @@ fn fold_output(app: &mut Tern) {
 
 /// Writes command output a pane's scrollback keeps only in part (the
 /// whole of it, [`stencil_termview::TermAction::Output`]) to a
-/// temporary file and opens it in the external editor, as
-/// [`open_scrollback`] does the scrollback.
+/// temporary file and opens it in the external editor.
 #[cfg(native)]
 pub(crate) fn open_output(app: &mut Tern, pane: u64, text: String) {
 	let path = std::env::temp_dir().join(format!(
@@ -3406,32 +3405,189 @@ pub(crate) fn open_output(app: &mut Tern, _pane: u64, _text: String) {
 	);
 }
 
-/// Writes the focused pane's scrollback to a temporary file and opens it in
-/// the external editor (Settings › Files), else the default application.
+/// Opens a local text snapshot of the focused terminal in the chosen editor.
 #[cfg(native)]
 fn open_scrollback(app: &mut Tern) {
 	let Some(pane) = app.session.focused() else {
 		return;
 	};
-	let Some(text) = pane.term.as_ref().map(|t| t.screen().scrollback_text()) else {
+	let Some(term) = &pane.term else {
 		return;
 	};
-	let path =
-		std::env::temp_dir().join(format!("tern-scrollback-{}-{}.txt", std::process::id(), pane.id));
-	match std::fs::write(&path, text) {
+	let origin = pane.id;
+	let text = term.screen().scrollback_text();
+	let target = app.session.settings.scrollback_target;
+	let open_files: stencil_hash::HashSet<_> = app
+		.session
+		.panes
+		.iter()
+		.filter_map(|pane| pane.file())
+		.filter(|block| block.file.host == crate::session::hosts::LOCAL)
+		.map(|block| block.file.path.clone())
+		.collect();
+	#[cfg(desktop)]
+	let mut external_editor = app.session.settings.git.external_editor.clone();
+	let (tx, rx) = flume::bounded(1);
+	let wake = app.ui.receive(app.stage.root(), rx, move |doc, result| {
 		#[cfg(desktop)]
-		Ok(()) if !app.session.settings.git.external_editor.trim().is_empty() => {
-			let line = app.session.settings.git.external_editor.clone();
-			super::git::menus::spawn_line(app, &line, &path, &stencil_i18n::tr!("git.menus.editor"));
+		let external_editor = std::mem::take(&mut external_editor);
+		super::defer(doc, move |app| {
+			finish_scrollback(
+				app,
+				origin,
+				target,
+				result,
+				#[cfg(desktop)]
+				&external_editor,
+			);
+		});
+	});
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		if tx.send(scrollback_snapshot(&text, &open_files)).is_ok() {
+			wake.wake();
+		}
+	});
+}
+
+#[cfg(native)]
+fn finish_scrollback(
+	app: &mut Tern,
+	origin: u64,
+	target: settings::ScrollbackTarget,
+	result: std::io::Result<std::path::PathBuf>,
+	#[cfg(desktop)] external_editor: &str,
+) {
+	use super::file::{self, FileRef, Open, Where};
+
+	let path = match result {
+		Ok(path) => path,
+		Err(error) => {
+			stencil_kit::toast_level(
+				&mut app.ui,
+				stencil_kit::ToastLevel::Error,
+				&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
+				&error.to_string(),
+			);
+			return;
 		},
-		Ok(()) => app.system.open_path(path),
-		Err(error) => stencil_kit::toast_level(
-			&mut app.ui,
-			stencil_kit::ToastLevel::Error,
-			&stencil_i18n::tr!("core.command_feedback.could_not_write_the_scrollback"),
-			&error.to_string(),
-		),
+	};
+	if target == settings::ScrollbackTarget::Tern {
+		let here = app.session.focus_id() == Some(origin);
+		let phone = super::phone::on(app);
+		let file = FileRef::local(path);
+		let how = if !here || (phone && file.host != app.session.current_host()) {
+			Where::Tab
+		} else if phone {
+			Where::Over(origin)
+		} else {
+			Where::Beside
+		};
+		// The terminal's input may still have a pending focus claim.
+		app.ui.blur();
+		file::open_source(app, Open::new(file, how));
+		super::stage::focus_grid(app);
+		return;
 	}
+	#[cfg(desktop)]
+	if !external_editor.trim().is_empty() {
+		super::git::menus::spawn_line(
+			app,
+			external_editor,
+			&path,
+			&stencil_i18n::tr!("git.menus.editor"),
+		);
+		return;
+	}
+	app.system.open_path(path);
+}
+
+/// A private, cached file per invocation, so a restored editor block or an
+/// external editor can read it after Tern exits.
+#[cfg(native)]
+fn scrollback_snapshot(
+	text: &str,
+	open_files: &stencil_hash::HashSet<std::path::PathBuf>,
+) -> std::io::Result<std::path::PathBuf> {
+	use std::io::Write as _;
+
+	let dir = stencil_os::user::Env::current()
+		.cache_dir("Tern")
+		.ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+		.join("scrollback");
+	stencil_os::fs::private_dirs()
+		.recursive(true)
+		.create(&dir)?;
+	let dir = dir.canonicalize()?;
+	prune_scrollback_snapshots(&dir, open_files, std::time::SystemTime::now());
+	let mut file = tempfile::Builder::new()
+		.prefix("tern-scrollback-")
+		.suffix(".txt")
+		.tempfile_in(dir)?;
+	file.write_all(text.as_bytes())?;
+	file
+		.keep()
+		.map(|(_, path)| path)
+		.map_err(|error| error.error)
+}
+
+/// Remove old cached snapshots on subsequent captures. Leave the files the
+/// current session is using, and never remove other files from the directory.
+#[cfg(native)]
+fn prune_scrollback_snapshots(
+	dir: &std::path::Path,
+	open_files: &stencil_hash::HashSet<std::path::PathBuf>,
+	now: std::time::SystemTime,
+) {
+	let keep = std::time::Duration::from_hours(30 * 24);
+	let Ok(entries) = std::fs::read_dir(dir) else {
+		return;
+	};
+	for entry in entries.flatten() {
+		let name = entry.file_name();
+		let Some(name) = name.to_str() else {
+			continue;
+		};
+		if !name.starts_with("tern-scrollback-")
+			|| !name.ends_with(".txt")
+			|| !entry.file_type().is_ok_and(|kind| kind.is_file())
+		{
+			continue;
+		}
+		let path = entry.path();
+		if !open_files.contains(&path)
+			&& entry
+				.metadata()
+				.and_then(|meta| meta.modified())
+				.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > keep))
+		{
+			let _ = std::fs::remove_file(path);
+		}
+	}
+}
+
+#[cfg(all(test, native))]
+#[test]
+fn scrollback_cache_prunes_only_unused_old_snapshots() {
+	use std::{
+		fs,
+		time::{Duration, SystemTime},
+	};
+	let dir = tempfile::tempdir().unwrap();
+	let now = SystemTime::now();
+	let stale = dir.path().join("tern-scrollback-stale.txt");
+	let open = dir.path().join("tern-scrollback-open.txt");
+	let recent = dir.path().join("tern-scrollback-recent.txt");
+	let unrelated = dir.path().join("unrelated.txt");
+	for path in [&stale, &open, &unrelated] {
+		fs::File::create(path)
+			.unwrap()
+			.set_modified(now - Duration::from_hours(31 * 24))
+			.unwrap();
+	}
+	fs::write(&recent, "new").unwrap();
+	prune_scrollback_snapshots(dir.path(), &std::iter::once(open.clone()).collect(), now);
+	assert!(!stale.exists());
+	assert!(open.exists() && recent.exists() && unrelated.exists());
 }
 
 /// A browser tab has no files or editors: says so.

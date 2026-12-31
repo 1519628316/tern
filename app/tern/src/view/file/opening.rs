@@ -457,6 +457,9 @@ pub(in crate::view) fn open_source(app: &mut Tern, open: Open) -> Option<u64> {
 	app.files.routes.remove(&opened.id);
 	bind::choose_mode(app, opened.id, false);
 	app.session.set_file_mode(opened.id, Mode::Source);
+	if let Some(under) = app.session.covered(opened.id) {
+		phone::cover(app, under);
+	}
 	app.files.note_recent(&open.file);
 	app.render();
 	Some(opened.id)

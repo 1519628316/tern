@@ -61,9 +61,16 @@ Settings › Terminal › Scrolling › Scrollback sets how many lines each
 terminal keeps. The same section sets smooth scrolling, the scrollbar and
 scroll speed. **Restart shell** starts the block's shell again.
 
-**Open scrollback in editor** saves the scrollback to a temporary text file
-and opens it with the configured [external editor](files.md#external-editor)
-or, if none is set, the system's default app for text files.
+**Open scrollback in editor** opens a new temporary text snapshot in a Tern
+editor block on this device, including when the terminal runs on a remote
+host. Choose **External editor** in Settings › Terminal › Scrolling ›
+Open scrollback in to use the configured
+[external editor](files.md#external-editor) or, if none is set, the system's
+default app for text files. In `settings.json`, set
+`"scrollback_target": "external"` to make the same choice. The default
+value is `"tern"`. Snapshots are stored in Tern's local cache. Capturing
+another snapshot removes cached snapshots older than 30 days that are
+no longer open in the current session. Use Save As to keep a permanent copy.
 
 ## Links
 
