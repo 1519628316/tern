@@ -37,6 +37,11 @@ impl EditorData for SharedEditorSource {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct FileLinkBase(pub(super) Option<PathBuf>);
 
+/// Whether a file view shows a file of this machine, whose files it can link
+/// to; on its root for [`EditorPolicy::pick_image`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileHere(pub(super) bool);
+
 /// Whether a file view shows a note on another host, which can link to no image
 /// on this machine; on its root for [`EditorPolicy::take_files`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,10 +141,12 @@ pub(in crate::view) fn policy(app: &Tern, id: u64) -> EditorPolicy {
 			});
 			true
 		})),
-		pick_image: Some(Rc::new(move |doc, _| {
+		pick_image: Some(Rc::new(move |doc, root| {
 			// Only a desktop's dialog names files to link to: a browser tab and
-			// Android give their bytes, iOS copies that go again.
-			if !cfg!(desktop) {
+			// Android give their bytes, iOS copies that go again. A file on
+			// another host links to what is there, by a path the user types.
+			let here = doc.context::<FileHere>(root).is_some_and(|here| here.0);
+			if !cfg!(desktop) || !here {
 				return false;
 			}
 			crate::view::defer(doc, move |app| pick_images(app, id));
@@ -467,7 +474,7 @@ pub(super) fn insert_note_image(app: &mut Tern, id: u64, name: &str, at: Range<u
 	insert_with(app, id, |ui, md, doc| md.insert_image_at(ui, doc, name, at))
 }
 
-/// Says a file on another host can link to no image on this machine.
+/// Says a note on another host can link to no image on this machine.
 fn images_refused(doc: &mut UiDocument) {
 	stencil_kit::toast_level(
 		doc,
@@ -478,15 +485,8 @@ fn images_refused(doc: &mut UiDocument) {
 }
 
 /// Asks which images on this machine to link in file block `id`
-/// ([`link_picked`]); a file on another host says why it takes none.
+/// ([`link_picked`]).
 fn pick_images(app: &mut Tern, id: u64) {
-	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
-		return;
-	};
-	if !crate::session::hosts::on_this_machine(block.file.host) {
-		images_refused(&mut app.ui);
-		return;
-	}
 	let Some(doc) = app.files.doc_of_block(id).map(|d| d.id) else {
 		return;
 	};

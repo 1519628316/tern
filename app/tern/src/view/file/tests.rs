@@ -3446,10 +3446,10 @@ fn images_picked_from_the_slash_menu_are_linked_at_the_caret() {
 	}
 }
 
-/// On another host no dialog opens, in a note or a Markdown file: an error
-/// message shows and nothing is linked.
+/// On another host no dialog of this machine's files opens, in a note or a
+/// Markdown file: an image goes in whose path the user types.
 #[test]
-fn a_file_on_another_host_opens_no_image_dialog() {
+fn a_file_on_another_host_takes_an_image_by_a_typed_path() {
 	for in_note in [true, false] {
 		let dir = tempfile::tempdir().expect("tmp");
 		let (hub, _) = notes_hub(dir.path());
@@ -3469,10 +3469,11 @@ fn a_file_on_another_host_opens_no_image_dialog() {
 			.expect("a file block")
 			.file
 			.host = host;
+		frame(&mut app);
 		press_enter(&mut app);
 		assert_eq!(app.system.dialogs().count(), 0);
-		assert_eq!(errors_shown(&app), 1);
-		assert!(!text(&app, block).expect("its text").contains("!["));
+		assert_eq!(errors_shown(&app), 0);
+		assert!(text(&app, block).expect("its text").contains("![]("));
 	}
 }
 
