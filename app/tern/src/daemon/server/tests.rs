@@ -7253,7 +7253,12 @@ fn chat_program() {
 	if lingers {
 		stencil_os::signal::catch(&[libc::SIGTERM]).unwrap();
 	}
-	write!(output, "\x1b]1337;SetUserVar=omp_session_file={encoded}\x07").unwrap();
+	if std::env::args().nth(1).as_deref() == Some("acp") {
+		let encoded = STANDARD.encode("standin:s1");
+		write!(output, "\x1b]1337;SetUserVar=tern_acp_session={encoded}\x07").unwrap();
+	} else {
+		write!(output, "\x1b]1337;SetUserVar=omp_session_file={encoded}\x07").unwrap();
+	}
 	output.flush().unwrap();
 	if lingers {
 		stencil_os::signal::wait(None);
@@ -7634,10 +7639,11 @@ fn a_pane_put_to_sleep_working_is_heard_working_once_it_wakes() {
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn a_sleeping_pane_answers_asleep_and_wakes_with_what_was_typed() {
-	if std::env::args_os()
-		.next()
-		.is_some_and(|name| Path::new(&name).ends_with("omp"))
-	{
+	if std::env::args_os().next().is_some_and(|name| {
+		["omp", "tern"]
+			.iter()
+			.any(|chat| Path::new(&name).ends_with(chat))
+	}) {
 		chat_program();
 		return;
 	}
@@ -9315,6 +9321,53 @@ mod hibernation {
 			daemon.panes[&7].session_env, expected_original,
 			"retained-shell wake must not overwrite Pane::session_env"
 		);
+	}
+
+	/// The kept shell drew its prompt before its screen was replaced, so the
+	/// row marked as its prompt is blank and the frozen chat takes it.
+	fn assert_wakes_in_its_kept_shell_at_once(chat: &str) {
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, notes) = channel().unwrap();
+		let store = Store::new(Some(dir.path().join("daemon.state")));
+		let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
+		let _window = hello_at(&mut daemon, 1, wire::VERSION);
+		install_chat(dir.path());
+		let exe = std::env::current_exe().unwrap();
+		std::os::unix::fs::symlink(exe, dir.path().join("tern")).unwrap();
+		let mut spawn = shell(dir.path(), &[]);
+		spawn.program = "/bin/bash".into();
+		daemon.request(1, Request::Spawn(spawn));
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+			state::at_prompt(daemon.panes[&7].term.screen())
+		});
+		let shell_pid = daemon.panes[&7].term.child_pid();
+		let line = CHAT_PROGRAM.replace("./omp", chat);
+		daemon.request(1, Request::Input { pane: 7, bytes: Bytes::from(format!("{line}\r")) });
+		run_until(&mut daemon, &wakeup, &[], |daemon, _| daemon.panes[&7].handles.handle.is_some());
+		daemon.begin_hibernate(7).unwrap();
+		settle_sleep(&mut daemon, &wakeup);
+		let h = daemon.panes.get_mut(&7).unwrap().frozen_mut().unwrap();
+		let kept = h.kept_shell.as_mut().unwrap();
+		kept
+			.screen_mut()
+			.feed(b"\x1b[2J\x1b[H\x1b]133;A\x07\x1b]133;B\x07");
+		assert_eq!(daemon.wake(7), Ok(()));
+		let Sleep::Waking(w) = &daemon.panes[&7].sleep else {
+			panic!("not waking");
+		};
+		assert_eq!(w.staging.child_pid(), shell_pid);
+		let surfaces = w.staging.screen().surfaces();
+		assert!(surfaces.hibernated().is_some(), "the program finds its frozen chat");
+	}
+
+	#[test]
+	fn an_omp_chat_left_unchanged_wakes_in_its_kept_shell_at_once() {
+		assert_wakes_in_its_kept_shell_at_once("./omp");
+	}
+
+	#[test]
+	fn an_acp_chat_wakes_in_its_kept_shell_at_once() {
+		assert_wakes_in_its_kept_shell_at_once("./tern acp");
 	}
 
 	#[test]
