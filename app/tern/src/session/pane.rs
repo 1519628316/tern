@@ -1777,7 +1777,8 @@ impl Pane {
 	/// chat reported since this window saw its output (the OSC 1337 user
 	/// variable [`ACP_SESSION_VAR`](shell_events::ACP_SESSION_VAR)), else the
 	/// one its daemon listed it with ([`Pane::listed_acp_session`]); `None`
-	/// when neither said one.
+	/// when neither said one. The screen's copy of the variable counts only
+	/// in an agent block: in a shell it outlives the chat that set it.
 	#[cfg(native)]
 	pub fn acp_session(&self) -> Option<&str> {
 		match &self.commands.handles.handle {
@@ -1789,6 +1790,7 @@ impl Pane {
 		self
 			.term
 			.as_ref()
+			.filter(|_| self.agent.command.is_some())
 			.and_then(|t| {
 				t.screen()
 					.user_vars()

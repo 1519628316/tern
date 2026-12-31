@@ -189,6 +189,7 @@ impl Session {
 					},
 					ShellEvent::CommandStarted { cmdline, cwd } => {
 						pane.commands.handles.command_started();
+						pane.agent.listed_acp_session = None;
 						self.out.completions.push(Completing::Moved(pane.id));
 						self
 							.plugin
@@ -225,6 +226,7 @@ impl Session {
 					},
 					ShellEvent::CommandFinished { exit_status, .. } => {
 						let _ = pane.commands.handles.command_finished();
+						pane.agent.listed_acp_session = None;
 						self.out.completions.push(Completing::Moved(pane.id));
 						// A program that died mid-work leaves its progress up.
 						pane.commands.reports = false;
