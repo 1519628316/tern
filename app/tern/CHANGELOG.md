@@ -71,6 +71,7 @@ versions (`src/changelog.rs`).
 - Remote screen sharing could accept malformed pointer images with impossible dimensions
 - Two open windows could try updating the same remote host and keep showing an update failure after it had updated successfully
 - Opening archives with deeply nested folders could crash Tern
+- On macOS, WebM and other ffmpeg-decoded videos could fail to open when Tern was launched from the Dock or Finder, even with ffmpeg installed
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
