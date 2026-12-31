@@ -347,7 +347,8 @@ fn prepare(job: Job) -> Prepared {
 
 /// A fresh offer in `dir` and the code showing it. Blocks.
 fn mint(dir: PathBuf) -> Result<Code, String> {
-	let (link, offer) = pair::code(&dir, jiff::Timestamp::now().as_second())?;
+	let addrs = pair::own_addrs()?;
+	let (link, offer) = pair::code(&dir, jiff::Timestamp::now().as_second(), addrs)?;
 	let qr = Arc::new(Qr::encode(&link.to_url())?);
 	Ok(Code { link, offer: offer.id, expires: offer.expires, dir: Some(dir), qr })
 }

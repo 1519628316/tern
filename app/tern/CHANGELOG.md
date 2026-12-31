@@ -296,6 +296,7 @@ versions (`src/changelog.rs`).
 - **Quieter Git changes**: Settings › Files & Editor › Git changes marks an open file's changes in the gutter only, or hides them; **Toggle Git changes in the editor** switches back to full
 - **Wrapping indent** in Settings › Files & Editor lets you align soft-wrapped rows to the left edge or match the line’s indent without changing the file
 - **Bold words in canvas text**: select words while editing a text box or label and choose Bold to make just those bold (Clean and Mono looks)
+- `tern remote pair --addr IP:PORT` advertises up to four explicit direct addresses in the pairing link and QR code
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Plugins can set `min_tern_version` in `plugin.toml` so Tern tells you which release you need before installing or loading them
 - Keep commands out of Agents with `agent = false` in window plugins or `--no-agent` on `tern new tab` and `tern split`
