@@ -5,7 +5,7 @@
 //! desktop whenever `RepoSession::merge` is open. All pure conflict state
 //! transitions live in `stencil_git::merge`.
 
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use stencil_git::{
 	merge::{
@@ -20,7 +20,7 @@ use stencil_git::{
 	repo::{MergeAiState, MergeSession},
 };
 use stencil_i18n::tr;
-use stencil_image::{Bitmap, Format, Limits};
+use stencil_image::{Format, Limits, PremulBitmap};
 use stencil_kit::{SubmitPolicy, TextArea, TextAreaAction};
 use stencil_ui::{
 	Document, EventKind, ImageKey, NodeId, PaintCx, Painted, PointerButton, ScrollBehavior,
@@ -341,9 +341,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 			is_here,
 		};
 
-		// Ensure image conflict previews are uploaded when needed (and freed when
+		// Ensure image conflict previews are decoded when needed (and freed when
 		// replaced or no longer displaying an image conflict).
-		sync_image_previews(ui, &mut view.merge, root, merge_session);
+		sync_image_previews(ui, &mut view.merge, root, id, merge_session);
 
 		let images = git_state.avatars.images();
 		if let Some(doc) = &merge_session.doc {
@@ -1296,12 +1296,14 @@ fn clear_image_previews(app: &mut Tern, id: u64) {
 	}
 }
 
-/// Decodes and uploads raster image conflict sides to the UI document once per
-/// document load (`(path, doc_gen)`), freeing previous textures first.
+/// Decodes raster image conflict sides on a pool thread once per document load
+/// (`(path, doc_gen)`), freeing previous textures first; [`show_previews`]
+/// uploads them.
 fn sync_image_previews(
 	ui: &mut Document,
 	merge: &mut MergeView,
 	owner: NodeId,
+	id: u64,
 	session: &MergeSession,
 ) {
 	let Some(MergeDoc { kind: ConflictKind::Image { ancestor, left, right }, .. }) = &session.doc
@@ -1320,27 +1322,65 @@ fn sync_image_previews(
 		return;
 	}
 	clear_image_previews_in(ui, merge);
-	let mut decode_side = |side: &Option<BinarySide>| -> Option<(ImageKey, u32, u32)> {
-		let side = side.as_ref()?;
-		let fmt = Format::sniff(&side.bytes)?;
-		let limits = Limits { pixels: MAX_IMG_PIXELS, ..Limits::NONE };
-		let Bitmap { width, height, pixels } =
-			stencil_image::decode(fmt, &side.bytes, limits).ok()?;
-		let bytes: Vec<u8> = pixels.iter().flat_map(|px| px.premultiply().0).collect();
-		let key = ui.add_image_for(owner, ImageData {
+	let key = (session.path.clone(), session.doc_gen);
+	merge.previews.loaded = Some(key.clone());
+	let sides = [left, right, ancestor].map(|side| side.as_ref().map(|s| Arc::clone(&s.bytes)));
+	let decode = move || sides.map(|bytes| bytes.and_then(|bytes| decode_preview(&bytes)));
+	#[cfg(native)]
+	{
+		let (tx, rx) = flume::bounded(1);
+		let wake = ui.receive(owner, rx, move |doc, bitmaps| {
+			let key = key.clone();
+			crate::view::defer(doc, move |app| show_previews(app, id, &key, bitmaps));
+		});
+		stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+			let _ = tx.send(decode());
+			drop(tx);
+			wake.wake();
+		});
+	}
+	#[cfg(not(native))]
+	{
+		let _ = owner;
+		let bitmaps = decode();
+		crate::view::defer(ui, move |app| show_previews(app, id, &key, bitmaps));
+	}
+}
+
+fn decode_preview(bytes: &[u8]) -> Option<PremulBitmap> {
+	let limits = Limits { pixels: MAX_IMG_PIXELS, ..Limits::NONE };
+	let bitmap = stencil_image::decode(Format::sniff(bytes)?, bytes, limits).ok()?;
+	Some(bitmap.premultiply())
+}
+
+/// Uploads the decoded `[left, right, ancestor]` of the document `key` names,
+/// unless block `id` shows another one by now.
+fn show_previews(app: &mut Tern, id: u64, key: &(String, u64), bitmaps: [Option<PremulBitmap>; 3]) {
+	let Tern { ui, stage, .. } = app;
+	let Some(view) = stage.registered_mut::<git::GitView>(id) else {
+		return;
+	};
+	let merge = &mut view.merge;
+	if merge.previews.loaded.as_ref() != Some(key) || !ui.contains(merge.root) {
+		return;
+	}
+	let owner = merge.root;
+	let [left, right, ancestor] = bitmaps.map(|bitmap| {
+		let bitmap = bitmap?;
+		let (width, height) = (bitmap.width, bitmap.height);
+		let image = ui.add_image_for(owner, ImageData {
 			width,
 			height,
 			format: ImageFormat::Rgba8Premul,
-			bytes,
+			bytes: bitmap.into_bytes(),
 		});
-		Some((key, width, height))
-	};
-	merge.previews = ImagePreviews {
-		loaded:   Some((session.path.clone(), session.doc_gen)),
-		left:     decode_side(left),
-		right:    decode_side(right),
-		ancestor: decode_side(ancestor),
-	};
+		Some((image, width, height))
+	});
+	merge.previews.left = left;
+	merge.previews.right = right;
+	merge.previews.ancestor = ancestor;
+	merge.last_rev = None;
+	app.render();
 }
 
 /// Painted preview canvas for an image conflict side.
