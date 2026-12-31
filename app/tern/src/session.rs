@@ -2187,8 +2187,7 @@ impl Session {
 			None => None,
 		};
 		let cwd = launch.cwd.or_else(|| self.tab_dir());
-		let pane =
-			self.add_pane_on(self.space, cwd, launch.command, launch.role, plugin, None);
+		let pane = self.add_pane_on(self.space, cwd, launch.command, launch.role, plugin, None);
 		self.open_split(None, pane, None);
 		Some(pane)
 	}
@@ -3773,9 +3772,10 @@ impl Session {
 		if id != from {
 			self.switch_space(id);
 		}
-		let tabs = self.tabs.len();
+		// Not the count of tabs: a block taking a chooser's place adds none.
+		let version = self.version;
 		let opened = open(self);
-		if self.tabs.len() == tabs && id != from {
+		if self.version == version && id != from {
 			self.switch_space(from);
 			if found.is_none() {
 				self.spaces.retain(|s| s.id != id);

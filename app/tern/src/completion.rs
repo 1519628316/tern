@@ -254,6 +254,7 @@ const COMMANDS: &[Cmd] = &[
 					CWD,
 					KEEP_OPEN,
 					END_ON_SUCCESS,
+					flag("--no-agent", "keep the command out of agent lists"),
 				],
 				args: &[Arg::Session],
 				dashes: Some(Arg::Line),
