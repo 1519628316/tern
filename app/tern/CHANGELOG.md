@@ -687,6 +687,9 @@ versions (`src/changelog.rs`).
 - The file toolbar blocked taps on a video's playback controls on phones
 - Videos could go silent after seeking or restarting on some Android phones
 - The SSH public key in Add host could run off the screen
+### Fixed
+
+- An update could wait 30 minutes for a patch before downloading the whole build
 
 ## 1.0.3
 
