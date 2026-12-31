@@ -427,32 +427,44 @@ fn a_phone_menus_slider_holds_still_while_its_text_changes() {
 
 #[test]
 fn a_desktop_tabs_menu_mutes_it_marks_it_and_lets_it_through_again() {
-	const ROW: &str = ".mi[role=menuitemcheckbox]";
 	let dir = tempfile::tempdir().expect("a directory");
 	let mut session = boot(&dir, DESKTOP);
-	for (was, now) in [(true, false), (false, true)] {
+	for now in [false, true] {
 		let (x, y) = middle(&mut session, ".tt", 0);
 		run(&mut session, &format!("click {x} {y} right"));
 		run(&mut session, "wait 400");
-		assert_eq!(count(&mut session, ROW), 1);
-		assert_eq!(checked(&mut session, ROW), was);
 		// Color, vCPU and RAM.
 		assert_aligned(&mut session, 3);
-		run(&mut session, &format!("click \"{ROW}\""));
-		run(&mut session, "wait 400");
+		assert_eq!(count(&mut session, "body > .pop .mi-ck"), 0, "no row makes room for a check");
+		click_alerts(&mut session, now);
 		assert_eq!(count(&mut session, ".tt .tn-muted"), usize::from(!now), "the crossed bell");
 		run(&mut session, ALERT);
 		assert_eq!(listed(&mut session).is_empty(), !now);
 	}
 }
 
-/// Turns the alerts of the `nth` tab off or on from its menu.
-fn switch_from_menu(session: &mut Session<Tern>, nth: usize) {
+/// Clicks the open tab menu's row letting the tab's alerts through (`on`) or
+/// muting it.
+fn click_alerts(session: &mut Session<Tern>, on: bool) {
+	let label = if on { "Unmute tab" } else { "Mute tab" };
+	let ui = &session.app().ui;
+	let nth = ui
+		.query_all("body > .pop > .mi")
+		.expect("selector")
+		.iter()
+		.position(|&row| ui.text_content(row) == label)
+		.unwrap_or_else(|| panic!("no {label} row"));
+	let (x, y) = middle(session, "body > .pop > .mi", nth);
+	run(session, &format!("click {x} {y}"));
+	run(session, "wait 400");
+}
+
+/// Turns the alerts of the `nth` tab on or off from its menu.
+fn switch_from_menu(session: &mut Session<Tern>, nth: usize, on: bool) {
 	let (x, y) = middle(session, ".tt", nth);
 	run(session, &format!("click {x} {y} right"));
 	run(session, "wait 400");
-	run(session, r#"click ".mi[role=menuitemcheckbox]""#);
-	run(session, "wait 400");
+	click_alerts(session, on);
 }
 
 #[test]
@@ -463,10 +475,10 @@ fn turning_alerts_back_on_takes_down_only_its_own_undo() {
 	let first = listed(&mut session);
 	assert_eq!(first.len(), 1);
 
-	switch_from_menu(&mut session, 0);
+	switch_from_menu(&mut session, 0, false);
 	assert!(listed(&mut session).is_empty());
 	assert_eq!(count(&mut session, ".toast"), 1);
-	switch_from_menu(&mut session, 0);
+	switch_from_menu(&mut session, 0, true);
 	assert_eq!(count(&mut session, ".toast"), 0, "no Undo for a tab that is heard");
 	assert_eq!(listed(&mut session), first, "the same step back as Undo");
 
@@ -477,11 +489,11 @@ fn turning_alerts_back_on_takes_down_only_its_own_undo() {
 		.filter(|e| !first.contains(e))
 		.collect();
 	assert_eq!(second.len(), 1);
-	switch_from_menu(&mut session, 0);
-	switch_from_menu(&mut session, 1);
+	switch_from_menu(&mut session, 0, false);
+	switch_from_menu(&mut session, 1, false);
 	assert!(listed(&mut session).is_empty());
 	// The second tab's toast replaced the first's.
-	switch_from_menu(&mut session, 0);
+	switch_from_menu(&mut session, 0, true);
 	assert_eq!(count(&mut session, ".toast"), 1, "the other tab's Undo stays");
 	assert!(listed(&mut session).is_empty(), "the first tab's Undo was gone");
 	run(&mut session, r#"click ".toast .toast-act""#);

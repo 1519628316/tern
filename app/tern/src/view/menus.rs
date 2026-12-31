@@ -1575,14 +1575,20 @@ fn session_lock(app: &Tern, space: u64) -> MenuItem {
 		})
 }
 
-/// The tab menus' Alerts row for tab `id`, checked unless it is muted.
+/// The tab menus' row muting tab `id` or letting its alerts through again. It
+/// says what it does, as [`session_lock`] does: a check would indent every
+/// other row of the menu.
 fn alerts(app: &Tern, id: u64) -> MenuItem {
-	let on = !app.session.inbox.muted(id);
-	MenuItem::new(stencil_i18n::tr!("core.menus.alerts"))
-		.lead(if on { Icon::Bell } else { Icon::BellOff })
-		.checked(on)
+	let muted = app.session.inbox.muted(id);
+	let (label, icon) = if muted {
+		(stencil_i18n::tr!("core.menus.unmute_tab"), Icon::Bell)
+	} else {
+		(stencil_i18n::tr!("phone.attention.mute_tab"), Icon::BellOff)
+	};
+	MenuItem::new(label)
+		.lead(icon)
 		.on_click(move |doc: &mut Document| {
-			super::defer(doc, move |app| super::attention::set_alerts(app, id, !on));
+			super::defer(doc, move |app| super::attention::set_alerts(app, id, muted));
 		})
 }
 
