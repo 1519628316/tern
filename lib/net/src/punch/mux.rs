@@ -476,7 +476,8 @@ impl UdpHandle {
 			last_active: AtomicU64::new(sidecars.millis(Instant::now())),
 			stop: Notify::new(),
 		});
-		if let Some(previous) = sidecars.peers.write().insert(key, Arc::clone(&sidecar)) {
+		let previous = sidecars.peers.write().insert(key, Arc::clone(&sidecar));
+		if let Some(previous) = previous {
 			previous.stop.notify_one();
 		}
 		let task_sidecar = Arc::clone(&sidecar);

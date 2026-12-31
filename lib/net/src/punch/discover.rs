@@ -5,6 +5,7 @@ use std::{
 	time::Duration,
 };
 
+use jiff::tz::TimeZone;
 use stencil_os::net;
 use tokio::{
 	task::JoinSet,
@@ -24,8 +25,20 @@ const STUN_SERVERS: [(&str, u16); 4] = [
 	("global.stun.twilio.com", 3478),
 	("stun.nextcloud.com", 443),
 ];
+/// Asked only by computers in mainland China ([`in_mainland_china`]), where
+/// the others may be blocked.
 const FALLBACK_STUN_SERVERS: [(&str, u16); 2] =
 	[("stun.miwifi.com", 3478), ("stun.chat.bilibili.com", 3478)];
+/// The IANA time zones of mainland China, old names included.
+const MAINLAND_CHINA_ZONES: [&str; 7] = [
+	"Asia/Shanghai",
+	"Asia/Urumqi",
+	"Asia/Chongqing",
+	"Asia/Chungking",
+	"Asia/Harbin",
+	"Asia/Kashgar",
+	"PRC",
+];
 const STUN_TIMEOUT: Duration = Duration::from_millis(1500);
 const STUN_GRACE: Duration = Duration::from_millis(200);
 const RETRY_INTERVAL: Duration = Duration::from_millis(300);
@@ -88,6 +101,7 @@ struct Reflection {
 }
 
 /// Queries STUN servers on the punch socket, returning answers in server order.
+///
 /// Once answers from two different server addresses arrive, waits briefly for
 /// stragglers instead of the full timeout.
 /// Run only one reflection at a time per socket.
@@ -280,8 +294,10 @@ where
 /// An explicitly empty list disables discovery without doing any I/O.
 ///
 /// With the built-in list, four global servers (Cloudflare first) are tried
-/// first; the two mainland China fallback servers are resolved and queried
-/// only when fewer than two distinct server addresses answered. Each round
+/// first. The two mainland China fallback servers are resolved and queried
+/// only on a computer there ([`in_mainland_china`]), and only when fewer than
+/// two distinct server addresses answered; no other computer contacts them.
+/// Each round
 /// has `timeout` to resolve its servers and `timeout` for their answers, so
 /// a slow link is not taken for a blocked one; the whole takes at most four
 /// times `timeout`.
@@ -295,11 +311,22 @@ pub async fn reflect_default(
 	}
 
 	let primary = resolve_servers(&STUN_SERVERS, timeout).await;
+	if !in_mainland_china(TimeZone::system().iana_name()) {
+		return stun_reflect(udp, &primary, timeout).await;
+	}
 	let overall = Instant::now() + 3 * timeout;
 	reflect_with_fallback(udp, &primary, timeout, overall, |_| {
 		resolve_servers(&FALLBACK_STUN_SERVERS, timeout)
 	})
 	.await
+}
+
+/// Whether a computer set to the time zone `zone` is in mainland China.
+///
+/// The zone rather than the language, which many share who live elsewhere;
+/// an unknown one counts as elsewhere.
+fn in_mainland_china(zone: Option<&str>) -> bool {
+	zone.is_some_and(|zone| MAINLAND_CHINA_ZONES.contains(&zone))
 }
 
 /// The first IPv4 mapping and how it varies across the reporting servers.
@@ -400,6 +427,15 @@ mod tests {
 	use tokio::{net::UdpSocket, time::timeout};
 
 	use super::{super::mux::Mux, *};
+
+	#[test]
+	fn only_mainland_china_zones_ask_the_fallback_servers() {
+		assert!(in_mainland_china(Some("Asia/Shanghai")));
+		for zone in ["Asia/Hong_Kong", "Asia/Taipei", "Asia/Singapore", "Etc/UTC", "Europe/Malta"] {
+			assert!(!in_mainland_china(Some(zone)), "{zone}");
+		}
+		assert!(!in_mainland_china(None));
+	}
 
 	#[test]
 	fn classifies_only_canonical_v4_mappings() {
@@ -528,12 +564,12 @@ mod tests {
 			return;
 		};
 		let late = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-		let _silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+		let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
 		let servers = [
 			a.local_addr().unwrap(),
 			b.local_addr().unwrap(),
 			late.local_addr().unwrap(),
-			_silent.local_addr().unwrap(),
+			silent.local_addr().unwrap(),
 		];
 		let first: SocketAddr = "192.0.2.1:4000".parse().unwrap();
 		let second: SocketAddr = "192.0.2.1:4000".parse().unwrap();
@@ -617,8 +653,8 @@ mod tests {
 		let Some((mut mux, udp, a, fallback)) = two_ip_mux().await else {
 			return;
 		};
-		let _silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-		let primary = [a.local_addr().unwrap(), _silent.local_addr().unwrap()];
+		let silent = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+		let primary = [a.local_addr().unwrap(), silent.local_addr().unwrap()];
 		let fallback_addr = fallback.local_addr().unwrap();
 		let first: SocketAddr = "192.0.2.1:4000".parse().unwrap();
 		let second: SocketAddr = "192.0.2.1:4001".parse().unwrap();

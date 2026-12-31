@@ -1313,7 +1313,6 @@ impl Shared {
 					self.udp.attach_sidecar(socket, peer, SIDECAR_IDLE);
 					return true;
 				}
-				false
 			},
 			Guess::Easy { target } => {
 				if let Ok(peer) =
@@ -1323,9 +1322,9 @@ impl Shared {
 					self.udp.permit(peer, PERMIT_FOR);
 					return true;
 				}
-				false
 			},
 		}
+		false
 	}
 }
 
@@ -2214,7 +2213,7 @@ const fn seen_at(ip: IpAddr, vouch: Vouch) -> Claim {
 
 /// The target `addr`, which an end claims for itself, makes under `vouch`;
 /// `None` when it is refused.
-fn claimed(addr: SocketAddr, vouch: Vouch) -> Option<Target> {
+const fn claimed(addr: SocketAddr, vouch: Vouch) -> Option<Target> {
 	match seen_at(addr.ip(), vouch) {
 		Claim::Vouched => Some(Target::Vouched(addr)),
 		Claim::Unvouched => Some(Target::Unvouched(addr)),
@@ -2690,7 +2689,7 @@ mod tests {
 
 		// One answer cannot tell the kind: a known one stays, but only for
 		// the same network and public address.
-		let hard = HostInfo { nat: Nat::Hard, ..fresh.clone() };
+		let hard = HostInfo { nat: Nat::Hard, ..fresh };
 		assert_eq!(merge_discovery(&hard, fresh.clone(), &one, None).0.nat, Nat::Hard);
 		let elsewhere = HostInfo { gateway: Some(Ipv4Addr::new(10, 0, 0, 2)), ..fresh };
 		assert_eq!(merge_discovery(&hard, elsewhere, &one, None).0.nat, Nat::Unknown);
@@ -2784,7 +2783,8 @@ mod tests {
 					last_txn = Some(txn);
 					rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 				}
-				if let Some(mapped) = *reply.lock() {
+				let mapped = *reply.lock();
+				if let Some(mapped) = mapped {
 					let _ = socket
 						.send_to(&punch::stun::response(txn, mapped), from)
 						.await;
