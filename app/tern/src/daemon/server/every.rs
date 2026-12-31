@@ -131,7 +131,8 @@ pub(super) fn split(
 			.root
 			.leaves()
 			.into_iter()
-			.chain(tab.pips.iter().map(|pip| pip.pane));
+			.chain(tab.pips.iter().map(|pip| pip.pane))
+			.chain(tab.terminal_glimpse);
 		block_key.extend(blocks.map(|pane| (pane, key.clone())));
 		out.entry(key).or_default().tabs.push(tab);
 	}

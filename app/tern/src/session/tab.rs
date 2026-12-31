@@ -78,32 +78,34 @@ pub fn rename_shared_tab(
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tab {
 	/// Stable id.
-	pub id:      u64,
+	pub id: u64,
 	/// The [`Space`] it belongs to.
-	pub space:   u64,
+	pub space: u64,
 	/// The name the user gave it.
-	pub name:    Option<String>,
+	pub name: Option<String>,
 	/// The color the user labeled it with (the tab menu's swatches).
-	pub color:   Option<TabColor>,
+	pub color: Option<TabColor>,
 	/// The resource ceilings its panes start under (the tab menu's
 	/// sliders): each runs in the tab's sandbox ([`crate::limits`]).
-	pub limits:  Limits,
+	pub limits: Limits,
 	/// The split tree.
-	pub root:    Node,
+	pub root: Node,
 	/// The focused pane.
-	pub focus:   u64,
+	pub focus: u64,
 	/// The focused pane (or a focused `PiP`'s owner) fills the tab.
-	pub zoomed:  bool,
+	pub zoomed: bool,
 	/// Blocks floating over the tree, each bound to a leaf
 	/// ([`crate::layout::Pip`], `session::pip`).
-	pub pips:    Vec<crate::layout::Pip>,
+	pub pips: Vec<crate::layout::Pip>,
 	/// The blocks lying on its Workplane's plane, each with what hangs off
 	/// it ([`crate::layout::Sheet`], `session::workplane`); empty unless
 	/// the tab's one leaf is a Workplane.
-	pub sheets:  Vec<crate::layout::Sheet>,
+	pub sheets: Vec<crate::layout::Sheet>,
 	/// The block shown over the whole tab for a look, in no split
 	/// (`session::glimpse`).
 	pub glimpse: Option<Glimpse>,
+	/// The tab's interactive Glimpse shell, including while it is hidden.
+	pub(crate) terminal_glimpse: Option<u64>,
 
 	/// The Files pane width chosen for this tab, otherwise the window's default.
 	pub files_width:         Option<u16>,
@@ -127,6 +129,7 @@ impl Tab {
 			pips: Vec::new(),
 			sheets: Vec::new(),
 			glimpse: None,
+			terminal_glimpse: None,
 			files_width: None,
 			return_focus: None,
 		}

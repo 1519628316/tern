@@ -228,6 +228,7 @@ fn blocks(tab: &SavedTab) -> Vec<u64> {
 	let mut ids = tab.root.leaves();
 	ids.extend(tab.pips.iter().map(|pip| pip.pane));
 	ids.extend(tab.sheets.iter().flat_map(Sheet::panes));
+	ids.extend(tab.terminal_glimpse);
 	ids
 }
 
@@ -240,6 +241,10 @@ fn blocks(tab: &SavedTab) -> Vec<u64> {
 /// sheet theirs lost goes beside the focused block too: nothing stays in no
 /// tab, and the window parts it from a Workplane as it adopts the result.
 fn place(tab: &mut SavedTab, mine: &SavedTab, id: u64) {
+	if mine.terminal_glimpse == Some(id) && tab.terminal_glimpse.is_none() {
+		tab.terminal_glimpse = Some(id);
+		return;
+	}
 	let first = tab.root.leaves().first().copied().unwrap_or(tab.focus);
 	let plane = matches!((&tab.root, &mine.root), (Node::Leaf(a), Node::Leaf(b)) if a == b);
 	if let Some(sheet) = mine
@@ -346,6 +351,7 @@ fn keep_blocks(tab: &mut SavedTab, mut keep: impl FnMut(u64) -> bool) -> bool {
 		sheet.tiles.retain(|tile| kept && keep(tile.pane));
 		kept
 	});
+	tab.terminal_glimpse.take_if(|id| !keep(*id));
 	if gone.len() == leaves.len() {
 		if tab.pips.is_empty() {
 			return false;

@@ -700,6 +700,7 @@ impl Session {
 			let kept = |id: u64| moves.get(&id).is_none_or(|to| *to == tab_id);
 			let root = prune(&tab.root, &kept);
 			tab.pips.retain(|p| kept(p.pane));
+			tab.terminal_glimpse.take_if(|id| !kept(*id));
 			tab.sheets.retain(|s| kept(s.pane));
 			for sheet in &mut tab.sheets {
 				sheet.tiles.retain(|t| kept(t.pane));
@@ -820,6 +821,14 @@ impl Session {
 				id = stencil_i18n::Arg::display(&id),
 			));
 		}
+		let ended: Vec<_> = self
+			.tabs
+			.iter()
+			.filter(|t| arranged.iter().all(|next| next.id != t.id))
+			.filter_map(|t| t.terminal_glimpse)
+			.filter(|id| !moves.contains_key(id))
+			.collect();
+		self.end(&ended);
 		self.arrangement_events(&arranged);
 		self.tabs = arranged;
 		for &id in &named {

@@ -741,6 +741,7 @@ versions (`src/changelog.rs`).
 - **Parked panes per tab**: Settings › Appearance › Show parked panes can keep each parked pane's card in the tab it was parked from instead of every tab
 - **Resizable Summon**: drag the quick terminal's edges and it reopens at that size; drag it down to a line to have it grow with its output again
 - Hang the quick terminal's Drop card lower, clear of a custom menu bar (Settings › Keyboard › Quick terminal › Distance from the top)
+- **Terminal Glimpse**: open a shell over the current tab from the palette or a shortcut, and hide it without stopping it.
 
 ## 1.0.6
 

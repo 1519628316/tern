@@ -11,11 +11,13 @@
 //! would; dropped on a pane ([`Session::land_glimpse`]), where a moved pane
 //! would land. Restarts forget a glimpse, except one holding work, which
 //! comes back as a `PiP` over its owner (`session::attach`).
+//! A terminal Glimpse instead hides without ending its shell. The tab
+//! owns that shell even when hidden, and restores it hidden after a restart.
 //!
 //! The view (`view::glimpse`) draws it centered over the stage, dims the
 //! blocks under it, and closes it on a press outside it.
 
-use super::{Session, Tab, file::Where, hosts, pip};
+use super::{LaunchRole, Session, Tab, file::Where, hosts, pip};
 use crate::layout::{Axis, Corner, Pip, Place};
 
 /// A tab's glimpse.
@@ -23,14 +25,60 @@ use crate::layout::{Axis, Corner, Pip, Place};
 pub struct Glimpse {
 	/// The block shown.
 	pub pane:  u64,
-	/// The leaf focused when it opened: focus goes back to it.
+	/// The focused leaf when it opened; anchors the tab's layout.
 	pub owner: u64,
+	/// The block to refocus, which may be floating over `owner`.
+	return_to: u64,
 }
 
 impl Session {
 	/// The active tab's glimpse.
 	pub fn glimpse(&self) -> Option<Glimpse> {
 		self.tab()?.glimpse
+	}
+
+	/// Whether pane `id` is a tab's interactive Glimpse shell, visible or
+	/// hidden.
+	pub fn is_terminal_glimpse(&self, id: u64) -> bool {
+		self.tabs.iter().any(|t| t.terminal_glimpse == Some(id))
+	}
+
+	/// Hides the visible terminal Glimpse, or shows the tab's shell, starting
+	/// it in the focused block's directory the first time.
+	pub fn toggle_terminal_glimpse(&mut self) {
+		if self.hide_terminal_glimpse() {
+			return;
+		}
+		let Some(tab) = self.tab() else {
+			return;
+		};
+		let id = if let Some(id) = tab.terminal_glimpse {
+			id
+		} else {
+			let (at, space) = (self.nav.active, tab.space);
+			let cwd = self.implicit_launch_dir();
+			let id = self.add_pane_on(space, cwd, None, LaunchRole::Auto, None, Some(at));
+			self.tabs[at].terminal_glimpse = Some(id);
+			id
+		};
+		self.open_glimpse(id);
+	}
+
+	/// Hides the active tab's terminal Glimpse without closing its shell.
+	/// Returns whether a terminal Glimpse was visible.
+	pub fn hide_terminal_glimpse(&mut self) -> bool {
+		let Some(tab) = self.tab() else {
+			return false;
+		};
+		if !tab
+			.glimpse
+			.is_some_and(|g| tab.terminal_glimpse == Some(g.pane))
+		{
+			return false;
+		}
+		self.dismiss_glimpse(self.nav.active);
+		self.touch();
+		true
 	}
 
 	/// Whether pane `id` is a tab's glimpse.
@@ -51,10 +99,9 @@ impl Session {
 			.map_or_else(|| self.tab_of(id).map_or(id, |at| self.tabs[at].leaf_of(id)), |g| g.owner)
 	}
 
-	/// Shows new block `id` (added, placed nowhere yet) as the active tab's
-	/// glimpse over its focused leaf, dismissing the glimpse shown before
-	/// ([`Self::dismiss_glimpse`]); focus stays. `None`, nothing changed,
-	/// without a tab or for a block of another host.
+	/// Shows new block `id` or the active tab's terminal Glimpse over its
+	/// focused leaf, dismissing the previous glimpse. Only the terminal
+	/// takes focus. `None` without a tab or for a block of another host.
 	pub(super) fn open_glimpse(&mut self, id: u64) -> Option<u64> {
 		if hosts::host_of(self.tab()?.id) != hosts::host_of(id) {
 			return None;
@@ -64,7 +111,12 @@ impl Session {
 		}
 		let tab = self.tab_mut()?;
 		let owner = tab.focused_leaf();
-		tab.glimpse = Some(Glimpse { pane: id, owner });
+		let return_to = if tab.terminal_glimpse == Some(id) {
+			std::mem::replace(&mut tab.focus, id)
+		} else {
+			owner
+		};
+		tab.glimpse = Some(Glimpse { pane: id, owner, return_to });
 		tracing::debug!(id, owner, "glimpse opened");
 		self.touch();
 		Some(id)
@@ -79,7 +131,7 @@ impl Session {
 			return None;
 		}
 		let g = self.glimpse()?;
-		self.take_glimpse(self.nav.active, g.pane)?;
+		self.detach_glimpse(self.nav.active, g.pane);
 		self.put(Some(g.owner), g.pane, how);
 		tracing::debug!(id = g.pane, ?how, "glimpse kept");
 		Some(g.pane)
@@ -100,7 +152,7 @@ impl Session {
 		if !self.tabs[to].root.contains(target) || hosts::host_of(target) != hosts::host_of(g.pane) {
 			return false;
 		}
-		self.take_glimpse(from, g.pane);
+		self.detach_glimpse(from, g.pane);
 		match place {
 			Place::Edge(dir) => self.split_file(target, g.pane, dir),
 			Place::Swap => self.open_over(target, g.pane),
@@ -116,15 +168,22 @@ impl Session {
 		true
 	}
 
-	/// Takes pane `pane` out of tab `at` when it is that tab's glimpse,
-	/// giving focus back to its owner.
-	pub(super) fn take_glimpse(&mut self, at: usize, pane: u64) -> Option<Glimpse> {
-		let tab = self.tabs.get_mut(at)?;
-		let g = tab.glimpse.take_if(|g| g.pane == pane)?;
+	/// Detaches a glimpse for an explicit close or move, even if it is hidden.
+	pub(super) fn detach_glimpse(&mut self, at: usize, pane: u64) -> bool {
+		let tab = &mut self.tabs[at];
+		let terminal = tab.terminal_glimpse.take_if(|id| *id == pane).is_some();
+		Self::take_glimpse(tab, pane) || terminal
+	}
+
+	/// Takes the visible glimpse off the stage and returns focus.
+	fn take_glimpse(tab: &mut Tab, pane: u64) -> bool {
+		let Some(g) = tab.glimpse.take_if(|g| g.pane == pane) else {
+			return false;
+		};
 		if tab.focus == pane {
-			tab.focus = g.owner;
+			tab.focus = g.restored_focus(tab);
 		}
-		Some(g)
+		true
 	}
 
 	/// Ends tab `at`'s glimpse; one holding work ([`Self::disposable`]) is
@@ -134,7 +193,11 @@ impl Session {
 		let Some(g) = self.tabs.get(at).and_then(|t| t.glimpse) else {
 			return;
 		};
-		self.take_glimpse(at, g.pane);
+		let tab = &mut self.tabs[at];
+		Self::take_glimpse(tab, g.pane);
+		if tab.terminal_glimpse == Some(g.pane) {
+			return;
+		}
 		if self.disposable(g.pane) {
 			tracing::debug!(id = g.pane, "glimpse ended");
 			self.end(&[g.pane]);
@@ -184,7 +247,7 @@ impl Session {
 				continue;
 			};
 			if self.pane(g.pane).is_none() {
-				self.take_glimpse(at, g.pane);
+				self.detach_glimpse(at, g.pane);
 			} else if Some(self.tabs[at].id) != shown {
 				self.dismiss_glimpse(at);
 			} else if !self.tabs[at].root.contains(g.owner) {
@@ -216,7 +279,9 @@ impl Session {
 	/// The `PiP` a restart brings tab `tab`'s glimpse back as: one holding
 	/// work floats over its owner; a disposable one is forgotten.
 	pub(super) fn saved_glimpse(&self, tab: &Tab) -> Option<Pip> {
-		let g = tab.glimpse.filter(|g| !self.disposable(g.pane))?;
+		let g = tab
+			.glimpse
+			.filter(|g| tab.terminal_glimpse != Some(g.pane) && !self.disposable(g.pane))?;
 		let pane = self.pane(g.pane)?;
 		Some(Pip {
 			pane:       g.pane,
@@ -240,8 +305,26 @@ impl Session {
 	/// glimpse it forgets has focus.
 	pub(super) fn saved_focus(&self, tab: &Tab) -> u64 {
 		match tab.glimpse {
-			Some(g) if g.pane == tab.focus && self.forgets(g.pane) => g.owner,
+			Some(g)
+				if g.pane == tab.focus
+					&& (tab.terminal_glimpse == Some(g.pane) || self.disposable(g.pane)) =>
+			{
+				g.restored_focus(tab)
+			},
 			_ => tab.focus,
+		}
+	}
+}
+
+impl Glimpse {
+	/// The original block if it still belongs to the tab, otherwise its leaf.
+	fn restored_focus(self, tab: &Tab) -> u64 {
+		if tab.holds(self.return_to) {
+			self.return_to
+		} else if tab.root.contains(self.owner) {
+			self.owner
+		} else {
+			tab.root.leaves()[0]
 		}
 	}
 }
@@ -292,7 +375,7 @@ mod tests {
 		let tab = s.tab().expect("tab");
 		assert_eq!(tab.root.leaves(), [a, b]);
 		assert_eq!(tab.focus, b);
-		assert_eq!(s.glimpse(), Some(Glimpse { pane: g, owner: b }));
+		assert_eq!(s.glimpse(), Some(Glimpse { pane: g, owner: b, return_to: b }));
 		assert!(tab.visible().contains(&g));
 		// The next look shows its file in the same clean block.
 		assert_eq!(glimpse(&mut s, "two.rs"), g);
@@ -370,6 +453,38 @@ mod tests {
 		let g = glimpse(&mut s, "one.rs");
 		s.close_tab(s.nav.active);
 		assert!(s.pane(g).is_none());
+	}
+
+	#[test]
+	fn a_terminal_glimpse_gives_focus_back_to_the_floating_block_that_opened_it() {
+		let (mut s, _, owner) = two();
+		let pip = s.new_browser("https://example.com/", Where::Pip);
+		assert_eq!(s.focus_id(), Some(pip));
+		s.toggle_terminal_glimpse();
+		let terminal = s.glimpse().expect("shell shows").pane;
+		assert_eq!(s.focus_id(), Some(terminal));
+		assert_eq!(s.tab().expect("tab").focused_leaf(), owner);
+		assert!(s.hide_terminal_glimpse());
+		assert_eq!(s.focus_id(), Some(pip));
+		assert!(!s.visible().contains(&terminal));
+		assert!(s.pane(terminal).is_some());
+		s.toggle_terminal_glimpse();
+		s.close_focused();
+		assert_eq!(s.focus_id(), Some(pip));
+		assert!(s.pane(terminal).is_none());
+	}
+
+	#[test]
+	fn replacing_a_terminal_glimpse_with_a_file_keeps_its_shell_until_the_tab_closes() {
+		let (mut s, ..) = two();
+		s.toggle_terminal_glimpse();
+		let terminal = s.glimpse().expect("a shell").pane;
+		let file = glimpse(&mut s, "one.rs");
+		assert_eq!(s.glimpse().expect("a file").pane, file);
+		assert!(!s.visible().contains(&terminal));
+		assert_eq!(s.pane_space(terminal), Some(s.space));
+		s.close_tab(s.nav.active);
+		assert!(s.pane(terminal).is_none(), "closing the tab ends its hidden shell");
 	}
 
 	#[test]

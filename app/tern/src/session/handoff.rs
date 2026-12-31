@@ -64,7 +64,11 @@ impl Session {
 		};
 		let blocks = t.blocks();
 		t.glimpse.is_none()
-			&& blocks.iter().all(|&id| self.can_hand_off(id))
+			&& blocks
+				.iter()
+				.copied()
+				.chain(t.terminal_glimpse)
+				.all(|id| self.can_hand_off(id))
 			&& !self
 				.nav
 				.covers
@@ -97,7 +101,9 @@ impl Session {
 				Some(at) => {
 					let tab = &self.tabs[at];
 					let lone = tab.root == Node::Leaf(pane);
-					let leaf = tab.pip(pane).is_none() && tab.glimpse.is_none_or(|g| g.pane != pane);
+					let leaf = tab.pip(pane).is_none()
+						&& tab.glimpse.is_none_or(|g| g.pane != pane)
+						&& tab.terminal_glimpse != Some(pane);
 					if lone {
 						if !self.hand_over_pips(at, pane, pip::OVER_MOVED) {
 							self.remove_tab(at);
@@ -135,12 +141,15 @@ impl Session {
 		}
 		let at = self.tab_index(tab)?;
 		tracing::debug!(id = tab, "tab released to another window");
-		let tab = self.remove_tab(at);
+		// Taken first: removing a tab ends the shell it still holds.
+		let terminal_glimpse = self.tabs[at].terminal_glimpse.take();
+		let tab = Tab { terminal_glimpse, ..self.remove_tab(at) };
 		let panes = tab
 			.root
 			.leaves()
 			.into_iter()
 			.chain(tab.pips.iter().map(|p| p.pane))
+			.chain(tab.terminal_glimpse)
 			.filter_map(|pane| self.let_go_pane(pane))
 			.collect();
 		self.released();

@@ -84,6 +84,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `new_shell_block` | New shell block | ⇧⌘T | ``Ctrl+Shift+` `` | |
+| `toggle_terminal_glimpse` | Toggle terminal Glimpse | | | Opens a shell over the current tab, initially in the focused block's directory. Run it again or click outside to hide it without stopping the shell. Close block ends it. Not available in Quick Terminal or the phone layout |
 | `new_agent_block` | New agent block | ⇧⌘A | Ctrl+Shift+A | |
 | `new_browser_block` | New browser block… | ⇧⌘B | Ctrl+Shift+B | |
 | `new_task_manager_block` | New task-manager block | | | |

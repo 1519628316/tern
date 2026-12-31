@@ -534,7 +534,7 @@ impl Session {
 			if !unsent && self.end_session_on_success(id, status) {
 				continue;
 			}
-			let kept = unsent || self.keeps_open(id);
+			let kept = unsent || (!self.is_terminal_glimpse(id) && self.keeps_open(id));
 			// In sight (drawn in the window that has the keys), the pane's own
 			// card says how it ended: a toast would say it twice.
 			let in_sight = status != 0 && self.window_focused && self.drawn(id);

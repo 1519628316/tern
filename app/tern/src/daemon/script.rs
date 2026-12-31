@@ -2564,6 +2564,7 @@ impl SavedTab {
 			zoomed: false,
 			pips: Vec::new(),
 			sheets: Vec::new(),
+			terminal_glimpse: None,
 			files: None,
 			files_width: None,
 		}
@@ -2632,7 +2633,10 @@ impl SavedTab {
 	/// Whether pane `pane` is one of its blocks (a leaf, a `PiP`, or a
 	/// sheet or tile on its plane).
 	fn holds(&self, pane: u64) -> bool {
-		self.root.contains(pane) || self.pip(pane).is_some() || self.sheet_of(pane).is_some()
+		self.root.contains(pane)
+			|| self.pip(pane).is_some()
+			|| self.sheet_of(pane).is_some()
+			|| self.terminal_glimpse == Some(pane)
 	}
 
 	/// The leaf zoom fills: the focused one, a focused `PiP`'s owner, or
@@ -2650,6 +2654,7 @@ impl SavedTab {
 			.into_iter()
 			.flat_map(|leaf| std::iter::once(leaf).chain(layout::owned(&self.pips, leaf)))
 			.chain(self.sheets.iter().flat_map(Sheet::panes))
+			.chain(self.terminal_glimpse)
 			.collect()
 	}
 }
@@ -2905,7 +2910,9 @@ impl Structure {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
-		if let Some(tiles) = self.tabs[at].lift(pane) {
+		if self.tabs[at].terminal_glimpse == Some(pane) {
+			self.tabs[at].terminal_glimpse = None;
+		} else if let Some(tiles) = self.tabs[at].lift(pane) {
 			self.strand(at, tiles, tab);
 		} else if let Some(owner) = self.tabs[at].pip(pane).map(|p| p.owner) {
 			let tab = &mut self.tabs[at];
@@ -3120,6 +3127,9 @@ impl Structure {
 			return Vec::new();
 		};
 		let tab = &mut self.tabs[at];
+		if tab.terminal_glimpse.take_if(|id| *id == pane).is_some() {
+			return Vec::new();
+		}
 		if let Some(tiles) = tab.lift(pane) {
 			return tiles;
 		}
@@ -3504,13 +3514,17 @@ impl Structure {
 			return false;
 		};
 		let tab = &mut self.tabs[at];
-		let target = tab.zoom_target();
-		tab.focus = pane;
-		if tab.zoom_target() != target {
-			tab.zoomed = false;
-		}
-		if let Some(pip) = tab.pip_mut(pane) {
-			pip.stashed = None;
+		// The reveal asks the window to show the Glimpse without changing
+		// the tab's underlying focus or zoom.
+		if tab.terminal_glimpse != Some(pane) {
+			let target = tab.zoom_target();
+			tab.focus = pane;
+			if tab.zoom_target() != target {
+				tab.zoomed = false;
+			}
+			if let Some(pip) = tab.pip_mut(pane) {
+				pip.stashed = None;
+			}
 		}
 		let (space, id) = (tab.space, tab.id);
 		if space != self.space

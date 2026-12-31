@@ -77,6 +77,8 @@ mod surface_wait;
 mod tab_faces;
 mod term_bidi;
 mod term_links;
+#[cfg(unix)]
+mod terminal_glimpse;
 mod theme_marks;
 mod touch_select;
 mod web;

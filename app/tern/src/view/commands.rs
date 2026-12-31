@@ -208,6 +208,9 @@ pub enum Command {
 	/// Open a shell block beside the focused one.
 	#[key(label = "core.commands.new_shell_block", icon = Icon::Terminal)]
 	NewShellBlock,
+	/// Show or hide the active tab's shell Glimpse without ending it.
+	#[key(label = "core.commands.toggle_terminal_glimpse", icon = Icon::Terminal)]
+	ToggleTerminalGlimpse,
 	/// Open an agent block beside the focused one.
 	#[key(label = "core.commands.new_agent_block", icon = Icon::Sparkle)]
 	NewAgentBlock,
@@ -2038,6 +2041,9 @@ impl Command {
 			},
 			// As a git block, over a desktop window (the phone has no glimpses).
 			Self::ReviewChanges => Self::NewGitBlock.available(app) && !super::phone::on(app),
+			Self::ToggleTerminalGlimpse => {
+				!super::phone::on(app) && !app.is_quick() && app.session.tab().is_some()
+			},
 			// Databases open on any host: new and opened ones ask for a path
 			// on the current host; the recent list names this machine's.
 			Self::NewMemoryDatabase
@@ -2245,6 +2251,12 @@ impl Command {
 				return;
 			},
 			Self::NewShellBlock => s.new_block(BlockKind::Shell),
+			Self::ToggleTerminalGlimpse => {
+				if self.available(app) {
+					super::glimpse::toggle_terminal(app);
+				}
+				return;
+			},
 			Self::NewAgentBlock => s.new_block(BlockKind::Agent),
 			Self::NewBrowserBlock => {
 				super::browser::open(app, "");

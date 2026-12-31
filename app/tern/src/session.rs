@@ -1465,7 +1465,12 @@ impl Session {
 		for tab in tabs.iter().filter(|t| t.space == space.id) {
 			targets.push(tab.id);
 			targets.extend(tab.blocks());
-			targets.extend(tab.glimpse.map(|g| g.pane));
+			targets.extend(tab.terminal_glimpse);
+			targets.extend(
+				tab.glimpse
+					.filter(|g| Some(g.pane) != tab.terminal_glimpse)
+					.map(|g| g.pane),
+			);
 		}
 		targets
 	}
@@ -2481,7 +2486,7 @@ impl Session {
 			return;
 		};
 		tracing::debug!(id, "pane closed");
-		if self.take_glimpse(at, id).is_some() {
+		if self.detach_glimpse(at, id) {
 			self.end(&[id]);
 			self.touch();
 			return;
@@ -2540,6 +2545,7 @@ impl Session {
 		};
 		tracing::debug!(old, new, "block swapped in place");
 		let tab = &mut self.tabs[at];
+		tab.terminal_glimpse.take_if(|id| *id == old);
 		if let Some(pip) = tab.pip_mut(old) {
 			pip.pane = new;
 		} else if let Some(glimpse) = tab.glimpse.as_mut().filter(|g| g.pane == old) {
@@ -2969,10 +2975,13 @@ impl Session {
 		}
 	}
 
-	/// Takes tab `index` out without ending its panes; when it was active,
-	/// the next tab of its space (else the previous) takes its place.
+	/// Takes tab `index` out and closes its terminal Glimpse. When it was
+	/// active, the next tab of its space (else the previous) takes its place.
 	fn remove_tab(&mut self, index: usize) -> Tab {
-		let tab = self.tabs.remove(index);
+		let mut tab = self.tabs.remove(index);
+		if let Some(id) = tab.terminal_glimpse.take() {
+			self.end(&[id]);
+		}
 		self.unlink_tab_name(tab.space, tab.id);
 		tracing::debug!(id = tab.id, "tab closed");
 		self
@@ -3098,6 +3107,10 @@ impl Session {
 			return;
 		};
 		self.activate(at);
+		if self.tabs[at].terminal_glimpse == Some(id) && !self.is_glimpse(id) {
+			self.open_glimpse(id);
+			return;
+		}
 		// A sheet used comes to the front of its plane.
 		self.raise_sheet(id);
 		let tab = &mut self.tabs[at];
@@ -3986,8 +3999,8 @@ impl Session {
 			crate::limits::register_helper();
 		}
 		tab.limits = limits;
-		let blocks = tab.blocks();
-		for id in blocks {
+		let terminal = tab.terminal_glimpse;
+		for id in tab.blocks().into_iter().chain(terminal) {
 			if let Some(pane) = self.pane_mut(id) {
 				pane.reopens = Some(hosts::native(id));
 			}
@@ -4104,7 +4117,7 @@ impl Session {
 		let Some(at) = self.tab_of(pane) else {
 			return Vec::new();
 		};
-		if self.take_glimpse(at, pane).is_some() {
+		if self.detach_glimpse(at, pane) {
 			return Vec::new();
 		}
 		if let Some(tiles) = self.lift(at, pane) {
@@ -4123,6 +4136,9 @@ impl Session {
 		let focus_leaves = tab.focus == pane || carried.iter().any(|p| p.pane == tab.focus);
 		if tab.root == Node::Leaf(pane) {
 			let gone = self.tabs.remove(at);
+			if let Some(id) = gone.terminal_glimpse {
+				self.end(&[id]);
+			}
 			self
 				.plugin
 				.events
