@@ -75,7 +75,6 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 	let graph = in_block && !reviewing;
 	let repo = app.session.repos.get(&origin.root);
 	let open = repo.and_then(|r| r.open.as_ref());
-	let unsupported_rebase = repo.is_some_and(|r| r.snap.is_unsupported_rebase());
 	let phone = crate::view::phone::on(app);
 	let rebasing = !phone && repo.is_some_and(|r| r.rebase.is_some());
 	let rewording = !phone
@@ -85,11 +84,9 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 	let merge_open = !phone && repo.is_some_and(|r| r.merge.is_some());
 	match key {
 		GitKey::Find => in_block && repo.is_some() && !rebasing,
-		GitKey::NewBranch => repo.is_some() && !unsupported_rebase && !rebasing,
+		GitKey::NewBranch => repo.is_some() && !rebasing,
 		GitKey::Fetch => in_block && repo.is_some() && !rebasing,
-		GitKey::Undo | GitKey::Redo => {
-			repo.is_some() && !typing(app) && !unsupported_rebase && !rebasing
-		},
+		GitKey::Undo | GitKey::Redo => repo.is_some() && !typing(app) && !rebasing,
 		GitKey::Back | GitKey::Forward => repo.is_some() && !typing(app) && !rebasing,
 		GitKey::NextCommit | GitKey::PrevCommit => {
 			(graph && repo.is_some() && open.is_none() && !rewording && !merge_open)
@@ -135,7 +132,7 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 		GitKey::SelectWip => {
 			!reviewing && !rebasing && repo.is_some() && open.is_none() && !merge_open
 		},
-		GitKey::Composer => !reviewing && !rebasing && repo.is_some() && !unsupported_rebase,
+		GitKey::Composer => !reviewing && !rebasing && repo.is_some(),
 		GitKey::Refresh => repo.is_some() && !rebasing,
 		GitKey::FilterRefs => refs::has_focus(app),
 		GitKey::NextHunk | GitKey::PrevHunk | GitKey::Wrap => open.is_some() || merge_open,
@@ -145,14 +142,11 @@ pub fn applies(app: &Tern, key: GitKey) -> bool {
 			o.home == Scope::Unstaged && editor::can_edit(app, &origin, &o.request.path)
 		}),
 		GitKey::Stage => {
-			!unsupported_rebase
-				&& !rebasing
+			!rebasing
 				&& open.is_some_and(|o| matches!(o.request.scope, Scope::Staged | Scope::Unstaged))
 		},
 		GitKey::DiscardLines | GitKey::DiscardFile => {
-			!unsupported_rebase
-				&& !rebasing
-				&& open.is_some_and(|o| o.request.scope == Scope::Unstaged)
+			!rebasing && open.is_some_and(|o| o.request.scope == Scope::Unstaged)
 		},
 		GitKey::Comment => reviewing && open.is_some_and(|o| o.mode == OpenMode::Diff),
 		GitKey::MarkReviewed => {
@@ -175,24 +169,6 @@ pub fn run(app: &mut Tern, key: GitKey) {
 	let Some(origin) = origin(app) else {
 		return;
 	};
-	let unsupported_rebase = app
-		.session
-		.repos
-		.get(&origin.root)
-		.is_some_and(|r| r.snap.is_unsupported_rebase());
-	if unsupported_rebase
-		&& matches!(
-			key,
-			GitKey::NewBranch
-				| GitKey::Undo
-				| GitKey::Redo
-				| GitKey::Composer
-				| GitKey::Stage
-				| GitKey::DiscardLines
-				| GitKey::DiscardFile
-		) {
-		return;
-	}
 	match key {
 		GitKey::Find => in_block(app, &origin, git::find),
 		GitKey::NewBranch => toolbar::new_branch(app, &origin),

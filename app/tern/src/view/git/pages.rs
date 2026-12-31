@@ -2224,9 +2224,6 @@ fn tag_actions(app: &Tern, id: u64, name: &str) -> Vec<Vec<Act>> {
 /// Opens the phone action menu for stash `index` at `point` (used by both the
 /// Refs list and inline stash rows in the graph).
 pub(super) fn hold_stash(app: &mut Tern, id: u64, index: usize, point: Vec2) {
-	if super::repo(app, id).is_some_and(|r| r.snap.is_unsupported_rebase()) {
-		return;
-	}
 	let groups = stash_actions(app, id, index);
 	touch::haptic(app, Haptic::Medium);
 	menu(app, Anchor::Point(point), None, groups);
@@ -2394,9 +2391,6 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 			})
 		},
 	];
-	if repo.snap.is_unsupported_rebase() {
-		return vec![share];
-	}
 	vec![make, rewrite, share]
 }
 

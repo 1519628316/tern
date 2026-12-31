@@ -95,15 +95,6 @@ fn reveal(app: &mut Tern, origin: &Origin) {
 	}
 }
 
-/// Whether `origin`'s repository is locked out by an external or unsupported
-/// rebase (disables graph row and ref context menus).
-fn unsupported_rebase(app: &Tern, origin: &Origin) -> bool {
-	app.session
-		.repos
-		.get(&origin.root)
-		.is_some_and(|r| r.snap.is_unsupported_rebase())
-}
-
 /// Returns the linked worktree that currently has local branch `branch`
 /// checked out, if any.
 pub(super) fn worktree_holding_branch<'a>(
@@ -484,9 +475,6 @@ pub(super) fn open_remote_pr(
 
 /// The commit menu for `id`.
 pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return;
 	};
@@ -994,9 +982,6 @@ fn reset_submenu(origin: &Origin, branch: &str, to: &str, is_head: bool) -> Menu
 /// The branch menu for local branch `name`, or remote-tracking
 /// `remote/name` when `remote` is set.
 pub fn branch(app: &mut Tern, origin: &Origin, name: &str, remote: Option<&str>, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return;
 	};
@@ -1487,9 +1472,6 @@ pub fn branches_batch(app: &mut Tern, origin: &Origin, names: Vec<String>, x: f3
 
 /// Context menu for a Detached HEAD row in the Refs tab.
 pub fn detached_head(app: &mut Tern, origin: &Origin, oid: &str, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let id = oid.to_owned();
 	let vis = app
 		.session
@@ -1870,9 +1852,6 @@ impl FolderBranches {
 /// every branch under it, or only those whose upstream is gone (the
 /// checked-out ones stay); copy its prefix.
 pub fn branch_folder(app: &mut Tern, origin: &Origin, path: &str, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let Some((folder, all_refs, hideable_refs)) = app.session.repos.get(&origin.root).map(|r| {
 		let under = r.snap.branches.iter().filter(|b| {
 			b.remote.is_none()
@@ -2029,9 +2008,6 @@ fn names_line(names: &[String]) -> String {
 
 /// The tag menu.
 pub fn tag(app: &mut Tern, origin: &Origin, name: &str, x: f32, y: f32) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return;
 	};
@@ -3565,9 +3541,6 @@ pub fn drop_ref(
 	x: f32,
 	y: f32,
 ) {
-	if unsupported_rebase(app, origin) {
-		return;
-	}
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return;
 	};
@@ -5215,11 +5188,9 @@ mod tests {
 				Branch { target: feat_oid.clone(), ..branch("feat/login", None, false, false) },
 			],
 			operation: Some(Operation {
-				kind:               OperationKind::Merge,
-				conflicts:          vec![String::from("a.txt")],
-				incoming:           Some(feat_oid),
-				unsupported_rebase: false,
-				interactive_rebase: false,
+				kind:      OperationKind::Merge,
+				conflicts: vec![String::from("a.txt")],
+				incoming:  Some(feat_oid),
 			}),
 			..Snapshot::default()
 		};
@@ -5231,11 +5202,9 @@ mod tests {
 		let snap_detached = Snapshot {
 			head: Head::Detached { oid: main_oid.clone() },
 			operation: Some(Operation {
-				kind:               OperationKind::CherryPick,
-				conflicts:          vec![String::from("a.txt")],
-				incoming:           Some(anon_oid.clone()),
-				unsupported_rebase: false,
-				interactive_rebase: false,
+				kind:      OperationKind::CherryPick,
+				conflicts: vec![String::from("a.txt")],
+				incoming:  Some(anon_oid.clone()),
 			}),
 			..Snapshot::default()
 		};
@@ -5250,11 +5219,9 @@ mod tests {
 		let snap_no_incoming = Snapshot {
 			head: Head::Branch { name: String::from("main"), oid: Some(main_oid) },
 			operation: Some(Operation {
-				kind:               OperationKind::Merge,
-				conflicts:          vec![String::from("a.txt")],
-				incoming:           None,
-				unsupported_rebase: false,
-				interactive_rebase: false,
+				kind:      OperationKind::Merge,
+				conflicts: vec![String::from("a.txt")],
+				incoming:  None,
 			}),
 			..Snapshot::default()
 		};

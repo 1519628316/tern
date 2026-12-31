@@ -98,29 +98,27 @@ fn hash_extra(extra: &[PaneButton]) -> u64 {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tools {
 	/// The repository Back returns to (its name).
-	back:               Option<String>,
+	back:        Option<String>,
 	/// HEAD's label and whether detached.
 	head:        Option<(String, bool)>,
 	/// Ahead / behind the upstream.
-	ab:                 (u32, u32),
+	ab:          (u32, u32),
 	/// Active pull mode (shown in Pull tooltip).
-	pull_mode:          PullMode,
+	pull_mode:   PullMode,
 	/// Show concise text labels beside toolbar action icons.
-	labels:             bool,
+	labels:      bool,
 	/// Only a complete snapshot allows repository actions.
-	ready:              bool,
-	/// External or unsupported rebase is active (disables mutating controls).
-	unsupported_rebase: bool,
+	ready:       bool,
 	/// Whether fetch, pull and push are running.
-	busy:               (bool, bool, bool),
+	busy:        (bool, bool, bool),
 	/// Whether repository maintenance is running.
-	maintenance:        bool,
+	maintenance: bool,
 	/// Undo / redo available (respecting [`stencil_git::undo::UndoGuard`]).
-	undo:               (bool, bool),
+	undo:        (bool, bool),
 	/// Final tooltips for Undo / Redo (with shortcut only when permitted).
-	undo_tip:           (String, String),
+	undo_tip:    (String, String),
 	/// The plugins' buttons.
-	extra:              Vec<PaneButton>,
+	extra:       Vec<PaneButton>,
 }
 
 /// Actions emitted by controls in [`ToolbarView`].
@@ -166,7 +164,6 @@ impl RetainedComponent for ToolbarView {
 
 	fn render(doc: &mut Document, root: NodeId, state: &mut Tools) {
 		let has_repo = state.head.is_some();
-		let can_mutate = state.ready && !state.unsupported_rebase;
 		let (fetch, pull, push) = state.busy;
 		let (ahead, behind) = state.ab;
 		let labels = state.labels;
@@ -204,7 +201,7 @@ impl RetainedComponent for ToolbarView {
 					aria-label={tr!("git.toolbar.back")} title={back_title}
 					on:click={ToolbarAction::Back}><i:back/></button>
 				<button class="gb-tb-branch" class:gone={!has_repo} class:detached={detached}
-					disabled={!can_mutate}
+					disabled={!state.ready}
 					title={tr!("git.toolbar.switch_branch")}
 					on:click={ToolbarAction::Branches}>
 					if let Some((head, _)) = &state.head {
@@ -226,20 +223,20 @@ impl RetainedComponent for ToolbarView {
 						<i:fetch/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.fetch_short")}</span> }
 					</button>
-					<button class="icon-btn gb-tb sy" class:labeled={labels} class:busy={pull} disabled={!can_mutate}
+					<button class="icon-btn gb-tb sy" class:labeled={labels} class:busy={pull} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pull")} title={pull_title}
 						on:click={ToolbarAction::Pull}>
 						<i:pull/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.pull")}</span> }
 						if behind > 0 { <span class="n">{behind}</span> }
 					</button>
-					<button class="icon-btn gb-tb sy chev" disabled={!can_mutate}
+					<button class="icon-btn gb-tb sy chev" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pull_options")}
 						title={tr!("git.toolbar.pull_options")}
 						on:click={|doc: &mut Document, ev: &mut stencil_ui::Event| {
 							doc.emit(ev.current, ToolbarAction::PullMenu(ev.current));
 						}}><i:chev/></button>
-					<button class="icon-btn gb-tb sy" class:labeled={labels} class:busy={push} disabled={!can_mutate}
+					<button class="icon-btn gb-tb sy" class:labeled={labels} class:busy={push} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.push")} title={push_title}
 						on:click={ToolbarAction::Push}>
 						<i:push/>
@@ -248,13 +245,13 @@ impl RetainedComponent for ToolbarView {
 					</button>
 				</div>
 				<div class="gb-grp" role="group" aria-label={tr!("git.toolbar.history")}>
-					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.undo.0 || state.unsupported_rebase}
+					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.undo.0}
 						aria-label={tr!("git.toolbar.undo")} title={state.undo_tip.0.as_str()}
 						on:click={ToolbarAction::Undo}>
 						<i:undo/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.undo")}</span> }
 					</button>
-					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.undo.1 || state.unsupported_rebase}
+					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.undo.1}
 						aria-label={tr!("git.toolbar.redo")} title={state.undo_tip.1.as_str()}
 						on:click={ToolbarAction::Redo}>
 						<i:redo/>
@@ -263,27 +260,27 @@ impl RetainedComponent for ToolbarView {
 				</div>
 				<div class="gb-grp" class:no-repo={!has_repo} role="group"
 					aria-label={tr!("git.toolbar.actions")}>
-					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!can_mutate}
+					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.new_branch")} title={branch_title}
 						on:click={ToolbarAction::NewBranch}>
 						<i:branch/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.branch_short")}</span> }
 					</button>
-					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!can_mutate}
+					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.stash_changes")}
 						title={stash_title}
 						on:click={ToolbarAction::Stash}>
 						<i:stash/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.stash_short")}</span> }
 					</button>
-					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!can_mutate}
+					<button class="icon-btn gb-tb" class:labeled={labels} disabled={!state.ready}
 						aria-label={tr!("git.toolbar.pop_stash")}
 						title={pop_title}
 						on:click={ToolbarAction::PopStash}>
 						<i:rewind/>
 						if labels { <span class="gb-tb-lbl">{tr!("git.toolbar.pop_short")}</span> }
 					</button>
-					<button class="icon-btn gb-tb" disabled={!can_mutate}
+					<button class="icon-btn gb-tb" disabled={!state.ready}
 						aria-label={tr!("git.toolbar.more_actions")}
 						title={tr!("git.toolbar.more_actions")}
 						on:click={|doc: &mut Document, ev: &mut stencil_ui::Event| {
@@ -414,24 +411,10 @@ fn tools_with_tips(app: &Tern, id: u64, undo_tip: (String, String)) -> Tools {
 				.map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned())
 		});
 	let ready = repo.is_some_and(|r| r.ready);
-	let unsupported_rebase = repo.is_some_and(|r| r.snap.is_unsupported_rebase());
 	let pull_mode = app.session.settings.git.pull_mode;
 	let labels = app.session.settings.git.show_toolbar_labels;
 	let extra = app.plugins.git_entries(GitSpot::Toolbar).to_vec();
-	Tools {
-		back,
-		head,
-		ab,
-		pull_mode,
-		labels,
-		ready,
-		unsupported_rebase,
-		busy,
-		maintenance,
-		undo,
-		undo_tip,
-		extra,
-	}
+	Tools { back, head, ab, pull_mode, labels, ready, busy, maintenance, undo, undo_tip, extra }
 }
 
 /// Whether this repository's fetch, pull and push controls are busy, in that
@@ -587,14 +570,6 @@ pub(super) fn sync(app: &mut Tern, id: u64, host: NodeId) {
 
 /// Undoes the newest recorded operation in `origin`'s repository.
 pub fn undo(app: &mut Tern, origin: &Origin) {
-	if app
-		.session
-		.repos
-		.get(&origin.root)
-		.is_some_and(|r| r.snap.is_unsupported_rebase())
-	{
-		return;
-	}
 	app.session
 		.repos
 		.with(&origin.root, |repo, notes| repo.undo(notes));
@@ -603,14 +578,6 @@ pub fn undo(app: &mut Tern, origin: &Origin) {
 
 /// Redoes the newest undone operation in `origin`'s repository.
 pub fn redo(app: &mut Tern, origin: &Origin) {
-	if app
-		.session
-		.repos
-		.get(&origin.root)
-		.is_some_and(|r| r.snap.is_unsupported_rebase())
-	{
-		return;
-	}
 	app.session
 		.repos
 		.with(&origin.root, |repo, notes| repo.redo(notes));
@@ -623,9 +590,6 @@ pub fn new_branch(app: &mut Tern, origin: &Origin) {
 	let Some(repo) = app.session.repos.get(&origin.root) else {
 		return;
 	};
-	if repo.snap.is_unsupported_rebase() {
-		return;
-	}
 	let at = repo.sel.commit().map(str::to_owned);
 	super::prompt::open(app, origin, super::prompt::PromptRequest::create_branch(at));
 }

@@ -594,41 +594,39 @@ pub struct RepoCtx<'a> {
 	/// `HEAD`.
 	pub head:       &'a Head,
 	/// Local and remote-tracking branches.
-	pub branches:           &'a [Branch],
+	pub branches:   &'a [Branch],
 	/// Loaded commits, newest first.
-	pub commits:            &'a [Commit],
+	pub commits:    &'a [Commit],
 	/// Changed working-tree files.
-	pub files:              &'a [WorkingFile],
+	pub files:      &'a [WorkingFile],
 	/// Stash entries.
 	pub stashes:    usize,
 	/// An in-progress merge / rebase / cherry-pick / revert.
-	pub operation:          Option<OperationKind>,
-	/// External or unsupported rebase is active (blocks mutating git actions).
-	pub unsupported_rebase: bool,
+	pub operation:  Option<OperationKind>,
 	/// The open diff.
-	pub open:               Option<OpenCtx>,
+	pub open:       Option<OpenCtx>,
 	/// The single selected commit.
-	pub selected:           Option<&'a str>,
+	pub selected:   Option<&'a str>,
 	/// The composer amends.
-	pub amend:              bool,
+	pub amend:      bool,
 	/// Label of the operation undo would revert.
-	pub undo:               Option<String>,
+	pub undo:       Option<String>,
 	/// Label of the operation redo would re-apply.
-	pub redo:               Option<String>,
+	pub redo:       Option<String>,
 	/// There is a selection or diff to go back to.
-	pub back:               bool,
+	pub back:       bool,
 	/// There is a step back to undo.
-	pub forward:            bool,
+	pub forward:    bool,
 	/// The file View diff / View file / File history open without a diff
 	/// open (the first changed file, or the selected commit's first file).
-	pub file:               Option<DiffRequest>,
+	pub file:       Option<DiffRequest>,
 	/// Active graph ref visibility and pinned-branch state.
-	pub visibility:         &'a RefVisibility,
+	pub visibility: &'a RefVisibility,
 	/// The repository is a shallow clone (`Deepen` / `Unshallow` available).
-	pub shallow:            bool,
+	pub shallow:    bool,
 	/// The repository is on this machine: the external editor opens it.
 	#[cfg(desktop)]
-	pub here:               bool,
+	pub here:       bool,
 }
 
 /// Everything the git rows list, borrowed from the app.
@@ -1010,9 +1008,6 @@ fn editor_items(ctx: &Context<'_>) -> Vec<Item> {
 	items.push(
 		Item::new(g, tr!("git.palette.close_diff"), Icon::X, Action::CloseDiff).chord("escape"),
 	);
-	if ctx.repo.as_ref().is_some_and(|r| r.unsupported_rebase) {
-		items.retain(|item| !item.action.is_mutating());
-	}
 	items
 }
 
@@ -1422,9 +1417,6 @@ fn repo_commands(ctx: &Context<'_>, repo: &RepoCtx<'_>, query: &str, items: &mut
 		Item::new(g, tr!("git.palette.git_preferences"), Icon::Sliders, Action::Prefs)
 			.keys("settings options profiles identity ssh signing ai"),
 	);
-	if repo.unsupported_rebase {
-		items.retain(|item| !item.action.is_mutating() && item.action != Action::Scope(Scope::Git));
-	}
 }
 
 /// Commands on the single selected commit.
@@ -1652,9 +1644,6 @@ fn branch_hits(
 	let Some(repo) = &ctx.repo else {
 		return (Vec::new(), 0);
 	};
-	if repo.unsupported_rebase {
-		return (Vec::new(), 0);
-	}
 	let list = branch_list(repo.branches);
 	if query.is_empty() {
 		let mut hits = Vec::new();
@@ -1853,7 +1842,6 @@ fn repo_context<'a>(app: &Tern, origin: &Origin, repo: &'a RepoSession) -> RepoC
 		files: &repo.snap.working.files,
 		stashes: repo.snap.stashes.len(),
 		operation: repo.snap.operation.as_ref().map(|o| o.kind),
-		unsupported_rebase: repo.snap.is_unsupported_rebase(),
 		open,
 		selected: repo.sel.commit(),
 		amend: repo.composer.amend,
@@ -2083,15 +2071,6 @@ pub fn choose(app: &mut Tern, action: Action) {
 
 /// Runs `action` on `origin`'s repository.
 pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
-	if action.is_mutating()
-		&& app
-			.session
-			.repos
-			.get(&origin.root)
-			.is_some_and(|r| r.snap.is_unsupported_rebase())
-	{
-		return;
-	}
 	let git = |app: &mut Tern, op: Op| super::run(app, origin, op);
 	match action {
 		Action::NextChange => step_change(app, origin, 1),
@@ -2528,7 +2507,6 @@ mod tests {
 					files: &self.files,
 					stashes: 0,
 					operation: None,
-					unsupported_rebase: false,
 					open,
 					selected: None,
 					amend: false,
