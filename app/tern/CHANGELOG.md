@@ -126,6 +126,7 @@ versions (`src/changelog.rs`).
 - Drawing a TikZ arc with an enormous sweep could crash Tern; a single arc now accepts up to ten turns
 - Opening a PIZ-compressed OpenEXR image with subsampled channels could crash Tern
 - PDFs with very large alphabetic page numbers could use excessive memory repeating a single letter
+- Some PDFs could crash on open when a table or image row was shorter than the file claimed
 
 #### omp & agent chats
 
