@@ -72,6 +72,7 @@ versions (`src/changelog.rs`).
 - On Linux, moving the pointer over something new could freeze the window while a slow disk loaded the cursor theme
 - A window could freeze for seconds while the graphics driver was slow to free memory it no longer needed
 - Closing or switching away from a video or audio file could freeze the window
+- The top of the Branch and Directory widgets' cards had uneven spacing, and Branch's copy button was out of line
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 - Opening a file could freeze the window while the disk was slow to answer
