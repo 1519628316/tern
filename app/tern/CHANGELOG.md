@@ -94,6 +94,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Wake on focus**: optionally wake a hibernated pane once you've stayed on it for a second (Settings › Agents › Wake on focus)
+- Drag a link from another app onto a browser block to open it in the current tab
 
 ### Changed
 

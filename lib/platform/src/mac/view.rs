@@ -1065,23 +1065,12 @@ define_class!(
 
 		#[unsafe(method(draggingEntered:))]
 		fn dragging_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-			self.drag_entered(info)
+			self.drag_entered(info, false)
 		}
 
 		#[unsafe(method(draggingUpdated:))]
 		fn dragging_updated(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-			let target = &self.ivars().drop_target;
-			if !target.inside() {
-				return self.drag_entered(info);
-			}
-			let mask = info.draggingSourceOperationMask();
-			target.update(mask);
-			self.dispatch(Event::DragOver {
-				pos:     self.drag_pos(info),
-				allowed: drag::ops(mask),
-				mods:    modifiers(NSEvent::modifierFlags_class()),
-			});
-			target.reply()
+			self.drag_updated(info, false)
 		}
 
 		#[unsafe(method(draggingExited:))]
@@ -1091,25 +1080,12 @@ define_class!(
 
 		#[unsafe(method(prepareForDragOperation:))]
 		fn prepare_for_drag_operation(&self, _info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-			let accepted = self.ivars().drop_target.accepted().is_some();
-			if !accepted {
-				self.drag_left();
-			}
-			accepted
+			self.accepts_drop()
 		}
 
 		#[unsafe(method(performDragOperation:))]
 		fn perform_drag_operation(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
-			let target = &self.ivars().drop_target;
-			let accepted = target.accepted();
-			if let Some(op) = accepted {
-				target.leave();
-				let data = drag::read(&info.draggingPasteboard());
-				self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op });
-			} else {
-				self.drag_left();
-			}
-			accepted.is_some()
+			self.perform_drop(info)
 		}
 
 		#[unsafe(method(concludeDragOperation:))]
@@ -2038,23 +2014,76 @@ impl StencilView {
 		}
 	}
 
-	/// A drag entered the view: asks the app about it.
-	fn drag_entered(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+	/// A drag entered the view. Over a native page, offer the app only
+	/// potential links from other apps, never files or a page's own drags.
+	fn drag_entered(
+		&self,
+		info: &ProtocolObject<dyn NSDraggingInfo>,
+		over_page: bool,
+	) -> NSDragOperation {
+		if over_page && info.draggingSource().is_some() {
+			return NSDragOperation::None;
+		}
+		let kinds = drag::kinds(&info.draggingPasteboard());
+		if over_page && (kinds.files != 0 || !(kinds.urls || kinds.text)) {
+			return NSDragOperation::None;
+		}
 		let target = &self.ivars().drop_target;
 		let mask = info.draggingSourceOperationMask();
 		target.enter(mask);
 		self.dispatch(Event::DragEnter {
+			pos: self.drag_pos(info),
+			kinds,
+			allowed: drag::ops(mask),
+			mods: modifiers(NSEvent::modifierFlags_class()),
+		});
+		target.reply()
+	}
+
+	/// Asks the app again, entering on the first query from a native page.
+	pub(super) fn drag_updated(
+		&self,
+		info: &ProtocolObject<dyn NSDraggingInfo>,
+		over_page: bool,
+	) -> NSDragOperation {
+		let target = &self.ivars().drop_target;
+		if !target.inside() {
+			return self.drag_entered(info, over_page);
+		}
+		let mask = info.draggingSourceOperationMask();
+		target.update(mask);
+		self.dispatch(Event::DragOver {
 			pos:     self.drag_pos(info),
-			kinds:   drag::kinds(&info.draggingPasteboard()),
 			allowed: drag::ops(mask),
 			mods:    modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
 
+	/// Whether the app takes this drop, ending the drag if not.
+	fn accepts_drop(&self) -> bool {
+		let accepted = self.ivars().drop_target.accepted().is_some();
+		if !accepted {
+			self.drag_left();
+		}
+		accepted
+	}
+
+	/// The app can still reject the drop once it sees the pasteboard data.
+	fn perform_drop(&self, info: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+		let target = &self.ivars().drop_target;
+		let Some(op) = target.accepted() else {
+			self.drag_left();
+			return false;
+		};
+		target.leave();
+		let data = drag::read(&info.draggingPasteboard());
+		self.dispatch(Event::Drop { pos: self.drag_pos(info), data, op })
+	}
+
 	/// The drag over the view left, was canceled or rejected: forgets it
 	/// and tells the app once.
-	fn drag_left(&self) {
+	pub(super) fn drag_left(&self) {
 		if self.ivars().drop_target.leave() {
 			self.dispatch(Event::DragLeave);
 		}

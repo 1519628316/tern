@@ -309,27 +309,24 @@ pub(super) fn drop(
 	data: DragData,
 	op: DropOp,
 ) -> bool {
-	let mut ran = false;
 	if let Some(Dropping { target: Some(target), allowed, .. }) = doc.input.dropping
 		&& !(doc.contains(target) && doc.is_attached(target))
 	{
-		ran |= over(doc, hit, pos, allowed, Modifiers::default());
+		over(doc, hit, pos, allowed, Modifiers::default());
 	}
-	let Some(d) = doc.input.dropping.take() else {
-		return ran;
+	let Some(d @ Dropping { target: Some(target), .. }) = doc.input.dropping.take() else {
+		return false;
 	};
-	let Some(target) = d.target else {
-		return ran;
-	};
-	if d.answer.is_some() {
+	let accepted = d.answer.is_some() && {
 		let mut drop = event(EventKind::Drop, target, &d, pos, Modifiers::default());
 		drop.kinds = data.kinds();
 		drop.data = Some(data);
 		drop.drop_op = Some(op);
-		ran |= dispatch(doc, &mut drop);
-	}
+		dispatch(doc, &mut drop) && drop.drop_operation().is_some()
+	};
 	let mut leave = event(EventKind::DragLeave, target, &d, pos, Modifiers::default());
-	ran | dispatch(doc, &mut leave)
+	dispatch(doc, &mut leave);
+	accepted
 }
 
 /// The drag out of the window ended with `op`: `DragEnd` at its source.

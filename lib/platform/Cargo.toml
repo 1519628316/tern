@@ -231,6 +231,10 @@ name = "tray"
 required-features = ["tray"]
 
 [[example]]
+name = "web_drop"
+required-features = ["webview"]
+
+[[example]]
 name = "window"
 required-features = ["tray"]
 

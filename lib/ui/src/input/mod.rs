@@ -532,6 +532,14 @@ impl Event {
 		}
 	}
 
+	/// Rejects a `Drop` whose data did not match what the target accepted
+	/// during `DragOver`. The host gets a failed drop even if handlers ran.
+	pub const fn reject_drop(&mut self) {
+		if matches!(self.kind, EventKind::Drop) {
+			self.drop_op = None;
+		}
+	}
+
 	/// The drop operation: the answer so far (`DragOver`), the accepted
 	/// operation (`Drop`) or what the target did (`DragEnd`; `None` when the
 	/// drag was canceled or rejected).
@@ -2323,7 +2331,9 @@ impl Document {
 	/// handlers, runs default actions and delivers the events they raised.
 	///
 	/// Returns whether anything handled it: a handler ran or a default action
-	/// consumed it. Keys are the exception while a text field or an edit
+	/// consumed it. A `Drop` reports whether the target took the data
+	/// ([`Event::reject_drop`]); its `DragLeave` does not count.
+	/// Keys are the exception while a text field or an edit
 	/// context is focused: only [`Event::prevent`] or a default action
 	/// consumes a `KeyDown`, so unhandled keys reach the host's text input
 	/// system (which answers with [`InputEvent::Text`] /
