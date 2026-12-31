@@ -270,6 +270,9 @@ pub(super) struct PaneState {
 	pub(super) exit:            Option<i32>,
 	/// Live PTY child as last confirmed on a local daemon connection.
 	pub(super) child_pid:       Option<u32>,
+	/// The program in front of its terminal, as the daemon last said
+	/// ([`Reply::Foreground`]).
+	pub(super) foreground:      Option<String>,
 	/// The last size it asked for: cols, rows, pixel width and height.
 	pub(super) size:            Option<(u16, u16, u16, u16)>,
 	/// The columns and rows the daemon has for it, as far as this window
@@ -879,6 +882,7 @@ impl Shared {
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
 			state.child_pid = None;
+			state.foreground = None;
 			// One without a status runs: its last program's is no more.
 			state.exit = exited;
 			state.kept = keep_open;
@@ -1028,6 +1032,7 @@ impl Shared {
 					let state = panes.map.entry(pane).or_default();
 					state.exit = Some(status);
 					state.child_pid = None;
+					state.foreground = None;
 				}
 				self.notify(Capability::Session);
 			},
@@ -1068,6 +1073,10 @@ impl Shared {
 			Reply::PasswordInput { pane, on } => {
 				self.set_flag(pane, on, |state| &mut state.password);
 				self.notify(Capability::Session);
+			},
+			Reply::Foreground { pane, program } => {
+				self.panes.lock().map.entry(pane).or_default().foreground = program;
+				self.push(Update::Foreground);
 			},
 			Reply::Recording { pane, state } => {
 				let mut panes = self.panes.lock();
@@ -1135,6 +1144,7 @@ impl Shared {
 					}
 					state.screen_instance = instance;
 					state.child_pid = None;
+					state.foreground = None;
 					self.discard_inbox(panes, pane);
 					panes.checkpoint.take_if(|(of, ..)| *of == pane);
 					panes.pull.hibernated(pane, out);
@@ -1466,6 +1476,7 @@ impl Shared {
 				state.password = false;
 				state.record = None;
 				state.child_pid = None;
+				state.foreground = None;
 				if let Some(restart_id) = state.pending_restart.take() {
 					failed.push((pane, restart_id));
 				}

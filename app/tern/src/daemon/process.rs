@@ -4,6 +4,8 @@
 //! on Linux. On Windows only the executable's name is read: another
 //! process's arguments and directory live in its own memory.
 
+use stencil_term::Terminal;
+
 use super::wire::Proc;
 
 /// Process `pid`: its name, arguments and working directory as far as
@@ -50,6 +52,32 @@ pub(super) fn worker(leader: u32) -> Option<u32> {
 		pid = child;
 	}
 	Some(pid)
+}
+
+/// The process doing the work in front of `term` ([`worker`]); `None` where
+/// that is not read ([`FOLLOWS`]), for a terminal that runs elsewhere, and
+/// when it cannot be told.
+pub(super) fn front(term: &Terminal) -> Option<u32> {
+	if !FOLLOWS {
+		return None;
+	}
+	worker(u32::try_from(term.foreground_pgid()?).ok()?)
+}
+
+/// The name of the program process `pid` runs, as plugins compare it: a tmux
+/// client is `tmux` everywhere, though on Linux it renames itself
+/// `tmux: client`.
+pub(super) fn program(pid: u32) -> Option<String> {
+	let mut name = name(pid)?;
+	if name.starts_with("tmux: ") {
+		name.truncate("tmux".len());
+	}
+	Some(name)
+}
+
+/// The name of the program in front of `term` ([`front`], [`program`]).
+pub(crate) fn foreground(term: &Terminal) -> Option<String> {
+	front(term).and_then(program)
 }
 
 /// Every process below `pid`, each after its parent: what a daemon stuck

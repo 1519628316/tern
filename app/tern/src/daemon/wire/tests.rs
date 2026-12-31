@@ -764,6 +764,8 @@ fn every_message_round_trips_through_a_frame() {
 		Reply::KeepOpen { pane: 2, on: true },
 		Reply::PasswordInput { pane: 2, on: true },
 		Reply::PasswordInput { pane: 2, on: false },
+		Reply::Foreground { pane: 2, program: Some(String::from("nvim")) },
+		Reply::Foreground { pane: 2, program: None },
 		Reply::Tmux { pane: 2, view: None },
 		Reply::Tmux {
 			pane: 2,
@@ -954,6 +956,7 @@ fn every_message_round_trips_through_a_frame() {
 			| Reply::Failed { pane, .. }
 			| Reply::KeepOpen { pane, .. }
 			| Reply::PasswordInput { pane, .. }
+			| Reply::Foreground { pane, .. }
 			| Reply::Tmux { pane, .. }
 			| Reply::LensView { pane, .. }
 			| Reply::Synced { pane, .. } => Some(Route::Pane(*pane)),

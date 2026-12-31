@@ -631,6 +631,8 @@ impl Daemon {
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,
+			front: None,
+			front_due: false,
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
 			cc: None,
 			limits: None,

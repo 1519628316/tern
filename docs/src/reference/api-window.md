@@ -1796,10 +1796,35 @@ trees, not the TSP trees returned by `surface`.
 `pane` and `panes` include window-only kind/tab/focused/floating/parked/busy/at_prompt,
 current `running = {line, ms}`, `last = {line, status, took_ms}`, exited/error/alert,
 browser URL, native path and plugin block kind. Host `tern.pane.list` stays unchanged.
-Inspection supplies `program`, `busy`, `at_prompt`, `running`, `last` and `exited`
-only for `kind = "terminal" | "agent"`; they are absent for every other kind,
-including native and plugin blocks. `tern.chrome.status` keeps its existing
+Inspection supplies `program`, `foreground_program`, `busy`, `at_prompt`, `running`,
+`last` and `exited` only for `kind = "terminal" | "agent"`; they are absent for every
+other kind, including native and plugin blocks. `tern.chrome.status` keeps its existing
 `StatusPaneInfo` payload, including the backing `program` and `busy` for all kinds.
+
+`program` is what the pane was started with. `foreground_program` is the name of the
+program in front of its terminal now: `nvim` while Neovim runs, `fish` at a fish
+prompt. Reading it starts no process, so a key binding can decide with it:
+
+```luau
+local pane = cx.session:pane("@focused")
+if pane and (pane.foreground_program or pane.program) == "nvim" then
+	-- hand the key to Neovim
+end
+```
+
+- A shell waiting on one command in its own process group, as in
+  `fish -ic 'nvim init.lua; exit'`, reports the command, not the shell.
+- It is `nil` when the program cannot be told: a shell has several commands in its
+  process group, a pipeline's first program has ended, the program exited or the
+  pane sleeps, right after a pane opens, on Windows hosts, and on hosts running an
+  older Tern. Treat `nil` as unknown, not as a shell.
+- Only shells are looked through. A program that starts another one in front of it
+  reports its own name: `git` while `git commit` runs an editor, and `sudo`, `ssh` or
+  `tmux` for what runs inside them.
+- It is a process name without directory or arguments, so an alias reports what it
+  runs. Linux cuts names at 15 characters.
+- It follows the terminal with a short delay: about 0.2 seconds after the program
+  writes, up to 2 seconds for one that writes nothing.
 
 `read` returns `{kind, info, ...}` using each block's actual model: terminal lines
 (including TSP surfaces), plugin text, browser URL/title/loading/history, file text

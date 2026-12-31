@@ -93,6 +93,12 @@ pub(super) struct Pane {
 	/// Whether its windows were last told its program waits for a password
 	/// ([`Reply::PasswordInput`]); `None` until they were told at all.
 	pub(super) password:      Option<bool>,
+	/// The program in front of its terminal, as its windows were last told
+	/// ([`Reply::Foreground`]).
+	pub(super) front:         Option<String>,
+	/// It wrote since [`Self::front`] was read: another program may have
+	/// come in front ([`Daemon::check_fronts`]).
+	pub(super) front_due:     bool,
 	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
 	/// structure, state file, plugin or event names it, and only windows
 	/// at [`wire::TMUX_LEVEL`] get it.
@@ -211,6 +217,12 @@ impl Pane {
 	/// Whether its program, still running, waits for a password.
 	pub(super) fn password_input(&self) -> bool {
 		self.open && self.exited.is_none() && self.term.password_input()
+	}
+
+	/// Whether the processes in front of its terminal are read here
+	/// ([`process::front`]): a user's pane running a program on this machine.
+	pub(super) const fn reads_front(&self) -> bool {
+		process::FOLLOWS && self.plugin.is_none() && self.shadow.is_none() && self.exited.is_none()
 	}
 
 	/// Whether it follows where its program works ([`Pane::moved_to`]): it

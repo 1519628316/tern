@@ -340,6 +340,8 @@ impl Daemon {
 				moved_to: None,
 				tmux: super::FollowedTmux::default(),
 				password: None,
+				front: None,
+				front_due: false,
 				shadow: None,
 				cc: None,
 				seq,

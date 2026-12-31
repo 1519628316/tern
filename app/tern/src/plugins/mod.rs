@@ -1296,6 +1296,9 @@ pub struct PaneInput {
 	pub cwd:       String,
 	/// Its program.
 	pub program:   String,
+	/// The program in front of its terminal
+	/// ([`Session::foreground_program`]).
+	pub front:     Option<String>,
 	/// Its title.
 	pub title:     String,
 	/// Whether the block reports work in progress.
@@ -1381,6 +1384,7 @@ impl PaneInput {
 			pane: pane.id,
 			cwd: pane.dir.path.to_string_lossy().into_owned(),
 			program: pane.program_name(),
+			front: session.foreground_program(pane),
 			title: pane.label(),
 			busy: pane.busy(),
 			kind: crate::view::read::kind(pane),
@@ -1411,7 +1415,8 @@ impl PaneInput {
 	/// The existing status formatter payload with native ids.
 	pub fn value(&self) -> serde_json::Value {
 		serde_json::json!({
-			"pane": self.pane, "cwd": self.cwd, "program": self.program, "title": self.title,
+			"pane": self.pane, "cwd": self.cwd, "program": self.program,
+			"foreground_program": self.front, "title": self.title,
 			"kind": self.kind, "tab": self.tab, "focused": self.focused, "floating": self.floating,
 			"parked": self.parked, "busy": self.busy, "at_prompt": self.at_prompt,
 			"running": self.running.as_ref().map(|(line, started)| serde_json::json!({
@@ -1429,7 +1434,9 @@ impl PaneInput {
 		if !matches!(self.kind, "terminal" | "agent")
 			&& let Some(fields) = value.as_object_mut()
 		{
-			for key in ["program", "at_prompt", "running", "last", "busy", "exited"] {
+			for key in
+				["program", "foreground_program", "at_prompt", "running", "last", "busy", "exited"]
+			{
 				fields.remove(key);
 			}
 		}

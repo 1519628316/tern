@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Window plugins can tell which program is in front in a terminal, such as `nvim` started from a shell: `foreground_program` on `cx.session:pane()` (macOS and Linux hosts)
+
 ## 1.0.8
 
 ### Breaking Changes

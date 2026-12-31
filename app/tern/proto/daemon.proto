@@ -1837,6 +1837,12 @@ message Reply {
     uint64 pane = 1;
     bool on = 2;
   }
+  // The program in front of a pane's terminal, past a shell waiting on it,
+  // on sync and changes (level 106); without a `program`, it cannot be told.
+  message Foreground {
+    uint64 pane = 1;
+    optional string program = 2;
+  }
   // What the tmux client running in pane `pane` shows (level 32); without a
   // `view`, no tmux client runs there any more.
   message Tmux {
@@ -2181,6 +2187,8 @@ message Reply {
     PluginAnswer plugin_answer = 75;
     // Level 96.
     Viewers viewers = 76;
+    // Level 106.
+    Foreground foreground = 77;
   }
   // 59: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 17, 21, 59;

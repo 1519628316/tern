@@ -196,15 +196,16 @@ const IDLE_EXIT: Duration = Duration::from_secs(10);
 const FIRST_CLIENT: Duration = Duration::from_secs(60);
 /// How often the daemon checks that its socket is still its own.
 const CLAIM_CHECK: Duration = Duration::from_secs(1);
-/// How often panes running a command read where their programs work, and
-/// panes with a tmux client in front ask its server where its pane works
-/// ([`Daemon::follow_dirs`]).
+/// How often every pane's foreground program is read, panes running a
+/// command read where their programs work, and panes with a tmux client in
+/// front ask its server where its pane works ([`Daemon::follow_dirs`]).
 const FOLLOW_EVERY: Duration = Duration::from_secs(2);
 /// How often, while a window is attached, the panes are checked for a
-/// program waiting for a password ([`Daemon::check_passwords`]): nothing
-/// signals a terminal turning its echo off.
+/// program waiting for a password ([`Daemon::check_passwords`]), and those
+/// that wrote for another program in front ([`Daemon::check_fronts`]):
+/// nothing signals a terminal turning its echo off or changing hands.
 #[cfg(unix)]
-const PASSWORD_EVERY: Duration = Duration::from_millis(200);
+const TERMINALS_EVERY: Duration = Duration::from_millis(200);
 /// The id block each window gets (see [`Reply::Welcome`]).
 const ID_BLOCK: u64 = 1 << 32;
 /// The snapshot size past which an older network window gets the screen
@@ -1557,6 +1558,38 @@ impl Daemon {
 		}
 	}
 
+	/// Tells windows which program came in front of the panes that wrote
+	/// since the last look. A program taking over the terminal nearly always
+	/// writes, so quiet panes wait for [`Daemon::follow_dirs`].
+	#[cfg(unix)]
+	fn check_fronts(&mut self) {
+		let due: Vec<(u64, Option<u32>)> = self
+			.panes
+			.iter_mut()
+			.filter_map(|(&id, p)| {
+				let due = std::mem::take(&mut p.front_due) && p.reads_front();
+				due.then(|| (id, process::front(&p.term)))
+			})
+			.collect();
+		for (id, front) in due {
+			self.tell_front(id, front);
+		}
+	}
+
+	/// Tells pane `id`'s windows the program process `front` runs, now in
+	/// front of its terminal ([`Reply::Foreground`]), when that changed since
+	/// they were last told.
+	fn tell_front(&mut self, id: u64, front: Option<u32>) {
+		let program = front.and_then(process::program);
+		let Some(pane) = self.panes.get_mut(&id).filter(|p| p.front != program) else {
+			return;
+		};
+		pane.front.clone_from(&program);
+		self.tell_pane_at(id, &Reply::Foreground { pane: id, program }, |level| {
+			level >= wire::FOREGROUND_LEVEL
+		});
+	}
+
 	/// A window is attached: someone hears about the panes.
 	#[cfg(unix)]
 	fn watched(&self) -> bool {
@@ -1611,7 +1644,7 @@ impl Daemon {
 			// A daemon nobody watches does not poll the panes' terminals.
 			#[cfg(unix)]
 			let timeout = if self.watched() {
-				let left = PASSWORD_EVERY.saturating_sub(asked.elapsed()).as_millis();
+				let left = TERMINALS_EVERY.saturating_sub(asked.elapsed()).as_millis();
 				timeout.min(i32::try_from(left).unwrap_or(i32::MAX))
 			} else {
 				timeout
@@ -1674,8 +1707,9 @@ impl Daemon {
 			self.sweep_notebooks();
 			self.sweep_sqlites(Instant::now());
 			#[cfg(unix)]
-			if asked.elapsed() >= PASSWORD_EVERY && self.watched() {
+			if asked.elapsed() >= TERMINALS_EVERY && self.watched() {
 				self.check_passwords();
+				self.check_fronts();
 				asked = Instant::now();
 			}
 			self.answer_waits();
@@ -1903,6 +1937,7 @@ impl Daemon {
 		self.saves.dirty = true;
 		pane.state_dirty = true;
 		pane.wrote_at = Instant::now();
+		pane.front_due = true;
 		let (events, hooks, observed, resume_changed, sleep_changed) = answer(id, pane);
 		// Nobody hears of a mirror: its program is the tmux pane's.
 		let (events, hooks, observed) = if shadow {
@@ -2138,7 +2173,8 @@ impl Daemon {
 		}
 	}
 
-	/// Follows tmux clients in front of the panes' shells
+	/// Follows the programs in front of the panes' terminals
+	/// ([`Daemon::tell_front`]), tmux clients among them
 	/// ([`Daemon::follow_tmux`]), and where the programs of the panes
 	/// running a command work ([`Daemon::follow_dir`]); the tmux sessions
 	/// watched are queried again ([`Daemon::tmux_sweep`]). Where neither can
@@ -2146,15 +2182,15 @@ impl Daemon {
 	/// process in front would cost a snapshot of the whole system per pane,
 	/// on the loop that carries keys to the panes.
 	fn follow_dirs(&mut self) {
-		let ids: Vec<u64> = self
+		let fronts: Vec<(u64, Option<u32>)> = self
 			.panes
 			.iter()
-			.filter(|_| process::FOLLOWS)
-			.filter(|(_, p)| p.plugin.is_none() && p.shadow.is_none() && p.exited.is_none())
-			.map(|(&id, _)| id)
+			.filter(|(_, p)| p.reads_front())
+			.map(|(&id, p)| (id, process::front(&p.term)))
 			.collect();
-		for id in ids {
-			if !self.follow_tmux(id) {
+		for (id, front) in fronts {
+			self.tell_front(id, front);
+			if !self.follow_tmux(id, front) {
 				self.follow_dir(id);
 			}
 		}
@@ -2211,12 +2247,12 @@ impl Daemon {
 		}
 	}
 
-	/// Follows a tmux client in front of pane `id`'s shell into the
-	/// directory of the tmux pane it shows, asking its server on a thread of
-	/// its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it left,
-	/// tells the shell's own directory again and stops watching for it
+	/// Follows a tmux client in front of pane `id`'s shell (process `front`)
+	/// into the directory of the tmux pane it shows, asking its server on a
+	/// thread of its own ([`Note::Tmux`], [`Daemon::tmux_answered`]); once it
+	/// left, tells the shell's own directory again and stops watching for it
 	/// ([`Daemon::tmux_unhost`]). True while one is in front.
-	fn follow_tmux(&mut self, id: u64) -> bool {
+	fn follow_tmux(&mut self, id: u64, front: Option<u32>) -> bool {
 		// A `tmux -CC` client's session shows as tabs, not over its pane.
 		if self.is_gateway(id) {
 			return true;
@@ -2224,13 +2260,7 @@ impl Daemon {
 		let Some(pane) = self.panes.get_mut(&id) else {
 			return false;
 		};
-		let client = pane
-			.term
-			.foreground_pgid()
-			.and_then(|g| u32::try_from(g).ok())
-			.and_then(process::worker)
-			.and_then(tmux::client);
-		let Some(client) = client else {
+		let Some(client) = front.and_then(tmux::client) else {
 			if pane.tmux.dir.take().is_some() {
 				let dir = pane.dir().to_string_lossy().into_owned();
 				tracing::debug!(id, dir = %dir, "tmux left the pane; back to its shell's directory");
@@ -2359,6 +2389,7 @@ impl Daemon {
 					"pane process exited"
 				);
 				pane.exited = Some(status);
+				pane.front = None;
 				pane.state_dirty = true;
 				pane.open = false;
 				pane.attention.ended();
@@ -4139,6 +4170,15 @@ impl Daemon {
 				framed(&Reply::SleepState { pane, can_sleep, keep_awake }).map(SharedFrame::from),
 			);
 		}
+		// Its changes are not in the replay log: the program in front now
+		// comes with every sync.
+		if client.conn.version >= wire::FOREGROUND_LEVEL
+			&& let Some(program) = p.front.clone()
+		{
+			frames.extend(
+				framed(&Reply::Foreground { pane, program: Some(program) }).map(SharedFrame::from),
+			);
+		}
 		let synced = Reply::Synced {
 			pane,
 			seq: p.seq,
@@ -4401,6 +4441,8 @@ impl Daemon {
 			moved_to: None,
 			tmux: FollowedTmux::default(),
 			password: None,
+			front: None,
+			front_due: false,
 			shadow: None,
 			cc: None,
 			limits: spawn.limits,

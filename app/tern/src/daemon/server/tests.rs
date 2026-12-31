@@ -4601,6 +4601,82 @@ fn a_password_prompt_at_the_end_of_a_long_burst_reaches_the_windows() {
 	daemon.note(Note::Request(1, Request::Kill { pane }));
 }
 
+/// A shell that keeps its command in its own process group (`-c`): windows
+/// hear of the command once it writes and of the shell once it is back, one
+/// attaching meanwhile with its sync, and an older one never.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn windows_hear_which_program_is_in_front_of_a_pane() {
+	let run = tempfile::tempdir().expect("run dir");
+	let (wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let window = welcomed(&mut daemon, 1);
+	let old = hello_at(&mut daemon, 2, wire::FOREGROUND_LEVEL - 1);
+	heard(&old);
+	let pane = 5;
+	daemon.note(Note::Request(
+		1,
+		Request::Spawn(Spawn {
+			pane,
+			cwd: run.path().to_string_lossy().into_owned(),
+			program: String::from("/bin/sh"),
+			args: ["-c", "cat; printf back; read l"]
+				.map(String::from)
+				.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: true,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		}),
+	));
+	// Only what the pane wrote has its terminal looked at again.
+	let until = |daemon: &mut Daemon, rx: &Frames, id, done: &dyn Fn(Option<&str>) -> bool| {
+		let deadline = Instant::now() + Duration::from_secs(20);
+		loop {
+			if let Ok(note) = wakeup.rx.recv_timeout(Duration::from_millis(20)) {
+				daemon.note(note);
+			}
+			daemon.check_fronts();
+			let told = applied(daemon, rx, id).into_iter().any(
+				|reply| matches!(reply, Reply::Foreground { pane: 5, program } if done(program.as_deref())),
+			);
+			if told {
+				return;
+			}
+			assert!(Instant::now() < deadline, "not told; in front: {:?}", daemon.panes[&pane].front);
+		}
+	};
+	daemon.request(1, Request::Input { pane, bytes: Bytes::from_static(b"hi\r") });
+	until(&mut daemon, &window, 1, &|program| program == Some("cat"));
+
+	let late = welcomed(&mut daemon, 3);
+	let epoch = daemon.epoch;
+	let replies = synced(&mut daemon, &late, 3, pane, epoch, None);
+	assert!(
+		matches!(&replies[..], [
+			Reply::Snapshot { .. },
+			Reply::PasswordInput { .. },
+			..,
+			Reply::Foreground { program: Some(program), .. },
+			Reply::Synced { .. },
+		] if program == "cat"),
+		"{replies:?}"
+	);
+
+	daemon.request(1, Request::Input { pane, bytes: Bytes::from_static(b"\x04") });
+	until(&mut daemon, &window, 1, &|program| program.is_some_and(|p| p != "cat"));
+
+	let epoch = daemon.epoch;
+	let mut older = synced(&mut daemon, &old, 2, pane, epoch, None);
+	older.extend(applied(&mut daemon, &old, 2));
+	assert!(!older.iter().any(|r| matches!(r, Reply::Foreground { .. })), "{older:?}");
+	daemon.note(Note::Request(1, Request::Kill { pane }));
+}
+
 #[cfg(unix)]
 #[test]
 fn a_window_attaching_gets_a_quiet_programs_timers_as_they_are_now() {
@@ -5270,6 +5346,8 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		moved_to: None,
 		tmux: FollowedTmux::default(),
 		password: None,
+		front: None,
+		front_due: false,
 		shadow: None,
 		cc: None,
 		limits: None,

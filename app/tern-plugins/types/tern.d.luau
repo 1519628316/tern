@@ -1004,6 +1004,9 @@ export type PaneInfo = {
 	cwd: string?,
 	--- Window inspection: program only for terminal/agent; host listing always supplies it.
 	program: string?,
+	--- Window terminal/agent only: name of the program in front of the terminal now (`nvim`), the shell's own at its
+	--- prompt; nil when it cannot be told.
+	foreground_program: string?,
 	--- Pane title.
 	title: string,
 	--- Window terminal/agent only: whether the program reports work in progress.
