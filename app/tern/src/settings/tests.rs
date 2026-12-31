@@ -278,6 +278,7 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		font_size: 15,
 		widgets: crate::widgets::classic(),
 		overscroll: false,
+		confirm_quit: false,
 		native_prompt: false,
 		prompt_style: PromptStyle::Starship,
 		prompt_parts: Parts {

@@ -9,16 +9,17 @@
 //! blocks it held when locked, with a toast. Otherwise
 //! [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
 //! says whether a dialog ([`super::ask::close`]) asks first: never,
-//! when a program other than an idle shell would end, or always. Closing a
+//! when a program other than an idle shell is busy, or always. Closing a
 //! window while others stay open ends its programs, unless someone views
 //! them in a window elsewhere (the dialog says which), and it does not come
 //! back ([`super::windows::close`]), so a locked session refuses it too;
 //! closing the last window quits the app, whose programs keep running in
-//! the daemon for the next launch, so the lock leaves it alone. The
-//! confirmation applies either way, to quitting (⌘Q, Quit Tern) too
-//! ([`quit`]). SQLite blocks with
-//! unwritten changes (or in-memory data) ask Write / Discard / Cancel before
-//! any of these, the window and quitting included
+//! the daemon for the next launch, so the lock leaves it alone. Turning off
+//! [`Settings::confirm_quit`](crate::settings::Settings::confirm_quit) skips
+//! the program question only when quitting or closing a window leaves all
+//! programs running. SQLite blocks with unwritten changes (or in-memory
+//! data) ask Write / Discard / Cancel before any of these, the window and
+//! quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
 //! / Don't Save / Cancel the same way (`super::notebook::guard_close`).
 //! Quitting asks about those of every window ([`super::windows::quit`]).
@@ -105,8 +106,8 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	if super::notebook::guard_close(app, target) {
 		return Closing::Asking;
 	}
-	let running = running(app, target);
-	if asks(app.session.settings.confirm_close, running.len()) {
+	let quitting = target == Target::Window && !super::windows::close_ends_sessions(app);
+	if let Some(running) = confirmation(app, target, quitting) {
 		super::ask::close(app, vec![target], &running);
 		Closing::Asking
 	} else if perform(app, target) {
@@ -178,19 +179,33 @@ pub fn close_tabs(app: &mut Tern, ids: &[u64]) -> Closing {
 	}
 }
 
-/// Whether a message box asks before quitting.
-///
-/// Quitting (⌘Q, Quit Tern in the menus and the palette) was asked, its
-/// unsaved databases and notebooks settled; the box asks first, as closing
-/// the last window does ([`close`]), per
-/// [`Settings::confirm_close`](crate::settings::Settings::confirm_close)
-/// and the window's busy programs. Its answer quits
-/// ([`super::ask::quit_tern`]).
-pub fn quit(app: &mut Tern) -> bool {
-	let running = running(app, Target::Window);
-	if !asks(app.session.settings.confirm_close, running.len()) {
-		return false;
+/// Programs to ask about. Quit leaves every window in the daemon, even
+/// when closing just the requesting window would end its sessions.
+fn confirmation(app: &Tern, target: Target, quitting: bool) -> Option<Vec<String>> {
+	let policy = app.session.settings.confirm_close;
+	if policy == ConfirmClose::Never {
+		return None;
 	}
+	if !app.session.settings.confirm_quit && target == Target::Window {
+		let keeps = if quitting {
+			app.session.attached()
+		} else {
+			app.session.close_fate().ends.is_empty()
+		};
+		if keeps {
+			return None;
+		}
+	}
+	let running = running(app, target);
+	asks(policy, running.len()).then_some(running)
+}
+
+/// Whether Quit asks about busy programs, after the unsaved databases
+/// and notebooks have been settled.
+pub fn quit(app: &mut Tern) -> bool {
+	let Some(running) = confirmation(app, Target::Window, true) else {
+		return false;
+	};
 	super::ask::quit_tern(app, &running);
 	true
 }

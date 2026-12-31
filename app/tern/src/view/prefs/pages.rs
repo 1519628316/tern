@@ -1165,6 +1165,17 @@ pub fn sessions(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.confirm_close,
 		|s, v| s.confirm_close = v,
 	);
+	#[cfg(desktop)]
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.confirm_before_quitting"),
+		&stencil_i18n::tr!("prefs.pages.confirm_before_quitting_hint"),
+		|s| s.confirm_quit,
+		|s, v| s.confirm_quit = v,
+	);
 	switch(
 		doc,
 		prefs,

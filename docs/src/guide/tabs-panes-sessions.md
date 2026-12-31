@@ -185,11 +185,17 @@ at once.
 
 ## The session daemon
 
-Your programs run in Tern's session daemon, not in the window. Closing a
-window or quitting Tern leaves them running, and the next window brings the
-sessions back with their screens and scrollback. Closing a block, tab or
-session is what ends its programs; Settings › Sessions › Closing › Confirm
-before closing sets when Tern asks first.
+Quitting Tern or closing the last window leaves your programs running in
+the session daemon. The next launch brings the sessions back with their
+screens and scrollback. Closing one of several windows ends its programs
+unless another window keeps them running.
+
+By default, **Confirm before closing** in Settings › Sessions › Closing
+also applies when you quit. When quitting or closing a window leaves all
+programs running, check **Don't ask again** and confirm to skip future
+prompts. To bring them back, turn on **Confirm before quitting** in the
+same settings. Your closing rule still applies when programs would stop.
+Tern still asks about unsaved notebooks and databases.
 
 Settings › Sessions › Daemon shows whether the daemon runs. There:
 

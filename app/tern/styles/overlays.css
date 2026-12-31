@@ -1835,6 +1835,14 @@
 		&:-stencil-backdrop-busy:focus {
 			box-shadow: var(--modal-shadow-busy);
 		}
+		.tn-ask-check {
+			justify-content: center;
+			html.tn-phone & {
+				justify-content: flex-start;
+				min-height: 44px;
+				font-size: var(--tp-sub);
+			}
+		}
 		/* a header icon tile is neutral; only warn and danger icons carry color */
 		.mdl-ic:not(.warn, .danger, .bad) {
 			background: var(--fill-2);
