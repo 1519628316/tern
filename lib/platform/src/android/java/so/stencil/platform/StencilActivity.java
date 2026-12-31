@@ -34,6 +34,7 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.MotionEvent;
+import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -50,6 +51,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.view.inputmethod.SurroundingText;
 import android.view.inputmethod.TextAttribute;
 import android.view.inputmethod.TextSnapshot;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
 import android.widget.Magnifier;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -57,14 +60,15 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.HashSet;
 
 /**
- * NativeActivity's surface and input queue, with an editor only for IME input, the
- * edit menu and loupe, and a pre-draw gate that keeps the launch screen until the
- * first native frame presented. Native code posts the app's notifications through
+ * NativeActivity's surface and input queue, with web pages over the surface, an
+ * editor only for IME input, the edit menu and loupe, and a pre-draw gate keeping
+ * the launch screen until the first native frame presented. Native code posts notifications through
  * it (StencilNotifications) and hears their taps and buttons from it; it asks for
  * the push service's token and keeps the keys of pushed notifications through it
  * too (PushStore), and shows each host's live update through it (LiveUpdate),
@@ -120,6 +124,9 @@ public final class StencilActivity extends NativeActivity {
     private boolean presented;
     private EditorView editor;
     private View nativeContent;
+    private SurfaceView nativeSurface;
+    FrameLayout surfaceStack;
+    private final WebViews webViews = new WebViews(this);
     // Native code registered nativeOpenUrl and nativeReceived (UI thread only);
     // until then, the launch link and the shares copied, oldest first, wait here.
     private boolean nativeReady;
@@ -168,6 +175,10 @@ public final class StencilActivity extends NativeActivity {
 
     private static native void nativeInsets(
             boolean keyboardVisible, int backGestureLeft, int backGestureRight);
+
+    static native void nativeWebEvent(long id, int kind, String value, double a, double b);
+
+    static native void nativeWebSnapshot(long id, int width, int height, int stride, ByteBuffer rgba);
 
     private static native void nativeOpenUrl(String url);
 
@@ -229,6 +240,7 @@ public final class StencilActivity extends NativeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        WebProfiles.onStartup();
         View decor = getWindow().getDecorView();
         decor.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override
@@ -244,9 +256,34 @@ public final class StencilActivity extends NativeActivity {
         });
         ViewGroup content = findViewById(android.R.id.content);
         nativeContent = content.getChildAt(0);
+        // With takeSurface(this), Android skips drawing the entire view tree. Give
+        // NativeActivity the same full-window surface via a SurfaceView instead.
+        // Its original content still reports the inset rect and owns no pixels;
+        // the native queue still gets first refusal on every gesture.
+        getWindow().takeSurface(null);
+        // Let the surface's background show beneath the system bar icons.
+        getWindow().setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        nativeSurface = new SurfaceView(this);
+        nativeSurface.getHolder().addCallback(this);
+        surfaceStack = new FrameLayout(this);
+        surfaceStack.setMotionEventSplittingEnabled(false);
+        surfaceStack.addView(nativeSurface);
+        ((ViewGroup) decor).addView(surfaceStack,
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+
         editor = new EditorView();
-        // Do not replace NativeActivity's content view or take its surface/input queue.
         addContentView(editor, new ViewGroup.LayoutParams(1, 1));
+        // Native focus changes may arrive before the page lets go of the IME.
+        decor.getViewTreeObserver().addOnGlobalFocusChangeListener((before, after) -> {
+            if (before == editor && after instanceof WebView) {
+                // Dismiss the address keyboard before WebView handles the tap.
+                // A tap on a page field can then request its own keyboard.
+                inputMethodManager().hideSoftInputFromWindow(editor.getWindowToken(), 0);
+            } else if (before instanceof WebView && !surfaceStack.hasFocus()) {
+                editor.post(() -> applyTextInput(false));
+            }
+        });
         editor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
             WindowInsets insets = editor.getRootWindowInsets();
             boolean keyboard = insets != null && (Build.VERSION.SDK_INT >= 30
@@ -1311,9 +1348,8 @@ public final class StencilActivity extends NativeActivity {
                 return;
             }
             if (loupe == null) {
-                View decor = getWindow().getDecorView();
-                loupe = Build.VERSION.SDK_INT >= 29 ? new Magnifier.Builder(decor).build()
-                        : newMagnifier(decor);
+                loupe = Build.VERSION.SDK_INT >= 29 ? new Magnifier.Builder(nativeSurface).build()
+                        : newMagnifier(nativeSurface);
             }
             loupe.show(x, y);
         } catch (RuntimeException e) {
@@ -1393,6 +1429,12 @@ public final class StencilActivity extends NativeActivity {
     }
 
     private void applyTextInput(boolean restart) {
+        if (surfaceStack.hasFocus()) {
+            // The page owns its own input connection, even if the native field
+            // just blurred and would normally dismiss the keyboard.
+            editor.setFocusable(false);
+            return;
+        }
         InputMethodManager manager = inputMethodManager();
         if (inputEnabled) {
             if (restart || !editor.hasFocus()) {
@@ -1439,16 +1481,19 @@ public final class StencilActivity extends NativeActivity {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        webViews.setPaused(false);
     }
 
     @Override
     protected void onPause() {
         resumed = false;
+        webViews.setPaused(true);
         super.onPause();
     }
 
     @Override
     protected void onDestroy() {
+        webViews.destroyAll();
         if (editor != null) {
             editor.cancelConnection();
         }
@@ -1531,7 +1576,8 @@ public final class StencilActivity extends NativeActivity {
                 // while the native field stays focused. Restore it after layout,
                 // without showing a keyboard the user may have just dismissed.
                 post(() -> {
-                    if (inputEnabled && hasWindowFocus() && !hasFocus()) {
+                    if (inputEnabled && hasWindowFocus() && !hasFocus()
+                            && !surfaceStack.hasFocus()) {
                         focusEditor(inputMethodManager());
                     }
                 });

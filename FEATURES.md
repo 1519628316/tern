@@ -112,7 +112,7 @@ Every block opens beside the focused one and splits, tabs, floats and parks like
 Details worth knowing:
 
 - **Screen sharing** captures with ScreenCaptureKit (macOS), DXGI desktop duplication (Windows), MIT-SHM and XDamage (X11) or the desktop portal over PipeWire (Wayland). Tiles go lossless (LZ4) or as JPEG for photographic tiles, under credit-based flow control so a slow link gets fewer, newer frames ([`lib/screen/src/lib.rs`](lib/screen/src/lib.rs)).
-- **Browser blocks** use the system engine: `WKWebView` on macOS, WebView2 on Windows, WPE WebKit or WebKitGTK 4.1 on Linux ([`lib/platform/src/webview.rs`](lib/platform/src/webview.rs)). Agents and `tern browser` drive them, in a profile of their own.
+- **Browser blocks** use the system engine: `WKWebView` on macOS and iOS, WebView2 on Windows, WPE WebKit or WebKitGTK 4.1 on Linux, and Android WebView on Android ([`lib/platform/src/webview.rs`](lib/platform/src/webview.rs)). On desktop, agents and `tern browser` drive them in a profile of their own. On Android, pages use the phone's network. Embedded pages in agent replies use separate temporary profiles.
 - **Canvas records** are the unit of persistence, undo and sync, so replicas merge by record ([`lib/canvas/src/lib.rs`](lib/canvas/src/lib.rs)). Rough strokes snap into clean shapes; Apple Pencil Pro squeeze opens a tool palette.
 - **Notebooks** read and write nbformat 4 byte for byte as Jupyter does, and export to Python scripts, Markdown and HTML ([`lib/notebook/src/lib.rs`](lib/notebook/src/lib.rs)).
 

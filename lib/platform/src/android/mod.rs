@@ -45,8 +45,9 @@
 //! activity's resume, pause and stop are the app's phases ([`AppPhase`]).
 //! An open dialog is the system's photo picker, camera app or document
 //! picker, answered with contents instead of paths (`picker`). There is no
-//! native menu sheet, save dialog, message box, web view or accessibility
-//! adapter yet. The back camera streams through camera2 (`crate::camera`).
+//! native menu sheet, save dialog, message box or accessibility adapter
+//! yet. Android `WebView`s sit above the native surface (`webview`). The
+//! back camera streams through camera2 (`crate::camera`).
 
 #[cfg(feature = "associations")]
 pub mod associations;
@@ -82,6 +83,8 @@ mod share;
 #[cfg(feature = "spelling")]
 pub mod spelling;
 pub mod storage;
+#[cfg(feature = "webview")]
+mod webview;
 
 use std::{
 	cell::{Cell, RefCell},
@@ -603,6 +606,10 @@ impl Looper {
 		self.release_edge();
 		self.text_input();
 		self.arrivals();
+		#[cfg(feature = "webview")]
+		while let Some(event) = self.host.webviews.next() {
+			self.dispatch(event);
+		}
 		if self.state.ime.memory_short() {
 			self.low_memory();
 		}
@@ -847,6 +854,13 @@ impl Looper {
 		if !self.attached || self.reported == Some(geometry) {
 			return;
 		}
+		#[cfg(feature = "webview")]
+		if self
+			.reported
+			.is_none_or(|(_, old, density)| old[..2] != geometry.1[..2] || density != scale)
+		{
+			self.host.webviews.reposition(&self.state);
+		}
 		self.reported = Some(geometry);
 		self.app.resized(&mut self.host, size.as_size(), scale);
 		self.frame();
@@ -1040,6 +1054,10 @@ impl Looper {
 		self.text_input();
 		let taken = match event {
 			InputEvent::MotionEvent(motion) => {
+				#[cfg(feature = "webview")]
+				if self.host.webviews.takes_motion(&self.state, motion) {
+					return InputStatus::Unhandled;
+				}
 				match motion.action() {
 					MotionAction::Down => self.state.hide_edit_menu(),
 					MotionAction::Move => self.state.moves.moved(now()),
@@ -1054,6 +1072,14 @@ impl Looper {
 				true
 			},
 			InputEvent::KeyEvent(key) => {
+				#[cfg(feature = "webview")]
+				if self
+					.host
+					.webviews
+					.takes_key(key.key_code(), key.meta_state())
+				{
+					return InputStatus::Unhandled;
+				}
 				let time = key.event_time() as f64 / 1e9;
 				self.state.event_time.set(Some(time));
 				let state = Rc::clone(&self.state);

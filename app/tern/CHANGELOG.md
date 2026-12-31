@@ -168,6 +168,10 @@ versions (`src/changelog.rs`).
 - Custom language server commands can start with `~/` to run a server installed in your home folder on the file’s host
 - **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP or SOCKS5 proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
 
+#### iOS & Android
+
+- Browser blocks and web pages in agent replies now open inside Tern on Android
+
 ### Changed
 
 - **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)

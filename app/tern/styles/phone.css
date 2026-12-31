@@ -198,6 +198,8 @@
 			flex: 1000 1 120px;
 			min-width: 120px;
 			min-height: 44px;
+			max-height: 100%;
+			overflow: hidden;
 			display: flex;
 			flex-direction: column;
 			justify-content: center;

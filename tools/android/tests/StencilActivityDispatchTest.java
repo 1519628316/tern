@@ -12,6 +12,19 @@ public final class StencilActivityDispatchTest {
 
     private StencilActivityDispatchTest() {}
 
+    private static void checkSnapshotSize() {
+        int width = WebViews.snapshotExtent(1440, 3000);
+        int height = WebViews.snapshotExtent(3000, 1440);
+        if (height >= 3000 || Math.abs(width - height * 1440.0 / 3000) > 0.5) {
+            throw new AssertionError("Large page lost its aspect ratio: " + width + "x" + height);
+        }
+        if (WebViews.snapshotExtent(320, 480) != 320
+                || WebViews.snapshotExtent(1, Integer.MAX_VALUE) != 1
+                || WebViews.snapshotExtent(Integer.MAX_VALUE, 1) != height) {
+            throw new AssertionError("Small or very narrow page scaled incorrectly");
+        }
+    }
+
     /**
      * A terminal whose input takes no input method asks for raw keys: a visible
      * password (keyboards commit each key, suggest nothing), or key events alone where
@@ -72,7 +85,21 @@ public final class StencilActivityDispatchTest {
                 throw new AssertionError("Selection reached the wrong JNI boundary", cause);
             }
         }
+        checkSnapshotSize();
         checkInputTypes();
+        // Direct WebView.loadUrl calls do not go through the navigation delegate.
+        for (String url : new String[] {"JaVaScRiPt:alert(1)", "file:///data/local/tmp/file",
+                "content://provider/private", "intent://example.com", "data:application/pdf,abc"}) {
+            if (WebViews.allowed(url)) {
+                throw new AssertionError("Unsafe page accepted: " + url);
+            }
+        }
+        for (String url : new String[] {"https://example.org/", "about:blank",
+                "data:text/html;charset=utf-8,%3Cp%3EHello"}) {
+            if (!WebViews.allowed(url)) {
+                throw new AssertionError("Valid page rejected: " + url);
+            }
+        }
         System.out.println("Android IME dispatch regression passed");
     }
 }

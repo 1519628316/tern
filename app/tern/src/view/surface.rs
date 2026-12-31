@@ -3492,6 +3492,12 @@ pub fn leave_web(app: &mut Tern) -> bool {
 		.surfaces_only_mut(id)
 		.is_some_and(|views| views.blur_web(ui));
 	if left {
+		// Tapping the page disengages a phone's composer. Escape is an
+		// explicit handoff: the next physical key belongs to the transcript.
+		if super::phone::client(app) {
+			super::softkeys::resume(app, true);
+			super::stage::focus_grid(app);
+		}
 		app.render();
 	}
 	left

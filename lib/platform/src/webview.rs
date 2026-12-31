@@ -11,7 +11,8 @@
 //! in an `ABHost` child process of the app; started with
 //! `STENCIL_WEBKIT=wpe`: the same, the engine in the app's process),
 //! Windows a `WebView2` controller in a
-//! child window, Linux a WPE WebKit page (the installed one when there is
+//! child window, Android a `WebView` above the activity's `SurfaceView`,
+//! Linux a WPE WebKit page (the installed one when there is
 //! one, else the system's, else WebKitGTK 4.1's, rendered
 //! offscreen; each loaded at run time) on subsurfaces of the
 //! window, the web an `<iframe>` over the canvas (cross-origin frames report
@@ -135,8 +136,11 @@ impl WebViewId {
 
 /// Where a web view keeps its cookies, storage and caches
 /// ([`Host::create_webview`](crate::Host::create_webview),
-/// [`Host::clear_web_data`](crate::Host::clear_web_data)). macOS and Linux
-/// honor it; the other hosts keep every page in their default store.
+/// [`Host::clear_web_data`](crate::Host::clear_web_data)).
+///
+/// macOS and Linux honor it. Android requires multi-profile support for
+/// non-default stores and uses disk-backed temporary profiles for private
+/// pages. The other hosts keep every page in their default store.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum WebStore<'a> {
 	/// The app's default store, shared by every page that names no other.
@@ -144,8 +148,8 @@ pub enum WebStore<'a> {
 	/// A persistent store of its own: the same name finds the same data in
 	/// every run, and every page naming it shares it.
 	Named(&'a str),
-	/// A store of the view's own that is never written to disk: its data
-	/// goes with the view.
+	/// A store of the view's own. Android requests deletion on close
+	/// and retries on launch. On macOS and Linux it stays in memory.
 	Private,
 }
 

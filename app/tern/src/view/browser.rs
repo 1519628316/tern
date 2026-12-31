@@ -1745,6 +1745,41 @@ mod tests {
 	}
 
 	#[test]
+	fn phone_keyboard_resize_does_not_occlude_browser_page() {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.ui.set_viewport(360.0, 780.0, 3.0);
+		let id = app
+			.session
+			.new_browser("https://accounts.google.com/", Where::Tab);
+		super::super::phone::Script::Phone(None)
+			.run(&mut app)
+			.expect("the phone shell");
+		app.render();
+		// Keyboard opens: viewport shrinks below 520px.
+		app.ui.set_viewport(360.0, 364.0, 3.0);
+		app.render();
+		let (mut layers, mut holes) = (Vec::new(), Vec::new());
+		app.ui.native_layers(&mut layers, &mut holes);
+		let page = web(&app, id)
+			.and_then(|web| web.page(&app.ui))
+			.expect("the block's view");
+		let layer = layers
+			.iter()
+			.find(|l| l.node == page)
+			.expect("its web view");
+		assert!(
+			!layer.occluded(),
+			"page at {:?} is occluded by {:?} (holes={:?}, interactive={})",
+			layer.rect,
+			&holes[layer.occluders.clone()],
+			&holes[layer.holes.clone()],
+			layer.interactive
+		);
+		assert!(layer.interactive, "page must stay interactive while keyboard is up");
+	}
+
+	#[test]
 	fn the_divider_between_two_pages_covers_neither_and_stays_in_reach() {
 		let settings = Settings {
 			shell: String::from("/bin/sh"),

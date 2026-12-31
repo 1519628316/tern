@@ -20,7 +20,9 @@
 //! [`COVER_WAIT_MS`]), so the cover starts from the page as it last showed;
 //! the element's screen ([`crate::screen`]) then draws it blurred and, from
 //! the frame after (once that frame painted the still), the native view stays
-//! out of sight, live where it was, until nothing overlaps it any more. A
+//! out of sight, live where it was, until nothing overlaps it any more.
+//! A scrim supplies its own backdrop effect and leaves the page visible
+//! but noninteractive if no still arrives. A
 //! still drawn over a box of another size stretches to cover it, the page
 //! zoomed and shifted, so a page covered at another size than its still's
 //! (its element resized under the cover, or it showed covered) lays out at
@@ -645,10 +647,14 @@ impl Views {
 				doc.web_snapshot(live.node);
 				live.retake = None;
 			}
-			doc.set_web_covered(live.node, covered);
-			screen::sync(doc, live.node);
+			// Under a scrim, reserve the still as soon as we ask for it.
+			// Even past the deadline, don't expose the element's placeholder
+			// if the capture is late or fails. The sheet already cuts through.
+			doc.set_web_covered(live.node, covered || (layer.scrim && !live.in_scene));
+			screen::sync(doc, live.node, layer.scrim);
 			live.show = rect.is_some() && !stand_in;
-			live.freeze = layer.frozen || live.cover == Cover::On { painted: true };
+			live.freeze = layer.frozen
+				|| (live.cover == Cover::On { painted: true } && (!layer.scrim || still.is_some()));
 			if let Some(rect) = rect.filter(|_| live.show) {
 				if live.freeze && live.shown && (layer.frozen || live.look.size == layer.size) {
 					// Where it was: the still moves instead. A covered page
@@ -1046,6 +1052,78 @@ mod tests {
 		);
 		doc.set_style(menu, "display:none");
 		assert_eq!(frame(&mut doc, &mut views, page, 40.0), (false, false), "back at once");
+	}
+
+	fn open_sheet(doc: &mut Document, sheet: NodeId) -> NodeId {
+		use stencil_ui::top_layer::{InputTrap, LayerTier};
+
+		let scrim = doc.create(Tag::Div);
+		doc.set_style(
+			scrim,
+			"position:fixed;inset:0;background:rgba(0,0,0,.5);backdrop-filter:blur(3px)",
+		);
+		doc.append(doc.body(), scrim);
+		doc.set_native_decor(scrim, true);
+		doc.set_style(sheet, "position:fixed;inset:120px 0 0;background:white");
+		for node in [scrim, sheet] {
+			doc.show_top_layer(node, LayerTier::Sheet, InputTrap::None);
+		}
+		scrim
+	}
+
+	#[test]
+	fn a_sheet_keeps_the_page_visible_and_inert_when_capture_is_late() {
+		let (mut doc, page, sheet, mut views) = scene();
+		let scrim = open_sheet(&mut doc, sheet);
+		doc.style(scrim).text(Property::Opacity, "0");
+		frame(&mut doc, &mut views, page, 0.0);
+		assert!(doc.take_web_requests(page).snapshot);
+		assert!(!views.live[0].next.interactive && !views.live[0].next.wheel);
+		doc.style(scrim).text(Property::Opacity, "1");
+		for now in [COVER_WAIT_MS, COVER_WAIT_MS + 16.0] {
+			frame(&mut doc, &mut views, page, now);
+			let live = &views.live[0];
+			assert!(live.shown && !live.frozen && live.next.alpha > 0.0);
+			assert!(!live.next.interactive && !live.next.wheel);
+			assert_eq!(live.next.holes.len(), 1);
+			assert_eq!(live.next.holes[0].rect, Rect::new(0.0, 120.0, 400.0, 180.0));
+		}
+		still(&mut doc, page);
+		assert!(frame(&mut doc, &mut views, page, COVER_WAIT_MS + 32.0).1);
+		doc.remove(sheet);
+		doc.remove(scrim);
+		assert_eq!(frame(&mut doc, &mut views, page, COVER_WAIT_MS + 48.0), (false, false));
+		let look = &views.live[0].next;
+		assert!(look.interactive && look.wheel && look.holes.is_empty());
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn a_sheet_dims_the_pages_still_not_its_placeholder() {
+		use stencil_ui::{
+			color::{Rgba, Rgba8},
+			gfx,
+		};
+
+		let Ok(gpu) = gfx::Gpu::new() else {
+			tracing::warn!("no GPU for sheet readback");
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let (mut doc, page, sheet, mut views) = scene();
+		doc.set_style(page, "position:absolute;top:-80px;width:200px;height:400px;background:blue");
+		open_sheet(&mut doc, sheet);
+		frame(&mut doc, &mut views, page, 0.0);
+		still(&mut doc, page);
+		assert!(!frame(&mut doc, &mut views, page, 10.0).1);
+		doc.update(20.0);
+		let scene = doc.scene(&gpu, &mut renderer).clone();
+		assert!(frame(&mut doc, &mut views, page, 20.0).1);
+		let image =
+			renderer.render_to_image(&gpu, &scene, &mut doc.fonts, 400, 300, 1.0, Rgba::WHITE);
+		let Rgba8([r, g, b, _]) = image.pixel(50, 50);
+		assert!((100..210).contains(&r) && r == g && g == b, "dimmed white still: {r} {g} {b}");
+		assert_eq!(image.pixel(50, 150), Rgba8([255; 4]), "sheet above the scrim");
 	}
 
 	#[test]

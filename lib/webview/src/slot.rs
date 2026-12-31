@@ -46,7 +46,8 @@
 //! menu, a dialog, a floating card: [`WebLayer::occluders`]) would show under
 //! the native view, so the driver covers the page while it lasts
 //! ([`WebSlot::covered`]): the native view stays live out of sight and the
-//! element's screen draws the page's still, blurred. Apps list nothing for
+//! element's screen draws the page's still under a blur or the covering
+//! scrim's own backdrop effect. Apps list nothing for
 //! this; the paint order decides. The screen is a child the driver keeps
 //! last in the element (`div.web-screen`, absolutely positioned over it, so
 //! the element is its containing block): it draws the page's frames, or the
@@ -265,6 +266,9 @@ pub struct WebLayer {
 	/// it was, invisible and taking no input (so it stays live and can still
 	/// take a snapshot).
 	pub frozen:        bool,
+	/// A top-layer scrim supplies the cover's backdrop effect
+	/// ([`NativeLayer::scrim`]).
+	pub scrim:         bool,
 	/// The holes painting above it that show and overlap what shows of it
 	/// ([`NativeLayer::holes`]): indices into the holes
 	/// [`WebDocument::web_layers`] filled.
@@ -296,8 +300,8 @@ pub enum WebProfile {
 	/// A persistent store of its own: the same name finds the same data in
 	/// every run, and every page naming it shares it.
 	Named(String),
-	/// A store of the web view's own that is never written to disk: its
-	/// data goes with the view.
+	/// A store of the web view's own. On Android, the provider can keep
+	/// data on disk until a subsequent app launch.
 	Private,
 }
 
@@ -401,10 +405,10 @@ pub struct WebSlot {
 	/// web views cannot be): it hides the view and delivers fresh stills
 	/// ([`WebEvent::Snapshot`]) while this lasts.
 	pub stand_in: bool,
-	/// The driver covers the page with its still, blurred, because something
-	/// the document paints above it overlaps it ([`WebLayer::occluders`]),
-	/// which the native view would hide: the view stays live out of sight
-	/// meanwhile. Without a still the element's own content shows.
+	/// The driver draws the page's still under something the native view
+	/// would hide ([`WebLayer::occluders`]). Without a still the element's
+	/// own content shows, except under a [`WebLayer::scrim`], where the
+	/// live view remains visible but takes no input.
 	pub covered: bool,
 	/// The page shows in the document itself: its engine draws it offscreen
 	/// and the element's screen draws its latest frame ([`Self::frame`]),
@@ -1095,6 +1099,7 @@ impl WebDocument for Document {
 					escapes:       slot.escapes,
 					pinch_to_page: slot.pinch_to_page,
 					frozen:        slot.frozen,
+					scrim:         layer.scrim,
 					holes:         layer.holes,
 					occluders:     layer.occluders,
 				},
@@ -1153,6 +1158,7 @@ const fn hidden(slot: &WebSlot) -> WebLayer {
 		pinch_to_page: slot.pinch_to_page,
 		frozen: false,
 		offstage,
+		scrim: false,
 		holes: 0..0,
 		occluders: 0..0,
 	}

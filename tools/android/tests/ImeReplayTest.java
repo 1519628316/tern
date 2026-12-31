@@ -646,6 +646,25 @@ public final class ImeReplayTest {
         }
     }
 
+    private static void webLayerTranslation() {
+        WebLayer layer = new WebLayer(activity);
+        View page = new View(activity);
+        layer.addView(page);
+        // A 100.5px box slides from x=.25 to x=.75. Its snapped width
+        // changes by one pixel, but its page-zoomed viewport stays 67px.
+        float[] look = {1, 1, 1, 1, 67, 40, 0, 0, 0, 0, 0, 0, 200, 200};
+        layer.place(0, 0, 101, 60, look);
+        if (page.getLayoutParams().width != 67 || page.getLayoutParams().height != 40) {
+            throw new AssertionError("Page zoom did not set the layout viewport");
+        }
+        layer.place(1, 0, 100, 60, null);
+        if (page.getLayoutParams().width != 67 || page.getScaleX() != 100f / 67
+                || page.getScaleY() != 1.5f) {
+            throw new AssertionError("Translation must scale the page without reflow");
+        }
+        layer.detach();
+    }
+
     public static void main(String[] args) throws Exception {
         System.load(args[0]);
         Looper.prepareMainLooper();
@@ -673,6 +692,8 @@ public final class ImeReplayTest {
         Field theme = android.view.ContextThemeWrapper.class.getDeclaredField("mTheme");
         theme.setAccessible(true);
         theme.set(activity, system.getTheme());
+        activity.surfaceStack = new android.widget.FrameLayout(activity);
+        webLayerTranslation();
 
         // The editor view, focused in a focused window.
         Class<?> viewClass = Class.forName("so.stencil.platform.StencilActivity$EditorView");

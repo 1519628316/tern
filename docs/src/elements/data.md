@@ -1733,9 +1733,15 @@ page icon, the title, the host and "Click to load". A focused page never goes id
 **Lazily.** No page loads until its node first shows in the pane: a transcript resumed with ten pages far up its
 scrollback starts none of them. A page that went idle, or failed, stays as it is when it scrolls away and back.
 
-**Private.** Each page keeps its cookies and storage in a store of its own that is never written to disk and goes
-with the page, and runs apart from Tern and from every other page: its address is one your program chose, not one
-the user did.
+**Private.** Each page uses a separate store for cookies and website data. On macOS and Linux the store stays
+in memory and goes away with the page.
+
+On Android, each embedded page uses a temporary WebView profile. Android can write its data to disk.
+Tern requests deletion when the page closes, including at normal shutdown. The provider can retain data
+until a later launch. Tern retries deletion at startup, even if you open no embedded pages.
+If you never reopen Tern, data can remain on disk. If the WebView provider does not support separate profiles,
+Tern shows an error instead of sharing the browser's cookies. Pages load from the phone's network,
+subject to Android's cleartext HTTP policy. Android WebView cannot open local files in Tern.
 
 **Which address.** `url` is an absolute `http://`, `https://` or `file://` address. Anything else shows the
 caption row alone, with no page. For a program on a remote host, `file://` addresses and `http://` ones on

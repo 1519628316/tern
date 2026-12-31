@@ -1170,6 +1170,7 @@ impl BrowserView {
 			fetching: HashSet::default(),
 		};
 		ui.set_native_hole(view.list, true);
+		ui.set_native_decor(view.loading, true);
 		// Captured: the toolbar's buttons keep their presses from bubbling.
 		ui.on_capture_event(root, EventKind::PointerDown, move |doc, ev| side_button(doc, root, ev));
 		// Bubbling, before the window's own swipes see it.

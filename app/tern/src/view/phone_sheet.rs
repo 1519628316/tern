@@ -70,6 +70,9 @@ pub(in crate::view) fn install(app: &mut Tern) {
 	let owner = ui!(retain ui, body =>
 		<div id="tn-ps-scrim" aria-hidden="true" hidden on:click={SheetAction::Close}/>
 	);
+	// Composite the scrim over the page's still. Only the sheet cuts
+	// into the live view while the still is on its way.
+	ui.set_native_decor(owner, true);
 	ui.on_action(owner, sheet_action);
 	reactive::install::<PhoneSheet>(ui, owner, ());
 }
