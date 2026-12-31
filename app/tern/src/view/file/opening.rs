@@ -174,7 +174,8 @@ pub fn open_held(app: &mut Tern) {
 }
 
 /// [`open`] of a file already identified ([`resolve`], [`look_up`]), the
-/// plugins not asked; with `pages` a local HTML file opens as a page.
+/// plugins not asked; with `pages` an HTML file opens as a page where this
+/// build shows them ([`SHOWS_PAGES`](crate::session::SHOWS_PAGES)).
 pub(in crate::view) fn open_resolved(app: &mut Tern, mut open: Open, pages: bool) -> Option<u64> {
 	// Every way of opening ends here: the system's (`--open-file`, Finder)
 	// come before the first frame.
