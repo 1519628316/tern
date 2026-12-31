@@ -22,10 +22,21 @@ card. Double-click a file, or drag it onto a pane or tab, to keep it open
 as a file block. Settings › General › Files › Open on click turns the
 glimpse off, so a click only selects (double-click or Space opens).
 
-Settings › General › Files also sets:
+Settings › Files & Editor › Files pane also sets:
 
 - **Show hidden files**: dotfiles show. `.git` and `.DS_Store` never do.
 - **Show ignored files**: what git ignores shows dimmed.
+- **Exclude files**: hide names or glob patterns, separated by commas, even when
+  hidden and ignored files are shown. Names such as `AGENTS.md` match at any
+  depth, `*.log` matches names ending in `.log`, and paths such as
+  `src/generated` are relative to the Files pane's root. Patterns are case
+  sensitive, and `**` in a path pattern matches across folders. Matching
+  folders (including a folder named with a trailing `/`) and their contents
+  are hidden. Invalid patterns are skipped while editing. The empty list shows
+  everything allowed by the other settings. In `settings.json`, set
+  `file_tree.exclude` to an array of patterns, for example
+  `["AGENTS.md", "*.log", ".agent"]`. Exclusions apply to the Files pane's tree
+  and its name filter.
 - **Search ignored files**: the filter looks inside ignored folders such as
   `node_modules`.
 - **Compact folders**: a folder holding only one folder shows as one row.

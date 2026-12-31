@@ -7,7 +7,8 @@ Every change applies at once.
 
 | Page | What it holds |
 | --- | --- |
-| General | Your shell; what new tabs and splits start; copy on select; links; browser data; the Files pane; auto-save; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
+| General | Your shell; what new tabs and splits start; copy on select; links; browser data; macOS permissions, Windows Explorer integration and other system integration; updates; the tools Tern manages (omp, ovnfs, ABKit) |
+| Files & Editor | The [Files pane](files.md), including which names or globs to exclude; reading, editing and saving files; language servers |
 | Agents | The agent new agent blocks run, agent notifications, ACP chats, custom agents and MCP servers |
 | Appearance | Theme, light or dark, terminal backgrounds, interface style (layout, tabs on top or side), panes, fonts, chat style, the cursor |
 | Terminal | Scrolling and scrollback, native program surfaces and command output, folding, the native prompt, security (clipboard, links, notifications from programs) and pasting |

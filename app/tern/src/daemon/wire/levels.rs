@@ -238,13 +238,15 @@ use super::*;
 /// names the copy it is for (`crate::files::wire::Reply::Chunk`).
 /// 108: daemons keep a session's Start folder in its saved structure and
 /// resolve it on the target host at launch ([`Spawn::folder_of`]).
+/// 110: Files filters accept path exclusions and report whether the engine
+/// applied them before ranking and counting the results.
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 108;
+pub const VERSION: u32 = 110;
 
 /// The first level whose daemons name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`).

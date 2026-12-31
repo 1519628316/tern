@@ -165,6 +165,17 @@ fn opening(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 		|s| s.file_tree.ignored,
 		|s, v| s.file_tree.ignored = v,
 	);
+	text(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.files.exclude_files"),
+		&stencil_i18n::tr!("prefs.files.exclude_files_hint"),
+		"AGENTS.md, *.log, .agent",
+		|s| s.file_tree.exclude.join(", "),
+		|s, v| s.file_tree.exclude = stencil_files::search::parse_globs(&v),
+	);
 	switch(
 		doc,
 		prefs,

@@ -57498,6 +57498,12 @@ vi = "Ngăn Tệp"
 zh-Hans = "文件窗格"
 zh-Hant = "檔案窗格"
 
+[prefs.files.exclude_files]
+en = "Exclude files"
+
+[prefs.files.exclude_files_hint]
+en = "Hide file and folder names or globs, separated by commas. Paths are relative to the Files pane's root."
+
 [prefs.files.reading]
 en = "Reading"
 ar = "القراءة"

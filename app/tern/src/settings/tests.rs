@@ -755,6 +755,7 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	assert_eq!(settings.tabs_width, Some(294));
 	assert_eq!(settings.font_size, 17);
 	assert_eq!(settings.file_tree.width, 321);
+	assert!(settings.file_tree.exclude.is_empty());
 	assert!((settings.git.inspector_width - 410.0).abs() < f32::EPSILON);
 	assert_eq!(settings.sqlite.last_dir, "/data");
 	let json = |file: &Path| serde_json::from_slice::<Value>(&std::fs::read(file).unwrap()).unwrap();

@@ -909,6 +909,7 @@ pub fn here(app: &Tern) -> Option<NodeIx> {
 /// header, rows and cards.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("files_sync").entered();
+	filetree::sync_exclusions(&mut app.session);
 	// A keyboard tab switch can interrupt a pointer drag.
 	if let Some(grip) = app.tree.grip
 		&& app.session.tab().map(|t| t.id) != Some(grip.tab)
@@ -1516,7 +1517,7 @@ fn filter_props(app: &Tern) -> (bool, String, bool) {
 					count = compact_count(f.indexed)
 				)
 			} else if f.answered {
-				f.total.to_string()
+				f.visible.to_string()
 			} else {
 				String::new()
 			}
@@ -1577,7 +1578,7 @@ fn card_props(app: &mut Tern) -> CardProps {
 			if r
 				.filter
 				.as_ref()
-				.is_some_and(|f| f.answered && f.total == 0 && f.done) =>
+				.is_some_and(|f| f.answered && f.visible == 0 && f.done) =>
 		{
 			CardProps::NoMatch(r.filter.as_ref().map_or_default(|f| f.query.clone()))
 		},
@@ -1911,7 +1912,7 @@ pub fn poll(app: &mut Tern) {
 	let start = stencil_window::perf::thread_cpu_ms();
 	let answer = |app: &Tern| {
 		let filter = app.session.files.root().and_then(|r| r.filter.as_ref());
-		filter.map(|f| (f.generation, f.answered, f.total, f.indexed, f.done))
+		filter.map(|f| (f.generation, f.answered, f.visible, f.indexed, f.done))
 	};
 	let before = answer(app);
 	let Some(effects) = filetree::poll(&mut app.session) else {
