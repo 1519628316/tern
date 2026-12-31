@@ -47781,6 +47781,15 @@ en = "Text encoding"
 [git.editor.could_not_save_file]
 en = "Could not save file"
 
+[git.editor.unsaved_edits_kept]
+en = "Unsaved edits to {path} are kept"
+
+[git.editor.edit_the_file_again_to_go_on]
+en = "Edit the file again to go on with them"
+
+[git.editor.encoding_lacks_characters]
+en = "The text has characters {encoding} cannot store"
+
 [git.menus.diff_tool]
 en = "diff tool"
 
