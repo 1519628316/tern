@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Dragging a parent folder by its name in a compact Files row moved the folder inside it instead
+
 ## 1.0.8
 
 ### Breaking Changes
