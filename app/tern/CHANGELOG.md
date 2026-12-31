@@ -1022,6 +1022,9 @@ versions (`src/changelog.rs`).
 - The + button and an agent's git chip ignored plugins that replace New tab or Review changes
 - `luau-lsp` rejected the definitions from `tern plugin types`
 - SDKs: programs could miss modified keys in tmux, Escape or pastes, and cut-off clipboard data blocked all input
+### Changed
+
+- A Tern installed with mise, or with Homebrew on Linux, no longer updates itself: update it there
 
 ## 1.0.2
 
