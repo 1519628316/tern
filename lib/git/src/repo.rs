@@ -1098,6 +1098,12 @@ pub struct MergeSession {
 	pub reset_epoch:          u64,
 	/// Bumped whenever interactive picks or edits mutate the document.
 	pub stamp:                u64,
+	/// The path is no longer unmerged (resolved, continued or aborted
+	/// elsewhere) while picks were unsaved: they stay to be read or copied, but
+	/// have nothing to be saved into.
+	pub gone:                 bool,
+	/// The path's status stamps (stages, worktree file) the document goes with.
+	seen:                     Option<(u64, u64)>,
 }
 
 impl MergeSession {
@@ -1118,6 +1124,8 @@ impl MergeSession {
 			doc_gen: 0,
 			reset_epoch: 0,
 			stamp: 1,
+			gone: false,
+			seen: None,
 		}
 	}
 
@@ -1165,7 +1173,11 @@ pub struct RepoSession {
 	/// The diff surface.
 	pub open: Option<Open>,
 	/// The 3-way merge conflict resolver (desktop).
-	pub merge: Option<MergeSession>,
+	pub merge:             Option<MergeSession>,
+	/// Resolvers closed with unsaved picks, which come back with their file.
+	parked:                Vec<MergeSession>,
+	/// Conflict documents loaded, numbering [`MergeSession::doc_gen`].
+	merge_loads:           u64,
 	/// Another file's diff read for a preview ([`Self::peek_file`]).
 	pub peek: Option<Peek>,
 	/// Graph search (open when `Some`).
@@ -1223,9 +1235,7 @@ pub struct RepoSession {
 	/// How diffs treat whitespace (every opened diff asks with it).
 	pub whitespace: Whitespace,
 	/// Active graph ref visibility and pinned-branch state.
-	pub visibility: RefVisibility,
-	/// Whether conflict resolution removes `<file>.orig` backups.
-	pub delete_orig_after_merge: bool,
+	pub visibility:        RefVisibility,
 	/// AI staging in progress or its last outcome (the WIP banner).
 	pub staging: Option<AiStaging>,
 	/// Active interactive rebase or cherry-pick session.
@@ -1385,6 +1395,8 @@ impl RepoSession {
 			all_files: false,
 			open: None,
 			merge: None,
+			parked: Vec::new(),
+			merge_loads: 0,
 			peek: None,
 			search: None,
 			author_filter: HashSet::default(),
@@ -1413,7 +1425,6 @@ impl RepoSession {
 			version: 1,
 			whitespace: Whitespace::Exact,
 			visibility,
-			delete_orig_after_merge: true,
 			staging: None,
 			rebase: None,
 			rebase_seq: 0,
@@ -2024,17 +2035,34 @@ impl RepoSession {
 					.merge
 					.as_mut()
 					.filter(|m| ticket == self.tickets.merge && m.path == doc.path)?;
+				let mut doc = *doc;
+				self.merge_loads += 1;
 				merge.error = None;
-				merge.doc = Some(*doc);
-				merge.current_conflict = 0;
-				merge.binary_selection = BinarySelection::None;
-				merge.ai_state = None;
-				merge.ai_ticket = None;
-				merge.ai_summaries.clear();
-				merge.pre_ai_hunks = None;
-				merge.doc_gen += 1;
+				merge.gone = false;
+				merge.seen = conflict_stamps(&self.snap.working, &doc.path);
+				merge.doc_gen = self.merge_loads;
 				merge.reset_epoch += 1;
 				merge.stamp += 1;
+				if let Some(at) = self.parked.iter().position(|m| m.path == doc.path) {
+					let kept = self.parked.swap_remove(at);
+					match kept.doc {
+						Some(old) if old.stamp.stages == doc.stamp.stages => {
+							doc = MergeDoc { stamp: doc.stamp, edited: doc.edited, ..old };
+							merge.current_conflict = kept.current_conflict;
+							merge.binary_selection = kept.binary_selection;
+							merge.ai_state = kept.ai_state;
+							merge.ai_summaries = kept.ai_summaries;
+							merge.pre_ai_hunks = kept.pre_ai_hunks;
+							merge.ai_summary_collapsed = kept.ai_summary_collapsed;
+						},
+						_ => notes.push(
+							Level::Info,
+							tr!("merge.picks-outdated", path = &doc.path),
+							tr!("merge.picks-outdated-detail"),
+						),
+					}
+				}
+				merge.doc = Some(doc);
 			},
 			Event::Signature { id, signature } => {
 				if self.signatures.len() >= SIGNATURE_CACHE_LIMIT && !self.signatures.contains_key(&id)
@@ -2253,15 +2281,6 @@ impl RepoSession {
 					Op::LfsTrack(_) | Op::LfsUntrack(_) | Op::SparseSet(_) | Op::SparseDisable => {
 						self.load_prefs();
 					},
-					Op::Stage(paths) => {
-						if self
-							.merge
-							.as_ref()
-							.is_some_and(|m| paths.iter().any(|p| p == &m.path))
-						{
-							self.close_conflict();
-						}
-					},
 					Op::StageAll => {
 						if std::mem::take(&mut self.compose_after_stage) {
 							self.tickets.patch = self
@@ -2271,16 +2290,25 @@ impl RepoSession {
 						if let Some(commit_op) = self.commit_after_stage.take() {
 							self.run(commit_op, notes);
 						}
-						self.close_conflict();
 					},
 					Op::SaveConflictResolution { path, stage: true, .. }
 					| Op::TakeConflictSide { path, .. } => {
+						self.parked.retain(|m| m.path != *path);
 						if self.merge.as_ref().is_some_and(|m| m.path == *path) {
-							self.close_conflict();
+							self.discard_conflict();
 						}
 					},
-					Op::MarkAllResolved | Op::Abort => {
-						self.close_conflict();
+					Op::Abort => {
+						self.parked.clear();
+						self.discard_conflict();
+					},
+					// Run again after its passphrase was asked for: the plan the
+					// failure brought back is done.
+					Op::InteractiveRebase { steps, .. } | Op::InteractiveCherryPick { steps } => {
+						self.rebase.take_if(|plan| plan.plan_steps() == *steps);
+						self
+							.rebase_failed
+							.take_if(|plan| plan.plan_steps() == *steps);
 					},
 					Op::Deepen(_) | Op::Unshallow | Op::Maintenance => {
 						self.detail_cache.clear();
@@ -2306,8 +2334,15 @@ impl RepoSession {
 				}
 			},
 			Err(error) => {
-				if matches!(op, Op::StageAll) {
-					self.commit_after_stage = None;
+				if let Some((_, plan)) = plan {
+					self.rebase_failed = Some(plan);
+				}
+				match &op {
+					// Still to be undone (or redone) once what stopped it is gone.
+					Op::Undo(record) => self.undo.push(record.clone()),
+					Op::Redo(record) => self.redo.push(record.clone()),
+					Op::StageAll => self.commit_after_stage = None,
+					_ => {},
 				}
 				if matches!(op, Op::StageAll)
 					&& std::mem::take(&mut self.compose_after_stage)
@@ -2410,6 +2445,55 @@ impl RepoSession {
 		self.apply_commit_template();
 	}
 
+	/// Shows the plan whose run failed again, unless git stopped in the middle
+	/// of it or the branch it was made for moved on.
+	fn restore_rebase(&mut self) {
+		let Some(mut plan) = self.rebase_failed.take() else {
+			return;
+		};
+		let fits =
+			plan.mode == RebaseMode::CherryPick || plan.head_oid.as_deref() == self.snap.head.oid();
+		if fits && self.snap.operation.is_none() && self.rebase.is_none() {
+			plan.version += 1;
+			self.rebase = Some(plan);
+			self.touch();
+		}
+	}
+
+	/// Keeps the conflict resolver in step with the new status: reads the
+	/// document again when the path's stages or its file changed (a rebase went
+	/// on to its next commit), closes it when the path is no longer unmerged,
+	/// or marks it [`MergeSession::gone`] while it holds unsaved picks.
+	fn follow_conflicts(&mut self) {
+		let working = &self.snap.working;
+		self
+			.parked
+			.retain(|m| conflict_stamps(working, &m.path).is_some());
+		// One still loading is about to tell for itself.
+		let Some(merge) = self
+			.merge
+			.as_mut()
+			.filter(|m| m.doc.is_some() || m.error.is_some())
+		else {
+			return;
+		};
+		match conflict_stamps(working, &merge.path) {
+			None if merge.is_dirty() => {
+				if !merge.gone {
+					merge.gone = true;
+					merge.stamp += 1;
+				}
+			},
+			None => self.close_conflict(),
+			Some(now) if merge.gone || merge.seen.is_some_and(|seen| seen != now) => {
+				let path = merge.path.clone();
+				self.close_conflict();
+				self.load_conflict(path);
+			},
+			Some(now) => merge.seen = Some(now),
+		}
+	}
+
 	/// Whether the open working-tree file's status entry in `working` differs
 	/// from the current one, or carries no stamp for the open scope (a host
 	/// running an older Tern), so a change to its content cannot be ruled
@@ -2434,6 +2518,9 @@ impl RepoSession {
 	/// the status. Shows every kind again in a list left without the one it
 	/// showed alone, or with it alone.
 	fn after_status(&mut self, changed: bool) {
+		let files = &self.snap.working.files;
+		self.checked.retain(|p| files.iter().any(|f| &f.path == p));
+		self.follow_conflicts();
 		let files = &self.snap.working.files;
 		let keeps = |kind: Change, side: fn(&WorkingFile) -> Option<Change>| {
 			let mut kinds = files.iter().filter_map(side);
@@ -3620,26 +3707,59 @@ impl RepoSession {
 	pub fn open_conflict(&mut self, path: &str) {
 		self.open = None;
 		self.tickets.blame = 0;
-		if let Some(old) = self.merge.take()
-			&& let Some(ticket) = old.ai_ticket
-		{
-			self.canceled.push(ticket);
-		}
-		self.merge = Some(MergeSession::loading(path.to_owned()));
-		self.tickets.merge = self
-			.worker
-			.submit(Job::MergeConflict { path: path.to_owned() });
+		self.close_conflict();
+		self.load_conflict(path.to_owned());
+	}
+
+	/// Reads the conflict of `path` into a fresh resolver.
+	fn load_conflict(&mut self, path: String) {
+		self.merge = Some(MergeSession::loading(path.clone()));
+		self.tickets.merge = self.worker.submit(Job::MergeConflict { path });
 		self.touch();
 	}
 
 	/// Closes the 3-way merge conflict resolver.
 	pub fn close_conflict(&mut self) {
-		if let Some(old) = self.merge.take() {
-			if let Some(ticket) = old.ai_ticket {
-				self.canceled.push(ticket);
+		let Some(mut old) = self.merge.take() else {
+			return;
+		};
+		self.canceled.extend(old.ai_ticket.take());
+		if old.is_dirty() {
+			old.pending_ai = None;
+			if old.ai_state == Some(MergeAiState::Loading) {
+				old.ai_state = old.has_ai_summary().then_some(MergeAiState::Ready);
 			}
+			self.parked.push(old);
+		}
+		self.touch();
+	}
+
+	/// Closes the conflict resolver without keeping its picks (discarded by
+	/// the user, or saved).
+	pub fn discard_conflict(&mut self) {
+		if let Some(old) = self.merge.take() {
+			self.canceled.extend(old.ai_ticket);
 			self.touch();
 		}
+	}
+
+	/// Paths of the conflicts whose picks are not saved, open and closed.
+	pub fn unsaved_conflicts(&self) -> impl Iterator<Item = &str> {
+		self
+			.merge
+			.iter()
+			.filter(|m| m.is_dirty())
+			.chain(&self.parked)
+			.map(|m| m.path.as_str())
+	}
+
+	/// Whether dropping the session would lose work: unsaved conflict picks, or
+	/// a rebase plan that was changed or is running.
+	pub fn has_unsaved(&self) -> bool {
+		self.unsaved_conflicts().next().is_some()
+			|| self.rebase.as_ref().is_some_and(RebaseSession::is_modified)
+			|| self.rebase_run.is_some()
+			|| self.rebase_failed.is_some()
 	}
 
 	/// Mutates the open [`MergeSession`] and bumps its stamp + repository
@@ -3855,7 +3975,7 @@ impl RepoSession {
 	/// Saves and stages the open conflict using `choice` (for text) or
 	/// `Op::TakeConflictSide` (for image/binary, extracting directly from git
 	/// stages so mode bits and large files are preserved).
-	pub fn save_merge(&mut self, choice: SaveChoice, delete_orig: bool, notes: &mut Notes) -> bool {
+	pub fn save_merge(&mut self, choice: SaveChoice, notes: &mut Notes) -> bool {
 		let Some(merge) = &self.merge else {
 			return false;
 		};
@@ -3877,7 +3997,7 @@ impl RepoSession {
 				};
 				if let Some(side) = side {
 					let path = doc.path.clone();
-					self.run(Op::TakeConflictSide { path, side, delete_orig }, notes);
+					self.run(Op::TakeConflictSide { path, side }, notes);
 					true
 				} else {
 					notes.push(
@@ -3892,7 +4012,8 @@ impl RepoSession {
 				Ok(content) => {
 					let path = doc.path.clone();
 					let stage = choice != SaveChoice::CreateConflictChunks;
-					self.run(Op::SaveConflictResolution { path, content, stage, delete_orig }, notes);
+					let expected = doc.stamp.clone();
+					self.run(Op::SaveConflictResolution { path, content, stage, expected }, notes);
 					true
 				},
 				Err(err) => {
@@ -3903,6 +4024,7 @@ impl RepoSession {
 						crate::merge::SaveError::CannotSolveWithInAppMerge => {
 							tr!("error.merge-mixed-binary-text")
 						},
+						crate::merge::SaveError::Unencodable => tr!("error.merge-unencodable"),
 					};
 					notes.push(Level::Error, tr!("merge.save-failed"), msg);
 					false
@@ -5639,6 +5761,15 @@ pub fn op_label(op: &Op) -> String {
 		Op::Undo(_) => tr!("op.undo").into_owned(),
 		Op::Redo(_) => tr!("op.redo").into_owned(),
 	}
+}
+
+/// The status stamps of `path`'s stages and file while it is unmerged.
+fn conflict_stamps(working: &Working, path: &str) -> Option<(u64, u64)> {
+	working
+		.files
+		.iter()
+		.find(|f| f.path == path && f.staged == Some(Change::Conflicted))
+		.map(|f| (f.staged_stamp, f.unstaged_stamp))
 }
 
 /// The last path segment.
@@ -8514,6 +8645,15 @@ mod tests {
 			&submitted_op,
 			Some(Op::InteractiveRebase { expected_head: Some(h), .. }) if h == "bbb"
 		));
+
+		// A run git refused gives the plan back once the status tells that it
+		// did not stop midway.
+		let ticket = script.0.ticket.get();
+		let result = Err(String::from("the working tree is dirty"));
+		deliver(&mut s, ticket, Event::Done { op: submitted_op.unwrap(), result }, &mut notes);
+		assert!(s.rebase.is_none() && s.has_unsaved());
+		deliver(&mut s, ticket, status(Vec::new()), &mut notes);
+		assert_eq!(s.rebase.as_ref().map(|r| r.steps.len()), Some(1));
 	}
 
 	#[test]
@@ -8564,6 +8704,143 @@ mod tests {
 		assert!(notes.take_fresh().is_empty(), "active merge failure surfaces inline, not toast");
 	}
 
+	/// A document of `path` with two conflicts, read from `stages`.
+	fn two_conflicts(path: &str, stages: [&str; 3]) -> crate::merge::MergeDoc {
+		use crate::merge::{
+			ConflictChunk, ConflictKind, ConflictStamp, LineEnding, MergeDoc, MergeHunk, SideMeta,
+		};
+
+		let chunk = |n: u8| {
+			MergeHunk::Conflict(ConflictChunk {
+				left_lines: vec![format!("ours{n}")],
+				right_lines: vec![format!("theirs{n}")],
+				ancestor_lines: vec![format!("base{n}")],
+				..ConflictChunk::default()
+			})
+		};
+		MergeDoc {
+			path:          path.to_owned(),
+			left:          SideMeta::default(),
+			right:         SideMeta::default(),
+			kind:          ConflictKind::Text { hunks: vec![chunk(0), chunk(1)] },
+			eol:           LineEnding::Lf,
+			encoding:      Encoding::Utf8,
+			final_newline: true,
+			operation:     None,
+			stamp:         ConflictStamp {
+				stages:   stages.map(|oid| Some(oid.to_owned())),
+				worktree: None,
+			},
+			edited:        false,
+		}
+	}
+
+	/// The status entry of unmerged `path`, whose stages are `stages`.
+	fn unmerged(path: &str, stages: u64) -> WorkingFile {
+		WorkingFile {
+			staged: Some(Change::Conflicted),
+			unstaged: Some(Change::Conflicted),
+			staged_stamp: stages,
+			..edited(path, 0)
+		}
+	}
+
+	/// The composer only ever clears what was filled in or committed.
+	#[test]
+	fn a_typed_message_survives_amend_a_finished_commit_and_a_proposal() {
+		let script = Script::default();
+		let mut s = script.session();
+		let merge = |template: Option<&str>| {
+			Event::Snapshot(Box::new(Snapshot {
+				commit_template: template.map(|t| (t.to_owned(), String::new())),
+				..Snapshot::default()
+			}))
+		};
+		let commit = |summary: &str| Event::Done {
+			op:     Op::Commit {
+				summary:   summary.to_owned(),
+				body:      String::new(),
+				amend:     false,
+				push:      false,
+				no_verify: false,
+				gpg_sign:  None,
+			},
+			result: Ok(crate::ops::Outcome {
+				message:   String::new(),
+				record:    None,
+				commit:    None,
+				unchanged: false,
+			}),
+		};
+		script.answer(&mut s, 1, merge(Some("Merge branch 'x'")));
+		assert_eq!(s.composer.summary, "Merge branch 'x'");
+		script.answer(&mut s, 1, merge(None));
+		assert_eq!(s.composer.summary, "", "the aborted merge took its message along");
+
+		s.set_summary("typed");
+		s.toggle_amend();
+		s.toggle_amend();
+		assert_eq!(s.composer.summary, "typed");
+		assert!(!s.propose_message(String::from("proposed"), String::new(), false));
+		script.answer(&mut s, 2, commit("the one before"));
+		assert_eq!(s.composer.summary, "typed");
+		script.answer(&mut s, 3, commit("typed"));
+		assert_eq!(s.composer.summary, "");
+		assert!(s.propose_message(String::from("first"), String::new(), false));
+		assert!(s.propose_message(String::from("second"), String::new(), false));
+		assert_eq!(s.composer.summary, "second");
+	}
+
+	/// Unsaved picks outlive leaving the file and the end of its conflict, and
+	/// never land on another conflict of the same path.
+	#[test]
+	fn unsaved_conflict_picks_are_kept_until_they_no_longer_fit() {
+		use crate::merge::Diff3Side;
+
+		let script = Script::default();
+		let mut s = script.session();
+		script.answer(&mut s, 1, Event::Snapshot(Box::default()));
+		script.answer(&mut s, 1, status(vec![unmerged("a.txt", 1), unmerged("b.txt", 2)]));
+		let load = |s: &mut RepoSession, path: &str, stages: [&str; 3]| {
+			let ticket = script.0.ticket.get();
+			script.answer(s, ticket, Event::MergeConflict(Box::new(two_conflicts(path, stages))));
+		};
+		let picked = |s: &RepoSession| {
+			s.merge
+				.as_ref()
+				.and_then(|m| m.doc.as_ref())
+				.and_then(|d| d.conflict(0))
+				.is_some_and(|c| c.is_side_fully_taken(Diff3Side::Right))
+		};
+
+		s.open_conflict("a.txt");
+		load(&mut s, "a.txt", ["1", "2", "3"]);
+		s.update_merge(|m| {
+			let doc = m.doc.as_mut().unwrap();
+			doc.conflict_mut(0).unwrap().take_chunk(Diff3Side::Right);
+		});
+		s.open_conflict("b.txt");
+		load(&mut s, "b.txt", ["4", "5", "6"]);
+		assert_eq!(s.unsaved_conflicts().collect::<Vec<_>>(), ["a.txt"]);
+		s.open_conflict("a.txt");
+		load(&mut s, "a.txt", ["1", "2", "3"]);
+		assert!(picked(&s), "the picks come back with the file");
+
+		// Resolved elsewhere: the picks stay to be seen.
+		script.answer(&mut s, 2, status(vec![unmerged("b.txt", 2)]));
+		assert!(s.merge.as_ref().unwrap().gone && picked(&s));
+
+		// The rebase went on to a commit with another conflict in the file.
+		script.answer(&mut s, 3, status(vec![unmerged("a.txt", 7)]));
+		load(&mut s, "a.txt", ["7", "8", "9"]);
+		assert!(!s.merge.as_ref().unwrap().gone && !picked(&s));
+		assert_eq!(s.unsaved_conflicts().count(), 0);
+
+		// Nothing unsaved: it closes with its conflict.
+		script.answer(&mut s, 4, status(Vec::new()));
+		assert!(s.merge.is_none());
+	}
+
 	#[test]
 	fn ai_conflict_result_preserves_in_flight_manual_edits_and_clears_pre_ai_on_err() {
 		use super::{AiConflictResolution, MergeAiState};
@@ -8581,31 +8858,7 @@ mod tests {
 		s.open_conflict("a.txt");
 		let ticket = script.0.ticket.get();
 
-		let doc = MergeDoc {
-			path:          String::from("a.txt"),
-			left:          SideMeta::default(),
-			right:         SideMeta::default(),
-			kind:          ConflictKind::Text {
-				hunks: vec![
-					MergeHunk::Conflict(ConflictChunk {
-						left_lines: vec![String::from("ours0")],
-						right_lines: vec![String::from("theirs0")],
-						ancestor_lines: vec![String::from("base0")],
-						..ConflictChunk::default()
-					}),
-					MergeHunk::Conflict(ConflictChunk {
-						left_lines: vec![String::from("ours1")],
-						right_lines: vec![String::from("theirs1")],
-						ancestor_lines: vec![String::from("base1")],
-						..ConflictChunk::default()
-					}),
-				],
-			},
-			eol:           LineEnding::Lf,
-			encoding:      Encoding::Utf8,
-			final_newline: true,
-			operation:     None,
-		};
+		let doc = two_conflicts("a.txt", ["1", "2", "3"]);
 		script.answer(&mut s, ticket, Event::MergeConflict(Box::new(doc)));
 
 		// Start AI resolve; while it is in flight, user manually edits hunk 0.

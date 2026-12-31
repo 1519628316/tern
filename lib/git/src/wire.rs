@@ -352,15 +352,17 @@ mod tests {
 			}),
 			Job::MergeConflict { path: "conflict.rs".into() },
 			Job::Op(Op::SaveConflictResolution {
-				path:        "conflict.rs".into(),
-				content:     b"resolved\n".to_vec(),
-				stage:       true,
-				delete_orig: true,
+				path:     "conflict.rs".into(),
+				content:  b"resolved\n".to_vec(),
+				stage:    true,
+				expected: crate::merge::ConflictStamp {
+					stages:   [Some("1".into()), None, Some("3".into())],
+					worktree: Some(u64::MAX),
+				},
 			}),
 			Job::Op(Op::TakeConflictSide {
-				path:        "conflict.rs".into(),
-				side:        crate::merge::ConflictSide::Ours,
-				delete_orig: true,
+				path: "conflict.rs".into(),
+				side: crate::merge::ConflictSide::Ours,
 			}),
 			Job::Op(Op::MarkAllResolved),
 		];
@@ -378,10 +380,10 @@ mod tests {
 		});
 		// SaveConflictResolution::content must be base64-encoded on the wire.
 		let save = Job::Op(Op::SaveConflictResolution {
-			path:        "conflict.rs".into(),
-			content:     b"resolved\n".to_vec(),
-			stage:       true,
-			delete_orig: true,
+			path:     "conflict.rs".into(),
+			content:  b"resolved\n".to_vec(),
+			stage:    true,
+			expected: crate::merge::ConflictStamp::default(),
 		});
 		let json = serde_json::to_value(&save).unwrap();
 		assert!(
@@ -552,6 +554,8 @@ mod tests {
 				eol:           crate::merge::LineEnding::Lf,
 				final_newline: true,
 				encoding:      crate::Encoding::Utf8,
+				stamp:         crate::merge::ConflictStamp::default(),
+				edited:        true,
 			})),
 		];
 		for event in events {

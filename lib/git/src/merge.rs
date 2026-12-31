@@ -220,31 +220,12 @@ impl ConflictChunk {
 		self.has_empty_sentinel(side) && self.empty_selected == Some(side) && self.output.is_empty()
 	}
 
-	/// True when any non-modified line from `side` is currently in Output.
-	pub fn has_any_from_side(&self, side: Diff3Side) -> bool {
-		self.output.iter().any(|p| p.side == side && !p.modified)
-	}
-
-	/// Whether a specific line on `side` is currently picked in Output.
-	pub fn is_line_taken(&self, side: Diff3Side, line_index: usize) -> bool {
-		self
-			.output
-			.iter()
-			.any(|p| p.side == side && p.line_index == line_index && !p.modified)
-	}
-
 	const fn side_len(&self, side: Diff3Side) -> usize {
 		match side {
 			Diff3Side::Left => self.left_lines.len(),
 			Diff3Side::Right => self.right_lines.len(),
 			Diff3Side::Output => self.output.len(),
 		}
-	}
-
-	/// `isWholeSideInOutput`: side header checkbox state (aligned with
-	/// [`Self::chunk_checkbox`] including empty sides).
-	pub fn header_checkbox(&self, side: Diff3Side) -> bool {
-		self.chunk_checkbox(side)
 	}
 
 	/// Chunk-level checkbox state in a side pane: every line in that side's
@@ -339,15 +320,6 @@ impl ConflictChunk {
 			if self.output.is_empty() && self.empty_selected.is_none() {
 				self.has_been_edited = false;
 			}
-		}
-	}
-
-	/// Right-side header `Take all` / `Untake all` behavior.
-	pub fn toggle_side_all(&mut self, side: Diff3Side) {
-		if self.header_checkbox(side) {
-			self.untake_chunk(side);
-		} else {
-			self.take_chunk(side);
 		}
 	}
 
@@ -550,6 +522,8 @@ pub enum SaveChoice {
 pub enum SaveError {
 	/// Image/binary with no selection and no ancestor.
 	CannotSaveWithConflicts,
+	/// The text has characters the file's encoding cannot hold.
+	Unencodable,
 	/// Mixed binary/text combination cannot be resolved in-app.
 	CannotSolveWithInAppMerge,
 }
@@ -686,53 +660,6 @@ pub const fn binary_has_unresolved(selection: BinarySelection) -> bool {
 	matches!(selection, BinarySelection::None)
 }
 
-// ---- Right-panel conflict workflow ----
-
-/// Operation kind for the contextual bottom conflict action bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OperationKind {
-	/// Merge in progress.
-	Merge,
-	/// Rebase in progress.
-	Rebase,
-}
-
-/// Contextual buttons shown in the right-panel conflict footer bar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BottomConflictButton {
-	/// Complete merge (valid whenever all conflicts are resolved, even if the
-	/// resolved tree equals `HEAD`).
-	CommitAndMerge,
-	/// Abort the in-progress merge.
-	AbortMerge,
-	/// Continue rebase with staged changes.
-	ContinueRebase,
-	/// Skip the empty rebased commit.
-	SkipCommit,
-	/// Abort the in-progress rebase.
-	AbortRebase,
-}
-
-/// Computes the exact bottom action buttons for merge vs rebase conflict state.
-pub fn bottom_conflict_buttons(
-	op: OperationKind,
-	has_staged_changes: bool,
-) -> Vec<BottomConflictButton> {
-	match op {
-		OperationKind::Merge => {
-			vec![BottomConflictButton::CommitAndMerge, BottomConflictButton::AbortMerge]
-		},
-		OperationKind::Rebase => vec![
-			if has_staged_changes {
-				BottomConflictButton::ContinueRebase
-			} else {
-				BottomConflictButton::SkipCommit
-			},
-			BottomConflictButton::AbortRebase,
-		],
-	}
-}
-
 // ---- Diff3 document, metadata & classification ----
 
 /// Detected line ending style preserved when writing resolved text to disk.
@@ -757,40 +684,46 @@ impl LineEnding {
 		}
 	}
 
-	/// Detects dominant line ending and whether `text` ends with a newline.
-	pub fn detect(text: &str) -> (Self, bool) {
-		let final_newline = text.ends_with('\n') || text.ends_with('\r');
-		let mut crlf = 0usize;
-		let mut lf = 0usize;
-		let mut cr = 0usize;
-		let bytes = text.as_bytes();
-		let mut i = 0;
-		while i < bytes.len() {
-			match bytes[i] {
-				b'\r' => {
-					if bytes.get(i + 1) == Some(&b'\n') {
-						crlf += 1;
-						i += 2;
-					} else {
-						cr += 1;
-						i += 1;
+	/// The terminator every line of `texts` shares. Texts mixing terminators
+	/// split at `\n` alone, as git does, so a line's `\r` stays part of its
+	/// content and is merged and written back unchanged.
+	#[cfg(native)]
+	fn shared(texts: [&str; 3]) -> Self {
+		let mut any_lf = false;
+		for text in texts {
+			let mut prev = 0u8;
+			for &b in text.as_bytes() {
+				if b == b'\n' {
+					if prev != b'\r' {
+						return Self::Lf;
 					}
-				},
-				b'\n' => {
-					lf += 1;
-					i += 1;
-				},
-				_ => i += 1,
+					any_lf = true;
+				}
+				prev = b;
 			}
 		}
-		let eol = if crlf > lf && crlf >= cr {
+		if any_lf {
 			Self::CrLf
-		} else if cr > lf && cr > crlf {
+		} else if texts.iter().any(|t| t.contains('\r')) {
 			Self::Cr
 		} else {
 			Self::Lf
-		};
-		(eol, final_newline)
+		}
+	}
+
+	/// The lines of `text` without this terminator.
+	#[cfg(native)]
+	fn split(self, text: &str) -> Vec<String> {
+		if text.is_empty() {
+			return Vec::new();
+		}
+		let sep = self.as_str();
+		text
+			.strip_suffix(sep)
+			.unwrap_or(text)
+			.split(sep)
+			.map(str::to_owned)
+			.collect()
 	}
 }
 
@@ -943,6 +876,23 @@ pub struct MergeDoc {
 	pub encoding:      Encoding,
 	/// Classified conflict payload.
 	pub kind:          ConflictKind,
+	/// What the document was read from; a save refuses when it changed since.
+	#[serde(default)]
+	pub stamp:         ConflictStamp,
+	/// The working-tree file holds text found neither in git's own merge output
+	/// nor on either side: work done in another editor, which a save replaces.
+	#[serde(default)]
+	pub edited:        bool,
+}
+
+/// Identity of a conflicted path: its unmerged stages and the working-tree
+/// file.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictStamp {
+	/// Object ids of the ancestor, ours and theirs stages that exist.
+	pub stages:   [Option<Oid>; 3],
+	/// Hash of the working-tree file's content, `None` when nothing is there.
+	pub worktree: Option<u64>,
 }
 
 impl MergeDoc {
@@ -1053,47 +1003,6 @@ impl MergeDoc {
 			.collect()
 	}
 
-	/// Zero-based starting line index of `conflict_idx` in `side`.
-	pub fn conflict_start_line(&self, conflict_idx: usize, side: Diff3Side) -> usize {
-		let ConflictKind::Text { hunks } = &self.kind else {
-			return 0;
-		};
-		let mut line = 0usize;
-		let mut seen = 0usize;
-		for hunk in hunks {
-			match hunk {
-				MergeHunk::Common(lines) => line += lines.len(),
-				MergeHunk::Conflict(chunk) => {
-					if seen == conflict_idx {
-						return line;
-					}
-					seen += 1;
-					line += chunk.visual_len(side);
-				},
-			}
-		}
-		line
-	}
-
-	/// Maps a hunk index (in `hunks`) back to the nearest conflict index
-	/// (0-based).
-	pub fn conflict_index_for_hunk(&self, hunk_idx: usize) -> usize {
-		let ConflictKind::Text { hunks } = &self.kind else {
-			return 0;
-		};
-		let mut last_conflict = 0usize;
-		let mut seen = 0usize;
-		for (i, hunk) in hunks.iter().enumerate() {
-			if matches!(hunk, MergeHunk::Conflict(_)) {
-				if i <= hunk_idx {
-					last_conflict = seen;
-				}
-				seen += 1;
-			}
-		}
-		last_conflict
-	}
-
 	/// Resets every conflict hunk back to untouched unresolved state.
 	pub fn reset_all(&mut self) {
 		if let ConflictKind::Text { hunks } = &mut self.kind {
@@ -1144,7 +1053,7 @@ impl MergeDoc {
 		match &self.kind {
 			ConflictKind::AutoResolvableText { .. } | ConflictKind::Text { .. } => {
 				let text = self.render_text(choice).unwrap_or_default();
-				Ok(encode_text(&text, self.encoding))
+				encode_text(&text, self.encoding).ok_or(SaveError::Unencodable)
 			},
 			ConflictKind::Image { ancestor, left, right }
 			| ConflictKind::Binary { ancestor, left, right } => {
@@ -1229,32 +1138,18 @@ pub fn join_lines(lines: &[String], eol: LineEnding, final_newline: bool) -> Str
 	out
 }
 
-/// Encodes `text` back to raw bytes under `encoding`.
-pub fn encode_text(text: &str, encoding: Encoding) -> Vec<u8> {
+/// Encodes `text` back to raw bytes under `encoding`, `None` when it has
+/// characters the encoding lacks.
+pub fn encode_text(text: &str, encoding: Encoding) -> Option<Vec<u8>> {
 	match encoding {
-		Encoding::Utf8 => text.as_bytes().to_vec(),
-		Encoding::Latin1 => text
-			.chars()
-			.map(|c| u8::try_from(c as u32).unwrap_or(b'?'))
-			.collect(),
-		Encoding::Windows1252 => stencil_textbuf::encoding::WINDOWS_1252
-			.encode(text)
-			.0
-			.into_owned(),
-		Encoding::Utf16Le => {
-			let mut out = Vec::with_capacity(text.len().saturating_mul(2));
-			for u in text.encode_utf16() {
-				out.extend_from_slice(&u.to_le_bytes());
-			}
-			out
+		Encoding::Utf8 => Some(text.as_bytes().to_vec()),
+		Encoding::Latin1 => text.chars().map(|c| u8::try_from(c).ok()).collect(),
+		Encoding::Windows1252 => {
+			let (bytes, _, unmappable) = stencil_textbuf::encoding::WINDOWS_1252.encode(text);
+			(!unmappable).then(|| bytes.into_owned())
 		},
-		Encoding::Utf16Be => {
-			let mut out = Vec::with_capacity(text.len().saturating_mul(2));
-			for u in text.encode_utf16() {
-				out.extend_from_slice(&u.to_be_bytes());
-			}
-			out
-		},
+		Encoding::Utf16Le => Some(text.encode_utf16().flat_map(u16::to_le_bytes).collect()),
+		Encoding::Utf16Be => Some(text.encode_utf16().flat_map(u16::to_be_bytes).collect()),
 	}
 }
 
@@ -1627,13 +1522,13 @@ fn reconstruct_region(
 
 #[cfg(native)]
 mod native {
-	use std::path::Path;
+	use std::{io::ErrorKind, path::Path};
 
 	use stencil_i18n::tr;
 	use stencil_image::Format;
 
 	use super::*;
-	use crate::{GitError, Repo, model::OperationKind as RepoOpKind};
+	use crate::{GitError, Repo, model::OperationKind};
 
 	/// Leading bytes scanned for NUL to classify content as binary (matches
 	/// git).
@@ -1645,6 +1540,7 @@ mod native {
 
 	/// Raw stage entry parsed from `git ls-files -u -z`.
 	struct StageEntry {
+		oid:       Oid,
 		mode:      u32,
 		size:      u64,
 		bytes:     Vec<u8>,
@@ -1656,92 +1552,190 @@ mod native {
 	pub fn read_conflict(repo: &Repo, path: &str) -> Result<MergeDoc, GitError> {
 		let _span = tracing::debug_span!("read_conflict", path = %path).entered();
 		let stages = read_stages(repo, path)?;
-		let operation = detect_operation(repo)?;
+		let operation = crate::read::operation_kind(&repo.git_dir()?);
 		let (left, right) = resolve_side_metadata(repo, operation)?;
 
 		// Missing ours (:2:) or theirs (:3:) -> Modify/Delete or Both-Deleted
 		// (`DD`).
-		let (ancestor, ours, theirs) = stages;
-		match (ancestor, ours, theirs) {
-			(ancestor, None, Some(theirs)) => Ok(MergeDoc {
-				path: path.to_owned(),
-				operation,
-				left,
-				right,
-				eol: LineEnding::Lf,
-				final_newline: true,
-				encoding: repo.config.encoding,
-				kind: ConflictKind::ModifyDelete {
-					has_ancestor:  ancestor.is_some(),
-					modified_side: Diff3Side::Right,
-					modified_mode: theirs.mode,
-					ancestor_mode: ancestor.as_ref().map(|a| a.mode),
-					both_deleted:  false,
+		let modify_delete =
+			|modified_side, modified_mode, ancestor: Option<&StageEntry>, both_deleted| Classified {
+				kind:          ConflictKind::ModifyDelete {
+					has_ancestor: ancestor.is_some(),
+					modified_side,
+					modified_mode,
+					ancestor_mode: ancestor.map(|a| a.mode),
+					both_deleted,
 				},
-			}),
-			(ancestor, Some(ours), None) => Ok(MergeDoc {
-				path: path.to_owned(),
-				operation,
-				left,
-				right,
-				eol: LineEnding::Lf,
+				eol:           LineEnding::Lf,
 				final_newline: true,
-				encoding: repo.config.encoding,
-				kind: ConflictKind::ModifyDelete {
-					has_ancestor:  ancestor.is_some(),
-					modified_side: Diff3Side::Left,
-					modified_mode: ours.mode,
-					ancestor_mode: ancestor.as_ref().map(|a| a.mode),
-					both_deleted:  false,
-				},
-			}),
-			(Some(anc), None, None) => Ok(MergeDoc {
-				path: path.to_owned(),
-				operation,
-				left,
-				right,
-				eol: LineEnding::Lf,
-				final_newline: true,
-				encoding: repo.config.encoding,
-				kind: ConflictKind::ModifyDelete {
-					has_ancestor:  true,
-					modified_side: Diff3Side::Left,
-					modified_mode: anc.mode,
-					ancestor_mode: Some(anc.mode),
-					both_deleted:  true,
-				},
-			}),
-			(None, None, None) => Err(GitError::Invalid(tr!("error.not-conflicted", path = path))),
-			(ancestor, Some(ours), Some(theirs)) => {
-				let kind_and_fmt =
-					classify_stages(path, ancestor.as_ref(), &ours, &theirs, repo.config.encoding);
-				let (kind, eol, final_newline) = kind_and_fmt;
-				Ok(MergeDoc {
-					path: path.to_owned(),
-					operation,
-					left,
-					right,
-					eol,
-					final_newline,
-					encoding: repo.config.encoding,
-					kind,
-				})
+				encoding:      repo.config.encoding,
+			};
+		let (ancestor, ours, theirs) = &stages;
+		let ancestor = ancestor.as_ref();
+		let Classified { kind, eol, final_newline, encoding } = match (ancestor, ours, theirs) {
+			(_, None, Some(theirs)) => modify_delete(Diff3Side::Right, theirs.mode, ancestor, false),
+			(_, Some(ours), None) => modify_delete(Diff3Side::Left, ours.mode, ancestor, false),
+			(Some(anc), None, None) => modify_delete(Diff3Side::Left, anc.mode, ancestor, true),
+			(None, None, None) => {
+				return Err(GitError::Invalid(tr!("error.not-conflicted", path = path)));
 			},
+			(_, Some(ours), Some(theirs)) => {
+				classify_stages(path, ancestor, ours, theirs, repo.config.encoding)
+			},
+		};
+		let worktree = read_worktree(repo, path)?;
+		let edited = worktree.as_deref().is_some_and(|bytes| {
+			worktree_edited(bytes, encoding, &kind, [ours.as_ref(), theirs.as_ref()])
+		});
+		let oid = |stage: Option<&StageEntry>| stage.map(|s| s.oid.clone());
+		let stamp = ConflictStamp {
+			stages:   [oid(ancestor), oid(ours.as_ref()), oid(theirs.as_ref())],
+			worktree: worktree.as_deref().map(stencil_hash::stable_hash),
+		};
+		Ok(MergeDoc {
+			path: path.to_owned(),
+			operation,
+			left,
+			right,
+			eol,
+			final_newline,
+			encoding,
+			kind,
+			stamp,
+			edited,
+		})
+	}
+
+	/// The [`ConflictStamp`] of `path` as it is now.
+	pub(crate) fn conflict_stamp(repo: &Repo, path: &str) -> Result<ConflictStamp, GitError> {
+		Ok(ConflictStamp {
+			stages:   list_stages(repo, path)?.map(|stage| stage.map(|(_, oid)| oid)),
+			worktree: read_worktree(repo, path)?
+				.as_deref()
+				.map(stencil_hash::stable_hash),
+		})
+	}
+
+	/// The bytes of the file (or the target of the link) at `path`, `None`
+	/// when there is neither.
+	fn read_worktree(repo: &Repo, path: &str) -> Result<Option<Vec<u8>>, GitError> {
+		let abs = repo.abs(path)?;
+		let read = match std::fs::symlink_metadata(&abs) {
+			Ok(meta) if meta.is_symlink() => {
+				std::fs::read_link(&abs).map(|target| target.into_os_string().into_encoded_bytes())
+			},
+			Ok(meta) if meta.is_file() => std::fs::read(&abs),
+			Ok(_) => return Ok(None),
+			Err(err) => Err(err),
+		};
+		match read {
+			Ok(bytes) => Ok(Some(bytes)),
+			Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+				Ok(None)
+			},
+			Err(err) => Err(err.into()),
 		}
+	}
+
+	/// Where a line of a file with conflict markers stands.
+	#[derive(Clone, Copy)]
+	enum In {
+		Both,
+		Left,
+		Base,
+		Right,
+	}
+
+	/// Whether the working-tree file has text that neither git's own merge of
+	/// `sides` nor one of the sides explains.
+	fn worktree_edited(
+		bytes: &[u8],
+		encoding: Encoding,
+		kind: &ConflictKind,
+		sides: [Option<&StageEntry>; 2],
+	) -> bool {
+		let hunks = match kind {
+			ConflictKind::Text { hunks } => Some(hunks),
+			ConflictKind::AutoResolvableText { .. } | ConflictKind::ModifyDelete { .. } => None,
+			ConflictKind::Image { .. }
+			| ConflictKind::Binary { .. }
+			| ConflictKind::MixedBinaryText => {
+				return false;
+			},
+		};
+		let is_text =
+			|s: &StageEntry| !s.oversized && s.mode != MODE_SYMLINK && s.mode != MODE_GITLINK;
+		if bytes.contains(&0) || !sides.into_iter().flatten().all(is_text) {
+			return false;
+		}
+		// The two readings of the file: its conflicts taken as ours, and as
+		// theirs. Markers inside a nested base section are longer than the ones
+		// around it.
+		let text = encoding.decode(bytes);
+		let (mut left, mut right) = (Vec::new(), Vec::new());
+		let mut at = In::Both;
+		let mut width = None::<usize>;
+		for line in text.lines() {
+			let raw = line.as_bytes();
+			let marker = |byte, label| {
+				let len = raw.iter().take_while(|&&b| b == byte).count();
+				is_conflict_marker_line(raw, byte, label) && width.is_none_or(|w| w == len)
+			};
+			match at {
+				In::Both if marker(b'<', true) => {
+					width = Some(raw.iter().take_while(|&&b| b == b'<').count());
+					at = In::Left;
+				},
+				In::Left if marker(b'|', true) => at = In::Base,
+				In::Left | In::Base if marker(b'=', false) => at = In::Right,
+				In::Right if marker(b'>', true) => at = In::Both,
+				In::Both => {
+					left.push(line);
+					right.push(line);
+				},
+				In::Left => left.push(line),
+				In::Right => right.push(line),
+				In::Base => {},
+			}
+		}
+		if width.is_none() {
+			return !sides
+				.into_iter()
+				.flatten()
+				.any(|side| encoding.decode(&side.bytes).lines().eq(text.lines()));
+		}
+		let Some(hunks) = hunks else {
+			return false;
+		};
+		let taken = |side: Diff3Side| {
+			hunks
+				.iter()
+				.flat_map(move |hunk| match hunk {
+					MergeHunk::Common(lines) => lines,
+					MergeHunk::Conflict(chunk) if side == Diff3Side::Left => &chunk.left_lines,
+					MergeHunk::Conflict(chunk) => &chunk.right_lines,
+				})
+				.map(|line| line.strip_suffix('\r').unwrap_or(line))
+		};
+		!taken(Diff3Side::Left).eq(left) || !taken(Diff3Side::Right).eq(right)
+	}
+
+	/// What the stages of one path amount to.
+	struct Classified {
+		kind:          ConflictKind,
+		eol:           LineEnding,
+		final_newline: bool,
+		encoding:      Encoding,
 	}
 
 	/// Stage 1 (ancestor), stage 2 (ours), and stage 3 (theirs) index entries.
 	type StageTriple = (Option<StageEntry>, Option<StageEntry>, Option<StageEntry>);
 
-	/// Reads `(stage 1, stage 2, stage 3)` blobs from `git ls-files -u -z --
-	/// <path>`, checking blob sizes with `git cat-file -s` before reading full
-	/// payloads.
-	fn read_stages(repo: &Repo, path: &str) -> Result<StageTriple, GitError> {
+	/// Mode and object id of each unmerged stage (1, 2, 3) of `path`.
+	fn list_stages(repo: &Repo, path: &str) -> Result<[Option<(u32, Oid)>; 3], GitError> {
 		let out = repo.git(&["--literal-pathspecs", "ls-files", "-u", "-z", "--", path])?;
-		let mut s1 = None;
-		let mut s2 = None;
-		let mut s3 = None;
-		for entry in out.split('\0').filter(|e| !e.is_empty()) {
+		let mut stages = [None, None, None];
+		for entry in out.split('\0') {
 			// Format: `<mode> <oid> <stage>\t<path>`
 			let Some((meta, entry_path)) = entry.split_once('\t') else {
 				continue;
@@ -1749,45 +1743,53 @@ mod native {
 			if entry_path != path {
 				continue;
 			}
-			let parts: Vec<&str> = meta.split_whitespace().collect();
-			if parts.len() != 3 {
-				continue;
+			let mut parts = meta.split_ascii_whitespace();
+			if let (Some(mode), Some(oid), Some(stage)) = (parts.next(), parts.next(), parts.next())
+				&& let Ok(mode) = u32::from_str_radix(mode, 8)
+				&& let Ok(stage) = stage.parse::<usize>()
+				&& let Some(slot) = stage.checked_sub(1).and_then(|i| stages.get_mut(i))
+			{
+				*slot = Some((mode, oid.to_owned()));
 			}
-			let mode = u32::from_str_radix(parts[0], 8).unwrap_or(0o100_644);
-			let oid = parts[1];
-			let stage: u8 = parts[2].parse().unwrap_or(0);
+		}
+		Ok(stages)
+	}
+
+	/// Reads the unmerged stage blobs of `path`, checking their sizes with
+	/// `git cat-file -s` before reading full payloads.
+	fn read_stages(repo: &Repo, path: &str) -> Result<StageTriple, GitError> {
+		let read = |stage: Option<(u32, Oid)>| -> Result<Option<StageEntry>, GitError> {
+			let Some((mode, oid)) = stage else {
+				return Ok(None);
+			};
+			let oid_arg = oid.as_str();
 			let (size, bytes, oversized) = if mode == MODE_GITLINK {
 				// Submodule/gitlink: OID is a commit, never a blob.
 				(oid.len() as u64, Vec::new(), false)
 			} else if mode == MODE_SYMLINK {
 				let size = repo
-					.git(&["cat-file", "-s", oid])
+					.git(&["cat-file", "-s", oid_arg])
 					.ok()
 					.and_then(|s| s.trim().parse::<u64>().ok())
 					.unwrap_or(0);
 				(size, Vec::new(), false)
 			} else {
 				let size = repo
-					.git(&["cat-file", "-s", oid])?
+					.git(&["cat-file", "-s", oid_arg])?
 					.trim()
 					.parse::<u64>()
 					.unwrap_or(0);
 				if size > MAX_IMAGE_CONFLICT_BYTES {
 					(size, Vec::new(), true)
 				} else {
-					let bytes = repo.git_bytes(&["cat-file", "blob", oid], None)?;
+					let bytes = repo.git_bytes(&["cat-file", "blob", oid_arg], None)?;
 					(bytes.len() as u64, bytes, false)
 				}
 			};
-			let item = StageEntry { mode, size, bytes, oversized };
-			match stage {
-				1 => s1 = Some(item),
-				2 => s2 = Some(item),
-				3 => s3 = Some(item),
-				_ => {},
-			}
-		}
-		Ok((s1, s2, s3))
+			Ok(Some(StageEntry { oid, mode, size, bytes, oversized }))
+		};
+		let [ancestor, ours, theirs] = list_stages(repo, path)?;
+		Ok((read(ancestor)?, read(ours)?, read(theirs)?))
 	}
 
 	/// Classifies present `(ancestor, ours, theirs)` stages into
@@ -1797,8 +1799,23 @@ mod native {
 		ancestor: Option<&StageEntry>,
 		ours: &StageEntry,
 		theirs: &StageEntry,
-		encoding: Encoding,
-	) -> (ConflictKind, LineEnding, bool) {
+		configured: Encoding,
+	) -> Classified {
+		let whole =
+			|kind| Classified { kind, eol: LineEnding::Lf, final_newline: true, encoding: configured };
+		let to_special = |s: &StageEntry| BinarySide {
+			size:  s.size,
+			mode:  s.mode,
+			mime:  None,
+			bytes: Arc::from(&[][..]),
+		};
+		let whole_files = || {
+			whole(ConflictKind::Binary {
+				ancestor: ancestor.map(to_special),
+				left:     Some(to_special(ours)),
+				right:    Some(to_special(theirs)),
+			})
+		};
 		let is_special = |m: u32| m == MODE_GITLINK || m == MODE_SYMLINK;
 		let any_special = is_special(ours.mode)
 			|| is_special(theirs.mode)
@@ -1806,21 +1823,7 @@ mod native {
 		let any_oversized =
 			ours.oversized || theirs.oversized || ancestor.is_some_and(|a| a.oversized);
 		if any_special || any_oversized {
-			let to_special = |s: &StageEntry| BinarySide {
-				size:  s.size,
-				mode:  s.mode,
-				mime:  None,
-				bytes: Arc::from(&[][..]),
-			};
-			return (
-				ConflictKind::Binary {
-					ancestor: ancestor.map(to_special),
-					left:     Some(to_special(ours)),
-					right:    Some(to_special(theirs)),
-				},
-				LineEnding::Lf,
-				true,
-			);
+			return whole_files();
 		}
 
 		let ours_bin = is_non_text(path, &ours.bytes);
@@ -1828,17 +1831,12 @@ mod native {
 		let anc_bin = ancestor.map(|a| is_non_text(path, &a.bytes));
 
 		// Check mixed binary/text across present non-empty sides.
-		let mut any_bin = ours_bin || theirs_bin;
-		let mut any_text = !ours_bin || !theirs_bin;
-		if let Some(a) = ancestor
-			&& !a.bytes.is_empty()
-		{
-			let b = anc_bin.unwrap_or(false);
-			any_bin |= b;
-			any_text |= !b;
-		}
+		let any_bin = ours_bin || theirs_bin || anc_bin == Some(true);
+		let any_text = (!ours_bin && !ours.bytes.is_empty())
+			|| (!theirs_bin && !theirs.bytes.is_empty())
+			|| ancestor.is_some_and(|a| anc_bin == Some(false) && !a.bytes.is_empty());
 		if any_bin && any_text {
-			return (ConflictKind::MixedBinaryText, LineEnding::Lf, true);
+			return whole(ConflictKind::MixedBinaryText);
 		}
 
 		if any_bin {
@@ -1852,92 +1850,97 @@ mod native {
 				&& theirs_img.is_some()
 				&& anc_img.as_ref().is_none_or(Option::is_some);
 
-			let to_side = |s: &StageEntry, mime: Option<String>, keep_bytes: bool| BinarySide {
+			let to_side = |s: &StageEntry, mime: Option<String>| BinarySide {
 				size: s.size,
 				mode: s.mode,
 				mime,
-				bytes: if keep_bytes {
-					Arc::from(s.bytes.as_slice())
-				} else {
-					Arc::from(&[][..])
-				},
+				bytes: Arc::from(s.bytes.as_slice()),
 			};
 
 			if all_within_limit && all_images {
-				return (
-					ConflictKind::Image {
-						ancestor: ancestor.map(|a| to_side(a, anc_img.flatten(), true)),
-						left:     Some(to_side(ours, ours_img, true)),
-						right:    Some(to_side(theirs, theirs_img, true)),
-					},
-					LineEnding::Lf,
-					true,
-				);
+				return whole(ConflictKind::Image {
+					ancestor: ancestor.map(|a| to_side(a, anc_img.flatten())),
+					left:     Some(to_side(ours, ours_img)),
+					right:    Some(to_side(theirs, theirs_img)),
+				});
 			}
 			// Binary conflicts save via `Op::TakeConflictSide` directly from git
 			// index stages, so never ship raw binary payloads through `MergeDoc`.
-			return (
-				ConflictKind::Binary {
-					ancestor: ancestor.map(|a| to_side(a, None, false)),
-					left:     Some(to_side(ours, None, false)),
-					right:    Some(to_side(theirs, None, false)),
-				},
-				LineEnding::Lf,
-				true,
-			);
+			return whole_files();
 		}
 
-		// Text conflict: decode all three stages, preserve dominant EOL &
-		// trailing newline.
-		let anc_text = ancestor.map_or_default(|a| encoding.decode(&a.bytes));
-		let ours_text = encoding.decode(&ours.bytes);
-		let theirs_text = encoding.decode(&theirs.bytes);
-
-		let (ours_eol, ours_nl) = LineEnding::detect(&ours_text);
-		let (theirs_eol, theirs_nl) = LineEnding::detect(&theirs_text);
-		let (eol, final_newline) = if !ours_text.is_empty() {
-			(ours_eol, ours_nl)
-		} else if !theirs_text.is_empty() {
-			(theirs_eol, theirs_nl)
-		} else {
-			LineEnding::detect(&anc_text)
+		// Text conflict. Every byte must survive the trip through the resolver,
+		// so text no candidate encoding can write back unchanged is a whole-file
+		// choice.
+		let empty: &[u8] = &[];
+		let stages = [ancestor.map_or(empty, |a| &a.bytes), &ours.bytes, &theirs.bytes];
+		let Some((encoding, texts)) = decode_exact(stages, configured) else {
+			return whole_files();
 		};
-		let eol_diverges = !ours_text.is_empty()
-			&& !theirs_text.is_empty()
-			&& (ours_eol != theirs_eol || ours_nl != theirs_nl);
-		let mode_diverges = ours.mode != theirs.mode;
+		let [anc_text, ours_text, theirs_text] = texts.each_ref().map(String::as_str);
+		let eol = LineEnding::shared([anc_text, ours_text, theirs_text]);
+		let ends = |text: &str| (!text.is_empty()).then(|| text.ends_with(eol.as_str()));
+		let final_newline = match (ends(ours_text), ends(theirs_text)) {
+			// The side that changed it wins, like any other change.
+			(Some(ours), Some(theirs)) if ours != theirs => ends(anc_text).is_none_or(|base| !base),
+			(ours, theirs) => ours.or(theirs).unwrap_or(true),
+		};
+		let mode_diverges = ours.mode != theirs.mode
+			&& ancestor.is_none_or(|a| a.mode != ours.mode && a.mode != theirs.mode);
 
-		let anc_lines = split_lines(&anc_text);
-		let ours_lines = split_lines(&ours_text);
-		let theirs_lines = split_lines(&theirs_text);
-		let (hunks, auto_resolved) = compute_diff3(&anc_lines, &ours_lines, &theirs_lines);
-		if auto_resolved && !mode_diverges && !eol_diverges {
+		let anc_lines = eol.split(anc_text);
+		let ours_lines = eol.split(ours_text);
+		let theirs_lines = eol.split(theirs_text);
+		let (mut hunks, auto_resolved) = compute_diff3(&anc_lines, &ours_lines, &theirs_lines);
+		let kind = if auto_resolved && !mode_diverges {
 			let mut merged = Vec::new();
 			for hunk in hunks {
 				if let MergeHunk::Common(lines) = hunk {
 					merged.extend(lines);
 				}
 			}
-			let resolved = join_lines(&merged, eol, final_newline);
-			(ConflictKind::AutoResolvableText { resolved }, eol, final_newline)
-		} else if auto_resolved {
-			let hunks = vec![MergeHunk::Conflict(ConflictChunk {
-				left_lines:      ours_lines,
-				right_lines:     theirs_lines,
-				ancestor_lines:  anc_lines,
-				output:          Vec::new(),
-				has_been_edited: false,
-				empty_selected:  None,
-			})];
-			(ConflictKind::Text { hunks }, eol, final_newline)
+			ConflictKind::AutoResolvableText { resolved: join_lines(&merged, eol, final_newline) }
 		} else {
-			(ConflictKind::Text { hunks }, eol, final_newline)
-		}
+			if auto_resolved {
+				hunks = vec![MergeHunk::Conflict(ConflictChunk {
+					left_lines:      ours_lines,
+					right_lines:     theirs_lines,
+					ancestor_lines:  anc_lines,
+					output:          Vec::new(),
+					has_been_edited: false,
+					empty_selected:  None,
+				})];
+			}
+			ConflictKind::Text { hunks }
+		};
+		Classified { kind, eol, final_newline, encoding }
+	}
+
+	/// Decodes `stages` with the encoding that writes every one of them back
+	/// byte for byte: UTF-8 when they are UTF-8 beyond ASCII, else the
+	/// configured one, else Windows-1252.
+	fn decode_exact(stages: [&[u8]; 3], configured: Encoding) -> Option<(Encoding, [String; 3])> {
+		let single_byte = matches!(configured, Encoding::Latin1 | Encoding::Windows1252);
+		let utf8 = stages.iter().all(|b| std::str::from_utf8(b).is_ok());
+		let encoding = if utf8 && !(single_byte && stages.iter().all(|b| b.is_ascii())) {
+			Encoding::Utf8
+		} else if single_byte {
+			configured
+		} else {
+			Encoding::Windows1252
+		};
+		let texts = stages.map(|bytes| encoding.decode(bytes));
+		texts
+			.iter()
+			.zip(stages)
+			.all(|(text, bytes)| encode_text(text, encoding).is_some_and(|back| back == bytes))
+			.then_some((encoding, texts))
 	}
 
 	/// Whether `bytes` is binary (contains a NUL byte in the probe prefix) or a
 	/// raster image format. `.svg` files are XML text and resolve in the 3-way
-	/// text editor.
+	/// text editor, and so does any UTF-8 text that merely starts like an image
+	/// (`BM…`).
 	fn is_non_text(path: &str, bytes: &[u8]) -> bool {
 		if bytes.is_empty() {
 			return false;
@@ -1945,7 +1948,7 @@ mod native {
 		if bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) {
 			return true;
 		}
-		if is_svg(path, bytes) {
+		if std::str::from_utf8(bytes).is_ok() || is_svg(path, bytes) {
 			return false;
 		}
 		Format::sniff(bytes).is_some()
@@ -1977,52 +1980,33 @@ mod native {
 			&& String::from_utf8_lossy(&bytes[..bytes.len().min(1024)]).contains("<svg")
 	}
 
-	/// Detects active git operation from admin marker files.
-	fn detect_operation(repo: &Repo) -> Result<Option<RepoOpKind>, GitError> {
-		let dir = repo.git_dir()?;
-		let kind = if dir.join("rebase-merge").is_dir()
-			|| (dir.join("rebase-apply").is_dir() && !dir.join("rebase-apply/applying").exists())
-		{
-			Some(RepoOpKind::Rebase)
-		} else if dir.join("MERGE_HEAD").is_file() {
-			Some(RepoOpKind::Merge)
-		} else if dir.join("CHERRY_PICK_HEAD").is_file() {
-			Some(RepoOpKind::CherryPick)
-		} else if dir.join("REVERT_HEAD").is_file() {
-			Some(RepoOpKind::Revert)
-		} else {
-			None
-		};
-		Ok(kind)
-	}
-
 	/// Resolves Left (`HEAD`) and Right
 	/// (`MERGE_HEAD`/`REBASE_HEAD`/`CHERRY_PICK_HEAD`/`REVERT_HEAD`)
 	/// commit metadata and branch labels for pane headers & hover cards.
 	fn resolve_side_metadata(
 		repo: &Repo,
-		operation: Option<RepoOpKind>,
+		operation: Option<OperationKind>,
 	) -> Result<(SideMeta, SideMeta), GitError> {
 		let dir = repo.git_dir()?;
 		let head_branch = crate::ops::current_branch(repo)?;
 		let left_branch = match operation {
-			Some(RepoOpKind::Rebase) => read_rebase_onto_label(repo, &dir).or(head_branch),
+			Some(OperationKind::Rebase) => read_rebase_onto_label(repo, &dir).or(head_branch),
 			_ => head_branch,
 		};
 		let left = commit_meta(repo, "HEAD", left_branch)?;
 
 		let right = match operation {
-			Some(RepoOpKind::Merge) => {
+			Some(OperationKind::Merge) => {
 				let branch = read_merge_branch(&dir);
 				commit_meta(repo, "MERGE_HEAD", branch)?
 			},
-			Some(RepoOpKind::Rebase) => {
+			Some(OperationKind::Rebase) => {
 				let branch = read_rebase_head_name(&dir);
 				let rev = read_rebase_stopped_sha(&dir).unwrap_or_else(|| String::from("REBASE_HEAD"));
 				commit_meta(repo, &rev, branch)?
 			},
-			Some(RepoOpKind::CherryPick) => commit_meta(repo, "CHERRY_PICK_HEAD", None)?,
-			Some(RepoOpKind::Revert) => commit_meta(repo, "REVERT_HEAD", None)?,
+			Some(OperationKind::CherryPick) => commit_meta(repo, "CHERRY_PICK_HEAD", None)?,
+			Some(OperationKind::Revert) => commit_meta(repo, "REVERT_HEAD", None)?,
 			None => SideMeta {
 				label: tr!("merge.applied-patch-or-stash").into_owned(),
 				..SideMeta::default()
@@ -2138,6 +2122,8 @@ mod native {
 }
 
 #[cfg(native)]
+pub(crate) use native::conflict_stamp;
+#[cfg(native)]
 pub use native::read_conflict;
 
 #[cfg(test)]
@@ -2163,8 +2149,8 @@ mod tests {
 		assert_eq!(c.output_display(), vec!["BASE".to_string()]);
 
 		// Pick A then B -> A above B.
-		c.toggle_side_all(Diff3Side::Left);
-		c.toggle_side_all(Diff3Side::Right);
+		c.take_chunk(Diff3Side::Left);
+		c.take_chunk(Diff3Side::Right);
 		assert_eq!(
 			c.output
 				.iter()
@@ -2174,7 +2160,7 @@ mod tests {
 		);
 		assert!(c.chunk_checkbox(Diff3Side::Left));
 		assert!(c.chunk_checkbox(Diff3Side::Right));
-		assert!(c.header_checkbox(Diff3Side::Left));
+		assert!(c.chunk_checkbox(Diff3Side::Left));
 		assert!(!c.has_unresolved_conflict());
 
 		// Pick B then A -> B above A.
@@ -2192,7 +2178,7 @@ mod tests {
 		// Line toggles.
 		c.toggle_line(Diff3Side::Left, 0);
 		assert!(!c.chunk_checkbox(Diff3Side::Left));
-		assert!(!c.header_checkbox(Diff3Side::Left));
+		assert!(!c.chunk_checkbox(Diff3Side::Left));
 		c.toggle_line(Diff3Side::Left, 0);
 		assert!(c.chunk_checkbox(Diff3Side::Left));
 
@@ -2259,26 +2245,6 @@ mod tests {
 		);
 		assert!(binary_has_unresolved(BinarySelection::None));
 		assert!(!binary_has_unresolved(BinarySelection::Left));
-	}
-
-	#[test]
-	fn bottom_buttons_match_merge_and_rebase_states() {
-		assert_eq!(bottom_conflict_buttons(OperationKind::Merge, true), vec![
-			BottomConflictButton::CommitAndMerge,
-			BottomConflictButton::AbortMerge
-		]);
-		assert_eq!(bottom_conflict_buttons(OperationKind::Merge, false), vec![
-			BottomConflictButton::CommitAndMerge,
-			BottomConflictButton::AbortMerge
-		]);
-		assert_eq!(bottom_conflict_buttons(OperationKind::Rebase, true), vec![
-			BottomConflictButton::ContinueRebase,
-			BottomConflictButton::AbortRebase
-		]);
-		assert_eq!(bottom_conflict_buttons(OperationKind::Rebase, false), vec![
-			BottomConflictButton::SkipCommit,
-			BottomConflictButton::AbortRebase
-		]);
 	}
 
 	#[test]
@@ -2385,10 +2351,10 @@ mod tests {
 		t.write("doc.txt~", "backup");
 		t.write("doc.txt.orig", "orig");
 		execute(&t.repo, &Op::SaveConflictResolution {
-			path:        String::from("doc.txt"),
-			content:     bytes,
-			stage:       true,
-			delete_orig: true,
+			path:     String::from("doc.txt"),
+			content:  bytes,
+			stage:    true,
+			expected: doc.stamp.clone(),
 		})
 		.unwrap();
 		assert!(t.repo.root.join("doc.txt~").exists());
@@ -2429,17 +2395,15 @@ mod tests {
 
 		// Resolve a.txt by taking Base, b.txt by taking Theirs.
 		execute(&t.repo, &Op::TakeConflictSide {
-			path:        String::from("a.txt"),
-			side:        ConflictSide::Base,
-			delete_orig: true,
+			path: String::from("a.txt"),
+			side: ConflictSide::Base,
 		})
 		.unwrap();
 		assert_eq!(t.read("a.txt").unwrap(), "base\n");
 
 		execute(&t.repo, &Op::TakeConflictSide {
-			path:        String::from("b.txt"),
-			side:        ConflictSide::Theirs,
-			delete_orig: true,
+			path: String::from("b.txt"),
+			side: ConflictSide::Theirs,
 		})
 		.unwrap();
 		assert_eq!(t.read("b.txt").unwrap(), "theirs\n");
@@ -2514,15 +2478,15 @@ mod tests {
 		// Pick Left, then pick empty Right -> clears Left and resolves empty.
 		c.take_chunk(Diff3Side::Left);
 		assert!(!c.has_unresolved_conflict());
-		assert!(c.header_checkbox(Diff3Side::Left));
-		assert!(!c.header_checkbox(Diff3Side::Right));
+		assert!(c.chunk_checkbox(Diff3Side::Left));
+		assert!(!c.chunk_checkbox(Diff3Side::Right));
 
 		c.take_chunk(Diff3Side::Right);
 		assert!(c.output.is_empty());
 		assert_eq!(c.empty_selected, Some(Diff3Side::Right));
 		assert!(!c.has_been_edited);
 		assert!(c.chunk_checkbox(Diff3Side::Right));
-		assert!(c.header_checkbox(Diff3Side::Right));
+		assert!(c.chunk_checkbox(Diff3Side::Right));
 		assert!(!c.has_unresolved_conflict());
 		assert!(c.output_display().is_empty());
 
@@ -2561,11 +2525,73 @@ mod tests {
 				}),
 				right:    None,
 			},
+			stamp:         ConflictStamp::default(),
+			edited:        false,
 		};
 		assert_eq!(
 			doc.render_bytes(SaveChoice::SaveOutput, BinarySelection::Left),
 			Err(SaveError::CannotSaveWithConflicts)
 		);
+	}
+
+	/// Untouched lines come back byte for byte: mixed terminators, bytes that
+	/// are no UTF-8, and the final newline the changing side dropped.
+	#[cfg(native)]
+	#[test]
+	fn resolved_text_keeps_untouched_bytes() {
+		use crate::ops::tests::TempRepo;
+
+		let t = TempRepo::new();
+		let write = |bytes: &[u8]| std::fs::write(t.repo.root.join("a.txt"), bytes).unwrap();
+		write(b"caf\xe9\r\nlf\nbase\ntail\n");
+		t.commit("base");
+		t.git(&["checkout", "-q", "-b", "feature"]);
+		write(b"caf\xe9\r\nlf\ntheirs\ntail");
+		t.commit("theirs");
+		t.git(&["checkout", "-q", "main"]);
+		write(b"caf\xe9\r\nlf\nours\ntail\n");
+		t.commit("ours");
+		assert!(t.repo.git(&["merge", "feature"]).is_err());
+
+		let mut doc = read_conflict(&t.repo, "a.txt").unwrap();
+		assert_eq!(doc.conflict_count(), 1);
+		doc.conflict_mut(0).unwrap().take_chunk(Diff3Side::Right);
+		let render = |doc: &MergeDoc| doc.render_bytes(SaveChoice::SaveOutput, BinarySelection::None);
+		assert_eq!(render(&doc).unwrap(), b"caf\xe9\r\nlf\ntheirs\ntail");
+		doc.conflict_mut(0)
+			.unwrap()
+			.edit_output(vec![String::from("\u{4e00}")]);
+		assert_eq!(render(&doc), Err(SaveError::Unencodable));
+	}
+
+	/// A file resolved in another editor is told apart from git's own merge
+	/// output, and changes its stamp.
+	#[cfg(native)]
+	#[test]
+	fn work_done_outside_the_resolver_is_noticed() {
+		use crate::ops::tests::TempRepo;
+
+		let t = TempRepo::new();
+		t.write("a.txt", "one\nbase\nthree\n");
+		t.commit("base");
+		t.git(&["checkout", "-q", "-b", "feature"]);
+		t.write("a.txt", "one\ntheirs\nthree\n");
+		t.commit("theirs");
+		t.git(&["checkout", "-q", "main"]);
+		t.write("a.txt", "one\nours\nthree\n");
+		t.commit("ours");
+		assert!(t.repo.git(&["merge", "feature"]).is_err());
+
+		let doc = read_conflict(&t.repo, "a.txt").unwrap();
+		assert!(!doc.edited);
+		assert_eq!(conflict_stamp(&t.repo, "a.txt").unwrap(), doc.stamp);
+
+		let merged = t.read("a.txt").unwrap();
+		t.write("a.txt", &merged.replace("three", "three, by hand"));
+		assert!(read_conflict(&t.repo, "a.txt").unwrap().edited);
+		t.write("a.txt", "one\nboth\nthree\n");
+		assert!(read_conflict(&t.repo, "a.txt").unwrap().edited);
+		assert_ne!(conflict_stamp(&t.repo, "a.txt").unwrap(), doc.stamp);
 	}
 
 	#[cfg(native)]

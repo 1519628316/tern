@@ -433,7 +433,6 @@ impl Repos {
 			entry
 				.repo
 				.set_visibility(settings.visibility(&place.settings_key(host_key)));
-			entry.repo.delete_orig_after_merge = settings.delete_orig_after_merge;
 		}
 		// A directory git could not read may read with another executable.
 		self
@@ -698,7 +697,6 @@ impl Repos {
 		};
 		repo.limit = self.settings.commit_limit();
 		repo.whitespace = self.settings.diff_whitespace;
-		repo.delete_orig_after_merge = self.settings.delete_orig_after_merge;
 		self.entries.insert(root.clone(), Entry {
 			repo,
 			auto_fetch: Instant::now(),
@@ -796,7 +794,8 @@ impl Repos {
 	fn evict(&mut self, now: Instant) {
 		let before = self.entries.len();
 		self.entries.retain(|root, entry| {
-			let kept = entry.idle_since.is_none_or(|at| now < at + WARM_GRACE);
+			let kept =
+				entry.idle_since.is_none_or(|at| now < at + WARM_GRACE) || entry.repo.has_unsaved();
 			if !kept {
 				tracing::info!(host = root.host, root = %root.root.display(), "repository closed");
 			}
@@ -805,12 +804,13 @@ impl Repos {
 		let idle = self
 			.entries
 			.values()
-			.filter(|entry| entry.idle_since.is_some())
+			.filter(|entry| entry.idle_since.is_some() && !entry.repo.has_unsaved())
 			.count();
 		for _ in WARM_KEEP..idle {
 			let root = self
 				.entries
 				.iter()
+				.filter(|(_, entry)| !entry.repo.has_unsaved())
 				.filter_map(|(root, entry)| entry.idle_since.map(|at| (at, root)))
 				.min()
 				.map(|(_, root)| root.clone())
