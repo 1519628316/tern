@@ -432,6 +432,7 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+- Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
 
 ## 1.0.7
 
