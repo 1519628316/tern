@@ -68,6 +68,8 @@ use stencil_ui::{
 	css::{Property as P, Transform},
 	sheet, ui,
 };
+#[cfg(native)]
+use stencil_webview::WebProxyProtocol;
 use stencil_webview::{WebDocument as _, WebEvent, WebInspector, WebNav, WebProfile, WebProxy};
 use stencil_window::grammar::Grammar;
 use tern_icons::Icon;
@@ -108,9 +110,9 @@ const PREDICT_TIMEOUT: Duration = Duration::from_secs(3);
 const PREDICT_BYTES: u64 = 64 * 1024;
 
 /// What an address field asks the worker: the browser view's id, the text
-/// typed and the window's wake.
+/// typed, the proxy to ask through and the window's wake.
 #[cfg(native)]
-type Ask = (u64, String, Wake);
+type Ask = (u64, String, Option<WebProxy>, Wake);
 
 /// What the worker answers: the browser view's id, the text and the
 /// searches predicted for it.
@@ -343,11 +345,12 @@ fn inspect_beside(app: &mut Tern, id: u64, inspector: &WebInspector) {
 #[cfg(native)]
 fn predict(app: &mut Tern, id: u64, text: &str) {
 	let wake = app.service_wake(Capability::Predictions);
+	let proxy = local_proxy(&app.session).cloned();
 	if app.predictions.worker.is_none() {
 		app.predictions.worker = start_predicting();
 	}
 	if let Some((asks, _)) = &app.predictions.worker {
-		let _ = asks.send((id, text.to_owned(), wake));
+		let _ = asks.send((id, text.to_owned(), proxy, wake));
 	}
 }
 
@@ -358,14 +361,19 @@ fn start_predicting() -> Option<(Sender<Ask>, Receiver<Answer>)> {
 	let (ask, asks) = flume::unbounded::<Ask>();
 	let (answer, answers) = flume::unbounded();
 	let spawned = stencil_thread::Builder::new("tern-predict", Qos::User).spawn(move || {
-		let agent = predict_agent();
+		let mut through = None;
+		let mut agent = predict_agent(None);
 		while let Ok(mut latest) = asks.recv() {
 			// Text typed meanwhile makes the older asks moot.
 			while let Ok(newer) = asks.try_recv() {
 				latest = newer;
 			}
-			let (id, text, wake) = latest;
+			let (id, text, proxy, wake) = latest;
 			let _span = tracing::debug_span!("browser_predict").entered();
+			if proxy != through {
+				agent = predict_agent(proxy.as_ref());
+				through = proxy;
+			}
 			// A failure keeps what the field lists.
 			let queries = match predict_fetch(&agent, &text) {
 				Ok(queries) => queries,
@@ -390,14 +398,17 @@ fn start_predicting() -> Option<(Sender<Ask>, Receiver<Answer>)> {
 }
 
 /// The HTTP agent asking Google: rustls with the platform's trust store,
-/// each request done within [`PREDICT_TIMEOUT`].
+/// each request done within [`PREDICT_TIMEOUT`], through `proxy` when given
+/// (else the environment's).
 #[cfg(native)]
-fn predict_agent() -> ureq::Agent {
-	let config = stencil_thread::ureq::config()
+fn predict_agent(proxy: Option<&WebProxy>) -> ureq::Agent {
+	let mut config = stencil_thread::ureq::config()
 		.timeout_global(Some(PREDICT_TIMEOUT))
-		.user_agent(format!("Tern/{}", crate::VERSION))
-		.build();
-	stencil_thread::ureq::agent(config)
+		.user_agent(format!("Tern/{}", crate::VERSION));
+	if let Some(proxy) = proxy.and_then(request_proxy) {
+		config = config.proxy(Some(proxy));
+	}
+	stencil_thread::ureq::agent(config.build())
 }
 
 /// The searches Google predicts for `text`.
@@ -811,6 +822,64 @@ pub(super) fn route(session: &crate::session::Session, id: u64) -> Option<(Strin
 		}
 		session.page_route(id)
 	}
+}
+
+/// The proxy this machine's pages load through (Settings › General ›
+/// Browser, [`crate::settings::Settings::browser_proxy`]): `None` without
+/// one, and wherever this window's web views take none
+/// (`stencil_platform::webview_proxies`).
+#[cfg(native)]
+fn local_proxy(session: &crate::session::Session) -> Option<&WebProxy> {
+	let proxy = session.settings.browser_proxy.as_ref()?;
+	stencil_platform::webview_proxies().then(|| proxy.web())
+}
+
+/// The proxy what browser block `id`'s pages name loads through: their
+/// host's ([`route`]), else this machine's ([`local_proxy`]).
+#[cfg(native)]
+pub(super) fn proxy(session: &crate::session::Session, id: u64) -> Option<WebProxy> {
+	route(session, id)
+		.map(|(_, proxy)| proxy)
+		.or_else(|| local_proxy(session).cloned())
+}
+
+/// Has the window's web views load through the proxy the settings name
+/// ([`local_proxy`]), those of a remote host's blocks through their host
+/// ([`route`]).
+#[cfg(native)]
+pub(super) fn apply_proxy(app: &mut Tern) {
+	let Tern { ui, session, .. } = app;
+	ui.set_web_default_proxy(local_proxy(session));
+}
+
+/// `proxy` for Tern's own requests about pages (icons, predicted searches):
+/// one of no realm leaves this machine's own addresses out, as the pages'
+/// engine does.
+#[cfg(native)]
+pub(super) fn request_proxy(proxy: &WebProxy) -> Option<ureq::Proxy> {
+	let host = if proxy.host.contains(':') {
+		format!("[{}]", proxy.host)
+	} else {
+		proxy.host.clone()
+	};
+	let protocol = match proxy.protocol {
+		WebProxyProtocol::Http => ureq::ProxyProtocol::Http,
+		// The proxy looks names up, as it does for the pages.
+		WebProxyProtocol::Socks5 => ureq::ProxyProtocol::Socks5h,
+	};
+	let mut builder = ureq::Proxy::builder(protocol).host(&host).port(proxy.port);
+	if !proxy.user.is_empty() {
+		builder = builder.username(&proxy.user).password(&proxy.password);
+	}
+	if proxy.realm.is_none() {
+		for own in ["localhost", "*.localhost", "127.*", "[::1]"] {
+			builder = builder.no_proxy(own);
+		}
+	}
+	builder
+		.build()
+		.inspect_err(|error| tracing::warn!(%error, "cannot use the browser proxy"))
+		.ok()
 }
 
 /// Opens web page `url` where web links open (Settings › General › Links,
@@ -1361,6 +1430,11 @@ impl Script {
 
 #[cfg(test)]
 mod tests {
+	use std::{
+		io::{BufRead as _, BufReader, Read as _, Write as _},
+		net::{Ipv4Addr, TcpListener},
+	};
+
 	use super::*;
 	use crate::{session::Session, settings::Settings};
 
@@ -1435,6 +1509,100 @@ mod tests {
 			let data = DragData { text: Some(text.to_owned()), ..Default::default() };
 			assert_eq!(dropped_link(&data), None, "{text}");
 		}
+	}
+
+	#[test]
+	fn the_proxy_setting_carries_the_window_s_pages() {
+		if !stencil_platform::webview_proxies() {
+			return;
+		}
+		let settings = Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		let id = app.session.new_browser("https://example.com/", Where::Tab);
+		app.render();
+		let page = web(&app, id)
+			.and_then(|web| web.page(&app.ui))
+			.expect("the block's view");
+		assert_eq!(app.ui.web_proxy(page), None);
+		let typed = "http://proxy.lan:7890"
+			.parse::<crate::settings::BrowserProxy>()
+			.expect("a proxy");
+		app.session.settings.browser_proxy = Some(typed.clone());
+		app.render();
+		assert_eq!(app.ui.web_proxy(page), Some(typed.web()));
+		assert_eq!(proxy(&app.session, id).as_ref(), Some(typed.web()), "its icons too");
+		app.session.settings.browser_proxy = None;
+		app.render();
+		assert_eq!(app.ui.web_proxy(page), None);
+	}
+
+	#[test]
+	fn requests_about_pages_leave_this_machine_s_addresses_out_of_the_proxy() {
+		let local = WebProxy {
+			realm:    None,
+			protocol: WebProxyProtocol::Http,
+			host:     String::from("::1"),
+			port:     7890,
+			user:     String::from("a@b"),
+			password: String::from("p:w/d"),
+		};
+		let direct = |proxy: &ureq::Proxy, url: &str| proxy.is_no_proxy(&url.parse().expect("a URL"));
+		let proxy = request_proxy(&local).expect("a proxy");
+		assert_eq!((proxy.username(), proxy.password()), (Some("a@b"), Some("p:w/d")));
+		assert_eq!(proxy.port(), 7890);
+		for own in
+			["http://localhost:3000/", "http://a.localhost/", "http://127.0.0.1/", "http://[::1]/"]
+		{
+			assert!(direct(&proxy, own), "{own}");
+		}
+		assert!(!direct(&proxy, "https://example.com/"));
+		let remote = WebProxy { realm: Some(String::from("me@devbox")), ..local };
+		let proxy = request_proxy(&remote).expect("a proxy");
+		assert!(!direct(&proxy, "http://localhost:3000/"), "a host's localhost is the host's");
+	}
+
+	/// The proxy is asked for the name, so it is never looked up here.
+	#[test]
+	fn requests_about_pages_hand_a_socks_proxy_the_login_and_the_name() {
+		let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("a port");
+		let port = listener.local_addr().expect("its address").port();
+		let served = stencil_thread::Builder::new("test-socks", Qos::User)
+			.spawn(move || {
+				let (mut client, _) = listener.accept().expect("a client");
+				let mut take = |len: usize, answer: &[u8]| {
+					let mut bytes = vec![0; len];
+					client.read_exact(&mut bytes).expect("the client's part");
+					client.write_all(answer).expect("the answer");
+					bytes
+				};
+				let offered = take(4, &[5, 2]);
+				let login = take(b"\x01\x02me\x04p@ss".len(), &[1, 0]);
+				let target = take(b"\x05\x01\x00\x03\x0cpage.invalid\x00\x50".len(), &[
+					5, 0, 0, 1, 0, 0, 0, 0, 0, 0,
+				]);
+				let request = BufReader::new(&client).lines();
+				request
+					.map(|line| line.expect("the request"))
+					.take_while(|line| !line.is_empty())
+					.for_each(drop);
+				client
+					.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+					.expect("the page");
+				(offered, login, target)
+			})
+			.expect("a thread");
+		let proxy = format!("socks5://me:p%40ss@127.0.0.1:{port}")
+			.parse::<crate::settings::BrowserProxy>()
+			.expect("a proxy");
+		let body = predict_agent(Some(proxy.web()))
+			.get("http://page.invalid/")
+			.call()
+			.and_then(|mut answer| answer.body_mut().read_to_string());
+		assert_eq!(body.expect("the page"), "ok");
+		let (offered, login, target) = served.join().expect("the proxy's side");
+		assert_eq!(offered, [5, 2, 2, 0]);
+		assert_eq!(login, b"\x01\x02me\x04p@ss");
+		assert_eq!(target, b"\x05\x01\x00\x03\x0cpage.invalid\x00\x50");
 	}
 
 	#[test]

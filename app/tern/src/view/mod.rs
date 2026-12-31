@@ -1256,6 +1256,8 @@ impl Tern {
 			.reduce_motion
 			.applies(self.system_motion);
 		self.ui.set_reduced_motion(reduce);
+		#[cfg(native)]
+		browser::apply_proxy(self);
 		self.apply_text_snap();
 		self.apply_theme(true);
 		plugins::sync_css(self);

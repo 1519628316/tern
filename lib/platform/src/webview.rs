@@ -161,30 +161,102 @@ impl WebStore<'_> {
 	}
 }
 
-/// An HTTP proxy on this machine's loopback that a web view's pages load
-/// through.
+/// What a [`WebProxy`] speaks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WebProxyProtocol {
+	/// HTTP: every connection a `CONNECT` tunnel (or, for `http:` on Linux,
+	/// an absolute-form request), with Basic credentials.
+	Http,
+	/// SOCKS5 (RFC 1928), with a user name and password (RFC 1929).
+	Socks5,
+}
+
+impl WebProxyProtocol {
+	/// The scheme of its proxies' addresses ([`WebProxy::url`]).
+	pub const fn scheme(self) -> &'static str {
+		match self {
+			Self::Http => "http",
+			Self::Socks5 => "socks5",
+		}
+	}
+}
+
+/// A proxy that a web view's pages load through.
 ///
 /// See [`Host::create_webview`](crate::Host::create_webview). Every
-/// connection a `CONNECT` tunnel (or, for `http:` on Linux, an
-/// absolute-form request) to `127.0.0.1:port`, with Basic credentials
-/// `user` and `password`.
+/// connection goes to `host:port` as `protocol` says, with the credentials
+/// `user` and `password` unless `user` is empty.
 ///
-/// Engines set a proxy on a whole website data store, so a proxied view
-/// keeps its data in a store of the proxy's own beside the one it names:
-/// the views of one `realm` (where the proxy leads, the same in every run)
-/// and one store share theirs. macOS (14 and later) and Linux honor it;
-/// on the other hosts, and older macOS, the page loads directly
-/// ([`webview_proxies`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Engines set a proxy on a whole website data store. A proxy leading into
+/// another network names it (`realm`, the same in every run): its views
+/// keep their data in a store of the realm's own beside the one they name,
+/// and it carries every address. One without a realm is only another way
+/// out of this machine: its views keep their data in the very store they
+/// name, which loads through it for every view until one is made without a
+/// proxy, and this machine's own addresses (`localhost`, loopback IPs) load
+/// directly.
+///
+/// macOS (14 and later) and Linux honor it; on the other hosts, and older
+/// macOS, the page loads directly ([`webview_proxies`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WebProxy<'a> {
-	/// Where the proxy leads: names the stores of its views.
-	pub realm:    &'a str,
-	/// The loopback port it listens on.
+	/// Where the proxy leads, when not to the network this machine is on:
+	/// names the stores of its views.
+	pub realm:    Option<&'a str>,
+	/// What it speaks.
+	pub protocol: WebProxyProtocol,
+	/// The host it listens on: a name or an IP address (IPv6 without
+	/// brackets).
+	pub host:     &'a str,
+	/// The port it listens on.
 	pub port:     u16,
-	/// The user name it asks for.
+	/// The user name it asks for; empty when it asks for none.
 	pub user:     &'a str,
 	/// The password it asks for.
 	pub password: &'a str,
+}
+
+impl WebProxy<'_> {
+	/// Its address, `scheme://user:password@host:port`, the credentials
+	/// (when it asks for any) percent-encoded.
+	pub fn url(&self) -> String {
+		use std::fmt::Write as _;
+
+		fn encode(out: &mut String, text: &str) {
+			for byte in text.bytes() {
+				if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+					out.push(char::from(byte));
+				} else {
+					let _ = write!(out, "%{byte:02X}");
+				}
+			}
+		}
+		let mut url = format!("{}://", self.protocol.scheme());
+		if !self.user.is_empty() {
+			encode(&mut url, self.user);
+			url.push(':');
+			encode(&mut url, self.password);
+			url.push('@');
+		}
+		let _ = if self.host.contains(':') {
+			write!(url, "[{}]:{}", self.host, self.port)
+		} else {
+			write!(url, "{}:{}", self.host, self.port)
+		};
+		url
+	}
+}
+
+impl std::fmt::Debug for WebProxy<'_> {
+	/// Without its credentials.
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("WebProxy")
+			.field("realm", &self.realm)
+			.field("protocol", &self.protocol)
+			.field("host", &self.host)
+			.field("port", &self.port)
+			.finish_non_exhaustive()
+	}
 }
 
 /// Whether this host's web views load through a [`WebProxy`].

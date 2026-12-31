@@ -1263,8 +1263,8 @@ impl Host {
 	/// data store, a named one a persistent store of its own (macOS 14 and
 	/// later; before, one kept for the process's life), a private page a
 	/// non-persistent store of its own. With a `proxy` (macOS 14 and later)
-	/// the page loads through it, in a store of the proxy's realm beside
-	/// `store` (`WKWebsiteDataStore.proxyConfigurations`); older systems
+	/// the page loads through it, in `store` or a store of the proxy's realm
+	/// beside it (`WKWebsiteDataStore.proxyConfigurations`); older systems
 	/// load it directly. Where WPE WebKit is installed (`~/.o2/lib/abkit`), and
 	/// with `STENCIL_WEBKIT=agent`, the app's pages are drawn by it instead
 	/// ([`wpe`]): a layer-backed view of the page's frames in the same place,

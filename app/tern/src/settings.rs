@@ -26,6 +26,7 @@ pub use layout::{
 	Gaps, Layout, PaneHeaders, PileScope, ProgramSettings, TabGrouping, TabOrientation, TabSorting,
 	WelcomeIntro, random_intro,
 };
+pub use proxy::BrowserProxy;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
@@ -607,6 +608,11 @@ pub struct Settings {
 	/// Whether a browser block's Open in default browser also closes it
 	/// (its shown tab, when it has more), Settings › General › Browser.
 	pub browser_close_on_open:   bool,
+	/// The proxy this machine's web pages load through
+	/// (`http://user:password@host:port`, or `socks5://`), Settings ›
+	/// General › Browser; `None`: as the system does. A remote host's pages
+	/// load through the host whatever it says.
+	pub browser_proxy:           Option<BrowserProxy>,
 	/// Which machine browser blocks and inline pages of a remote host's
 	/// panes reach at `localhost` (Settings › Hosts › Browser blocks).
 	pub remote_localhost:        RemoteLocalhost,
@@ -2483,6 +2489,7 @@ mod layout;
 pub mod lsp;
 pub mod notebook;
 pub mod prompt;
+mod proxy;
 pub(crate) mod schema;
 #[cfg(desktop)]
 pub mod secret;

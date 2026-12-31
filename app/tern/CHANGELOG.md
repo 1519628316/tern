@@ -166,6 +166,7 @@ versions (`src/changelog.rs`).
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
 - Screen blocks control a host running Hyprland, not just show it, when a whole monitor is shared
 - Custom language server commands can start with `~/` to run a server installed in your home folder on the file’s host
+- **Browser proxy**: Settings › General › Browser › Proxy loads web pages through an HTTP or SOCKS5 proxy, keeping each profile's cookies (macOS without ABKit, and Linux)
 
 ### Changed
 

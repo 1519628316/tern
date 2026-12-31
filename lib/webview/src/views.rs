@@ -231,7 +231,8 @@ struct Live {
 	id:        WebViewId,
 	/// The store it keeps its data in (its slot's when it was made).
 	profile:   WebProfile,
-	/// The proxy it loads through (its slot's when it was made).
+	/// The proxy it loads through ([`WebDocument::web_proxy`] when it was
+	/// made).
 	proxy:     Option<WebProxy>,
 	/// What its addresses load as (its slot's when it was made).
 	addresses: Option<WebAddresses>,
@@ -348,10 +349,10 @@ impl Views {
 	/// [`WebSlot::stills`](crate::WebSlot::stills)),
 	/// loads re-pointed addresses, passes on history, focus, snapshot and
 	/// Web Inspector requests ([`Self::take_inspectors`]), destroys the
-	/// views of slots
-	/// that went and makes a view again, at its slot's address, when its
-	/// slot's store changed (calls awaited from the old one go unanswered:
-	/// [`Self::take_orphans`]), then asks the host to erase the stores the
+	/// views of slots that went and makes a view again, at its slot's
+	/// address, when its slot's store or proxy changed (calls awaited from
+	/// the old one go unanswered: [`Self::take_orphans`]), then asks the
+	/// host to erase the stores the
 	/// document asked to ([`WebDocument::clear_web_data`]) and to ready the
 	/// servers it asked to ([`WebDocument::warm_web`]). On hosts whose
 	/// views do not move with the frame, views the app hid hide now.
@@ -366,7 +367,7 @@ impl Views {
 			let slot = slots.web_slot(live.node);
 			let kept = slot.is_some_and(|s| {
 				s.profile == live.profile
-					&& s.proxy == live.proxy
+					&& slots.web_proxy(live.node) == live.proxy.as_ref()
 					&& s.addresses == live.addresses
 					&& s.needs == live.needs
 			});
@@ -468,7 +469,8 @@ impl Views {
 						continue;
 					};
 					let store = convert::host_web_store(&slot.profile);
-					let proxy = slot.proxy.as_ref().map(convert::host_web_proxy);
+					let through = doc.web_proxy(node);
+					let proxy = through.map(convert::host_web_proxy);
 					let id = host.create_webview(&slot.load_url(), rect, store, proxy, slot.needs);
 					tracing::debug!(
 						id = id.0,
@@ -516,7 +518,7 @@ impl Views {
 						node,
 						id,
 						profile: slot.profile.clone(),
-						proxy: slot.proxy.clone(),
+						proxy: through.cloned(),
 						addresses: slot.addresses.clone(),
 						needs: slot.needs,
 						popups: slot.popups,

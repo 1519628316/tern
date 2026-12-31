@@ -7,12 +7,13 @@
 //! non-persistent store of its own. [`erase`] empties a store
 //! (`removeDataOfTypes:modifiedSince:completionHandler:`).
 //!
-//! A page loading through a [`WebProxy`] (macOS 14 and later, [`proxies`])
-//! keeps its data in a store of the proxy's realm beside its own (the
-//! default store's, a profile's; a private page's is still its own), whose
-//! `proxyConfigurations` name the proxy: an HTTP `CONNECT` proxy on
-//! loopback with its credentials (Network's `nw_proxy_config_t`, looked up
-//! at run time).
+//! A page loads through a [`WebProxy`] (macOS 14 and later, [`proxies`]) by
+//! its store's `proxyConfigurations`, which name the proxy: an HTTP
+//! `CONNECT` or SOCKS5 proxy with its credentials (Network's
+//! `nw_proxy_config_t`, looked up at run time). With a proxy of a realm that
+//! is a store of the realm beside the page's own (the default store's, a
+//! profile's; a private page's is still its own); with one of no realm, its
+//! own, until a page of it is made without a proxy.
 
 use std::{
 	cell::RefCell,
@@ -22,9 +23,11 @@ use std::{
 };
 
 use block2::RcBlock;
-use objc2::{AnyThread, ClassType, MainThreadMarker, msg_send, rc::Retained, sel};
 #[cfg(feature = "webview-drive")]
-use objc2::{Message, runtime::AnyObject};
+use objc2::Message;
+use objc2::{
+	AnyThread, ClassType, MainThreadMarker, msg_send, rc::Retained, runtime::AnyObject, sel,
+};
 use objc2_foundation::{NSArray, NSDate, NSString, NSUUID};
 #[cfg(feature = "webview-drive")]
 use objc2_foundation::{
@@ -41,7 +44,7 @@ use stencil_encoding::hex;
 use super::webview::Target;
 #[cfg(feature = "webview-drive")]
 use crate::{WebAnswer, WebCookie, WebViewEvent};
-use crate::{WebProxy, WebStore};
+use crate::{WebProxy, WebProxyProtocol, WebStore};
 
 thread_local! {
 	/// The stores handed out, by profile name.
@@ -53,8 +56,8 @@ const REALM: char = '\u{1f}';
 
 /// The website data store a new view keeping its data in `store` uses: the
 /// one its pages share ([`shared`]), or for a private page a fresh
-/// non-persistent one of its own; through `proxy` (where [`proxies`]), the
-/// store of its realm beside that one, routed through it.
+/// non-persistent one of its own; through `proxy` (where [`proxies`]), that
+/// one, or the store of the proxy's realm beside it, routed through it.
 pub fn for_view(
 	store: WebStore<'_>,
 	proxy: Option<WebProxy<'_>>,
@@ -65,16 +68,18 @@ pub fn for_view(
 		unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) }
 	};
 	let Some(proxy) = proxy else {
-		return shared(store, mtm).unwrap_or_else(private);
+		let data = shared(store, mtm).unwrap_or_else(private);
+		unroute(&data);
+		return data;
 	};
 	let Some(network) = network().filter(|_| proxies()) else {
 		tracing::debug!("this macOS cannot proxy a web view; its page loads directly");
 		return shared(store, mtm).unwrap_or_else(private);
 	};
-	let data = match store {
-		WebStore::Default => self::store(&format!("{REALM}{}", proxy.realm), mtm),
-		WebStore::Named(name) => self::store(&format!("{name}{REALM}{}", proxy.realm), mtm),
-		WebStore::Private => private(),
+	let data = match (store, proxy.realm) {
+		(WebStore::Default, Some(realm)) => self::store(&format!("{REALM}{realm}"), mtm),
+		(WebStore::Named(name), Some(realm)) => self::store(&format!("{name}{REALM}{realm}"), mtm),
+		(store, _) => shared(store, mtm).unwrap_or_else(private),
 	};
 	route(&data, network, proxy);
 	data
@@ -106,8 +111,12 @@ struct Network {
 	endpoint: unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void,
 	/// `nw_proxy_config_create_http_connect`.
 	connect:  unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
+	/// `nw_proxy_config_create_socksv5`.
+	socks5:   unsafe extern "C" fn(*mut c_void) -> *mut c_void,
 	/// `nw_proxy_config_set_username_and_password`.
 	login:    unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+	/// `nw_proxy_config_add_excluded_domain`.
+	exclude:  unsafe extern "C" fn(*mut c_void, *const c_char),
 }
 
 /// [`Network`], when this macOS has it.
@@ -130,10 +139,12 @@ fn network() -> Option<Network> {
 			let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
 			(!found.is_null()).then_some(found)
 		};
-		let (endpoint, connect, login) = (
+		let (endpoint, connect, socks5, login, exclude) = (
 			symbol(c"nw_endpoint_create_host")?,
 			symbol(c"nw_proxy_config_create_http_connect")?,
+			symbol(c"nw_proxy_config_create_socksv5")?,
 			symbol(c"nw_proxy_config_set_username_and_password")?,
+			symbol(c"nw_proxy_config_add_excluded_domain")?,
 		);
 		// SAFETY: each symbol is Network's function of the signature its
 		// field declares.
@@ -147,10 +158,18 @@ fn network() -> Option<Network> {
 					*mut c_void,
 					unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
 				>(connect),
+				socks5:   std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+				>(socks5),
 				login:    std::mem::transmute::<
 					*mut c_void,
 					unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
 				>(login),
+				exclude:  std::mem::transmute::<
+					*mut c_void,
+					unsafe extern "C" fn(*mut c_void, *const c_char),
+				>(exclude),
 			})
 		}
 	})
@@ -163,13 +182,31 @@ pub fn proxies() -> bool {
 	network().is_some() && WKWebsiteDataStore::class().responds_to(sel!(setProxyConfigurations:))
 }
 
-/// Routes `data`'s connections through `proxy`.
+/// Sends `data`'s connections the system's way again, when they were routed
+/// through a proxy ([`route`]).
+fn unroute(data: &WKWebsiteDataStore) {
+	if !proxies() {
+		return;
+	}
+	// SAFETY: `proxyConfigurations` and its setter exist (`proxies`): an
+	// array read and copied on the main thread like every store call here.
+	unsafe {
+		let set: Option<Retained<NSArray>> = msg_send![data, proxyConfigurations];
+		if set.is_some_and(|configs| !configs.is_empty()) {
+			let () = msg_send![data, setProxyConfigurations: &*NSArray::<AnyObject>::new()];
+			tracing::debug!("website data store routed directly again");
+		}
+	}
+}
+
+/// Routes `data`'s connections through `proxy`: every one for a proxy of a
+/// realm, else all but those to this machine's own addresses.
 fn route(data: &WKWebsiteDataStore, network: Network, proxy: WebProxy<'_>) {
 	let text = |s: &str| CString::new(s).ok();
-	let (Some(port), Some(user), Some(password)) =
-		(text(&proxy.port.to_string()), text(proxy.user), text(proxy.password))
+	let (Some(host), Some(port), Some(user), Some(password)) =
+		(text(proxy.host), text(&proxy.port.to_string()), text(proxy.user), text(proxy.password))
 	else {
-		tracing::warn!("a web view proxy's credentials hold a NUL; its page loads directly");
+		tracing::warn!("a web view proxy's address holds a NUL; its page loads directly");
 		return;
 	};
 	// SAFETY: Network's constructors return +1 references to its objects
@@ -177,19 +214,29 @@ fn route(data: &WKWebsiteDataStore, network: Network, proxy: WebProxy<'_>) {
 	// by the configuration; `setProxyConfigurations:` exists (`proxies`)
 	// and copies the array, on the main thread like every store call here.
 	unsafe {
-		let endpoint = (network.endpoint)(c"127.0.0.1".as_ptr(), port.as_ptr());
-		let Some(endpoint) = Retained::<objc2::runtime::AnyObject>::from_raw(endpoint.cast()) else {
+		let endpoint = (network.endpoint)(host.as_ptr(), port.as_ptr());
+		let Some(endpoint) = Retained::<AnyObject>::from_raw(endpoint.cast()) else {
 			tracing::warn!("Network made no proxy endpoint; the page loads directly");
 			return;
 		};
 		let at = Retained::as_ptr(&endpoint).cast_mut().cast();
-		let config = (network.connect)(at, std::ptr::null_mut());
-		let Some(config) = Retained::<objc2::runtime::AnyObject>::from_raw(config.cast()) else {
+		let config = match proxy.protocol {
+			WebProxyProtocol::Http => (network.connect)(at, std::ptr::null_mut()),
+			WebProxyProtocol::Socks5 => (network.socks5)(at),
+		};
+		let Some(config) = Retained::<AnyObject>::from_raw(config.cast()) else {
 			tracing::warn!("Network made no proxy configuration; the page loads directly");
 			return;
 		};
 		let raw = Retained::as_ptr(&config).cast_mut().cast();
-		(network.login)(raw, user.as_ptr(), password.as_ptr());
+		if !proxy.user.is_empty() {
+			(network.login)(raw, user.as_ptr(), password.as_ptr());
+		}
+		if proxy.realm.is_none() {
+			for own in [c"localhost", c"127.0.0.1", c"::1"] {
+				(network.exclude)(raw, own.as_ptr());
+			}
+		}
 		let configs = NSArray::from_retained_slice(&[config]);
 		let () = msg_send![data, setProxyConfigurations: &*configs];
 	}

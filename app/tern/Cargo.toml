@@ -160,8 +160,9 @@ zstd.workspace = true
 # The daemon's state file: its chunks' identity and its saves' checksums.
 xxhash-rust.workspace = true
 # Signing in to the Stencil account (`account`),
-# and notebook outputs' `http(s)` images (a browser tab fetches its own).
-ureq.workspace = true
+# notebook outputs' `http(s)` images (a browser tab fetches its own), and page
+# icons and predicted searches through the browser's proxy (HTTP or SOCKS5).
+ureq = { workspace = true, features = ["socks-proxy"] }
 # ureq agents whose name lookups start their threads there (`stencil_thread::ureq`).
 stencil-thread = { workspace = true, features = ["ureq"] }
 
