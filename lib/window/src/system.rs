@@ -511,6 +511,8 @@ struct State {
 	input_monitor:    bool,
 	/// A phone app keeps running for a while after it leaves the screen.
 	background_grace: bool,
+	/// The push grants whose hosts the phone app in front shows itself.
+	watched_grants:   Vec<String>,
 }
 
 /// A document's system integration beyond its window.
@@ -682,6 +684,12 @@ impl System {
 		self.take_then(id)
 	}
 
+	/// Whether a window shows this document, so its dialogs are the host's
+	/// (false headless, where the `dialog` command answers them).
+	pub const fn attached(&self) -> bool {
+		self.live_allowed.is_some()
+	}
+
 	/// The dialogs opened and not answered yet, oldest first.
 	pub fn dialogs(&self) -> impl Iterator<Item = DialogId> + '_ {
 		self.pending.iter().map(|(id, _)| *id)
@@ -743,7 +751,8 @@ impl System {
 	}
 
 	/// Shows `path` selected in Finder / File Explorer / the Linux desktop's
-	/// file manager (`stencil_platform::REVEAL` names the action).
+	/// file manager (`stencil_platform::REVEAL` names the action), ordered like
+	/// [`Self::open_url`].
 	pub fn reveal_path(&mut self, path: impl Into<PathBuf>) {
 		self.shell(Call::RevealPath(path.into()));
 	}
@@ -1164,6 +1173,13 @@ impl System {
 		self.set(|s| &mut s.background_grace, on);
 	}
 
+	/// The grants of the hosts whose panes the phone app in front shows by
+	/// itself: what they push meanwhile is listed in Notification Center
+	/// without a banner or a sound (iOS). No-op on every other platform.
+	pub fn set_watched_grants(&mut self, grants: Vec<String>) {
+		self.set(|s| &mut s.watched_grants, grants);
+	}
+
 	/// Whether the app holds `permission` (cached; see [`System`] for when
 	/// windows re-read it); `None` where the platform has no such gate, and
 	/// headless until the `permission` command answers.
@@ -1414,8 +1430,8 @@ impl System {
 		self.poll_permissions(host);
 	}
 
-	/// Run shell calls in request order. Reveal and trash still need the host;
-	/// an earlier open must finish before either can act on the same file.
+	/// Run shell calls in request order. Trash still needs the host; an earlier
+	/// open or reveal must finish before it can act on the same file.
 	fn push_shell(&mut self, host: &mut Host, call: Call) {
 		#[cfg(any(target_os = "macos", windows))]
 		if self.shell.busy() {
@@ -1423,15 +1439,16 @@ impl System {
 			return;
 		}
 		tracing::debug!(call = call_kind(&call), "system request: shell call");
+		#[cfg(any(target_os = "macos", windows))]
+		let Some(call) = ({
+			let proxy = host.proxy();
+			self
+				.shell
+				.submit(call, move || proxy.wake(), opening::open, &mut self.events)
+		}) else {
+			return;
+		};
 		let result = match &call {
-			#[cfg(any(target_os = "macos", windows))]
-			Call::OpenUrl(_) | Call::OpenPath(_) | Call::PermissionSettings(_) => {
-				let proxy = host.proxy();
-				self
-					.shell
-					.start(call, move || proxy.wake(), opening::open, &mut self.events);
-				return;
-			},
 			#[cfg(not(any(target_os = "macos", windows)))]
 			Call::OpenUrl(url) => host.open_url(url),
 			#[cfg(not(any(target_os = "macos", windows)))]
@@ -1441,8 +1458,14 @@ impl System {
 				.settings_url()
 				.ok_or(HostError::Unsupported)
 				.and_then(|url| host.open_url(url)),
+			#[cfg(not(any(target_os = "macos", windows)))]
 			Call::RevealPath(path) => host.reveal_path(path),
 			Call::TrashPath(path) => host.trash_path(path),
+			#[cfg(any(target_os = "macos", windows))]
+			Call::OpenUrl(_)
+			| Call::OpenPath(_)
+			| Call::RevealPath(_)
+			| Call::PermissionSettings(_) => unreachable!("the shell worker took it"),
 			// Queued as their own requests, never as shell calls.
 			Call::Notify(_)
 			| Call::RegisterShortcut(_)
@@ -1517,6 +1540,11 @@ impl System {
 			tracing::debug!(on = want.background_grace, "system state: background grace");
 			#[cfg(target_os = "ios")]
 			host.set_background_grace(want.background_grace);
+		}
+		if want.watched_grants != pushed.watched_grants {
+			tracing::debug!(count = want.watched_grants.len(), "system state: watched grants");
+			#[cfg(target_os = "ios")]
+			host.set_watched_grants(&want.watched_grants);
 		}
 		for &gone in &pushed.shortcuts {
 			if !want.shortcuts.contains(&gone) {
@@ -1780,6 +1808,7 @@ impl System {
 			"secure_input": want.secure_input,
 			"inputMonitor": want.input_monitor,
 			"backgroundGrace": want.background_grace,
+			"watchedGrants": want.watched_grants,
 			"permissions": Permission::ALL
 				.into_iter()
 				.map(|p| (p.name().to_owned(), json!(self.permission(p))))
