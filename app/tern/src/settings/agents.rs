@@ -86,6 +86,10 @@ pub struct AgentSettings {
 	/// and [`Self::notify_turn_finished`] would post plays a sound instead,
 	/// unless its pane has the focus.
 	pub sound_in_front:         bool,
+	/// While Tern is not the active app, a shell command that stops to ask
+	/// for a password (`view::password`) posts a system notification with its
+	/// program's name. Not in muted tabs and on quiet hosts. A desktop only.
+	pub notify_password:        bool,
 	/// A phone: while agents on a connected computer are under way and
 	/// Tern is not in front, the Lock Screen shows what they do (an iOS
 	/// Live Activity, an Android ongoing notification), one per computer,
@@ -598,6 +602,7 @@ mod tests {
 		assert!(empty.notify_needs_attention);
 		assert!(!empty.notify_turn_finished);
 		assert!(!empty.sound_in_front);
+		assert!(!empty.notify_password);
 		assert!(empty.live_activity);
 		assert_eq!(empty, AgentSettings::default());
 

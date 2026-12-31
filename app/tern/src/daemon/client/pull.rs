@@ -587,6 +587,13 @@ impl Pull {
 		self.epoch
 	}
 
+	/// Whether the daemon listed the panes it runs on this connection, and
+	/// pane `pane` is none of them.
+	#[cfg(desktop)]
+	pub(super) fn lacks(&self, pane: u64) -> bool {
+		self.on && self.listed && !self.panes.contains(&pane)
+	}
+
 	/// Pane `pane`'s mirror is current.
 	pub(super) fn in_sync(&self, pane: u64) -> bool {
 		self

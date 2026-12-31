@@ -73,6 +73,10 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 			stencil_i18n::tr!("prefs.agents.draft_feedback"),
 			"mcp report bug issue feature request suggest claude codex",
 		),
+		(
+			stencil_i18n::tr!("prefs.agents.password"),
+			"sudo ssh passphrase prompt echo notify notification shell background",
+		),
 		(stencil_i18n::tr!("prefs.agents.fold_work"), "tool calls work worked expand collapse steps"),
 		(stencil_i18n::tr!("prefs.agents.fold_finished"), "done settled hide steps collapse"),
 		(stencil_i18n::tr!("prefs.agents.fold_thinking"), "thoughts expand reasoning collapse"),

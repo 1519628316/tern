@@ -595,6 +595,19 @@ impl Document {
 		})
 	}
 
+	/// Whether the box of a passive layer ([`LayerTier::Tooltip`]) is at
+	/// viewport point `(x, y)`, as of the last layout and until its exit is
+	/// over. It may let the pointer through, so that a hit test finds what it
+	/// hides.
+	pub fn passive_layer_at(&self, x: f32, y: f32) -> bool {
+		self.layers.entries.iter().any(|e| {
+			e.tier == LayerTier::Tooltip
+				&& self.contains(e.root)
+				&& self.visible(e.root)
+				&& self.rect_now(e.root).raw().contains(Vec2::new(x, y))
+		})
+	}
+
 	/// Project a positioned sub-rectangle of a laid-out node into the window,
 	/// using the same geometry as hit testing; does not force layout.
 	pub fn map_box_rect(&self, node: NodeId, rect: PxRect<LocalPx>) -> PxRect<WindowPx> {

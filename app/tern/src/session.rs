@@ -5336,20 +5336,22 @@ pub fn display_path(path: &Path) -> String {
 	tilde(path, &home_dir())
 }
 
+/// Whether `word` of a command line is a `NAME=value` assignment.
+fn is_assignment(word: &str) -> bool {
+	word.split_once('=').is_some_and(|(name, _)| {
+		name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+			&& name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+	})
+}
+
 /// The word naming the program command line `line` runs, past leading
 /// `NAME=value` assignments and an `env` (with its own assignments), as
 /// [`crate::program::Program::of_line`] reads it: `FOO=1 agy` runs `agy`.
 fn command_word_of(line: &str) -> Option<&str> {
-	let assignment = |word: &str| {
-		word.split_once('=').is_some_and(|(name, _)| {
-			name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-				&& name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-		})
-	};
 	crate::program::display_command(
 		line
 			.split_whitespace()
-			.skip_while(|word| assignment(word) || word_base(word) == "env"),
+			.skip_while(|word| is_assignment(word) || word_base(word) == "env"),
 	)
 }
 

@@ -13,6 +13,24 @@ impl Grid {
 		ui.set_key_repeat(self.typing.input, !self.at_surface_field());
 	}
 
+	/// Whether the row of `screen`'s cursor, shown or hidden, is whole in the
+	/// view as last drawn: not while the view is scrolled back from it, nor
+	/// while output since that draw moved it. The terminal's own viewport
+	/// ([`stencil_term::Screen::cursor_cell`]) can hold it below the view's
+	/// end, as blocks and prompt bars take more room than their rows.
+	pub fn cursor_in_view(&self, screen: &stencil_term::Screen) -> bool {
+		let Some(m) = self.sizing.metrics else {
+			return false;
+		};
+		let (row, _) = screen.cursor_cell_range();
+		let top = px(self.view.layout.y(row) - self.view.scroll);
+		self.view.scrolled == Some((screen.display_offset(), screen.lines_pushed()))
+			&& self.view.cursor_at == row
+			&& self.shows(row, top, m.h)
+			&& top >= 0.0
+			&& top + m.h <= px(self.view.view_h) + 0.5
+	}
+
 	/// The IME composition under way in the field (`None`: none). At a
 	/// surface caret ([`Grid::set_caret`]) the cells leave it to the host,
 	/// which draws it in the editor (`tern_surface::View::compose`).

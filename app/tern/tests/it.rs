@@ -22,6 +22,7 @@ mod cancel_add_host;
 mod chat_select;
 mod cli;
 mod cloud;
+mod command_notices;
 mod cross_session;
 mod daemon;
 mod disasm_navigator;

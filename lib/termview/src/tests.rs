@@ -1719,6 +1719,26 @@ fn an_inline_transcript_scrolls_even_when_the_console_tracks_the_mouse() {
 }
 
 #[test]
+fn a_cursor_below_a_tall_block_is_in_view_only_once_scrolled_to() {
+	let mut r = Reader::with_output(
+		b"$ tool\r\n\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"flow\"}\x1b\\\r\nPassword: ",
+	);
+	let mut in_view = |lines: i32| {
+		r.handle
+			.with(&mut r.ui, |grid, ui, term| {
+				let term = term.expect("terminal");
+				grid.scroll_by(ui, term, lines);
+				assert!(term.screen().cursor_cell().is_some(), "the terminal's rows all fit");
+				grid.cursor_in_view(term.screen())
+			})
+			.expect("mounted")
+	};
+	assert!(!in_view(0), "the view is inside the block");
+	assert!(in_view(-1000));
+	assert!(!in_view(10));
+}
+
+#[test]
 fn a_block_shrinking_for_a_moment_clamps_the_view_and_gives_back_the_content_read() {
 	let mut r = Reader::new();
 	// The children below the one read collapse: the content ends above

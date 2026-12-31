@@ -142,6 +142,8 @@ pub mod pair;
 pub mod palette;
 pub mod panedrag;
 pub mod park;
+#[cfg(desktop)]
+pub mod password;
 pub mod path_preview;
 pub mod pathask;
 pub mod peek;
@@ -536,6 +538,9 @@ pub struct Tern {
 	pub bar:                  stencil_window::Menus,
 	/// Secure Keyboard Entry as the window last showed it.
 	pub secure:               secure::Secure,
+	/// The panes' password prompts, while they are told of.
+	#[cfg(desktop)]
+	pub passwords:            password::Passwords,
 	/// The window controls drawn without server-side decorations.
 	pub csd:                  stencil_kit::chrome::controls::WindowControls,
 	/// Pinching the font size.
@@ -948,6 +953,8 @@ impl Tern {
 			insp_dock: inspector_dock::Dock::default(),
 			bar: stencil_window::Menus::default(),
 			secure: secure::Secure::default(),
+			#[cfg(desktop)]
+			passwords: password::Passwords::default(),
 			csd: stencil_kit::chrome::controls::WindowControls::default(),
 			zoom: zoom::Zoom::default(),
 			pip: pip::Pips::default(),

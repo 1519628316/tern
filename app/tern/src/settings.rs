@@ -1126,8 +1126,10 @@ pub struct Settings {
 	/// connection the user just asked for still says why it failed.
 	pub host_notices:            bool = true,
 	/// Remote hosts (`user@host:port`, as `daemon::remote::HostSpec`
-	/// prints them) whose notices stay quiet while [`Self::host_notices`]
-	/// is on, as for that setting off.
+	/// prints them) whose notices stay quiet: those of
+	/// [`Self::host_notices`], as for that setting off, and the
+	/// notifications of commands there that wait for a password
+	/// ([`agents::AgentSettings::notify_password`]).
 	pub quiet_hosts:             Vec<String>,
 	/// Saved hosts (`user@host:port`) this machine keeps to itself: the
 	/// rest of its saved hosts show to the devices that connect to its

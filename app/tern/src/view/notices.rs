@@ -5,6 +5,8 @@
 //! Settings › Agents › Notifications › Needs attention,
 //! `agents.notify_needs_attention`, on by default) and, when asked for, one
 //! saying its turn ended (Turn finished, `agents.notify_turn_finished`).
+//! A shell command that waits for a password posts apart from the inbox
+//! (`super::password`).
 //!
 //! They follow the needs-attention inbox ([`crate::inbox`]): an entry
 //! recorded while none of Tern's windows is the key window posts one through
@@ -114,6 +116,10 @@ impl Pushes {
 
 /// What a pane's notification id starts with (`pane:12`).
 const PREFIX: &str = "pane:";
+/// What the id of one about a pane's password prompt starts with
+/// (`password:12`, `super::password`): apart from the pane's other one, whose
+/// inbox entry has its own life.
+pub(super) const PASSWORD_PREFIX: &str = "password:";
 /// What a plugin's notification id starts with (`plugin:<plugin>:<id>`).
 #[cfg(native)]
 const PLUGIN_PREFIX: &str = "plugin:";
@@ -545,12 +551,7 @@ pub fn take_raise(app: &mut Tern) -> bool {
 fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 	let row = Row::of(s, e)?;
 	let body = notice_body(row.alert, &row.label, &row.detail);
-	let session = s
-		.pane_tab(row.pane)
-		.map(|t| t.space)
-		.filter(|&space| space != s.space)
-		.and_then(|space| s.space_of(space))
-		.map(|sp| without_icons(sp.name.clone()));
+	let session = session_name(s, row.pane);
 	let actions = approval(s, row.pane).map_or_default(|a| a.actions());
 	Some(Notification {
 		id: id(row.pane),
@@ -561,6 +562,15 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 		channel: Some(channel(row.alert)),
 		..Notification::default()
 	})
+}
+
+/// The name of pane `pane`'s session, when it is not the one in front.
+pub(super) fn session_name(s: &Session, pane: u64) -> Option<String> {
+	s.pane_tab(pane)
+		.map(|t| t.space)
+		.filter(|&space| space != s.space)
+		.and_then(|space| s.space_of(space))
+		.map(|sp| without_icons(sp.name.clone()))
 }
 
 impl Answer {
@@ -639,7 +649,10 @@ fn id(pane: u64) -> String {
 
 /// The pane notification `id` is about.
 fn pane_of(id: &str) -> Option<u64> {
-	id.strip_prefix(PREFIX)?.parse().ok()
+	id.strip_prefix(PREFIX)
+		.or_else(|| id.strip_prefix(PASSWORD_PREFIX))?
+		.parse()
+		.ok()
 }
 
 #[cfg(test)]

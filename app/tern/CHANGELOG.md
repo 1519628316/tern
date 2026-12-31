@@ -461,6 +461,7 @@ versions (`src/changelog.rs`).
 
 - On Android, scrolling and dragging follow your finger more closely
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+- **Password needed**: optional system notification when a shell command waits for a password while Tern is in the background (Settings › Agents › Notifications)
 
 #### iOS & Android
 

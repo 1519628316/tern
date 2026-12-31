@@ -591,6 +591,36 @@ impl View {
 		kinds::block::shown_native(&st, doc, doc.get(block)?, st.look.native_output)
 	}
 
+	/// Where command block `block` (a `block` node of `surface`) shows the end
+	/// of its running command's output: the element it is in and the viewport
+	/// rect of its cell, scrolled away or covered as that may be.
+	///
+	/// `line` is the line the program is at
+	/// ([`stencil_term::Screen::captured_line`]), which the native view may
+	/// leave out. `None` then, and while the view has yet to draw the document
+	/// or lay it out.
+	pub fn output_end(
+		&self,
+		ui: &stencil_ui::Document,
+		surface: &Surface,
+		block: &str,
+		line: Option<&str>,
+	) -> Option<(NodeId, gfx::Rect)> {
+		let doc = surface.doc();
+		let st = self.st.borrow();
+		let drawn = matches!(st.fault, Fault::None)
+			&& !ui.needs_flush()
+			&& st
+				.sync
+				.drawn
+				.as_ref()
+				.is_some_and(|drawn| drawn.doc == doc.epoch());
+		if !drawn {
+			return None;
+		}
+		kinds::block::output_end(&st, ui, doc, doc.get(block)?, st.look.native_output, line)
+	}
+
 	/// The viewport rect of node `id`, `None` when not drawn (virtualized
 	/// away or unknown).
 	pub fn rect(&self, ui: &mut stencil_ui::Document, id: &str) -> Option<gfx::Rect> {

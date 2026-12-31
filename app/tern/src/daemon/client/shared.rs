@@ -293,8 +293,12 @@ pub(super) struct PaneState {
 	pub(super) prompt:          Option<PromptNews>,
 	/// It stays after its program exits.
 	pub(super) kept:            bool,
-	/// Its program waits for a password.
-	pub(super) password:        bool,
+	/// Whether its program waits for a password, as the daemon said on this
+	/// connection; `None` until it did.
+	pub(super) password:        Option<bool>,
+	/// What it said last on a connection that dropped since: still so when
+	/// the mirror resumes by a replay that brings no other word.
+	pub(super) password_before: bool,
 	/// Its recording as the daemon last said, and when that came
 	/// ([`Client::recording`]).
 	pub(super) record:          Option<(wire::RecordState, Instant)>,
@@ -853,14 +857,14 @@ impl Shared {
 		self.panes.lock().inbox(pane)
 	}
 
-	/// Sets pane `pane`'s flag `flag` picks when `on`, else clears it
-	/// (clearing adds no entry for a pane the connection does not know).
-	fn set_flag(&self, pane: u64, on: bool, flag: impl FnOnce(&mut PaneState) -> &mut bool) {
+	/// Has `set` note in pane `pane`'s state that a flag of it is `on` or not
+	/// (off adds no entry for a pane the connection does not know).
+	fn set_flag(&self, pane: u64, on: bool, set: impl FnOnce(&mut PaneState, bool)) {
 		let mut panes = self.panes.lock();
 		if on {
-			*flag(panes.map.entry(pane).or_default()) = true;
+			set(panes.map.entry(pane).or_default(), true);
 		} else if let Some(state) = panes.map.get_mut(&pane) {
-			*flag(state) = false;
+			set(state, false);
 		}
 	}
 
@@ -1102,11 +1106,11 @@ impl Shared {
 				}
 			},
 			Reply::KeepOpen { pane, on } => {
-				self.set_flag(pane, on, |state| &mut state.kept);
+				self.set_flag(pane, on, |state, on| state.kept = on);
 				self.notify(Capability::Session);
 			},
 			Reply::PasswordInput { pane, on } => {
-				self.set_flag(pane, on, |state| &mut state.password);
+				self.set_flag(pane, on, |state, on| state.password = Some(on));
 				self.notify(Capability::Session);
 			},
 			Reply::Foreground { pane, program } => {
@@ -1328,6 +1332,11 @@ impl Shared {
 							// again, also that of a restart in flight.
 							state.last_instance = 0;
 						}
+						// A replay brings each change its mirror missed, a screen
+						// what holds now, both before this.
+						state
+							.password
+							.get_or_insert(replayed && state.password_before);
 					}
 					ended = panes
 						.pull
@@ -1524,15 +1533,17 @@ impl Shared {
 
 	/// Ends every listing and question in flight with `error` (the
 	/// connection dropped; the daemon forgot them), and forgets which panes
-	/// waited for a password or were recorded: that comes again with the
-	/// next welcome.
+	/// were recorded: that comes again with the next welcome. Which wait for
+	/// a password is unknown until each is in sync again.
 	pub(in crate::daemon) fn end_pending(&self, error: &str) {
 		let (failed_restarts, checkpoint) = {
 			let mut panes = self.panes.lock();
 			let checkpoint = panes.checkpoint.take();
 			let mut failed = Vec::new();
 			for (&pane, state) in &mut panes.map {
-				state.password = false;
+				if let Some(on) = state.password.take() {
+					state.password_before = on;
+				}
 				state.record = None;
 				state.child_pid = None;
 				state.foreground = None;
@@ -1864,7 +1875,7 @@ impl Link for PaneLink {
 			.lock()
 			.map
 			.get(&self.pane)
-			.is_some_and(|state| state.password)
+			.is_some_and(|state| state.password == Some(true))
 	}
 
 	/// Asks the daemon, which answers with [`Reply::Blob`]s; an older one

@@ -411,6 +411,7 @@ impl Screen {
 
 	/// LF/VT/FF: index, plus a carriage return in LNM mode.
 	pub(super) fn linefeed(&mut self) {
+		self.vt.printed += 1;
 		let in_margins = self.in_margins();
 		self.index();
 		if self.modes.newline {
@@ -776,6 +777,7 @@ impl Screen {
 	/// the scrollback and the graphics are dropped and the alternate screen
 	/// is left.
 	pub(super) fn full_reset(&mut self) {
+		self.vt.printed += 1;
 		self.surfaces_reset();
 		self.shell.bars = bar::Bars::default();
 		if self.alt_screen() {
