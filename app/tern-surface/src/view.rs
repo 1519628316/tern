@@ -847,6 +847,17 @@ pub enum Output {
 		/// The modifiers held (none for a menu's `open`).
 		mods:   Modifiers,
 	},
+	/// Open a file path detected in a command's raw terminal output.
+	OpenOutputPath {
+		/// The directory captured for the command, if the shell reported one.
+		cwd:   Option<String>,
+		/// The paths to check, in order of preference.
+		paths: stencil_termview::mini::OutputPaths,
+		/// The modifiers the click held.
+		mods:  Modifiers,
+		/// The mini terminal that owns the click.
+		owner: NodeId,
+	},
 	/// Show this commit in the host's git view (a click on an `md` commit
 	/// chip, `` `f474651040` ``): a hash as written, possibly abbreviated,
 	/// of the repository at the program's working directory. Nothing

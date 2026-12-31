@@ -87,6 +87,23 @@ impl Window {
 			.collect()
 	}
 
+	/// Switches the single lens to Raw and returns a point on its first
+	/// character.
+	#[cfg(unix)]
+	fn lens_raw_point(&mut self) -> String {
+		self.run("hover .sf-block");
+		self.run("click .sf-block-opt:last-child");
+		let ui = &mut self.session.app().ui;
+		let mini = ui
+			.query_all(".sf-block[data-view=raw] .tv-mini")
+			.expect("valid selector");
+		let [mini] = mini.as_slice() else {
+			panic!("expected one Raw terminal, got {mini:?}");
+		};
+		let r = ui.rect(*mini).raw();
+		format!("{} {}", r.x + 5.0, r.y + r.h / 2.0)
+	}
+
 	/// The focused terminal's selection.
 	fn selected(&mut self) -> Value {
 		self.run("state").expect("a state")["focused"]["selection"].clone()
@@ -108,6 +125,33 @@ fn a_click_on_a_file_path_follows_the_open_links_with_setting() {
 			assert_eq!(window.opened(), [main], "{clicks:?}: with the modifier");
 		}
 	}
+}
+
+#[cfg(unix)]
+#[test]
+fn raw_command_output_opens_a_listed_file_with_the_modifier() {
+	let mut window = Window::new("term-links-lens-raw", LinkClick::Command);
+	window.run("run \"ls -1 notes.txt\" done");
+	window.run("run \"cd src\" done");
+	let at = window.lens_raw_point();
+	window.run(&format!("click {at}"));
+	assert!(window.opened().is_empty(), "a plain click must not open");
+	window.run(&format!("click {at} meta"));
+	let notes = dunce::canonicalize(window.dir.path().join("notes.txt")).expect("the listed file");
+	assert_eq!(window.opened(), [notes.to_string_lossy()]);
+}
+
+#[cfg(unix)]
+#[test]
+fn raw_command_output_keeps_double_click_selection_when_plain_links_are_on() {
+	let mut window = Window::new("term-links-lens-plain", LinkClick::Click);
+	window.run("run \"ls -1 ./src/main.rs\" done");
+	let at = window.lens_raw_point();
+	window.run(&format!("dblclick {at}"));
+	assert!(window.opened().is_empty(), "a double click must not open");
+	assert!(!stencil_ui::input::selection_text(&window.session.app().ui).is_empty());
+	window.run(&format!("click {at}"));
+	assert_eq!(window.opened(), [window.main()]);
 }
 
 #[test]

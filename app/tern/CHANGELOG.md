@@ -33,6 +33,8 @@ versions (`src/changelog.rs`).
 - On Android, scrolling and dragging follow your finger more closely
 - Sessions in the phone drawer keep their order; opening a tab no longer moves its session to the top
 
+- Links and file paths in a command lens's Raw view can be opened from the output
+
 #### omp & agent chats
 
 - The context meter in Claude Code chats fills toward the point where Claude auto-compacts, not the model's full window, once Claude's ACP adapter reports it

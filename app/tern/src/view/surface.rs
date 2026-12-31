@@ -692,6 +692,19 @@ pub enum Ask {
 		/// The modifiers the click held.
 		mods:   Modifiers,
 	},
+	/// A path clicked in a command's Raw output.
+	OpenOutputPath {
+		/// The terminal that ran the command.
+		pane:  u64,
+		/// The command's recorded working directory.
+		cwd:   Option<String>,
+		/// The paths to check.
+		paths: stencil_termview::mini::OutputPaths,
+		/// The modifiers the click held.
+		mods:  Modifiers,
+		/// The output element that received the click.
+		owner: NodeId,
+	},
 	/// Open the file a built-in lens's activated row names, from pane
 	/// `pane`, as [`Ask::Open`] does, dropping the word the activating
 	/// double click selected.
@@ -1612,6 +1625,9 @@ impl Views {
 						asks.push(Ask::Copy(text));
 					},
 					Output::Open { target, mods } => asks.push(Ask::Open { pane, target, mods }),
+					Output::OpenOutputPath { cwd, paths, mods, owner } => {
+						asks.push(Ask::OpenOutputPath { pane, cwd, paths, mods, owner });
+					},
 					Output::OpenCommit { hash } => asks.push(Ask::OpenCommit { pane, hash }),
 					Output::ReviewChanges => asks.push(Ask::ReviewChanges { pane }),
 					Output::MoveSession => asks.push(Ask::MoveSession { pane }),
@@ -3470,6 +3486,17 @@ pub fn answer(app: &mut Tern, asks: Vec<Ask>) {
 				crate::plugins::notes::event(app, pane, &owner, &id, act);
 			},
 			Ask::Open { pane, target, mods } => super::open_url(app, pane, &target, mods),
+			Ask::OpenOutputPath { pane, cwd, paths, mods, owner } => {
+				let pane = app.session.mirror_host(pane).unwrap_or(pane);
+				super::termlinks::open_output_path(
+					app,
+					pane,
+					cwd.as_deref().map(AsRef::as_ref),
+					paths,
+					mods,
+					owner,
+				);
+			},
 			Ask::OpenRow { pane, target } => {
 				app.ui.clear_selection();
 				super::open_url(app, pane, &target, Modifiers::default());
