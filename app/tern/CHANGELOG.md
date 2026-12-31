@@ -144,6 +144,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - `/model Gemini Neon (High)` did nothing in an Antigravity chat that had switched to another model or thinking level
+### Fixed
+
+- curl output picked the wrong view or stayed plain when options were bundled (`curl -so -`) or values started with `-` (`curl -d -h`)
 
 ## 1.0.8
 
