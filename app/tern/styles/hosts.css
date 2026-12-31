@@ -956,8 +956,25 @@
 			margin-top: 0;
 		}
 	}
-	/* the name never gives way to the state, which shortens instead; a failure
-   is its red dot (the reason in the name's title) */
+	/* Only the label clips, never the host button's keyboard focus ring.
+	   A zero-width first item keeps the first line open when the whole
+	   label has to wrap onto the second. */
+	.tn-vt-local {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		overflow: clip;
+		&::before {
+			content: '';
+			height: 100%;
+		}
+		.tn-vt-host-st {
+			flex: none;
+		}
+	}
 	.tn-vt-host-name {
 		flex: none;
 		max-width: 100%;

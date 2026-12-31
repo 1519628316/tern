@@ -316,6 +316,8 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Process lists showed Tern's ovnfs as a bare version number; run `ovnfs restart` after its next update to see its name
+- Holding a modifier to show tab numbers no longer shifts the tabs or their titles
+- Side tabs no longer show stray dots beside a long computer name when the local label doesn’t fit
 
 #### iOS & Android
 
