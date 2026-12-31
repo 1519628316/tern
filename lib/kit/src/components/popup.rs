@@ -743,6 +743,9 @@ fn build(
 	for (sub, index) in subs {
 		*sub.parent.borrow_mut() = Some((Rc::downgrade(&level), index));
 	}
+	if rows.len() > 1 {
+		super::Slider::align_column(doc, root, ":scope > .mi-row .sld-v[data-steps]");
+	}
 	wire(doc, &level, &rows);
 	level
 }
@@ -976,6 +979,7 @@ fn open_sub(doc: &mut Document, level: &Rc<MenuLevel>, i: usize, first: bool) {
 	}
 	let opener = level.entries[i].node;
 	doc.remove_attr(sub.root, "hidden");
+	super::Slider::resize_column(doc, sub.root);
 	doc.set_attr(opener, "aria-expanded", "true");
 	doc.add_class(opener, "open");
 	level.open.set(Some(i));

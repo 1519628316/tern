@@ -183,6 +183,7 @@ struct Props {
 	named:  bool,
 	color:  Option<TabColor>,
 	limits: Limits,
+	muted:  bool,
 	on:     bool,
 	picked: bool,
 	bar:    bool,
@@ -346,6 +347,7 @@ pub(super) struct Row<'a> {
 	pub labels:  &'a [String],
 	pub color:   Option<TabColor>,
 	pub limits:  &'a Limits,
+	pub muted:   bool,
 	pub deck:    &'a Deck,
 	pub on:      bool,
 	pub picked:  bool,
@@ -376,6 +378,7 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		named: row.named,
 		color: row.color,
 		limits: *row.limits,
+		muted: row.muted,
 		on: row.on,
 		picked: row.picked,
 		bar,
@@ -427,6 +430,10 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 		deck::spoken(cards)
 	};
 	let mut spoken = format!("{}{state}{}", row.title, tabbar::spoken_limits(limited.as_deref()));
+	if row.muted {
+		spoken.push_str(", ");
+		spoken.push_str(&tr!("core.tabbar.alerts_off"));
+	}
 	if speaks == Speaks::After {
 		spoken.push_str(", ");
 		spoken.push_str(sub);
@@ -477,6 +484,9 @@ pub(super) fn patch(doc: &mut Document, root: NodeId, row: Row<'_>) -> bool {
 			if bar || limited.is_some() {
 				<span class="tn-lim" aria-hidden="true" hidden={limited.is_none().then_some(true)}
 					title={limited.as_deref().map(tabbar::gauge_title)}><i:gauge/></span>
+			}
+			if row.muted {
+				<span class="tn-muted" aria-hidden="true" title={tr!("core.tabbar.alerts_off")}><i:bell-off/></span>
 			}
 			<span class={if bar { "mk" } else { "meta" }} class:keys={!keys.is_empty()}>
 				if !keys.is_empty() { <span class="hint">{&keys}</span> }
@@ -866,6 +876,7 @@ mod tests {
 				labels: &[],
 				color: None,
 				limits: &Limits::NONE,
+				muted: false,
 				deck,
 				on: true,
 				picked: false,

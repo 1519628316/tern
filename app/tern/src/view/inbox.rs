@@ -2420,10 +2420,13 @@ fn keep(app: &mut Tern, tab: u64) {
 	sweep(app);
 }
 
-/// Mutes chatty tab `tab`: nothing it does is recorded, its entries go.
+/// Mutes chatty tab `tab` ([`super::attention::set_alerts`]), its rows
+/// sliding away as in [`sweep`].
 fn mute(app: &mut Tern, tab: u64) {
-	app.session.mute_tab(tab, true);
-	sweep(app);
+	// Before the mute, which renders.
+	app.inbox.swept = true;
+	super::attention::set_alerts(app, tab, false);
+	focus_list(app);
 }
 
 /// Gives the list the keyboard back after a button in it took a press.

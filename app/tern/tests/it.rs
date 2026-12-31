@@ -74,6 +74,7 @@ mod sound_in_front;
 mod stale_notifications;
 mod structures;
 mod surface_wait;
+mod tab_alerts;
 mod tab_faces;
 mod term_bidi;
 mod term_links;

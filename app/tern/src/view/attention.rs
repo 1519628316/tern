@@ -811,7 +811,7 @@ fn row_menu(app: &mut Tern, seq: u64, x: f32, y: f32) {
 	items.extend([
 		MenuItem::separator(),
 		MenuItem::new(tr!("phone.attention.mute_tab"))
-			.lead(Icon::Bell)
+			.lead(Icon::BellOff)
 			.on_click(move |doc| crate::view::defer(doc, move |app| mute(app, pane))),
 		MenuItem::new(tr!("phone.attention.dismiss"))
 			.lead(Icon::X)
@@ -828,28 +828,66 @@ fn dismiss(app: &mut Tern, seq: u64) {
 	app.render();
 }
 
-/// Mutes pane `pane`'s tab: its entries go, and nothing it does is recorded
-/// until Undo lets it through again.
-fn mute(app: &mut Tern, pane: u64) {
-	let Some((tab, name)) = app
-		.session
-		.pane_tab(pane)
-		.map(|t| (t.id, app.session.tab_title(t)))
-	else {
+/// Mutes pane `pane`'s tab ([`set_alerts`]).
+pub(super) fn mute(app: &mut Tern, pane: u64) {
+	let Some(tab) = app.session.pane_tab(pane).map(|t| t.id) else {
 		return;
 	};
-	let taken = app.session.mute_tab(tab, true);
 	touch::haptic(app, Haptic::Rigid);
-	app.render();
-	let taken = Rc::new(RefCell::new(Some(taken)));
-	let name = &*marked(&name, HiddenText::Mark);
-	phone_sheet::undo_toast(app, &tr!("phone.attention.muted_alerts", name = name), move |app| {
-		app.session.mute_tab(tab, false);
-		if let Some(taken) = taken.borrow_mut().take() {
-			app.session.restore_entries(taken);
+	set_alerts(app, tab, false);
+}
+
+/// What a mute's Undo runs.
+type Undo = Rc<dyn Fn(&mut Tern)>;
+
+/// On the toast a mute raised: the tab it muted, and what its Undo runs.
+struct MuteUndo {
+	tab:  u64,
+	undo: Undo,
+}
+
+/// Lets tab `tab`'s alerts through (`on`), or mutes it: its entries go, with
+/// Undo, and nothing it does is recorded. Letting them through while that Undo
+/// still stands is that Undo: its toast goes and the entries come back.
+pub(super) fn set_alerts(app: &mut Tern, tab: u64, on: bool) {
+	if on {
+		if let Some(undo) = take_mute_undo(app, tab) {
+			undo(app);
+		} else {
+			app.session.mute_tab(tab, false);
+			app.render();
 		}
+		return;
+	}
+	let Some(name) = app.session.tab_by_id(tab).map(|t| app.session.tab_title(t)) else {
+		return;
+	};
+	let taken = RefCell::new(app.session.mute_tab(tab, true));
+	app.render();
+	let undo: Undo = Rc::new(move |app| {
+		app.session.mute_tab(tab, false);
+		app.session.restore_entries(taken.take());
+		super::phone_actions::sync_alerts(app);
 		app.render();
 	});
+	let run = Rc::clone(&undo);
+	let name = &*marked(&name, HiddenText::Mark);
+	let text = tr!("phone.attention.muted_alerts", name = name);
+	if let Some(toast) = phone_sheet::undo_toast(app, &text, move |app| run(app)) {
+		app.ui.set_state(toast, MuteUndo { tab, undo });
+	}
+}
+
+/// Takes down the toast that tab `tab`'s mute raised, if it still stands
+/// (shown, or held behind a sheet); returns what its Undo runs.
+fn take_mute_undo(app: &mut Tern, tab: u64) -> Option<Undo> {
+	let toasts = app.ui.query_all(".toast").unwrap_or_default();
+	let (toast, undo) = toasts.into_iter().find_map(|toast| {
+		let mute = app.ui.state::<MuteUndo>(toast)?;
+		(mute.tab == tab && !app.ui.is_exiting(toast)).then(|| (toast, Rc::clone(&mute.undo)))
+	})?;
+	stencil_kit::close_toast(&mut app.ui, toast);
+	Some(undo)
 }
 
 /// Clear: every listed entry goes, with Undo.
@@ -1216,7 +1254,7 @@ fn more_menu(app: &mut Tern, more: NodeId) {
 	}
 	items.push(
 		MenuItem::new(tr!("phone.attention.mute_alerts", tab = &*marked(&tab, HiddenText::Mark)))
-			.lead(Icon::Bell)
+			.lead(Icon::BellOff)
 			.on_click(move |doc| {
 				crate::view::defer(doc, move |app| {
 					phone_sheet::pop(app);

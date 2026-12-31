@@ -742,6 +742,22 @@ versions (`src/changelog.rs`).
 - **Resizable Summon**: drag the quick terminal's edges and it reopens at that size; drag it down to a line to have it grow with its output again
 - Hang the quick terminal's Drop card lower, clear of a custom menu bar (Settings › Keyboard › Quick terminal › Distance from the top)
 - **Terminal Glimpse**: open a shell over the current tab from the palette or a shortcut, and hide it without stopping it.
+#### Plugins
+
+- Plugins can draw a crossed bell with the `bell-off` icon
+
+#### Tabs
+
+- Alerts in a tab's menu, or in ⋯ on a phone, mutes the tab or lets its notifications through again, and a crossed bell marks a muted tab
+
+### Fixed
+
+- Sliders in menus and plugin cards slid sideways as their value changed
+
+#### Tabs
+
+- Muting a tab from a notification banner, a card that needs you or the Notification Center had no Undo
+- Color, vCPU and RAM were out of line with the other rows of a tab's menu
 
 ## 1.0.6
 
