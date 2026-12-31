@@ -7920,24 +7920,11 @@ mod hibernation {
 		}
 	}
 
-	#[test]
-	fn lazy_wake_verifies_the_selected_record_not_the_first_record() {
-		if stencil_os::user::is_elevated() {
-			return; // OSC resume is disabled for an elevated daemon.
-		}
-		let dir = tempfile::tempdir().unwrap();
-		let (wakeup, notes) = channel().unwrap();
-		let store = Store::new(Some(dir.path().join("daemon.state")));
-		let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
-		fed_pane(&mut daemon, 7, "");
-		let mut saved = Daemon::snapshot_pane(7, &daemon.panes[&7], 0);
-		daemon.drop_pane(7);
-		saved.program = "/bin/sh".into();
-		saved.args = vec!["-c".into(), "cat".into()];
-		saved.cwd = dir.path().to_string_lossy().into_owned();
-		let record = |pid, program: &str| ResumeRecord {
+	/// A saved record of process `pid`; pid 2 was the first on its terminal.
+	fn saved_record(pid: u32, argv: &[&str]) -> ResumeRecord {
+		ResumeRecord {
 			pid,
-			argv: vec![program.to_owned()],
+			argv: argv.iter().map(|&arg| arg.to_owned()).collect(),
 			cwd: None,
 			process_cwd: None,
 			first_process: pid == 2,
@@ -7945,9 +7932,71 @@ mod hibernation {
 			user: stencil_os::user::current_id().unwrap(),
 			started: Some(1),
 			exited_at_ms: None,
-		};
-		saved.resume = vec![record(3, "/bin/false"), record(2, "/bin/cat")];
+		}
+	}
+
+	/// A daemon whose pane 7 was restored asleep with `resume` records.
+	fn restored_asleep(dir: &Path, resume: Vec<ResumeRecord>) -> (Wakeup, Daemon) {
+		let (wakeup, notes) = channel().unwrap();
+		let store = Store::new(Some(dir.join("daemon.state")));
+		let mut daemon = Daemon::new(&dir.join("daemon.sock"), store, notes);
+		fed_pane(&mut daemon, 7, "");
+		let mut saved = Daemon::snapshot_pane(7, &daemon.panes[&7], 0);
+		daemon.drop_pane(7);
+		saved.program = "/bin/sh".into();
+		saved.args = vec!["-c".into(), "cat".into()];
+		saved.cwd = dir.to_string_lossy().into_owned();
+		saved.resume = resume;
 		assert!(daemon.restore_lazily(&saved, ""));
+		(wakeup, daemon)
+	}
+
+	#[test]
+	fn a_program_resumed_through_an_exec_wrapper_wakes() {
+		use std::os::unix::fs::PermissionsExt as _;
+		if stencil_os::user::is_elevated() {
+			return; // OSC resume is disabled for an elevated daemon.
+		}
+		let dir = tempfile::tempdir().unwrap();
+		let wrapper = dir.path().join("resume-wrap");
+		std::fs::write(&wrapper, "#!/bin/sh\nexec \"$@\"\n").unwrap();
+		std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+		let wrapper = wrapper.to_str().unwrap();
+		for argv in [
+			&["/usr/bin/env", "WRAPPED=1", "/bin/cat", "-u"][..],
+			&[wrapper, "/bin/cat", "-u"],
+			&[wrapper, "/usr/bin/env", "WRAPPED=1", "cat", "-u"],
+		] {
+			let state = tempfile::tempdir().unwrap();
+			let (wakeup, mut daemon) = restored_asleep(state.path(), vec![saved_record(2, argv)]);
+			daemon.wake(7).unwrap();
+			// `env` itself matches the record until it becomes its program.
+			run_until(&mut daemon, &wakeup, &[], |daemon, _| {
+				let term = match &daemon.panes[&7].sleep {
+					Sleep::Waking(w) => &w.staging,
+					_ => &daemon.panes[&7].term,
+				};
+				term
+					.foreground_pgid()
+					.and_then(|group| process::name(u32::try_from(group).ok()?))
+					.as_deref()
+					== Some("cat")
+			});
+			settle_sleep(&mut daemon, &wakeup);
+			assert!(daemon.panes[&7].sleep.is_awake(), "{argv:?}");
+		}
+	}
+
+	#[test]
+	fn lazy_wake_verifies_the_selected_record_not_the_first_record() {
+		if stencil_os::user::is_elevated() {
+			return; // OSC resume is disabled for an elevated daemon.
+		}
+		let dir = tempfile::tempdir().unwrap();
+		let (wakeup, mut daemon) = restored_asleep(dir.path(), vec![
+			saved_record(3, &["/bin/false"]),
+			saved_record(2, &["/bin/cat"]),
+		]);
 		daemon.wake(7).unwrap();
 		settle_sleep(&mut daemon, &wakeup);
 		assert!(daemon.panes[&7].sleep.is_awake());
@@ -9081,6 +9130,35 @@ mod hibernation {
 			&s(&["python3", "app.py"]),
 			&s(&["python3", "/path/to/app.py"]),
 		));
+	}
+
+	#[test]
+	fn osc7577_program_matching_follows_exec_wrappers_to_their_whole_command() {
+		let s = |words: &[&str]| words.iter().map(|&w| w.to_owned()).collect::<Vec<_>>();
+		let env =
+			s(&["/usr/bin/env", "-u", "OLD", "HOME=/h", "/usr/bin/node", "/l/bin.js", "--id", "7"]);
+		let wrapped = s(&["resume-wrap", "ssh", "devbox"]);
+		let script = s(&["/usr/bin/env", "A=1", "chat", "--id", "7"]);
+		for (expected, actual) in [
+			(&env, &["/usr/bin/node", "/l/bin.js", "--id", "7"][..]),
+			(&env, &["node", "/l/bin.js", "--id", "7"]),
+			(&wrapped, &["/usr/bin/ssh", "devbox"]),
+			// `chat` is a script: its interpreter runs the path it was found at.
+			(&script, &["node", "/usr/local/bin/chat", "--id", "7"]),
+		] {
+			assert!(matches_osc7577_program(expected, &s(actual)), "{expected:?} became {actual:?}");
+		}
+		for (expected, actual) in [
+			(&env, &["node", "/l/bin.js", "--id", "8"][..]),
+			(&env, &["node", "/l/other.js", "--id", "7"]),
+			(&env, &["node"]),
+			(&env, &["cat", "/l/bin.js", "--id", "7"]),
+			(&wrapped, &["cat", "devbox"]),
+			(&wrapped, &["ssh", "devbox", "-v"]),
+			(&script, &["cat", "/usr/local/bin/chat", "--id", "7"]),
+		] {
+			assert!(!matches_osc7577_program(expected, &s(actual)), "{expected:?} is not {actual:?}");
+		}
 	}
 
 	#[test]

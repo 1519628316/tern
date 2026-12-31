@@ -832,9 +832,10 @@ fn is_script_interpreter(arg: &str) -> bool {
 
 /// Whether `actual_argv` is running the OSC 7577 program recorded in
 /// `expected_argv`: exact basename match on `argv[0]` (and script `argv[1]` if
-/// recorded via an interpreter), or a known script interpreter running
-/// `expected_argv[0]` in `argv[1]`. Never matches arbitrary argument paths
-/// such as `cat /tmp/myprog`.
+/// recorded via an interpreter), a known script interpreter running
+/// `expected_argv[0]` in `argv[1]`, or the command a wrapper in
+/// `expected_argv` became ([`is_wrapped_command`]). Never matches arbitrary
+/// argument paths such as `cat /tmp/myprog`.
 pub(super) fn matches_osc7577_program(expected_argv: &[String], actual_argv: &[String]) -> bool {
 	let Some(expected) = expected_argv.first() else {
 		return false;
@@ -854,8 +855,38 @@ pub(super) fn matches_osc7577_program(expected_argv: &[String], actual_argv: &[S
 		}
 		return true;
 	}
-	is_script_interpreter(actual_first)
+	if is_script_interpreter(actual_first)
 		&& actual_argv.get(1).and_then(|a| Path::new(a).file_name()) == Some(expected_name)
+	{
+		return true;
+	}
+	is_wrapped_command(expected_argv, actual_argv)
+}
+
+/// Whether `actual_argv` is what a wrapper recorded in `expected_argv` leaves
+/// running once it execs its operand (`env A=1 prog arg`, a script ending in
+/// `exec "$@"`): the whole end of the recorded command, its program compared
+/// by basename, or a script interpreter running that program. Arguments must
+/// all be equal, as nothing else tells the program from the wrapper's own
+/// arguments.
+fn is_wrapped_command(expected_argv: &[String], actual_argv: &[String]) -> bool {
+	let Some((_, operands)) = expected_argv.split_first() else {
+		return false;
+	};
+	let ends_with = |command: &[String]| {
+		command.split_first().is_some_and(|(program, args)| {
+			operands
+				.strip_suffix(args)
+				.and_then(<[String]>::last)
+				.is_some_and(|operand| Path::new(operand).file_name() == Path::new(program).file_name())
+		})
+	};
+	ends_with(actual_argv)
+		|| actual_argv
+			.split_first()
+			.is_some_and(|(interpreter, script)| {
+				is_script_interpreter(interpreter) && ends_with(script)
+			})
 }
 
 /// Latest OSC 1337 user variable value reported on `screen` for `name`.

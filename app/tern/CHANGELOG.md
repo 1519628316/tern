@@ -438,6 +438,9 @@ versions (`src/changelog.rs`).
 - PowerPoint tables show their text in rows of the right height, where rows were squeezed or, on phones, empty
 - PowerPoint charts saved with a fallback picture show the picture instead of an empty space
 - PowerPoint slides show the background of their layout or master, so white titles on dark covers are readable
+### Fixed
+
+- Sleeping programs that resume through a wrapper such as `/usr/bin/env` no longer fail to wake with "The program did not resume"
 
 ## 1.0.6
 
