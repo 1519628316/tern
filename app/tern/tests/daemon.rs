@@ -400,7 +400,9 @@ fn a_read_only_client_gets_bounded_thumbnail_pngs_not_source_media() {
 							return Some(Ok(std::mem::take(&mut png)));
 						}
 					},
-					FileEvent::Failed { ticket: id, error } if id == ticket => return Some(Err(error)),
+					FileEvent::Failed { ticket: id, error, .. } if id == ticket => {
+						return Some(Err(error));
+					},
 					_ => {},
 				}
 			}

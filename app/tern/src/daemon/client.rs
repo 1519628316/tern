@@ -1894,6 +1894,18 @@ impl Client {
 		self.shared.apply(reply);
 	}
 
+	/// Drops the connection, or (`up`) has the next one, as the transport
+	/// would: of the same number, as from a restarted daemon (window tests).
+	#[cfg(all(test, desktop))]
+	pub(crate) fn relink(&self, up: bool) {
+		if up {
+			self.shared.welcomed(self.conn_id(), self.level(), None);
+			self.shared.push(Update::Link(LinkState::Connected));
+		} else {
+			self.shared.end_pending("the connection dropped");
+		}
+	}
+
 	/// Closes this window for good, not as the app quits: unless another
 	/// window holds its key ([`Client::viewers`]), the daemon ends that
 	/// key's programs and forgets its structure, so no launch reopens it.
@@ -2127,21 +2139,18 @@ impl Client {
 	/// mirror), if the daemon supports [`wire::BLOBS_LEVEL`].
 	pub fn want_blobs(&self, pane: u64, ids: Vec<String>) {
 		if self.shared.level() >= wire::BLOBS_LEVEL {
-			self.shared.send(&Request::Blobs { pane, ids });
+			self
+				.shared
+				.schedule(|panes, out| panes.pull.want_blobs(pane, ids, out));
 		}
 	}
 
 	/// Registers `inbox` to receive [`wire::Reply::Blob`]s for sleeping pane
 	/// `pane` without reinstating a live output inbox.
 	pub fn register_cold_inbox(&self, pane: u64, inbox: &Inbox) {
-		self
-			.shared
-			.panes
-			.lock()
-			.map
-			.entry(pane)
-			.or_default()
-			.cold_inbox = Some(inbox.clone());
+		let mut panes = self.shared.panes.lock();
+		panes.pull.replace_cold_screen(pane);
+		panes.map.entry(pane).or_default().cold_inbox = Some(inbox.clone());
 	}
 
 	/// Unregisters sleeping pane `pane`'s cold blob inbox.
@@ -2161,6 +2170,14 @@ impl Client {
 	/// again ([`Client::prioritize`]). A newer live screen stays intact.
 	pub fn drop_hibernated_mirror(&self, pane: u64) {
 		self.shared.panes.lock().pull.evict_hibernated(pane);
+	}
+
+	/// Keeps sleeping pane `pane`'s mirror as its daemon answers: images it
+	/// asked an earlier connection for are asked for again.
+	pub fn keep_hibernated_mirror(&self, pane: u64) {
+		self
+			.shared
+			.schedule(|panes, out| panes.pull.kept(pane, out));
 	}
 
 	/// Shows window `@window` of the tmux session the tmux client in pane

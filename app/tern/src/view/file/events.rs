@@ -673,7 +673,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			}
 			true
 		},
-		FileEvent::Failed { ticket, error } => {
+		FileEvent::Failed { ticket, error, kind } => {
 			if crate::view::search::failed(app, ticket, &error) {
 				return false;
 			}
@@ -717,6 +717,12 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 						return false;
 					},
 					Fetching::Disk(_) | Fetching::Note(_) => {},
+					Fetching::Image(file) => match kind {
+						client::Failure::Interrupted => app.notebooks.images.want(file),
+						client::Failure::Answered => {
+							app.notebooks.images.arrived(file, Err(error.to_string()))
+						},
+					},
 					Fetching::Block(block, key) => {
 						app.files.arrived.push((block, key, Err(error.to_string())));
 					},

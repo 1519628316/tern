@@ -397,6 +397,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - An ovnfs checkout's review opened from Files › Changes no longer closes when you click or scroll in that pane; a file clicked there shows in it
+### Fixed
+
+#### omp & agent chats
+
+- Pictures still loading when the connection to a chat's host dropped stayed blank until you reopened the app
 
 ## 1.0.6
 

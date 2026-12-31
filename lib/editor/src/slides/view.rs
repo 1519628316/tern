@@ -964,7 +964,7 @@ fn mount_picture(
 		ui.set_attr(pic_el, "title", pic.alt.clone());
 	}
 	let state = pictures.borrow_mut().picture(&pic.src);
-	let loading = matches!(state, Picture::Loading { .. });
+	let loading = matches!(state, Picture::Loading { .. } | Picture::Queued);
 	apply_picture_state(ui, pic_el, state);
 	if loading {
 		pending_pics.insert(pic.src.clone());
@@ -1108,8 +1108,8 @@ fn apply_picture_state(ui: &mut Document, node: NodeId, state: Picture) {
 			ui.remove_class(node, "missing");
 			ui.set_painted(node, SlidePicPaint { art: SlidePicArt::Vector(svg) });
 		},
-		Picture::Loading { .. } => {
-			ui.add_class(node, "loading");
+		Picture::Loading { .. } | Picture::Queued => {
+			ui.toggle_class(node, "loading", state != Picture::Queued);
 			ui.remove_class(node, "missing");
 		},
 		Picture::Missing => {

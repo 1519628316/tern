@@ -2578,6 +2578,7 @@ fn watch_chat_startup(ui: &mut stencil_ui::Document, root: NodeId, pane: &Pane) 
 /// session, and gives the focused pane keyboard focus.
 fn sync(app: &mut Tern, change: Change) {
 	let _span = tracing::trace_span!("stage_sync").entered();
+	super::file::forget_removed_hosts(app);
 	let full = change == Change::Full;
 	let ripples = app.session.settings.ripples;
 	let heading = std::mem::take(&mut app.stage.heading);

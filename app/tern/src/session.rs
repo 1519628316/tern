@@ -760,6 +760,7 @@ impl Session {
 				window_reload: None,
 				named_media: Vec::new(),
 				reattached: Vec::new(),
+				removed_hosts: Vec::new(),
 			},
 			filters: NotificationFilters::default(),
 			#[cfg(native)]
