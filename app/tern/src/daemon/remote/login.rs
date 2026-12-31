@@ -295,9 +295,10 @@ fn spawn_as(
 		.stdin(Stdio::null())
 		.stdout(Stdio::null())
 		.stderr(Stdio::null());
-	// SAFETY: the closure runs in the forked child of this single-threaded
-	// helper before exec, and only makes system calls on data prepared
-	// before the fork.
+	// SAFETY: the closure runs in the forked child before exec. This helper
+	// may have a log writer and a crash-facts thread, which do not exist in
+	// the child: the closure only makes system and libc calls on data
+	// prepared before the fork.
 	unsafe {
 		command.pre_exec(move || {
 			stencil_os::process::new_session()?;
