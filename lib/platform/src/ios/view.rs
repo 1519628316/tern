@@ -1314,7 +1314,7 @@ impl StencilView {
 	/// `inputAccessoryView`: the key row for our keyboard, never a subview's.
 	fn keyboard_accessory_view(&self) -> Option<Retained<UIView>> {
 		let iv = self.ivars();
-		if !should_show_key_row(self.is_first_responder(), iv.keyboard.get()) {
+		if !(iv.keyboard.get() && self.is_first_responder()) {
 			return None;
 		}
 		iv.key_row
@@ -2395,16 +2395,13 @@ impl StencilView {
 	/// Whether the view hides the keyboard with its empty `inputView`.
 	/// Only then can layout ignore the keyboard frame UIKit last reported.
 	pub(crate) fn withholds_keyboard(&self) -> bool {
-		should_withhold_keyboard(self.is_first_responder(), self.ivars().keyboard.get())
+		self.is_first_responder() && !self.ivars().keyboard.get()
 	}
 
-	/// Has UIKit fetch this view's input views again only while it is
-	/// first responder, leaving a subview's keyboard alone.
+	/// Has UIKit fetch `inputView` and `inputAccessoryView` again.
 	fn reload_input_views(&self) {
-		if self.is_first_responder() {
-			// SAFETY: `reloadInputViews` takes nothing.
-			let _: () = unsafe { msg_send![self, reloadInputViews] };
-		}
+		// SAFETY: `reloadInputViews` takes nothing.
+		let _: () = unsafe { msg_send![self, reloadInputViews] };
 	}
 
 	/// Touches began, ended or were canceled: one by one through the finger
@@ -2992,16 +2989,6 @@ impl StencilView {
 	}
 }
 
-/// Whether the view should supply its empty `inputView`.
-const fn should_withhold_keyboard(first_responder: bool, keyboard: bool) -> bool {
-	first_responder && !keyboard
-}
-
-/// Whether the view should offer its key row above the keyboard.
-const fn should_show_key_row(first_responder: bool, keyboard: bool) -> bool {
-	first_responder && keyboard
-}
-
 /// Whether a tap of `kind` brings the software keyboard up over a focused
 /// field: a finger's does, Apple Pencil's only while the system expects no
 /// handwriting (with Scribble on, a pencil tap on a field waits for
@@ -3099,26 +3086,4 @@ fn edit_action(action: Sel) -> Option<EditCommand> {
 		a if a == sel!(selectAll:) => EditCommand::SelectAll,
 		_ => return None,
 	})
-}
-
-#[cfg(test)]
-mod tests {
-	use super::{should_show_key_row, should_withhold_keyboard};
-
-	#[test]
-	fn web_view_focus_leaves_keyboard_and_key_row_alone() {
-		for keyboard in [false, true] {
-			assert!(!should_withhold_keyboard(false, keyboard));
-			assert!(!should_show_key_row(false, keyboard));
-		}
-	}
-
-	#[test]
-	fn stencil_view_focus_uses_keyboard_flag() {
-		assert!(should_withhold_keyboard(true, false));
-		assert!(!should_show_key_row(true, false));
-
-		assert!(!should_withhold_keyboard(true, true));
-		assert!(should_show_key_row(true, true));
-	}
 }

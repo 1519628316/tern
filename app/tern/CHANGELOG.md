@@ -139,6 +139,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
+- On iPhone and iPad, tapping a text field in a browser block could show no keyboard
 
 ## 1.0.7
 
