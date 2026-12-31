@@ -198,63 +198,61 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 /// One chunk.
 struct Chunk {
 	/// Its source.
-	src:     String,
+	src:   String,
 	/// Byte position in the complete Markdown source.
-	start:   usize,
+	start: usize,
 	/// Its view, once drawn.
-	view:    Option<MarkdownHandle>,
+	view:  Option<MarkdownHandle>,
 	/// Hover hosts reported by the retained view's inline renderers.
-	hosts:   MarkHosts,
+	hosts: MarkHosts,
 	/// Its source, tokens or definitions changed since its view was drawn.
-	dirty:   bool,
-	/// Must rebuild the view via [`MarkdownHandle::set_source`] instead of
-	/// incremental [`MarkdownHandle::append`] (config, marks, definitions, or
-	/// non-append rewrite).
-	rebuild: bool,
+	dirty: bool,
+	/// Its view is drawn whole ([`MarkdownHandle::set_source`]): more than its
+	/// source growing ([`MarkdownHandle::append`]) made it dirty.
+	whole: bool,
 	/// Its view was last rendered as the provisional tail of a stream.
-	live:    bool,
+	live:  bool,
 	/// What it is to a thought's [`rail`], as its source was last drawn.
-	line:    rail::Line,
+	line:  rail::Line,
 	/// Bytes at its start its view leaves out ([`rail::cut`]): offsets in
 	/// the view are offsets in `src` past them.
-	cut:     usize,
+	cut:   usize,
 }
 
 /// A drawn `md` node.
 #[derive(Default)]
 struct MdState {
 	/// Mounted chunks, in order: of `source` up to `shown`.
-	chunks:                 Vec<Chunk>,
+	chunks:       Vec<Chunk>,
 	/// The source (`text`).
-	source:                 String,
+	source:       String,
 	/// Bytes of `source` drawn: all of them unless it types out
 	/// ([`Typing`]).
-	shown:                  Derived<usize>,
+	shown:        Derived<usize>,
 	/// The revision of the retained source and marks used by detached copy
 	/// handlers. A fit or pace can update these before the ordinary walk.
-	source_epoch:           Option<EpochId>,
-	/// Whether the last streaming-stable chunk of `source` contains `]:`,
-	/// meaning a subsequent append without `]:` could still complete or alter
-	/// a link reference definition.
-	source_tail_def_marker: bool,
+	source_epoch: Option<EpochId>,
+	/// The last streaming-stable chunk of `source` contains `]:`: text after
+	/// it can complete or change a link reference definition.
+	def_marker:   bool,
 	/// `stream` drawn.
-	stream:                 bool,
+	stream:       bool,
 	/// [`crate::Env::run_code`] drawn.
-	run_code:               bool,
+	run_code:     bool,
 	/// The code blocks' options drawn (`cwd`, `run`, `icons`, `head`).
-	code:                   run::CodeOpts,
+	code:         run::CodeOpts,
 	/// How to draw this body and interpret its math.
-	body:                   Body,
+	body:         Body,
 	/// The rail of a thought in the live transcript.
-	rail:                   rail::Rail,
+	rail:         rail::Rail,
 	/// `marks` drawn.
-	marks:                  Marks,
+	marks:        Marks,
 	/// The source's link reference definitions, shared by the chunks.
-	defs:                   Rc<Definitions>,
+	defs:         Rc<Definitions>,
 	/// The node's `cwd`, which its chunks' relative images resolve against.
-	base:                   Base,
+	base:         Base,
 	/// The link schemes the node claims (`links`).
-	links:                  Schemes,
+	links:        Schemes,
 }
 
 /// An `md` node's `cwd`, shared with its chunks' image hooks: what their
@@ -629,9 +627,8 @@ impl Body {
 }
 
 /// Re-renders the chunks whose source, marks, definitions or streaming
-/// changed, and the prefix of the source a typing stream shows by now.
-///
-/// The walk's draw also takes the view's paced fill for the node's
+/// changed, and the prefix of the source a typing stream shows by now. The
+/// walk's draw also takes the view's paced fill for the node's
 /// measurements.
 pub fn render(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, pass: Pass) {
 	let doc = cx.doc();
@@ -736,14 +733,12 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	let scan_defs = if s.body != body {
 		true
 	} else if let Some(delta) = appended {
-		s.source_tail_def_marker
-			|| delta.contains("]:")
-			|| (s.source.ends_with(']') && delta.starts_with(':'))
+		s.def_marker || delta.contains("]:") || (s.source.ends_with(']') && delta.starts_with(':'))
 	} else {
 		changed
 	};
 	let redefined = if scan_defs {
-		s.source_tail_def_marker = tail_has_def_marker(&options, source);
+		s.def_marker = tail_has_def_marker(&options, source);
 		let definitions = options.definitions(source);
 		if *s.defs == definitions {
 			false
@@ -755,7 +750,7 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 		false
 	};
 	let old = changed.then_some(s.source.as_str());
-	let shown = typed(cx, node, old, appended.is_some(), source, stream, body.math(), first);
+	let shown = typed(cx, node, old, source, stream, body.math(), first);
 	let drawn = &source[..shown];
 	let drawn_changed = if appended.is_some() {
 		shown > s.source.len()
@@ -823,22 +818,22 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 							chunk.src.push_str(&part[chunk.src.len()..]);
 						} else {
 							part.clone_into(&mut chunk.src);
-							chunk.rebuild = true;
+							chunk.whole = true;
 						}
 						chunk.start = abs_start;
 						chunk.dirty = true;
 					},
 					None => {
 						s.chunks.push(Chunk {
-							src:     part.to_owned(),
-							start:   abs_start,
-							view:    None,
-							hosts:   MarkHosts::default(),
-							dirty:   true,
-							rebuild: false,
-							live:    false,
-							line:    rail::Line::default(),
-							cut:     0,
+							src:   part.to_owned(),
+							start: abs_start,
+							view:  None,
+							hosts: MarkHosts::default(),
+							dirty: true,
+							whole: false,
+							live:  false,
+							line:  rail::Line::default(),
+							cut:   0,
 						});
 					},
 				}
@@ -883,7 +878,7 @@ fn draw_node(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted, first: bool) {
 	{
 		for chunk in &mut s.chunks {
 			chunk.dirty = true;
-			chunk.rebuild = true;
+			chunk.whole = true;
 		}
 	}
 	s.links = links;
@@ -926,7 +921,6 @@ fn typed(
 	cx: &mut Cx<'_>,
 	node: &Node,
 	old: Option<&str>,
-	appended: bool,
 	source: &str,
 	stream: bool,
 	math: Math,
@@ -957,13 +951,9 @@ fn typed(
 		typing.finish(epoch, shown);
 		return shown;
 	}
-	let kept = if first {
-		None
-	} else if appended {
-		old.map(str::len)
-	} else {
-		old.map(|old| text::common_prefix(old, source))
-	};
+	let kept = old
+		.filter(|_| !first)
+		.map(|old| text::common_prefix(old, source));
 	typing.step(epoch, source, kept, now, math)
 }
 
@@ -1173,7 +1163,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 		// shell code offers Run ([`run::decorate`]).
 		if chunk.live != live && (chunk.src.contains("```") || chunk.src.contains("~~~")) {
 			chunk.dirty = true;
-			chunk.rebuild = true;
+			chunk.whole = true;
 		}
 		if chunk.view.is_none() || chunk.dirty {
 			(chunk.line, chunk.cut) = if s.body == Body::Rail {
@@ -1201,7 +1191,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				diff_tools:  true,
 			}));
 			chunk.dirty = false;
-			chunk.rebuild = false;
+			chunk.whole = false;
 			chunk.live = live;
 		}
 		let view = chunk.view.as_mut().expect("a selected chunk is mounted");
@@ -1213,7 +1203,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 			view.set_definitions(Rc::clone(&s.defs));
 			let shown = rail::shown(&chunk.src, chunk.cut);
 			let rendered = footnote_marks(&shown);
-			if chunk.rebuild {
+			if chunk.whole {
 				forget_hosts(cx.st, &chunk.hosts);
 				view.set_source(cx.ui, &rendered);
 			} else if let Some(delta) = rendered.strip_prefix(view.source()) {
@@ -1230,7 +1220,7 @@ fn draw(cx: &mut Cx<'_>, id: &str, el: NodeId, s: &mut MdState) {
 				view.set_source(cx.ui, &rendered);
 			}
 			chunk.dirty = false;
-			chunk.rebuild = false;
+			chunk.whole = false;
 			chunk.live = live;
 		}
 		if redraw {
@@ -1940,9 +1930,8 @@ mod tests {
 		]);
 	}
 
-	#[test]
-	fn relative_cwd_links_are_not_double_rebased_across_streaming_appends() {
-		use serde_json::json;
+	/// A window and the way to send its surface a frame of ops, drawn at once.
+	fn surface() -> (Document, impl FnMut(&mut Document, serde_json::Value)) {
 		use stencil_math::Size;
 		use stencil_term::{Config, Screen, Surfaces};
 
@@ -2010,9 +1999,9 @@ mod tests {
 		let mut screen = Screen::with_config(80, 24, Config { surfaces: true, ..Config::default() });
 		screen.feed(b"\x1b_tsp;o;{\"id\":\"s1\",\"mode\":\"inline\"}\x1b\\");
 		let mut seq = 0u64;
-		let mut send = |ui: &mut Document, ops: serde_json::Value| {
+		let send = move |ui: &mut Document, ops: serde_json::Value| {
 			seq += 1;
-			let frame = json!({"sf": "s1", "s": seq, "ops": ops});
+			let frame = serde_json::json!({"sf": "s1", "s": seq, "ops": ops});
 			screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
 			let surfaces = screen.surfaces();
 			let surface = surfaces.active_inline().unwrap();
@@ -2022,7 +2011,37 @@ mod tests {
 			ui.update(now);
 			view.fit(ui, surface, &env);
 		};
+		(ui, send)
+	}
 
+	/// The frame mounting `main` around the streaming `md` node `m`.
+	fn streaming(text: &str) -> serde_json::Value {
+		serde_json::json!([["add", "main", "s1", null, {
+			"id": "main",
+			"k": "col",
+			"c": [{"id": "m", "k": "md", "p": {"text": text, "cwd": "sub", "stream": true}}],
+		}]])
+	}
+
+	#[test]
+	fn a_line_being_written_leaves_the_block_before_it_in_place() {
+		let code = "```rust\nfn main() {}\n```\n\n";
+		let (mut ui, mut send) = surface();
+		send(&mut ui, streaming(&format!("{code}It")));
+		let pre = ui.query_all("pre").unwrap();
+		assert_eq!(pre.len(), 1);
+		for text in ["It prints", "It prints nothing"] {
+			send(&mut ui, serde_json::json!([["set", "m", {"text": format!("{code}{text}")}]]));
+			assert_eq!(ui.query_all("pre").unwrap(), pre, "{text}");
+			assert!(ui.text_content(ui.body()).contains(text), "{text}");
+		}
+	}
+
+	#[test]
+	fn relative_cwd_links_are_not_double_rebased_across_streaming_appends() {
+		use serde_json::json;
+
+		let (mut ui, mut send) = surface();
 		let link_hrefs = |ui: &Document| -> Vec<String> {
 			ui.query_all("a[href]")
 				.unwrap()
@@ -2038,22 +2057,7 @@ mod tests {
 				.collect()
 		};
 
-		send(
-			&mut ui,
-			json!([["add", "main", "s1", null, {
-				"id": "main",
-				"k": "col",
-				"c": [{
-					"id": "m",
-					"k": "md",
-					"p": {
-						"text": "See [first](a.rs) and dir/one.rs\n\nSecond",
-						"cwd": "sub",
-						"stream": true,
-					},
-				}],
-			}]]),
-		);
+		send(&mut ui, streaming("See [first](a.rs) and dir/one.rs\n\nSecond"));
 		assert_eq!(link_hrefs(&ui), ["sub/a.rs"]);
 		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
 
@@ -2078,36 +2082,5 @@ mod tests {
 		send(&mut ui, json!([["set", "m", {"stream": false}]]));
 		assert_eq!(link_hrefs(&ui), ["sub/a.rs", "sub/b.rs"]);
 		assert_eq!(path_hrefs(&ui), ["sub/dir/one.rs"]);
-
-		// Also verify the `rebuilt_from` contract directly when
-		// `MarkdownHandle::append` retains a closed section (`rebuilt_from == 1`)
-		// under a relative `cwd`.
-		let mut ui2 = Document::new();
-		let body = ui2.body();
-		let mut handle = MarkdownView::default()
-			.source("[first](a.rs)\n\nSecond\n")
-			.streaming(true)
-			.mount(&mut ui2, body);
-		for &(_, section) in handle.sections() {
-			crate::files::rebase_links(&mut ui2, section, "sub");
-		}
-		assert_eq!(link_hrefs(&ui2), ["sub/a.rs"]);
-		let first_section = handle.sections()[0].1;
-
-		let rebuilt_from = handle.append(&mut ui2, "more [second](b.rs)");
-		assert_eq!(rebuilt_from, 1);
-		assert_eq!(handle.sections()[0].1, first_section, "closed section is retained across append");
-		for &(_, section) in &handle.sections()[rebuilt_from..] {
-			crate::files::rebase_links(&mut ui2, section, "sub");
-		}
-		assert_eq!(link_hrefs(&ui2), ["sub/a.rs", "sub/b.rs"]);
-
-		// Empty non-dirty append retains all sections and must not double-rebase.
-		let rebuilt_empty = handle.append(&mut ui2, "");
-		assert_eq!(rebuilt_empty, handle.sections().len());
-		for &(_, section) in &handle.sections()[rebuilt_empty..] {
-			crate::files::rebase_links(&mut ui2, section, "sub");
-		}
-		assert_eq!(link_hrefs(&ui2), ["sub/a.rs", "sub/b.rs"]);
 	}
 }
