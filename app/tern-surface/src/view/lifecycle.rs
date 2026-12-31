@@ -209,6 +209,51 @@ impl View {
 		view
 	}
 
+	/// Show an edit still held by the host without treating it as sent or
+	/// as a draft to resend if the connection drops. A prompt can be drawn
+	/// before it has focus or accepts editing.
+	pub fn queued(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		surface: &Surface,
+		draft: Option<(&str, usize)>,
+	) {
+		if draft.is_none() && self.st.borrow().editing.queued.is_none() {
+			return;
+		}
+		let doc = surface.doc();
+		self.follow_doc(ui, doc);
+		let mut st = self.st.borrow_mut();
+		let next = draft.and_then(|(text, cursor)| {
+			fn prompt<'a>(doc: &'a Document, node: &'a Node) -> Option<&'a str> {
+				if node.kind() == Kind::Editor && part::in_prompt_composer(doc, node) {
+					return Some(node.id());
+				}
+				doc.children(node).find_map(|child| prompt(doc, child))
+			}
+			let id = prompt(doc, doc.get("dock")?)?;
+			Some((id, text, kinds::editing::byte_to_utf16(text, cursor)))
+		});
+		if st
+			.editing
+			.queued
+			.as_deref()
+			.map(|(id, e)| (id.as_str(), e.text.as_str(), e.cursor))
+			== next
+		{
+			return;
+		}
+		if let Some(old) = st.editing.queued.take() {
+			st.editing.redraw.push(old.0);
+		}
+		if let Some((id, text, cursor)) = next {
+			let echo = kinds::editing::Echo { text: text.to_owned(), cursor };
+			st.editing.queued = Some(Box::new((id.to_owned(), echo)));
+			st.editing.redraw.push(id.to_owned());
+		}
+		st.dirty = true;
+	}
+
 	/// Diffs `surface` into the DOM (see the module docs): the frame's
 	/// writes, read from the layout as last flushed and never forcing
 	/// another; [`View::fit`] follows once the host laid the frame out.

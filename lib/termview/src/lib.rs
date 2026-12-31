@@ -1278,10 +1278,32 @@ struct Viewport {
 	/// the end ([`Grid::hold_place`]), and maintained by the UI engine across
 	/// layouts.
 	spot:      Option<Hold>,
+	/// Whether the owning chat was asleep at the last draw.
+	asleep:    Option<bool>,
+	resume:    Option<Resume>,
 	/// The last layout cut the position it wanted short at the content's
 	/// ends (the held content below what is laid out): the hold stays for
 	/// when the content is tall enough again.
 	clamped:   bool,
+}
+
+/// A line relative to one of an item's descendants, once mounted.
+#[derive(Clone, Copy)]
+pub struct ItemAnchor {
+	/// Which descendants form the sequence.
+	pub selector: &'static str,
+	/// The descendant's position in that sequence.
+	pub index:    usize,
+	/// Pixels from its top.
+	pub offset:   f32,
+}
+
+/// A new owner has no height until layout. Keep the target independent
+/// of the provisional scroll position until the grid can take a hold.
+#[derive(Clone, Copy)]
+enum Resume {
+	FromEnd(f64),
+	Item { main: NodeId, index: usize, offset: f32, within: Option<ItemAnchor> },
 }
 
 /// Scrolling under way: wheel travel, glides and the rubber band.

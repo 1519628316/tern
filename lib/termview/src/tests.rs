@@ -1634,6 +1634,44 @@ fn a_block_shrinking_for_a_moment_clamps_the_view_and_gives_back_the_content_rea
 }
 
 #[test]
+fn wake_without_matching_items_keeps_the_distance_from_the_end() {
+	let mut r = Reader::with_output(b"\x1b_tsp;o;{\"id\":\"cold\",\"chat\":true}\x1b\\");
+	r.handle
+		.with(&mut r.ui, |grid, ui, term| {
+			let term = term.unwrap();
+			assert!(term.screen_mut().hibernate_live_surfaces());
+			grid.draw(ui, term);
+		})
+		.unwrap();
+	r.settle();
+	let gap = r.grid().tail() - r.grid().view.scroll;
+	let cold = r.key;
+	r.key = r
+		.handle
+		.with(&mut r.ui, |grid, ui, term| {
+			let term = term.unwrap();
+			term
+				.screen_mut()
+				.feed(b"\x1b_tsp;o;{\"id\":\"live\",\"chat\":true}\x1b\\");
+			let (_, key) = term.screen().owning_anchor().unwrap();
+			assert_ne!(key, cold);
+			grid.drop_block(ui, cold);
+			let block = grid.block(ui, key);
+			let child = ui.create(Tag::Div);
+			ui.append(block, child);
+			ui.set_style(child, "height:2300px");
+			// The first draw sees a new block with no measured height.
+			grid.draw(ui, term);
+			key
+		})
+		.unwrap();
+	r.settle();
+	assert_eq!(r.read(), 1300.0);
+	assert_eq!(r.grid().tail() - r.grid().view.scroll, gap);
+	assert!(!r.grid().follows());
+}
+
+#[test]
 fn the_reading_position_holds_through_content_settling_and_children_remounting() {
 	let mut r = Reader::new();
 	// A child above settles taller: the view stays on child 10.

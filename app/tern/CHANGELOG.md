@@ -292,6 +292,12 @@ versions (`src/changelog.rs`).
 - On Android, the first start after an update is faster
 - Terminal programs that listen for keys being let go, such as games, never heard it, nor repeats, bare Shift, Ctrl and Alt, or the keypad's own keys
 - Letting go of one of two mouse buttons held in a terminal program could leave the other one down
+### Fixed
+
+#### omp & agent chats
+
+- Text typed while an omp chat wakes no longer disappears briefly from the composer
+- An omp chat keeps your place in the conversation when it goes to sleep or wakes up
 
 ## 1.0.8
 

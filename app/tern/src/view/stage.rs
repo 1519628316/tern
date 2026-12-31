@@ -794,8 +794,13 @@ impl PaneView {
 		pane: &mut Pane,
 		me: &super::surface::PaneCx<'_>,
 		cx: &super::surface::Cx,
-		style: GridStyle,
+		style: Option<GridStyle>,
 	) {
+		// A clock-only tick can sync the surface before the next full draw.
+		self.surfaces.take_replay(pane);
+		let Some(style) = style else {
+			return;
+		};
 		grid.set_options(ui, style.options);
 		// The phone's touch controls over the cells (term_blocks.rs).
 		grid.set_touch(ui, style.touch);
@@ -3108,7 +3113,7 @@ fn sync(app: &mut Tern, change: Change) {
 				&shown
 			};
 			handle.with_grid(ui, |grid, doc| {
-				view.sync_grid(doc, grid, pane, &me, cx, grid_style);
+				view.sync_grid(doc, grid, pane, &me, cx, Some(grid_style));
 			});
 			if warming.is_none() {
 				view.pace.follow(ui, false);
@@ -5281,9 +5286,7 @@ pub fn tick(app: &mut Tern) -> bool {
 					git: tags.git.as_ref(),
 					checkout,
 				};
-				if let Some(style) = style {
-					view.sync_grid(doc, grid, pane, &me, &shown, style);
-				}
+				view.sync_grid(doc, grid, pane, &me, &shown, style);
 				if active && let Some(term) = pane.term.as_mut() {
 					more |= super::surface::tick(doc, grid, &mut view.surfaces, term, &me, &shown);
 					view.bind_grid(doc, grid, Some(term));
