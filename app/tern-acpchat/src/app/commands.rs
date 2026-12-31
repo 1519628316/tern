@@ -32,6 +32,7 @@ const COMMANDS: &[(&str, &str)] = &[
 	("mode", "commands.mode"),
 	("config", "commands.config"),
 	("sessions", "commands.sessions"),
+	("resume", "commands.sessions"),
 	("new", "commands.new"),
 	("clear", "commands.new"),
 	("fork", "commands.fork"),
@@ -127,7 +128,8 @@ impl App {
 						.open(Picker::config(config, self.thinking_slider().as_ref()));
 				}
 			},
-			"sessions" if self.agent.can_list() || self.session.index.is_some() => {
+			"resume" if !arg.is_empty() || !self.resume_alias() => return false,
+			"sessions" | "resume" if self.agent.can_list() || self.session.index.is_some() => {
 				let current = self.session.id.as_ref().map(|s| s.0.to_string());
 				let picker = Picker::sessions(current.as_deref())
 					.scoped(overlay::Scope::Here)
@@ -218,6 +220,7 @@ impl App {
 			.iter()
 			.filter(|(name, _)| match *name {
 				"sessions" => list,
+				"resume" => list && self.resume_alias(),
 				"fork" => fork,
 				"logout" => logout,
 				"changelog" => news,
@@ -238,6 +241,12 @@ impl App {
 			.any(|c| c.name == name)
 	}
 
+	/// Claude Code rejects a bare `/resume`. Offer the picker only for
+	/// that adapter and only while it has no command of its own.
+	fn resume_alias(&self) -> bool {
+		self.launch.agent.id == CLAUDE && !self.advertises("resume")
+	}
+
 	/// Whether `/changelog` is the chat's: the agent publishes release notes
 	/// and has no command of that name itself.
 	fn has_news(&self) -> bool {
@@ -246,7 +255,7 @@ impl App {
 
 	/// The agent's commands a typed `/name` reaches: those named like one of
 	/// the chat's own run the chat's, except `/changelog` and an agent's own
-	/// `/clear` ([`App::has_news`], [`App::advertises`]).
+	/// `/clear` or `/resume` ([`App::has_news`], [`App::advertises`]).
 	fn agent_commands(&self) -> Vec<(String, String)> {
 		self
 			.transcript
@@ -256,7 +265,9 @@ impl App {
 			.filter(|c| {
 				!COMMANDS
 					.iter()
-					.any(|(name, _)| *name == c.name && *name != "changelog" && *name != "clear")
+					.any(|(name, _)| {
+						*name == c.name && !matches!(*name, "changelog" | "clear" | "resume")
+					})
 			})
 			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()

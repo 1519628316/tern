@@ -1021,8 +1021,13 @@ impl Chat {
 	/// opened as `s1`. A `quota/status` request stays pending.
 	fn opened(init: Value) -> Self {
 		let mut chat = Self::opening();
-		chat.app.answer(
-			&mut chat.ui,
+		chat.open_first(init);
+		chat
+	}
+
+	fn open_first(&mut self, init: Value) {
+		self.app.answer(
+			&mut self.ui,
 			Request {
 				what:   Pending::Initialize,
 				method: acp::AGENT_METHOD_NAMES.initialize,
@@ -1030,9 +1035,8 @@ impl Chat {
 			},
 			Ok(init),
 		);
-		assert_eq!(chat.sent(1), ["session/new"]);
-		chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
-		chat
+		assert_eq!(self.sent(1), ["session/new"]);
+		self.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
 	}
 
 	/// A chat connected to its scripted agent, before `initialize` answered
@@ -2311,6 +2315,90 @@ fn turns_settle_the_program_status() {
 		run_status(None, false, Some(&failed)),
 		Some((osc::State::Error, None, Some("quota")))
 	);
+}
+
+fn claude_with_sessions() -> Chat {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentCapabilities": {"loadSession": true, "sessionCapabilities": {"list": {}, "resume": {}}}
+	}));
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat
+}
+
+#[test]
+fn claude_resume_opens_the_current_folders_sessions() {
+	use crate::overlays::picker::SESSIONS;
+
+	let mut chat = claude_with_sessions();
+	chat.app.draft.composer.set("/resume", None);
+	chat.app.render(&mut chat.ui);
+	assert!(chat.app.draft.completion.is_open());
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	let sent = chat.wire(1);
+	assert_eq!(sent[0]["method"], "session/list");
+	assert_eq!(sent[0]["params"]["cwd"], json!(chat.app.launch.cwd));
+	assert!(chat.app.overlays.contains(SESSIONS));
+}
+
+#[test]
+fn claude_resume_loads_a_locally_indexed_session() {
+	let mut chat = Chat::opening();
+	chat.app.launch.agent.id = CLAUDE.into();
+	chat.open_first(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	chat.submit("/new", Delivery::Interrupt);
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
+
+	let commands = chat.app.all_commands();
+	assert!(commands.iter().any(|(name, _)| name == "resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	chat
+		.app
+		.input(&mut chat.ui, tern_sdk::Input::Key(chord("enter")));
+	chat.reply(|p| matches!(p, Pending::Load(_)), Ok(json!({})));
+	assert_eq!(chat.sent(3), ["session/new", "session/new", "session/load"]);
+	assert_eq!(chat.app.session.id, Some(acp::SessionId::new("s1")));
+}
+
+#[test]
+fn an_agent_keeps_its_own_resume() {
+	let mut chat = claude_with_sessions();
+	chat.update_in(
+		"s1",
+		json!({
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": [{"name": "resume", "description": "Agent resume"}]
+		}),
+	);
+	let commands = chat.app.all_commands();
+	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "resume").collect();
+	assert!(matches!(own[..], [(_, about)] if about == "Agent resume"));
+	chat.submit("/resume", Delivery::Interrupt);
+	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume");
+}
+
+#[test]
+fn resume_requires_claude_and_a_session_list() {
+	let mut other = claude_with_sessions();
+	other.app.launch.agent.id = "codex".into();
+	let mut no_list = Chat::with(json!({"protocolVersion": 1}));
+	no_list.app.launch.agent.id = CLAUDE.into();
+
+	for mut chat in [other, no_list] {
+		let commands = chat.app.all_commands();
+		assert!(!commands.iter().any(|(name, _)| name == "resume"));
+		chat.submit("/resume", Delivery::Interrupt);
+		assert_eq!(chat.sent(1), ["session/prompt"]);
+	}
+}
+
+#[test]
+fn resume_with_arguments_still_reaches_the_agent() {
+	let mut chat = claude_with_sessions();
+	chat.submit("/resume my session", Delivery::Interrupt);
+	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume my session");
 }
 
 #[test]

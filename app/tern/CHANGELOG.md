@@ -251,6 +251,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A language server could stay unavailable for the first project opened while the login shell was still starting
+### Changed
+
+#### omp & agent chats
+
+- In Claude Code ACP chats, `/resume` opens the session list when the agent has no command of its own by that name
 
 ## 1.0.8
 
