@@ -405,6 +405,10 @@ versions (`src/changelog.rs`).
 
 - On macOS and X11, a window no longer jumps from its default position when its saved position is ready at launch
 
+#### iOS & Android
+
+- iPhone and iPad: pages in browser blocks fill the block at every text size, instead of ending short of its right edge or running past it
+
 ## 1.0.7
 
 ### Changed
