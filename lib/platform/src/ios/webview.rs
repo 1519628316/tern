@@ -88,9 +88,9 @@ extern_protocol!(
 /// Where a web view reports to.
 pub struct Target {
 	/// The id the app knows it by.
-	id:   WebViewId,
+	id:    WebViewId,
 	/// The app's view (its superview).
-	view: Weak<StencilView>,
+	view:  Weak<StencilView>,
 	/// The app is asking for focus right now: any other focus is a press's.
 	asked: Cell<bool>,
 }
@@ -512,7 +512,11 @@ impl WebView {
 	/// Any `zoom` that is not positive and finite counts as 1: `WebKit` raises
 	/// an exception for it.
 	fn zoom_page(&self, zoom: f64) {
-		let zoom = if zoom > 0.0 && zoom.is_finite() { zoom } else { 1.0 };
+		let zoom = if zoom > 0.0 && zoom.is_finite() {
+			zoom
+		} else {
+			1.0
+		};
 		if self.class().responds_to(sel!(_setViewScale:)) {
 			// SAFETY: selector presence checked on the line above; it takes a
 			// positive CGFloat (does nothing when unchanged), on the main

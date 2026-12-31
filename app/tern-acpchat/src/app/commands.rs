@@ -263,11 +263,9 @@ impl App {
 			.commands
 			.iter()
 			.filter(|c| {
-				!COMMANDS
-					.iter()
-					.any(|(name, _)| {
-						*name == c.name && !matches!(*name, "changelog" | "clear" | "resume")
-					})
+				!COMMANDS.iter().any(|(name, _)| {
+					*name == c.name && !matches!(*name, "changelog" | "clear" | "resume")
+				})
 			})
 			.map(|c| (c.name.clone(), c.description.clone()))
 			.collect()

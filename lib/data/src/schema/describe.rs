@@ -146,13 +146,7 @@ impl Store {
 	/// The values `id` allows when it lists them, through references and
 	/// branches. Those in `visited` already gave theirs: branches may share
 	/// references, and following each path would take exponential time.
-	fn collect_choices(
-		&self,
-		id: Id,
-		out: &mut Vec<Json>,
-		visited: &mut HashSet<Id>,
-		depth: usize,
-	) {
+	fn collect_choices(&self, id: Id, out: &mut Vec<Json>, visited: &mut HashSet<Id>, depth: usize) {
 		if depth > MAX_DEPTH || !visited.insert(id) {
 			return;
 		}

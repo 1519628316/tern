@@ -1553,8 +1553,8 @@ fn spawn_encode(app: &mut Tern, pane: u64, job: Encode) {
 		let _span = tracing::debug_span!("paste_encode").entered();
 		// The pane's typing waits for this answer, so a picture that panics its
 		// encoder must still get one: the paste goes without it.
-		let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode(job)))
-			.unwrap_or_default();
+		let made =
+			std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode(job))).unwrap_or_default();
 		if tx.send((pane, made)).is_ok() {
 			wake.wake();
 		}
@@ -1933,10 +1933,8 @@ impl Doc for Tern {
 		}
 		// Typing on puts away a menu that left the keys in the field (the
 		// composer's +); Escape does only that.
-		if matches!(
-			event,
-			Event::Key { down: true, .. } | Event::Text(_) | Event::ReplaceText { .. }
-		) && menus::typed(self)
+		if matches!(event, Event::Key { down: true, .. } | Event::Text(_) | Event::ReplaceText { .. })
+			&& menus::typed(self)
 			&& matches!(event, Event::Key { key: Key::Escape, .. })
 		{
 			return true;

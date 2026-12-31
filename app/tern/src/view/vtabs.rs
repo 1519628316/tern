@@ -1585,7 +1585,8 @@ pub(in crate::view) mod tests {
 		ui.style(sidebar).set(Property::Width, 400.0);
 		ui.update(1000.0);
 
-		// Measure the platform's label and font instead of assuming a particular pixel width.
+		// Measure the platform's label and font instead of assuming a particular
+		// pixel width.
 		let name_width = ui.rect(name).raw().w;
 		let label_width = ui.rect(label).raw().w;
 		let fit = (ui.rect(sidebar).raw().w - ui.rect(slot).raw().w + label_width).ceil();

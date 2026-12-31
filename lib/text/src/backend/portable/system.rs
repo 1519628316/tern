@@ -580,9 +580,7 @@ impl Installed {
 	/// Whether a worker still searches for a face for `ch` in `presentation`
 	/// at CSS `weight`: a miss is not final.
 	pub fn waits_for(&self, ch: char, presentation: Presentation, weight: u16) -> bool {
-		self
-			.waiting
-			.contains(&(ch as u32, presentation, weight))
+		self.waiting.contains(&(ch as u32, presentation, weight))
 	}
 
 	/// Hands the search for `ch` at CSS `weight` to a worker; whether one took

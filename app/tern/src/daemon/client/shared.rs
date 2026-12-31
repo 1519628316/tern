@@ -1734,9 +1734,7 @@ impl Held {
 				kept.extend_from_slice(bytes);
 				*keys += 1;
 			},
-			_ => self
-				.panes
-				.push((pane, bytes.to_vec(), u32::from(!reply))),
+			_ => self.panes.push((pane, bytes.to_vec(), u32::from(!reply))),
 		}
 	}
 }

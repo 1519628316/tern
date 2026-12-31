@@ -2899,8 +2899,7 @@ fn replacing_a_has_sheet_with_a_different_tested_attribute_reindexes_elements() 
 	doc.replace_sheet("attrs.css", ".on [data-b='1'] { margin-left: 7px }");
 	restyle(&mut doc);
 	assert_eq!(
-		doc
-			.styles
+		doc.styles
 			.elements
 			.value(crate::Atom::new("data-b"), "1")
 			.map(|carriers| carriers.iter().collect::<Vec<_>>()),

@@ -1259,8 +1259,8 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	let now = Instant::now();
 	let store = store(app);
 	if store.checking() || store.saving() {
-		// The read or write wakes Carly. Polling a stale, overdue cursor meanwhile
-		// would arm another immediate timer on every frame.
+		// The read or write wakes Carly. Polling a stale, overdue cursor
+		// meanwhile would arm another immediate timer on every frame.
 		return None;
 	}
 	let next = store
