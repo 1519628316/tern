@@ -520,7 +520,11 @@ impl AnonBox {
 		let normal_multi_width = para.white_space == text::WhiteSpace::Normal
 			&& (self.flex_item
 				|| !matches!(self.demand, WidthDemand::Fixed(w) if w == self.layout.size.width));
-		if normal_multi_width && before.min_content != before.max_content {
+		// Measured at other widths too, only a word no width breaks is as tall
+		// there as the one it replaces.
+		if normal_multi_width
+			&& (before.min_content != before.max_content || para.overflow_wrap.breaks_words())
+		{
 			return None;
 		}
 		let width_dependent =
