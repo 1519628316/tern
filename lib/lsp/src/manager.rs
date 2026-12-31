@@ -539,6 +539,14 @@ impl LspManager {
 			return Err(LspError::Disabled);
 		}
 		let missing = || LspError::NoServer(path.display().to_string());
+		if inner
+			.docs
+			.get(&path)
+			.is_some_and(|doc| doc.binding.is_none())
+		{
+			// An open script may have gained its interpreter line since.
+			self.attach(&mut inner, &path);
+		}
 		if let Some(doc) = inner.docs.get_mut(&path) {
 			if doc.binding.is_none() {
 				return Err(missing());

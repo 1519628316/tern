@@ -186,13 +186,15 @@ path you specify, and it must speak LSP over standard input and output.
 }
 ```
 
-Extensions are case-insensitive, with or without a leading dot. Explicit mappings
+Extensions are case-insensitive, with or without a leading dot. Only the part after a
+file name's last dot counts, so `blade.php` never matches; use `php`. Explicit mappings
 take precedence over built-in language detection; if two entries list the same
 extension, the first key in alphabetical order wins. This only changes language-server
 matching, not syntax highlighting.
 
 With `root_markers`, Tern starts the server in the nearest ancestor containing any listed
-file or directory. If no marker matches or the list is omitted, Tern uses the language's
+file or directory; `*.ext` stands for any file with that extension. The list also works
+under a built-in server's name, such as `rust-analyzer`. If no marker matches or the list is omitted, Tern uses the language's
 normal markers (`.git` for a new language), then the file's directory. The host that
 owns the file looks for these markers.
 

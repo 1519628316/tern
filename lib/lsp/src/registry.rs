@@ -459,17 +459,20 @@ pub(crate) fn server_group(
 	lang: &str,
 	config: &LspConfig,
 ) -> Option<(String, PathBuf)> {
-	let (name, spec) = match preferred_server(lang, config)? {
-		ServerPreference::Disabled => return None,
-		ServerPreference::Custom(spec) => (format!("custom:{lang}"), spec),
-		ServerPreference::Builtin(spec) => (spec.name.to_owned(), Some(spec)),
+	let markers = |entry: &str| {
+		let markers = config.servers.get(entry)?.root_markers.as_slice();
+		(!markers.is_empty()).then_some(markers)
 	};
-	let configured = config
-		.servers
-		.get(lang)
-		.map_or(&[][..], |o| o.root_markers.as_slice());
+	let (name, spec, configured) = match preferred_server(lang, config)? {
+		ServerPreference::Disabled => return None,
+		ServerPreference::Custom(spec) => (format!("custom:{lang}"), spec, markers(lang)),
+		ServerPreference::Builtin(spec) => {
+			(spec.name.to_owned(), Some(spec), markers(spec.name).or_else(|| markers(lang)))
+		},
+	};
 	let (wide_markers, root_markers) =
 		spec.map_or((&[][..], &[".git"][..]), |s| (s.wide_markers, s.root_markers));
+	let configured = configured.unwrap_or_default();
 	Some((name, find_workspace_root(file, configured, wide_markers, root_markers)))
 }
 
@@ -902,6 +905,19 @@ mod tests {
 		assert_eq!(root(&app), base.path().join("repo/umbrella"));
 		assert_eq!(root(&dep), base.path().join("repo/umbrella"));
 		assert_eq!(root(&solo), base.path().join("repo/solo"));
+
+		// Markers set under the server's name win over its own.
+		let mut nearest = cfg.clone();
+		nearest
+			.servers
+			.insert("elixir-ls".to_owned(), ServerOverride {
+				root_markers: vec!["mix.exs".to_owned()],
+				..ServerOverride::default()
+			});
+		assert_eq!(
+			server_group(&app, "elixir", &nearest).unwrap().1,
+			base.path().join("repo/umbrella/apps/web")
+		);
 	}
 
 	#[cfg(native)]
