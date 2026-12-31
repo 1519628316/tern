@@ -7078,6 +7078,7 @@ fn a_window_resuming_a_pane_gets_again_only_the_output_it_missed() {
 	let [
 		Reply::Output { seq: 3, bytes: three, .. },
 		Reply::Output { seq: 4, bytes: four, .. },
+		Reply::Foreground { pane: 7, program: None },
 		Reply::Synced {
 			pane: 7, seq: 4, lines: 0, replayed: true, gone: false, generation: 0, ..
 		},
@@ -7088,7 +7089,14 @@ fn a_window_resuming_a_pane_gets_again_only_the_output_it_missed() {
 	assert_eq!((&three[..], &four[..]), (&b"three\r\n"[..], &b"four\r\n"[..]));
 	// Nothing missed: in sync at once.
 	let replies = synced(&mut daemon, &again, 2, 7, epoch, Some(4));
-	assert!(matches!(&replies[..], [Reply::Synced { seq: 4, replayed: true, .. }]), "{replies:?}");
+	assert!(
+		matches!(&replies[..], [Reply::Foreground { program: None, .. }, Reply::Synced {
+			seq: 4,
+			replayed: true,
+			..
+		}]),
+		"{replies:?}"
+	);
 	// From then on its output comes live.
 	written(&mut daemon, 7, b"five");
 	assert_eq!(outputs(&heard(&again)), [(5, Bytes::from_static(b"five"))]);
@@ -7667,7 +7675,13 @@ fn a_page_asked_in_a_numbering_gone_brings_a_new_connection_into_sync_afresh() {
 	// of, and resumes by replay: nothing it missed spans the rewrap…
 	let again = welcomed(&mut daemon, 2);
 	let replies = synced(&mut daemon, &again, 2, 7, epoch, have);
-	assert!(matches!(&replies[..], [Reply::Synced { replayed: true, .. }]), "{replies:?}");
+	assert!(
+		matches!(&replies[..], [Reply::Foreground { program: None, .. }, Reply::Synced {
+			replayed: true,
+			..
+		}]),
+		"{replies:?}"
+	);
 	// …but a page it asks in the numbering it kept finds that gone.
 	let replies = paged(&mut daemon, &again, 2, 7, next);
 	assert!(afresh(&replies, 7, 10), "{replies:?}");

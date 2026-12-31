@@ -1110,8 +1110,10 @@ impl Shared {
 				self.notify(Capability::Session);
 			},
 			Reply::Foreground { pane, program } => {
+				// Only read when a plugin asks ([`Client::foreground`]): a script
+				// running short commands changes it several times a second, too
+				// often to draw a window for.
 				self.panes.lock().map.entry(pane).or_default().foreground = program;
-				self.push(Update::Foreground);
 			},
 			Reply::Recording { pane, state } => {
 				let mut panes = self.panes.lock();

@@ -1806,9 +1806,12 @@ Inspection supplies `program`, `foreground_program`, `busy`, `at_prompt`, `runni
 other kind, including native and plugin blocks. `tern.chrome.status` keeps its existing
 `StatusPaneInfo` payload, including the backing `program` and `busy` for all kinds.
 
-`program` is what the pane was started with. `foreground_program` is the name of the
-program in front of its terminal now: `nvim` while Neovim runs, `fish` at a fish
-prompt. Reading it starts no process, so a key binding can decide with it:
+`program` is a name read from the command line: the command the shell reports running,
+else the command the block was started with, else its shell. An alias shows as typed.
+`foreground_program` is the name of the program in front of its terminal now: `nvim`
+while Neovim runs, `fish` at a fish prompt. Reading it starts no process, so a key
+binding can decide with it. A change draws nothing by itself: a `tern.chrome.status`
+formatter sees it the next time the window draws.
 
 ```luau
 local pane = cx.session:pane("@focused")

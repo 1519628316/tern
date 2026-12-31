@@ -2423,12 +2423,11 @@ fn a_launch_never_starts_the_panes_its_daemon_runs() {
 	assert_eq!(s.pane(pane).and_then(|p| s.local_child_pid(p)), Some(12345));
 	assert!(!started(&sent));
 
-	// The program in front is the one its daemon last named, and a new one
-	// redraws what shows it; none once the pane's program exited.
+	// The program in front is the one its daemon last named; none once the
+	// pane's program exited.
 	let front = |s: &Session| s.pane(pane).and_then(|p| s.foreground_program(p));
 	assert_eq!(front(&s), None, "not told yet");
 	client.hear(Reply::Foreground { pane: native, program: Some(String::from("nvim")) });
-	assert_eq!(s.poll(), Polled::State);
 	assert_eq!(front(&s).as_deref(), Some("nvim"));
 	client.hear(Reply::Foreground { pane: native, program: None });
 	assert_eq!(front(&s), None, "it cannot be told");

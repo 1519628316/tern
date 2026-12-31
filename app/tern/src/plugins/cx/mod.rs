@@ -599,7 +599,7 @@ mod tests {
 	}
 
 	/// A shell run with a command keeps it in its own process group: the
-	/// command is in front, while `program` stays what the pane started.
+	/// command is in front, while `program` still names the block's own.
 	#[cfg(any(target_os = "macos", target_os = "linux"))]
 	#[test]
 	fn a_pane_names_the_command_its_shell_waits_on() {

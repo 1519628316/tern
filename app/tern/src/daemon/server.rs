@@ -4387,12 +4387,11 @@ impl Daemon {
 			);
 		}
 		// Its changes are not in the replay log: the program in front now
-		// comes with every sync.
-		if client.conn.version >= wire::FOREGROUND_LEVEL
-			&& let Some(program) = p.front.clone()
-		{
+		// comes with every sync. A snapshot clears the name a window has, a
+		// replay must say when there is none.
+		if client.conn.version >= wire::FOREGROUND_LEVEL && (replayed || p.front.is_some()) {
 			frames.extend(
-				framed(&Reply::Foreground { pane, program: Some(program) }).map(SharedFrame::from),
+				framed(&Reply::Foreground { pane, program: p.front.clone() }).map(SharedFrame::from),
 			);
 		}
 		let synced = Reply::Synced {

@@ -102,6 +102,7 @@ pub(super) struct Pane {
 	pub(super) front:         Option<String>,
 	/// It wrote since [`Self::front`] was read: another program may have
 	/// come in front ([`Daemon::check_fronts`]).
+	#[cfg_attr(not(unix), expect(dead_code, reason = "only unix looks between sweeps"))]
 	pub(super) front_due:     bool,
 	/// The tmux pane it mirrors ([`watch`]): no user's pane, so no
 	/// structure, state file, plugin or event names it, and only windows

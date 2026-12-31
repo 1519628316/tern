@@ -3193,7 +3193,6 @@ impl Session {
 					Update::SurfaceChunk { .. } => "surface_chunk",
 					Update::SurfaceSearch { .. } => "surface_search",
 					Update::SleepState { .. } => "sleep_state",
-					Update::Foreground => "foreground",
 					Update::SleepAnswer { .. } => "sleep_answer",
 				},
 				"daemon message received"
@@ -3484,9 +3483,6 @@ impl Session {
 				Update::SleepState { pane, can_sleep, keep_awake } => {
 					self.hear_sleep_state(host, pane, can_sleep, keep_awake);
 				},
-				// Read from the client ([`Session::foreground_program`]);
-				// hearing it only redraws.
-				Update::Foreground => {},
 				// Only the daemon's SleepState changes the checkmark, including
 				// when another window or a script was the requester.
 				Update::SleepAnswer { pane, error, input } => {

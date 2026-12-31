@@ -837,9 +837,6 @@ pub enum Update {
 		/// It is pinned awake.
 		keep_awake: bool,
 	},
-	/// Another program came in front of a pane's terminal: views reading
-	/// [`Client::foreground`] draw again.
-	Foreground,
 	/// The connection is gone for good: the local daemon died, or a remote
 	/// link gave up (after [`LinkState::Failed`]).
 	Lost,
