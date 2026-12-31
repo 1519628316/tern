@@ -1830,9 +1830,15 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) -> boo
 	grid.with(doc, |_, doc, term| {
 		if let Some(term) = term
 			&& let Some(live) = term.screen().surfaces().live()
-			&& let Some(text) = tern_surface::View::take_kept(doc, root, live)
 		{
-			term.write(text.as_bytes());
+			// Text on its way fills the prompt: a suggestion still drawn there
+			// is none for a Space after it to accept.
+			if !matches!(input, Sending::Key(..)) {
+				tern_surface::View::take_suggestion(doc, root, live);
+			}
+			if let Some(text) = tern_surface::View::take_kept(doc, root, live) {
+				term.write(text.as_bytes());
+			}
 		}
 	});
 	// The summoned stack and the composer show what was sent themselves.
