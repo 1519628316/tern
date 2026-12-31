@@ -208,6 +208,10 @@ versions (`src/changelog.rs`).
 
 - Running an external formatter could briefly open a console window
 
+#### macOS
+
+- Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
+
 ## 1.0.7
 
 ### Changed
