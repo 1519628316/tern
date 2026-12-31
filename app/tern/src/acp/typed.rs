@@ -87,11 +87,12 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 /// settings with it.
 fn answer(opens_chats: bool, feedback: bool) -> Settings {
 	let mut settings = Settings::load();
+	let previous = crate::settings::Preferences::from(&settings);
 	settings.agents.auto_acp = Some(opens_chats);
 	if feedback != settings.agents.drafts_feedback() {
 		settings.agents.feedback_mcp = Some(feedback);
 	}
-	if let Err(error) = settings.save_now() {
+	if let Err(error) = settings.save_now(previous) {
 		tracing::warn!(error = %error, "cannot save the ACP chat answer");
 	}
 	settings

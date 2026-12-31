@@ -639,6 +639,7 @@ versions (`src/changelog.rs`).
 - Esc stops only the running session's approvals, leaving a subagent's approval waiting
 - Antigravity subagent cards no longer stall on a log line longer than one read
 - `tern remote install --user` on Linux replaces a user service unit that names a moved program
+- Zooming or changing a setting in an open window could undo unrelated changes made in `settings.json` or from the tray
 
 ## 1.0.6
 

@@ -1,5 +1,45 @@
 use super::*;
 
+/// Save a fixture edited from the file's current contents.
+#[cfg(native)]
+fn write(dir: &Path, changes: Value) -> io::Result<()> {
+	let mut previous = Preferences::from(&Settings::load_from(dir));
+	ui_state::save(dir, previous.update(changes))
+}
+
+#[cfg(native)]
+#[test]
+fn concurrent_writers_keep_both_edits_in_one_section() {
+	let dir = tempfile::tempdir().unwrap();
+	let path = dir.path().join(FILE);
+	std::fs::write(&path, br#"{"hibernate":{"future":7}}"#).unwrap();
+	let mut a = Settings::load_from(dir.path());
+	let mut b = a.clone();
+	let mut first = Preferences::from(&a);
+	let mut second = Preferences::from(&b);
+	a.hibernate.idle_minutes = 90;
+	b.hibernate.visible_idle_minutes = 120;
+	let edits = first.update(a.changes().unwrap());
+	let other = second.update(b.changes().unwrap());
+	let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+	let peer = start.clone();
+	let folder = dir.path().to_owned();
+	let handle = stencil_thread::Builder::new("settings-test", stencil_thread::Qos::User)
+		.spawn(move || {
+			peer.wait();
+			ui_state::save(&folder, other)
+		})
+		.unwrap();
+	start.wait();
+	ui_state::save(dir.path(), edits).unwrap();
+	handle.join().unwrap().unwrap();
+	let saved: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+	assert_eq!(
+		saved["hibernate"],
+		serde_json::json!({"idle_minutes":90,"visible_idle_minutes":120,"future":7})
+	);
+}
+
 #[test]
 fn key_row_preserves_order_and_ignores_unknown_and_duplicate_keys() {
 	let row =
