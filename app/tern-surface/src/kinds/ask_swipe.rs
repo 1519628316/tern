@@ -1,9 +1,10 @@
 //! Moving between an ask's questions with a sideways swipe on a phone
 //! ([`crate::Env::phone`]).
 //!
-//! An ask with several questions shows one at a time: the inline card
-//! (`omp.ask.card`) opens one and folds the others (`open:<n>` on each), the
-//! docked ask (`omp.editor.ask`) has a tab per question
+//! An ask with several questions shows one at a time, docked over the
+//! composer: the ask card (`omp.ask.card`, which older omp builds leave in
+//! the transcript) opens one and folds the others (`open:<n>` on each), the
+//! ask panel (`omp.editor.ask`) has a tab per question
 //! (`omp.ask.questions`). A finger's swipe over either opens the question
 //! after (left) or before (right) the open one, sending exactly what a tap
 //! on that fold or tab sends: an open text field's `outside` action, then
@@ -35,8 +36,10 @@ use crate::{
 	view::{Cx, FitWhen, Mounted, Output, State, outside, run_act, run_item_action},
 };
 
-/// The inline ask, and the docked one.
+/// The ask that folds its questions: docked over the composer, or in the
+/// transcript from older omp builds.
 const CARD: &str = "omp.ask.card";
+/// The ask with a tab per question, always docked.
 const DOCKED: &str = "omp.editor.ask";
 /// What keeps a sideways drag for itself: fields (an `editor` and an `input`
 /// node are both a `textbox`), sliders, code, tables (markdown's and a

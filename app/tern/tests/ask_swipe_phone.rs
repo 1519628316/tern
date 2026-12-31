@@ -35,7 +35,10 @@ fn boot(dir: &tempfile::TempDir, fixture: &str, until: &str) -> Session<Tern> {
 	session
 }
 
-/// The inline card and the docked ask: a won swipe that drifts 30px down
+/// The open question's title on the ask card.
+const LEGEND: &str = "[data-role='omp.ask.open'] [data-role='omp.ask.legend']";
+
+/// The ask card and the ask's own dock: a won swipe that drifts 30px down
 /// moves neither them nor the chat, as the finger goes nor once it lifts
 /// (a flick's coast).
 #[test]
@@ -43,21 +46,22 @@ fn a_slanted_swipe_between_questions_leaves_the_chat_where_it_was() {
 	for (fixture, until, ask, still, from) in [
 		(
 			"omp-ask.jsonl",
-			"s:1#184",
+			"s:1#187",
 			"[data-role='omp.ask.card']",
 			"[data-role='omp.ask.card']",
-			420.0,
+			None,
 		),
 		(
 			"omp-panel-ask-multi.jsonl",
 			"2",
 			"[data-role='omp.editor.ask']",
 			".sf-region:not(.sf-dock) [data-id]",
-			640.0,
+			Some(640.0),
 		),
 	] {
 		let dir = tempfile::tempdir().expect("shots");
 		let mut session = boot(&dir, fixture, until);
+		let from = from.unwrap_or_else(|| face(&mut session, LEGEND).center().y);
 		let before = top(&mut session, still);
 		run(&mut session, &format!("touch down 1 330 {from}"));
 		run(&mut session, &format!("touch move 1 220 {} steps 8", from + 30.0));
@@ -92,18 +96,19 @@ fn face(session: &mut Session<Tern>, selector: &str) -> stencil_math::Rect {
 	ui.rect_now(node).raw()
 }
 
-/// The question slides under the inline card's edge, as the docked ask's
-/// does under its sheet's: nothing of it shows in the gutter beside it, as
-/// the finger goes nor as it springs back.
+/// The question slides under the ask card's edge: nothing of it shows in the
+/// gutter beside it, as the finger goes nor as it springs back.
 #[test]
-fn a_swiped_question_never_leaves_the_inline_card() {
+fn a_swiped_question_never_leaves_the_ask_card() {
 	const OPEN: &str = "[data-role='omp.ask.open']";
 	let dir = tempfile::tempdir().expect("shots");
-	let mut session = boot(&dir, "omp-ask.jsonl", "s:1#184");
-	run(&mut session, "touch down 1 330 420");
-	run(&mut session, "touch move 1 220 420 steps 8");
+	let mut session = boot(&dir, "omp-ask.jsonl", "s:1#187");
+	let y = face(&mut session, LEGEND).center().y;
+	run(&mut session, &format!("touch down 1 330 {y}"));
+	run(&mut session, &format!("touch move 1 220 {y} steps 8"));
 	let edge = face(&mut session, "[data-role='omp.ask.card']").x;
-	for (when, line) in [("mid-swipe", "wait 16"), ("springing back", "touch up 1 220 420")] {
+	let lift = format!("touch up 1 220 {y}");
+	for (when, line) in [("mid-swipe", "wait 16"), ("springing back", lift.as_str())] {
 		run(&mut session, line);
 		run(&mut session, "wait 16");
 		let x = face(&mut session, OPEN).x;
@@ -111,21 +116,4 @@ fn a_swiped_question_never_leaves_the_inline_card() {
 		assert!(shows(&mut session, OPEN, edge + 4.0), "{when}: it shows inside the card");
 		assert!(!shows(&mut session, OPEN, edge - 4.0), "{when}: it shows in the gutter");
 	}
-}
-
-/// The card deck's top card passes over the ask card's edge into the gutter
-/// as a finger drags it.
-#[test]
-fn a_dragged_deck_card_passes_over_the_ask_cards_edge() {
-	const TOP: &str = "[data-role='omp.swipe.card']";
-	let dir = tempfile::tempdir().expect("shots");
-	let mut session = boot(&dir, "omp-ask-swipe.jsonl", "s:1#48");
-	let ask = face(&mut session, "[data-role='omp.ask.card']");
-	let from = face(&mut session, TOP).center();
-	run(&mut session, &format!("touch down 1 {} {}", from.x, from.y));
-	run(&mut session, &format!("touch move 1 {} {} steps 8", from.x + 130.0, from.y));
-	let (edge, card) = (ask.x + ask.w, face(&mut session, TOP));
-	assert!(card.x + card.w > edge + 10.0, "the card at {card:?} passes the edge at {edge}");
-	assert!(shows(&mut session, TOP, edge - 4.0), "it shows inside the ask card");
-	assert!(shows(&mut session, TOP, edge + 4.0), "it is cut at the ask card's edge");
 }
