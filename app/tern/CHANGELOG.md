@@ -207,6 +207,8 @@ versions (`src/changelog.rs`).
 - A malformed TIFF image could crash Tern by running it out of memory
 - Opening CBOR and MessagePack files with large or deeply nested map keys could freeze Tern
 - A git diff of an image replaced by a symlink no longer shows the file the link leads to, which could be outside the repository
+- omp chats in WSL panes came back empty or as a bare shell after an update or restart
+- Panes started inside WSL dropped Windows interop environment variables and Windows system folders from `PATH`, breaking Windows tools and WSL shell integration
 
 #### omp & agent chats
 
