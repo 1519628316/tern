@@ -7867,6 +7867,7 @@ fn automatic_sleep_waits_for_work_that_outlives_a_failed_turn() {
 	report(&mut daemon, "state=error");
 	assert!(daemon.sleep_candidate(7, false).is_err(), "the helper keeps the pane awake");
 	assert!(daemon.can_sleep(7), "an explicit Hibernate pane is still allowed");
+	assert!(daemon.panes[&7].info(7, true).working, "the helper still counts as work");
 
 	report(&mut daemon, "state=clear:id=jobs");
 	let job = idle_job(&mut daemon);

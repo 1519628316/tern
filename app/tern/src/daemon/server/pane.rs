@@ -292,8 +292,8 @@ impl Pane {
 			quiet_ms: u64::try_from(self.wrote_at.elapsed().as_millis()).unwrap_or(u64::MAX),
 			working: screen
 				.status()
-				.current()
-				.is_some_and(|record| record.state.under_way()),
+				.iter()
+				.any(|record| record.state.under_way()),
 			hibernated,
 			can_sleep,
 			keep_awake: self.keep_awake,
