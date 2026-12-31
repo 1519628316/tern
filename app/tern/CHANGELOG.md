@@ -493,6 +493,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Receiving files with timestamps before 1970 no longer crashes Tern
+### Fixed
+
+#### Plugins & SDK
+
+- Tern SDK programs on Windows no longer crash reading non-ASCII input into small buffers
 
 ## 1.0.6
 
