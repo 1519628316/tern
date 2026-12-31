@@ -111,6 +111,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Programs could miss environment variables whose names started with a non-ASCII character
+### Fixed
+
+#### Git & Review changes
+
+- Files › Changes and the Git graph could miss uncommitted work when a repository had more than 16 ovnfs checkouts open
 
 ## 1.0.8
 
