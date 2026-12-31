@@ -638,13 +638,16 @@ mod tests {
 		let root = app.git.changes.panel.root.clone().unwrap();
 		app.session.repos.with(&root, |repo, _| {
 			Rc::make_mut(&mut repo.snap).worktrees = vec![Worktree {
-				name:    "task".to_owned(),
-				path:    checkout.0.clone(),
-				branch:  None,
-				head:    None,
-				changes: 2,
-				locked:  false,
-				kind:    WorktreeKind::Checkout,
+				name:          "task".to_owned(),
+				path:          checkout.0.clone(),
+				branch:        None,
+				head:          None,
+				changes:       2,
+				locked:        false,
+				diff_counts:   Default::default(),
+				locked_reason: None,
+				prunable:      false,
+				kind:          WorktreeKind::Checkout,
 			}];
 		});
 		app.render();
