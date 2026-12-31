@@ -672,6 +672,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - After the session daemon restarted, PowerShell could replace a chat’s title with its resume command
+### Fixed
+
+#### iOS & Android
+
+- Choosing a mode after holding Pull in a git block pulled at once, from a menu partly off the screen
 
 ## 1.0.5
 
