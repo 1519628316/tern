@@ -2232,37 +2232,25 @@ fn command_items(app: &Tern, query: &str) -> Vec<Item> {
 	out
 }
 
-/// "New <title> block" for every block type the current host's Ready
-/// plugins offer in the palette, remembered for the choice.
+/// "New <title> block" for every block type the current host's plugins offer
+/// ([`crate::session::Session::block_offers`]), remembered for the choice.
 fn block_items(app: &Tern) -> Vec<Item> {
-	let s = &app.session;
 	let mut kinds = Vec::new();
 	let mut out = Vec::new();
-	if let Some(host) = s.host(s.current_host()) {
-		let ready = host
-			.plugins
-			.catalog
-			.plugins
-			.iter()
-			.filter(|e| e.status == tern_plugins::catalog::Status::Ready);
-		for (entry, block) in ready.flat_map(|e| e.blocks.iter().map(move |b| (e, b))) {
-			if !block.palette {
-				continue;
-			}
-			out.push(Item {
-				action: Action::PluginBlock(kinds.len()),
-				group:  "Plugins".into(),
-				icon:   tern_surface::icons::resolve(&block.icon).unwrap_or_else(|| Icon::Puzzle.any()),
-				label:  stencil_i18n::tr!(
-					"core.palette.new_value1_block",
-					value1 = stencil_i18n::Arg::display(&(block.localized_title()))
-				),
-				sub:    entry.localized_name().to_owned(),
-				keys:   Vec::new(),
-				danger: false,
-			});
-			kinds.push(format!("{}.{}", entry.id, block.id));
-		}
+	for offer in app.session.block_offers() {
+		out.push(Item {
+			action: Action::PluginBlock(kinds.len()),
+			group:  "Plugins".into(),
+			icon:   offer.icon,
+			label:  stencil_i18n::tr!(
+				"core.palette.new_value1_block",
+				value1 = stencil_i18n::Arg::display(&offer.title)
+			),
+			sub:    offer.plugin.to_owned(),
+			keys:   Vec::new(),
+			danger: false,
+		});
+		kinds.push(offer.kind);
 	}
 	app.palette.plugin_blocks.replace(kinds);
 	out

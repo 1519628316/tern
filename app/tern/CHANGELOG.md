@@ -21,6 +21,7 @@ versions (`src/changelog.rs`).
 - `tern park` and `tern unpark` work on a remote host with no Tern window of its own, even while nobody is connected to it
 - `tern new tab SESSION --create` makes the session when it is missing, with the new tab as its first
 - Plugins can open a tab in a named session, created when missing, with the `session` option of `cx.layout:new_tab` and `cx.layout:tab`
+- On phones, New (`+`) lists the blocks your computer's plugins offer, under Plugins
 
 ### Changed
 

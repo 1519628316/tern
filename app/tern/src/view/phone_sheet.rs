@@ -36,6 +36,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 use stencil_i18n::tr;
+use stencil_icons::{AnyIcon, IconSet};
 use stencil_kit::{
 	ToastLevel, ToastSpec,
 	motion::{
@@ -57,6 +58,7 @@ use super::{
 	reactive::{self, Change, Phase, Reaction},
 	softkeys, stage,
 	touch::{self, Haptic},
+	widgets::FittedIcon,
 };
 
 pub(in crate::view) const SHEET: stencil_ui::Sheet =
@@ -1424,7 +1426,7 @@ pub struct Row {
 	/// Its label.
 	label:    String,
 	/// Its icon.
-	icon:     Option<Icon>,
+	icon:     Option<AnyIcon>,
 	/// Its value, at its end.
 	value:    Option<String>,
 	/// Its trailing part.
@@ -1451,9 +1453,9 @@ impl Row {
 		Self { label: label.into(), ..Self::default() }
 	}
 
-	/// Its icon.
-	pub const fn icon(mut self, icon: Icon) -> Self {
-		self.icon = Some(icon);
+	/// Its icon, of any set (a plugin's own too), sized by the row.
+	pub fn icon(mut self, icon: impl IconSet) -> Self {
+		self.icon = Some(icon.any());
 		self
 	}
 
@@ -1525,7 +1527,7 @@ impl Row {
 			<button class="ps-row" class:lg={self.tall} class:bad={self.bad} type="button"
 				role={checked.map(|_| "switch")} aria-checked={checked} disabled={self.disabled}
 				title={self.title.as_deref()} data-key={self.key}>
-				if let Some(icon) = self.icon { <i:{icon} aria-hidden="true"/> }
+				if let Some(icon) = self.icon { <FittedIcon props={icon} aria-hidden="true"/> }
 				<span class="ps-lbl">{self.label}</span>
 				if let Some(value) = self.value { <span class="ps-val">{value}</span> }
 				if self.trail == Trail::Chevron {

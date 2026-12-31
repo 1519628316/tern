@@ -607,6 +607,7 @@ the pane exits with status 1.
 | From | How | `args` | Placement |
 | --- | --- | --- | --- |
 | Command palette | "New *title* block", for each Ready block type with `palette` not `false` on the current host | none | Beside the focused pane, or as the palette's placement modifier says |
+| New (`+`) on a phone | Its title under Plugins, for the same block types | none | A tab of its own or this tab, in the folder the sheet names |
 | A file's menu | "Open With › *title*" in the Files pane and file block menus, for block types whose `files` globs match the file name | `{ path }` | Beside the focused pane, in the file's folder |
 | A route | `tern.route.open` or `tern.route.link` returning `{ block = "checklist.list", args = { … } }` | as given | Where the open would have gone |
 | A window handler | `cx:new_block("checklist.list", args?, how?)` in a command, bind or event; returns the pane | as given | `how`, like `cx:open` |
