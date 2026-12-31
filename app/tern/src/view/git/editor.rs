@@ -176,6 +176,8 @@ pub struct Editors {
 	want_edit: Option<String>,
 	/// Whether the edits were unsaved when the header last showed them.
 	was_dirty: bool,
+	/// Whether the find bar was open when the surface last heard of it.
+	finding:   bool,
 }
 
 impl Editors {
@@ -804,6 +806,13 @@ pub fn tick(app: &mut Tern, id: u64, now: f64) -> bool {
 	if is_editing(app, id) {
 		sync_dirty(app, id);
 		ask_outside(app, id);
+	}
+	// A rendered Markdown file shows its source while find is open.
+	let finding = find_bar(app, id).is_some();
+	if let Some((_, editor)) = split(app, id)
+		&& std::mem::replace(&mut editor.finding, finding) != finding
+	{
+		app.render();
 	}
 	marks(app, id);
 	more

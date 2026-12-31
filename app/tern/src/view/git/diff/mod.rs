@@ -64,7 +64,7 @@ pub use self::{
 	sheets::{files_sheet, view_sheet},
 	snippet::DiffSnippet,
 };
-use super::editor;
+use super::{Origin, dialog, editor};
 use crate::{
 	session::hosts,
 	settings::Settings,
@@ -615,8 +615,13 @@ pub fn open_search(app: &mut Tern, id: u64) {
 		return;
 	};
 	let (mode, query) = (open.mode, open.search.as_ref().map(|s| s.query.clone()));
-	if mode == OpenMode::File && editor::open_find(app, id) {
-		return;
+	if mode == OpenMode::File {
+		// The code view cannot take the keys while a rendered Markdown file
+		// hides it.
+		rendered::reset(app, id);
+		if editor::open_find(app, id) {
+			return;
+		}
 	}
 	// Find searches the rows: a rendered Markdown diff shows them while it
 	// is open, the setting left as it is.
@@ -640,15 +645,22 @@ pub fn open_search(app: &mut Tern, id: u64) {
 /// repository's graph.
 ///
 /// In a review block (which has no graph), reveals and focuses a non-review git
-/// block on the same repository and jumps there.
+/// block on the same repository and jumps there. Asks about unsaved inline
+/// edits first.
 pub fn jump_to_commit(app: &mut Tern, id: u64, sha: &str) {
 	if sha.is_empty() {
 		return;
 	}
-	if super::review::is(app, id) {
-		let Some(place) = super::root(app, id) else {
-			return;
-		};
+	let Some(place) = super::root(app, id) else {
+		return;
+	};
+	let review = super::review::is(app, id);
+	let origin = Origin { root: place.clone(), block: (!review).then_some(id) };
+	if dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::Jump { target: sha.to_owned() }) {
+		app.render();
+		return;
+	}
+	if review {
 		if let Some(git_id) = super::reveal(app, &place) {
 			if app.session.glimpse().is_some_and(|g| g.pane == id) {
 				app.session

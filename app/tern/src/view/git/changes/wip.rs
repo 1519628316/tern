@@ -344,9 +344,10 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	}
 	if dirty && !phone {
 		let s = next_slot();
+		let (cm, ct) = files::filter_count(&conflicted_all, &f.filter);
 		let (um, ut) = files::filter_count(&unstaged_all, &f.filter);
 		let (sm, st) = files::filter_count(&staged_all, &f.filter);
-		files::mount_filter(app, sheet, s, um + sm, ut + st);
+		files::mount_filter(app, sheet, s, cm + um + sm, ct + ut + st);
 	}
 	if let Some(op) = &f.op {
 		let s = next_slot();

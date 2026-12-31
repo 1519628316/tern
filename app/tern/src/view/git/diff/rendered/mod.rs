@@ -174,13 +174,19 @@ pub fn offered(app: &Tern, id: u64) -> bool {
 
 /// Whether block `id` is to show its diff or file rendered: the setting is on,
 /// its open file is Markdown ([`renders`]), inline editing is not active or
-/// pending, and find is closed (it searches the rows, which show while it is
-/// open).
+/// pending, and find is closed (it searches the rows, or the file's source,
+/// which show while it is open).
 fn wanted(app: &Tern, id: u64) -> bool {
 	on(app)
 		&& !super::editor::is_editing_or_pending(app, id)
-		&& open(app, id)
-			.is_some_and(|o| renders(o) && (o.mode == OpenMode::File || o.search.is_none()))
+		&& open(app, id).is_some_and(|o| {
+			let finding = if o.mode == OpenMode::File {
+				super::editor::find_bar(app, id).is_some()
+			} else {
+				o.search.is_some()
+			};
+			renders(o) && !finding
+		})
 }
 
 /// Whether Markdown diffs show rendered (the setting).
