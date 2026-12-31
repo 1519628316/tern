@@ -3744,62 +3744,6 @@ mod tests {
 		}
 	}
 
-	#[test]
-	fn boot_sheets_preserve_plugin_cascade_without_duplicates() {
-		let pre = &*super::super::PRE_PLUGIN_SHEETS;
-		let post = &*super::super::POST_PLUGIN_SHEETS;
-		let mut unique = stencil_hash::HashSet::default();
-		for sheet in pre.iter().chain(post.iter()) {
-			assert!(unique.insert(sheet.name), "duplicate startup sheet: {}", sheet.name);
-		}
-		let expected_post: Vec<&str> = super::super::shell::SHEETS
-			.iter()
-			.map(|sheet| sheet.name)
-			.chain([
-				super::super::phone::LAYOUT.name,
-				super::super::phone::TOUCH.name,
-				super::super::search::SHEET.name,
-				super::super::term_select::SHEET.name,
-				super::super::term_blocks::SHEET.name,
-				super::super::files::LAYOUT.name,
-				super::super::find::OVERLAY_LAYOUT.name,
-			])
-			.collect();
-		let actual_post: Vec<&str> = post.iter().map(|sheet| sheet.name).collect();
-		assert_eq!(actual_post, expected_post);
-
-		// A plugin author sheet installed during `plugins::load` sits between
-		// `PRE_PLUGIN_SHEETS` and `POST_PLUGIN_SHEETS`, so equal-specificity
-		// rules in post-plugin built-in sheets (such as `@scope (#tn-ps) {
-		// :scope[hidden] { display: none } }` in `search.css`, specificity
-		// (0, 2, 0)) keep winning over plugin CSS, matching main.
-		let mut ui = <Tern as stencil_window::App>::new_ui();
-		ui.set_viewport(800.0, 600.0, 1.0);
-		stencil_kit::install_with(
-			&mut ui,
-			&[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT],
-			pre,
-		);
-		let _ = ui.add_sheet("plugin:test:override", "[id=\"tn-ps\"][hidden] { display: flex; }");
-		let body = ui.body();
-		let ps = ui.create(stencil_ui::Tag::Div);
-		ui.set_attr(ps, "id", "tn-ps");
-		ui.set_attr(ps, "hidden", "");
-		ui.append(body, ps);
-		ui.update(0.0);
-		assert!(
-			ui.node(ps).layout().has_box,
-			"sanity check: plugin author rule gives #tn-ps[hidden] a box before POST_PLUGIN_SHEETS"
-		);
-
-		stencil_kit::add_sheets(&mut ui, post);
-		ui.update(0.0);
-		assert!(
-			!ui.node(ps).layout().has_box,
-			"POST_PLUGIN_SHEETS must remain after plugin author sheets in the cascade"
-		);
-	}
-
 	#[cfg(native)]
 	#[test]
 	fn window_boot_skips_pre_window_render_until_first_preferences() {

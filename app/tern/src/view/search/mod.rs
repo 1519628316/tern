@@ -54,8 +54,7 @@ use crate::{
 };
 
 /// The bar's look: the dim, the glass bars, the results card and its rows.
-pub(in crate::view) const SHEET: stencil_ui::Sheet =
-	stencil_ui::sheet!("../../../styles/search.css");
+const SHEET: stencil_ui::Sheet = stencil_ui::sheet!("../../../styles/search.css");
 
 /// Row heights (px), as `search.css` draws them.
 const FILE_ROW: f32 = 32.0;
@@ -283,6 +282,7 @@ fn place(host: HostId, dir: &std::path::Path, pinned: bool) -> String {
 /// Mounts the hidden overlay into `<body>`.
 pub fn mount(app: &mut Tern) {
 	let ui = &mut app.ui;
+	stencil_kit::add_sheets(ui, &[SHEET]);
 	let body = ui.body();
 	let mut column = None;
 	let root = ui!(retain ui, body => <div id="tn-ps"><div ref={&mut column}/></div>);

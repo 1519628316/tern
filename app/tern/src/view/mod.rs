@@ -316,56 +316,6 @@ pub(crate) fn editor_block(index: u64) -> Option<u64> {
 const SHELL: Sheet = sheet!("tern-shell.css", "../../styles/shell.css");
 const THEMES: Sheet = sheet!("../../styles/themes.css");
 
-/// Static stylesheets installed before plugin load so every built-in base,
-/// theme, kit and view sheet installs in one batched pass without per-window
-/// slice allocation.
-static PRE_PLUGIN_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new(|| {
-	let packs = [&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT];
-	let cap = packs
-		.iter()
-		.map(|pack| pack.tokens.len() + pack.skins.len())
-		.sum::<usize>()
-		+ 1
-		+ stencil_kit::SHEETS.len()
-		+ stencil_markdown_view::SHEETS.len()
-		+ 1
-		+ tern_surface::SHEETS.len()
-		+ 2
-		+ stencil_editor::SHEETS.len();
-	let mut all = Vec::with_capacity(cap);
-	for pack in packs {
-		all.extend_from_slice(pack.tokens);
-	}
-	all.push(stencil_kit::sheets::BASE);
-	for pack in packs {
-		all.extend_from_slice(pack.skins);
-	}
-	all.extend_from_slice(stencil_kit::SHEETS);
-	all.extend_from_slice(stencil_markdown_view::SHEETS);
-	all.push(stencil_termview::SHEET);
-	all.extend_from_slice(tern_surface::SHEETS);
-	all.push(SHELL);
-	all.push(THEMES);
-	all.extend_from_slice(stencil_editor::SHEETS);
-	all.into_boxed_slice()
-});
-
-/// Window-spanning layout and chrome sheets installed in a single batch right
-/// after `plugins::load`, preserving exact cascade precedence over plugin
-/// author stylesheets.
-static POST_PLUGIN_SHEETS: std::sync::LazyLock<Box<[Sheet]>> = std::sync::LazyLock::new(|| {
-	let mut all = Vec::with_capacity(shell::SHEETS.len() + 7);
-	all.extend_from_slice(shell::SHEETS);
-	all.push(phone::LAYOUT);
-	all.push(phone::TOUCH);
-	all.push(search::SHEET);
-	all.push(term_select::SHEET);
-	all.push(term_blocks::SHEET);
-	all.push(files::LAYOUT);
-	all.push(find::OVERLAY_LAYOUT);
-	all.into_boxed_slice()
-});
-
 /// Puts `clip` on the clipboard: its text, HTML, and any structured custom
 /// flavors (such as omp's `RichText` payload) a program offered.
 fn copy(app: &mut Tern, clip: Clip) {
@@ -952,14 +902,15 @@ impl Tern {
 		ui.sync_locale();
 		ui.set_reversible_animations(&["dockFace"]);
 		ui.set_display_rate_animations(&["rd-burst"]);
-		stencil_kit::install_with(
-			&mut ui,
-			&[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT],
-			&PRE_PLUGIN_SHEETS,
-		);
+		stencil_kit::install(&mut ui, &[&stencil_theme_geist::GEIST, &stencil_theme_geist::PRODUCT]);
+		stencil_kit::add_sheets(&mut ui, stencil_markdown_view::SHEETS);
 		stencil_termview::add_symbols(&mut ui.fonts);
 		// Standalone figure exports can precede the first mounted diagram.
 		stencil_diagram_view::adopt_fonts(&ui.fonts);
+		stencil_kit::add_sheets(&mut ui, &[stencil_termview::SHEET]);
+		stencil_kit::add_sheets(&mut ui, tern_surface::SHEETS);
+		stencil_kit::add_sheets(&mut ui, &[SHELL, THEMES]);
+		stencil_kit::add_sheets(&mut ui, stencil_editor::SHEETS);
 		// The renderer builds the power-off's pipeline with the first frame,
 		// not with the first power-off.
 		power_off::filter();
@@ -1128,10 +1079,6 @@ impl Tern {
 		crate::plugins::load_with(&mut app, boot_installed);
 		#[cfg(wasm)]
 		crate::plugins::load(&mut app);
-		// Install window-spanning layout and chrome sheets after plugin load
-		// so built-in cascade precedence over plugin author sheets matches the
-		// installer order while keeping one batched stylesheet pass.
-		stencil_kit::add_sheets(&mut app.ui, &POST_PLUGIN_SHEETS);
 		shell::mount(&mut app);
 		services::mount(&mut app);
 		picker::mount(&mut app);
@@ -1187,6 +1134,8 @@ impl Tern {
 		softkeys::install(&mut app);
 		term_run::install(&mut app);
 		term_actions::install(&mut app);
+		term_select::install(&mut app);
+		term_blocks::install(&mut app);
 		git::install(&mut app);
 		prefs::install(&mut app);
 		files::install(&mut app);
