@@ -61,7 +61,7 @@ use std::{borrow::Cow, collections::BTreeMap, process::Command};
 use std::{
 	env::var_os,
 	ffi::OsString,
-	io::{self, Read as _},
+	io::{self, BufRead as _, Read as _},
 	path::{Path, PathBuf},
 	process::Stdio,
 	sync::{
@@ -319,6 +319,15 @@ struct Answer {
 /// from whatever its startup files print.
 #[cfg(unix)]
 const MARK: &str = "__stencil_login_env__";
+
+/// A login shell that did not report a usable path.
+#[cfg(unix)]
+const NO_PATH: &str = "the shell ended without printing a PATH";
+
+/// A capture that ran out of space before the closing mark arrived.
+#[cfg(unix)]
+const CAPTURE_LIMIT_REACHED: &str =
+	"the login environment reached the 8 MiB limit before the closing mark";
 
 /// Where nearly every Unix system has `env` (a NixOS may not), run by path
 /// so no alias or function stands in ([`env_program`]).
@@ -836,7 +845,7 @@ fn block_vars(block: &[u16]) -> Vec<(String, String)> {
 		.split(|&unit| unit == 0)
 		.filter_map(|entry| {
 			let entry = String::from_utf16(entry).ok()?;
-			let at = entry.get(1..)?.find('=')? + 1;
+			let (at, _) = entry.match_indices('=').find(|&(at, _)| at != 0)?;
 			Some((entry[..at].to_owned(), entry[at + 1..].to_owned()))
 		})
 		.collect()
@@ -976,32 +985,14 @@ fn login_vars(
 		})
 		.ok()?;
 	let (tx, rx) = flume::bounded(1);
-	let reader = child.stdout.take().map(|mut stdout| {
+	let reader = child.stdout.take().map(|stdout| {
 		Builder::new("login-path", Qos::User).spawn(move || {
-			let mut out = Vec::new();
-			let mut chunk = [0; 4096];
-			let vars = loop {
-				match stdout.read(&mut chunk) {
-					Ok(0) => break None,
-					Ok(read) => {
-						out.extend_from_slice(&chunk[..read]);
-						if let Some(vars) = marked(&out) {
-							break Some(vars);
-						}
-					},
-					Err(error) if error.kind() == io::ErrorKind::Interrupted => {},
-					Err(error) => {
-						tracing::warn!(error = %error, "cannot read login environment capture");
-						break None;
-					},
-				}
-			};
-			let _ = tx.send(vars);
+			let _ = tx.send(marked(stdout));
 		})
 	});
 	let vars = match reader {
 		Some(Ok(_)) => match rx.recv_timeout(timeout) {
-			Ok(Some(mut vars)) => {
+			Ok(Ok(mut vars)) => {
 				vars
 					.exported
 					.retain(|(key, _)| Some(key.as_str()) != marker);
@@ -1014,7 +1005,7 @@ fn login_vars(
 				}
 				Ok(vars)
 			},
-			Ok(None) => Err("the shell ended without printing a PATH"),
+			Ok(Err(reason)) => Err(reason),
 			Err(_) => Err("the shell took too long"),
 		},
 		Some(Err(error)) => {
@@ -1044,29 +1035,49 @@ fn login_vars(
 	vars.ok()
 }
 
-/// The environment `env -0` printed after the first [`MARK`] line in `out`
-/// ([`Answer`]), once the closing mark is in and `PATH` (the first of the
-/// [`CAPTURED_VARS`]) is not empty.
+/// Reads through the closing mark without waiting for the shell to exit.
 ///
-/// Each `KEY=value` entry ends with a NUL, which no value holds, so a value
-/// keeps its newlines and spaces and the closing mark is the first entry that
-/// starts with a mark line.
+/// A startup file may print before the opening mark. Inside the environment
+/// only a NUL ends a value, so a mark on a line in a value closes nothing.
 #[cfg(unix)]
-fn marked(out: &[u8]) -> Option<Answer> {
-	let mark = MARK.as_bytes();
-	let is_mark = |line: &[u8]| {
-		line
-			.strip_prefix(mark)
-			.is_some_and(|rest| rest.starts_with(b"\n"))
+fn marked(stdout: impl io::Read) -> Result<Answer, &'static str> {
+	const CHUNK: u64 = 8 * 1024;
+	let mut reader = io::BufReader::new(stdout).take(CHUNK);
+	let mark = format!("{MARK}\n");
+	let mut out = Vec::new();
+	let mut in_env = false;
+	let env = loop {
+		let n = reader
+			.read_until(b'\n', &mut out)
+			.inspect_err(|error| {
+				tracing::warn!(error = %error, "cannot read login environment capture");
+			})
+			.map_err(|_| "cannot read login environment capture")?;
+		if n == 0 {
+			return Err(NO_PATH);
+		}
+		if !in_env {
+			if out.ends_with(mark.as_bytes()) {
+				in_env = true;
+				out.clear();
+				// Bound the environment even if its closing mark never comes.
+				reader.set_limit(8 * 1024 * 1024);
+			} else if reader.limit() == 0 {
+				// Discard startup output, keeping a possible partial mark.
+				out.drain(..out.len().saturating_sub(mark.len() - 1));
+				reader.set_limit(CHUNK);
+			}
+		} else if let Some(env) = out.strip_suffix(mark.as_bytes())
+			&& (env.is_empty() || env.ends_with(b"\0"))
+		{
+			break env;
+		} else if reader.limit() == 0 {
+			return Err(CAPTURE_LIMIT_REACHED);
+		}
 	};
-	let open = out.windows(mark.len() + 1).position(is_mark)?;
 	let mut vars: Vec<_> = CAPTURED_VARS.into_iter().map(|key| (key, None)).collect();
 	let mut exported = Vec::new();
-	for entry in out[open + mark.len() + 1..].split(|&byte| byte == 0) {
-		if is_mark(entry) {
-			vars[0].1.as_ref()?;
-			return Some(Answer { vars, exported });
-		}
+	for entry in env.split(|&byte| byte == 0) {
 		let Some(eq) = entry.iter().position(|&byte| byte == b'=') else {
 			continue;
 		};
@@ -1081,7 +1092,8 @@ fn marked(out: &[u8]) -> Option<Answer> {
 			exported.push((key.to_owned(), String::from_utf8_lossy(value).into_owned()));
 		}
 	}
-	None
+	vars[0].1.as_ref().ok_or(NO_PATH)?;
+	Ok(Answer { vars, exported })
 }
 
 /// `env` with what a login shell answered ([`login_vars`]): the
@@ -1529,7 +1541,7 @@ mod tests {
 				"motd\n#\nHOME=/h\0XDG_DATA_HOME=/d\0PATH=/a:/b\0XDG_CONFIG_HOME=\0",
 				"SHLVL=1\0EMPTY=\0#\nbye\0\n",
 			)),
-			Some(Answer {
+			Ok(Answer {
 				vars:     vec![
 					("PATH", Some(String::from("/a:/b"))),
 					("XDG_CONFIG_HOME", None),
@@ -1540,13 +1552,53 @@ mod tests {
 				exported: vec![(String::from("HOME"), String::from("/h"))],
 			})
 		);
-		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), None, "the end may still come");
-		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), None, "no PATH");
+		assert_eq!(mark("motd\n#\nPATH=/a:/b\0XDG_DATA_HOME=/d\0#"), Err(NO_PATH));
+		assert_eq!(mark("#\nHOME=/h\0PATH=\0#\n"), Err(NO_PATH));
 		let odd = mark("#\nPATH=/a\0F=x\n#\nPATH=/no\0XDG_DATA_HOME= /c=\n/d \0#\n").expect("closed");
 		assert_eq!(odd.vars[0].1.as_deref(), Some("/a"), "a mark inside a value closes nothing");
 		assert_eq!(odd.exported, [(String::from("F"), format!("x\n{MARK}\nPATH=/no"))]);
 		assert_eq!(odd.vars[2].1.as_deref(), Some(" /c=\n/d "), "only the framing goes");
-		assert_eq!(mark("no marks at all\n"), None);
+		assert_eq!(mark("no marks at all\n"), Err(NO_PATH));
+	}
+
+	#[test]
+	fn login_capture_handles_a_split_at_any_byte() {
+		let text = format!("banner{MARK}\nPATH=/bin\0A=x\n{MARK}\ny\0{MARK}\n");
+		for at in 0..=text.len() {
+			let (head, tail) = text.as_bytes().split_at(at);
+			let answer = marked(head.chain(tail)).expect("both marks");
+			assert_eq!(answer.vars[0].1.as_deref(), Some("/bin"));
+			assert_eq!(answer.exported, [(String::from("A"), format!("x\n{MARK}\ny"))]);
+		}
+	}
+
+	#[test]
+	fn login_capture_bounds_the_environment_after_a_long_banner() {
+		let env = format!("{MARK}\nPATH=/bin\0{MARK}\n");
+		// The opening mark straddles the end of the last chunk.
+		let banner = io::repeat(b'x').take(8 * 1024 * 1024 - 1);
+		let answer = marked(banner.chain(env.as_bytes())).expect("the banner is discarded");
+		assert_eq!(answer.vars[0].1.as_deref(), Some("/bin"));
+
+		let mut oversized = io::repeat(b'x').take(16 * 1024 * 1024);
+		let start = format!("{MARK}\nPATH=/bin\0A=");
+		assert_eq!(marked(start.as_bytes().chain(&mut oversized)), Err(CAPTURE_LIMIT_REACHED));
+		assert!(oversized.limit() > 0);
+	}
+
+	#[test]
+	fn the_capture_limit_includes_the_closing_newline() {
+		let prefix = "PWD=/";
+		let start = format!("{MARK}\n{prefix}");
+		let end = format!("\0PATH=/bin\0{MARK}\n");
+		let capture = |size: usize| {
+			let padding = io::repeat(b'x').take((size - prefix.len() - end.len()) as u64);
+			marked(start.as_bytes().chain(padding).chain(end.as_bytes()))
+		};
+		let limit = 8 * 1024 * 1024;
+		let answer = capture(limit).expect("the closing newline fits");
+		assert_eq!(answer.vars[0].1.as_deref(), Some("/bin"));
+		assert_eq!(capture(limit + 1), Err(CAPTURE_LIMIT_REACHED));
 	}
 
 	#[test]
@@ -1614,19 +1666,24 @@ mod tests {
 			.stdin(Stdio::null())
 			.output();
 		std::fs::remove_dir_all(&home).unwrap();
-		let vars = marked(&out.expect("zsh runs").stdout)
+		let vars = marked(out.expect("zsh runs").stdout.as_slice())
 			.expect("the marked environment")
 			.vars;
 		assert!(var(&vars, "PATH").is_some_and(|path| path.contains("/usr/bin")), "{vars:?}");
 	}
+}
+
+#[cfg(test)]
+mod windows_tests {
+	use super::block_vars;
 
 	#[test]
 	fn a_windows_environment_block_reads_as_its_variables() {
-		let block: Vec<u16> = "=C:=C:\\work\0Path=C:\\a;C:\\b\0EMPTY=\0X=a=b\0noequals\0\0"
+		let block: Vec<u16> = "=C:=C:\\work\0Path=C:\\a;C:\\b\0EMPTY=\0变量=a=b\0noequals\0\0"
 			.encode_utf16()
 			.collect();
 		let vars = block_vars(&block[..block.len() - 1]);
-		let expected = [("=C:", "C:\\work"), ("Path", "C:\\a;C:\\b"), ("EMPTY", ""), ("X", "a=b")];
+		let expected = [("=C:", "C:\\work"), ("Path", "C:\\a;C:\\b"), ("EMPTY", ""), ("变量", "a=b")];
 		assert_eq!(
 			vars,
 			expected

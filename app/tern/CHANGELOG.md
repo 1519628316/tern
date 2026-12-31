@@ -101,6 +101,13 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Sending large messages from Rust SDK apps or Tern could stall
+### Fixed
+
+- A login shell that printed a lot of text could delay startup or leave programs without the expected `PATH`
+
+#### Windows
+
+- Programs could miss environment variables whose names started with a non-ASCII character
 
 ## 1.0.8
 
