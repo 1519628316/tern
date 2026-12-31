@@ -163,6 +163,7 @@ versions (`src/changelog.rs`).
 - Replaying a Vim macro that called other macros could freeze the editor
 - Loading a stylesheet with very large groups of nested selectors could crash Tern
 - Deeply nested `light-dark()` colors in a stylesheet could stall or crash Tern
+- A TikZ drawing could crash Tern when a label style kept adding labels to itself
 
 #### omp & agent chats
 
