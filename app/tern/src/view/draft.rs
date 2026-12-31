@@ -473,7 +473,7 @@ fn mount_file(
 		let doc = doc.borrow();
 		(doc.meta.kind, doc.meta.size, doc.meta.read_only.clone())
 	};
-	let prefs = prefs(&app.session.settings, kind);
+	let prefs = prefs(&app.session.settings, &app.files, kind);
 	let y = app.ui.rect(app.stage.root()).raw().h * glimpse::RECT.h / 3.0;
 	let ui = &mut app.ui;
 	let source: EditorSource = Rc::clone(doc) as EditorSource;
@@ -553,6 +553,10 @@ fn dispatch_editor(app: &mut Tern, action: EditorAction) {
 
 fn dispatch_code(app: &mut Tern, action: CodeAction) {
 	match action {
+		CodeAction::VimEx(stencil_vim::ExCommand::Write { path: None }) => {
+			// Like EditorAction::Save, apply the draft to its owner, not a file.
+			close(app);
+		},
 		CodeAction::Edited(_) => edited(app),
 		CodeAction::FontSize(px) => file::code_host::set_font_size(app, 0, px),
 		CodeAction::ToggleWrap => self::action(app, FileAction::ToggleWrap),
@@ -783,8 +787,8 @@ pub fn sync(app: &mut Tern) {
 		shut(app, Exit::Discard);
 	} else if shown {
 		open.hidden = false;
-		let prefs = prefs(&app.session.settings, open.doc.borrow().meta.kind);
 		let doc = open.doc.borrow();
+		let prefs = prefs(&app.session.settings, &app.files, doc.meta.kind);
 		open
 			.view
 			.with_view(&mut app.ui, |ui, v| v.set_prefs(ui, Some(&doc), prefs));
@@ -839,17 +843,14 @@ pub fn owner(app: &Tern) -> Option<u64> {
 }
 
 /// The editor's text settings, choosing wrap for its contents' kind.
-fn prefs(settings: &Settings, kind: Kind) -> Prefs {
+fn prefs(settings: &Settings, files: &file::Files, kind: Kind) -> Prefs {
 	Prefs {
 		wrap: if kind == Kind::Markdown {
 			settings.files.wrap_prose
 		} else {
 			settings.files.wrap_code
 		},
-		cursor: settings.cursor.style(settings.cursor.editors),
-		ime: settings.editor_ime,
-		vim_mode: settings.files.vim_mode,
-		..file::text_prefs(&settings.files)
+		..file::editor_prefs(settings, files)
 	}
 }
 

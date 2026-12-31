@@ -157,7 +157,7 @@ use stencil_ui::{
 	Atom as ClassAtom, EditCommand, EditContext, Modifiers, NodeId, PointerButton, ScrollGlide,
 	Sheet, TimerId, WheelScroll, css::Value, gfx, sheet, ui,
 };
-pub use stencil_vim::{ExCommand as VimExCommand, VimMode, VimStatus};
+pub use stencil_vim::{ExCommand as VimExCommand, VimMode, VimStatus, vimrc::Vimrc};
 
 pub use self::{
 	atom::{Atom, AtomKind},

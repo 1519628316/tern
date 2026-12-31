@@ -30,9 +30,6 @@ pub(in crate::view) fn wire(doc: &mut stencil_ui::Document, root: NodeId, id: u6
 /// Returns the [`CodePolicy`] provided at file block `id`'s view root.
 pub(in crate::view) fn policy(id: u64) -> CodePolicy {
 	CodePolicy {
-		keeps: Some(Rc::new(crate::view::keys::kept_in_file)),
-		chord: crate::view::keys::code_chord,
-		keys: crate::view::keys::code_keys,
 		lsp_key: Some(Rc::new(move |doc, root, press| {
 			if !lsp::takes_key(doc, root, id, press) {
 				return false;
@@ -78,7 +75,7 @@ pub(in crate::view) fn policy(id: u64) -> CodePolicy {
 			crate::view::defer(doc, move |app| crate::view::search::widen(app, &query));
 			true
 		})),
-		..CodePolicy::default()
+		..crate::view::keys::code_policy()
 	}
 }
 

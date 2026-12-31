@@ -166,6 +166,19 @@ fn saved_default_files_view_does_not_override_a_restored_blocks_view() {
 }
 
 #[test]
+fn vim_mode_does_not_opt_existing_users_into_reading_a_vimrc() {
+	let mut settings = Settings::parse(br#"{"files":{"vim_mode":true}}"#);
+	assert!(settings.files.vim_mode);
+	assert!(!settings.files.use_vimrc);
+	settings.files.vimrc_path = "~/dotfiles/vimrc".into();
+	settings.files.use_vimrc = true;
+	settings.files.vim_mode = false;
+	let saved = settings.changes().unwrap();
+	let restored = Settings::parse(saved.to_string().as_bytes());
+	assert_eq!(restored.files, settings.files);
+}
+
+#[test]
 fn background_round_trips_locally_and_rejects_a_bad_source_in_isolation() {
 	let mut settings = Settings::parse(
 		br#"{"background":{"source":{"folder":"Pictures/sky"},"interval":0,"opacity":180,

@@ -1537,6 +1537,8 @@ pub(in crate::view) fn code_policy() -> stencil_code::CodePolicy {
 		keeps: Some(Rc::new(kept_in_file)),
 		chord: code_chord,
 		keys: code_keys,
+		#[cfg(desktop)]
+		clipboard_text: Some(Rc::new(super::window::vim_clipboard)),
 		..stencil_code::CodePolicy::default()
 	}
 }

@@ -242,9 +242,9 @@ pub struct CodePolicy {
 	/// Shortcut shown for a code view chord, empty when unbound. Defaults to
 	/// the chord's first default key.
 	pub keys:           fn(&stencil_ui::Document, Chord) -> String,
-	/// Reads plain text currently on the system clipboard, if available (for Vim
-	/// `"+p` / `"*p` and snippet `$CLIPBOARD`).
-	pub clipboard_text: Option<Rc<dyn Fn(&stencil_ui::Document, NodeId) -> Option<String>>>,
+	/// Request plain text for a Vim put. Return the request token through
+	/// [`crate::vim::clipboard_ready`], including when no text is available.
+	pub clipboard_text: Option<Rc<dyn Fn(&mut stencil_ui::Document, crate::vim::ClipboardRead)>>,
 	/// Intercepts a key press for host-managed code-intelligence popups.
 	/// Returns `true` when the key was consumed.
 	pub lsp_key:        Option<Rc<dyn Fn(&mut stencil_ui::Document, NodeId, &KeyPress) -> bool>>,

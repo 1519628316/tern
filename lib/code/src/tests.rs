@@ -759,6 +759,22 @@ mod pointer {
 		up(app, at, PointerButton::Primary, mods);
 	}
 
+	#[test]
+	fn vimrc_click_cancels_the_put_and_keeps_buffered_typing_at_the_old_caret() {
+		let mut app = vim_editor("abcd", "set clipboard=unnamedplus\ninoremap jk <Esc>");
+		let reads = vim_clipboard(&mut app);
+		frame(&mut app, 16.0);
+		vim_keys(&mut app, "p");
+		click(&mut app, (0, 2), 1, Modifiers::default());
+		assert_eq!(primary(&app), (2, 2));
+		crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[0], Some("STALE".into()));
+		assert_eq!(text(&app), "abcd");
+		vim_keys(&mut app, "pij");
+		click(&mut app, (0, 0), 1, Modifiers::default());
+		assert_eq!(text(&app), "abjcd");
+		assert_eq!(primary(&app), (0, 0));
+	}
+
 	fn select(app: &mut App, anchor: usize, head: usize) {
 		app.code.with(&mut app.ui, |ui, view, doc| {
 			view.set_selections(ui, doc, Selections::single(Selection::new(anchor, head)));
@@ -915,6 +931,17 @@ mod pointer {
 			assert_eq!(copied(&mut app), menu_copy, "Ctrl+C should match menu Copy");
 			assert_eq!(mode(&app), VimMode::Insert);
 			assert_eq!(primary(&app), (6, 16), "copy keeps the selection");
+
+			// Copy breaks a mapping sequence without dropping its typed prefix.
+			app.code.with_view(&mut app.ui, |ui, view| {
+				view.set_vimrc(ui, Some(Arc::new(crate::Vimrc::parse("inoremap jk <Esc>"))));
+			});
+			vim_keys(&mut app, "j");
+			key(&mut app, 'c', ctrl);
+			assert_eq!(copied(&mut app), menu_copy);
+			vim_keys(&mut app, "k");
+			assert_eq!(text(&app), "alpha jk\n");
+			assert_eq!(mode(&app), VimMode::Insert);
 		} else {
 			assert_eq!(copied(&mut app), None, "Apple uses Command+C for copy");
 			assert_eq!(mode(&app), VimMode::Normal);
@@ -2575,6 +2602,202 @@ fn vim_mode_updates_caret_shape_facts_and_edits() {
 	let esc = KeyPress::new(Key::Escape, Modifiers::default());
 	assert!(crate::vim::handle_keydown(&mut app.ui, app.code.root(), &esc));
 	assert_eq!(app.code.view(&app.ui).unwrap().effective_cursor_shape(), Some(CaretShape::Block));
+}
+
+fn vim_editor(text: &str, config: &str) -> App {
+	let (mut app, _) = app(text, Layout::Block, 480.0, 200.0);
+	frame(&mut app, 0.0);
+	app.code.with(&mut app.ui, |ui, view, _| {
+		view.focus(ui);
+		view.set_vim_mode(ui, true);
+		view.set_vimrc(ui, Some(Arc::new(crate::Vimrc::parse(config))));
+	});
+	app
+}
+
+/// The window only commits text for keys the view didn't take.
+fn vim_keys(app: &mut App, keys: &str) {
+	use stencil_ui::{Key, Modifiers};
+
+	for c in keys.chars() {
+		let key = match c {
+			' ' => Key::Space,
+			'\x1b' => Key::Escape,
+			_ => Key::Char(c.to_ascii_lowercase()),
+		};
+		if !app.ui.handle_input(InputEvent::KeyDown {
+			key,
+			mods: Modifiers { shift: c.is_ascii_uppercase(), ..Default::default() },
+			repeat: false,
+			physical: Default::default(),
+		}) && !c.is_control()
+		{
+			app.ui.handle_input(InputEvent::Text(c.to_string()));
+		}
+	}
+}
+
+#[test]
+fn vimrc_insert_mapping_releases_unmatched_keys_and_preserves_pastes() {
+	let mut app = vim_editor("end", "inoremap jk <Esc>");
+	vim_keys(&mut app, "ijxj");
+	assert_eq!(app.doc.borrow().text.to_string(), "jxend");
+	frame(&mut app, 1_100.0);
+	app.ui.run_callbacks();
+	assert_eq!(app.doc.borrow().text.to_string(), "jxjend");
+	vim_keys(&mut app, "j");
+	app.ui.handle_input(InputEvent::Paste("jk".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "jxjjjkend");
+	vim_keys(&mut app, "jjk");
+	frame(&mut app, 2_300.0);
+	app.ui.run_callbacks();
+	assert_eq!(app.doc.borrow().text.to_string(), "jxjjjkjend");
+	assert_eq!(app.code.view(&app.ui).unwrap().vim_status().unwrap().mode, crate::VimMode::Normal);
+}
+
+#[test]
+fn vimrc_mode_specific_mappings_are_nonrecursive_and_respect_literal_arguments() {
+	let mut app = vim_editor(
+		"  abcd",
+		r#"
+let mapleader = " "
+nnoremap x l
+nnoremap l iZ<Esc>
+vnoremap H ^
+xnoremap <Leader>d "_d
+set clipboard=unnamedplus
+"#,
+	);
+	vim_keys(&mut app, "xx");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 2);
+	vim_keys(&mut app, "rx");
+	assert_eq!(app.doc.borrow().text.to_string(), "  xbcd");
+	vim_keys(&mut app, "$vH d");
+	assert_eq!(app.doc.borrow().text.to_string(), "  ");
+	assert!(
+		!requests(&mut app)
+			.iter()
+			.any(|r| matches!(r, HostRequest::Clipboard { .. }))
+	);
+	vim_keys(&mut app, "0l");
+	assert_eq!(app.doc.borrow().text.to_string(), "Z  ");
+}
+
+#[test]
+fn vimrc_longest_match_wins_and_a_shorter_match_runs_on_timeout() {
+	let mut app = vim_editor("abcd", "nnoremap m l\nnnoremap mm $");
+	vim_keys(&mut app, "m");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 0);
+	frame(&mut app, 1_100.0);
+	app.ui.run_callbacks();
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 1);
+	vim_keys(&mut app, "mm");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 3);
+	vim_keys(&mut app, "0mh");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 0);
+}
+
+/// Hold requests until the test chooses to answer them, if ever.
+fn vim_clipboard(app: &mut App) -> Rc<RefCell<Vec<crate::vim::ClipboardRead>>> {
+	let requests = Rc::new(RefCell::new(Vec::new()));
+	let reads = Rc::clone(&requests);
+	app.ui.provide(app.code.root(), crate::CodePolicy {
+		clipboard_text: Some(Rc::new(move |_, read| reads.borrow_mut().push(read))),
+		..Default::default()
+	});
+	requests
+}
+
+#[test]
+fn vimrc_only_reads_on_put_and_resumes_the_rest_of_the_mapping() {
+	let mut app = vim_editor("ab", "set clipboard=unnamedplus\nnnoremap z pA!<Esc>\nnnoremap A x");
+	let reads = vim_clipboard(&mut app);
+	vim_keys(&mut app, "lyyh");
+	assert!(reads.borrow().is_empty());
+	vim_keys(&mut app, "z");
+	assert_eq!(reads.borrow().len(), 1);
+	assert_eq!(app.doc.borrow().text.to_string(), "ab");
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[0], Some("OTHER".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "aOTHERb!");
+	assert_eq!(app.code.view(&app.ui).unwrap().vim_status().unwrap().mode, crate::VimMode::Normal);
+	vim_keys(&mut app, "0p");
+	app.code
+		.with_view(&mut app.ui, |ui, view| view.set_vimrc(ui, None));
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[1], Some("STALE".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "aOTHERb!");
+	vim_keys(&mut app, "yyp");
+	assert_eq!(reads.borrow().len(), 2);
+	assert_eq!(app.doc.borrow().text.to_string(), "aOTHERb!\naOTHERb!");
+}
+
+#[test]
+fn vimrc_typing_and_mappings_do_not_wait_for_a_clipboard_reply() {
+	let mut app = vim_editor(
+		"end",
+		"set clipboard=unnamedplus\ninoremap jk <Esc>\nnnoremap z pA!<Esc>\nnnoremap zz $",
+	);
+	let reads = vim_clipboard(&mut app);
+	vim_keys(&mut app, "piabc");
+	assert_eq!(app.doc.borrow().text.to_string(), "abcend");
+	assert_eq!(app.code.view(&app.ui).unwrap().vim_status().unwrap().mode, crate::VimMode::Insert);
+	vim_keys(&mut app, "jk");
+	assert_eq!(app.code.view(&app.ui).unwrap().vim_status().unwrap().mode, crate::VimMode::Normal);
+	// `i` rules out `zz`, starting the shorter mapping's put in the same event.
+	vim_keys(&mut app, "0ziXYZ");
+	assert_eq!(reads.borrow().len(), 2);
+	assert_eq!(app.doc.borrow().text.to_string(), "XYZabcend");
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[1], Some("STALE".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "XYZabcend");
+}
+
+#[test]
+fn vimrc_escape_cancels_a_put_and_a_late_reply_cannot_take_a_newer_put() {
+	let mut app = vim_editor("abc", "set clipboard=unnamedplus");
+	let reads = vim_clipboard(&mut app);
+	vim_keys(&mut app, "vlp\x1b");
+	assert_eq!(app.code.view(&app.ui).unwrap().vim_status().unwrap().mode, crate::VimMode::Normal);
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 1);
+	vim_keys(&mut app, "0p");
+	assert_eq!(reads.borrow().len(), 2);
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[0], Some("OLD".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "abc");
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[1], Some("NEW".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "aNEWbc");
+}
+
+#[test]
+fn vimrc_blur_interrupts_a_put_and_preserves_subsequent_typing_without_a_reply() {
+	let mut app = vim_editor("end", "set clipboard=unnamedplus\ninoremap jk <Esc>");
+	let reads = vim_clipboard(&mut app);
+	vim_keys(&mut app, "p");
+	app.ui.blur();
+	app.ui.run_callbacks();
+	app.code.focus(&mut app.ui);
+	crate::vim::clipboard_ready(&mut app.ui, reads.borrow()[0], Some("STALE".into()));
+	assert_eq!(app.doc.borrow().text.to_string(), "end");
+	vim_keys(&mut app, "pitypej");
+	app.ui.blur();
+	app.ui.run_callbacks();
+	assert_eq!(app.doc.borrow().text.to_string(), "typejend");
+}
+
+#[test]
+fn vimrc_a_refused_edit_does_not_copy_but_a_read_only_yank_does() {
+	let mut app = vim_editor("one\ntwo\n", "set clipboard=unnamedplus");
+	app.doc.borrow_mut().meta.read_only = Some("locked".into());
+	vim_keys(&mut app, "dd");
+	assert_eq!(app.doc.borrow().text.to_string(), "one\ntwo\n");
+	assert!(
+		!requests(&mut app)
+			.iter()
+			.any(|r| matches!(r, HostRequest::Clipboard { .. }))
+	);
+	vim_keys(&mut app, "yy");
+	assert!(
+		requests(&mut app)
+			.iter()
+			.any(|r| { matches!(r, HostRequest::Clipboard { text, .. } if text == "one\n") })
+	);
 }
 
 #[test]

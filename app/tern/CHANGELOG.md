@@ -689,6 +689,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - On macOS, Control-clicking an image in an omp chat also opened the viewer over the context menu
+- **Use .vimrc**: opt into custom Vim shortcuts and system clipboard sharing on desktop in Settings › Files & Editor
 
 ## 1.0.8
 

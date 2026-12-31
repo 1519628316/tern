@@ -55,6 +55,7 @@ pub fn wire(
 			.is_some_and(|n| !n.view.focused(ui))
 		{
 			clear_preedit(ui, root);
+			crate::vim::mapping::interrupt(ui, root);
 			host::lend(ui, root, |ui, view, doc| {
 				let _ = view.clear_ghost_text(ui, doc);
 			});
@@ -1027,6 +1028,12 @@ fn before_input(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		return;
 	};
 	ev.prevent();
+	crate::vim::mapping::interrupt(ui, root);
+	apply_input(ui, root, input);
+}
+
+/// Apply a committed input, including a buffered key released by Vim.
+pub(super) fn apply_input(ui: &mut stencil_ui::Document, root: NodeId, input: BeforeInput) {
 	// Typing and the key bindings' commands hide the pointer; pastes and the
 	// Edit menu's commands (a mouse may choose them) do not.
 	let typing = match &input {
@@ -1778,6 +1785,7 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		.context::<CodePolicy>(root)
 		.is_some_and(|p| p.keeps.as_ref().is_some_and(|f| f(ui, root, &press)))
 	{
+		crate::vim::mapping::interrupt(ui, root);
 		return;
 	}
 	// Active snippet session takes Tab / ⇧Tab / Esc (and ⌥Space to cycle
@@ -1834,6 +1842,8 @@ fn keydown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
 		}
 	}
 	if copy_before_vim(ui, root, &press) {
+		// Copy the selection before releasing any buffered Insert keys over it.
+		crate::vim::mapping::interrupt(ui, root);
 		ev.prevent();
 		ev.stop();
 		return;
@@ -2021,6 +2031,7 @@ pub(crate) fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, c: Chord) {
 /// ([`pointermove`]) and a long press opens the menu instead of selecting
 /// as it goes. A finger touching down stops a flick.
 fn pointerdown(ui: &mut stencil_ui::Document, root: NodeId, ev: &mut Event) {
+	crate::vim::mapping::interrupt(ui, root);
 	if ui.direct(ev.pointer) && ev.button == PointerButton::Primary {
 		// Focus stays where it is: panning brings up no keyboard.
 		ev.keep_focus();

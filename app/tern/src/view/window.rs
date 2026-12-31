@@ -1050,6 +1050,44 @@ impl Asked {
 	}
 }
 
+/// Code views waiting for a Vim put. Only live windows attach a system
+/// clipboard; an offscreen document can supply its own in-memory clipboard.
+#[cfg(desktop)]
+#[derive(Default)]
+struct VimPuts(VecDeque<stencil_code::vim::ClipboardRead>);
+
+#[cfg(desktop)]
+pub(super) fn vim_clipboard(ui: &mut Document, read: stencil_code::vim::ClipboardRead) {
+	let window = ui.root();
+	if let Some(puts) = ui.state_mut::<VimPuts>(window) {
+		puts.0.push_back(read);
+	} else {
+		let text = ui
+			.state::<ClipboardData>(window)
+			.and_then(|data| data.text.clone());
+		stencil_code::vim::clipboard_ready(ui, read, text);
+	}
+}
+
+#[cfg(desktop)]
+fn read_vim_puts(ui: &mut Document, host: &Host) {
+	let window = ui.root();
+	while let Some(read) = ui
+		.state_mut::<VimPuts>(window)
+		.and_then(|puts| puts.0.pop_front())
+	{
+		if ui.contains(read.root) {
+			stencil_window::read_clipboard(
+				ui,
+				read.root,
+				host.clipboard_reader(),
+				|clipboard| clipboard.text(),
+				move |ui, text| stencil_code::vim::clipboard_ready(ui, read, text),
+			);
+		}
+	}
+}
+
 /// Reads the system clipboard `reader` off the UI thread
 /// ([`stencil_window::read_clipboard`]: a slow or hung app that copied
 /// never stalls the window) and lands the paste as `landing` says once
@@ -1813,6 +1851,8 @@ impl Doc for Tern {
 	fn attached(&mut self, host: &mut Host) {
 		#[cfg(windows)]
 		super::csd::set_tablet_posture(self, host.tablet_posture());
+		#[cfg(desktop)]
+		self.ui.set_state(self.ui.root(), VimPuts::default());
 		if self.is_quick() {
 			// No controls at all: the app's chrome, which draws none here.
 			stencil_kit::chrome::controls::WindowControls::request(host, false);
@@ -2555,6 +2595,8 @@ impl Tern {
 					paste_asked(self, &*host);
 				}
 			}
+			#[cfg(desktop)]
+			read_vim_puts(&mut self.ui, host);
 			super::git::host_sync(self);
 			#[cfg(native)]
 			super::daemon::ask(self);
