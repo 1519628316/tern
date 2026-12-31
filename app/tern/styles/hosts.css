@@ -117,8 +117,7 @@
 		display: flex;
 		align-items: center;
 		flex: none;
-		height: 26px;
-		padding: 0 5px;
+		padding: 5px;
 		margin-right: 6px;
 		border-radius: 8px;
 		transition:
@@ -215,7 +214,7 @@
 	html.lay-rail.tabs-h :scope.tn-peers {
 		width: 100%;
 		margin: 0 0 4px;
-		padding: 0 8px 0 5px;
+		padding-right: 8px;
 		color: var(--t2);
 		&:hover {
 			color: var(--t1);

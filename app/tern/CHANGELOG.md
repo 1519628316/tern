@@ -106,6 +106,7 @@ versions (`src/changelog.rs`).
 - While saving a session was stalled, Tern could keep waking up unnecessarily or fail to report that it could no longer save
 - Showing something for the first time since launch, such as the first code block of a chat, could stall the window when a lot was open
 - Saving a new notebook to the same place again after its first save failed or was cancelled never finished
+- The hover highlight around your account picture no longer looks cut off at the top and bottom
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
 - Refreshing tab icons or listing panes from a window plugin could freeze the window while a remote pane was processing output
