@@ -13,6 +13,8 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+## 1.0.8
+
 ### Breaking Changes
 
 - Plugins: `tern.fs.write` and `tern.fs.remove` now return an awaitable; handle errors and follow-up work in `:next`
