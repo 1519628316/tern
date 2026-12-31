@@ -27,7 +27,12 @@ use stencil_math::Vec2;
 use stencil_ui::{Document, Event, Key, NodeId, PointerButton, ui};
 use tern_icons::Icon;
 
-use super::{Origin, avatar::AuthorAvatar, menus};
+use super::{
+	Origin,
+	avatar::AuthorAvatar,
+	dialog::{self, AfterUnsaved},
+	editor, menus,
+};
 use crate::view::Tern;
 
 /// Placeholder rows while the plan's commits load.
@@ -131,8 +136,10 @@ fn poll_pending_start(app: &mut Tern, id: u64) {
 		}
 	}
 	// A plan is made for the HEAD it starts from and closes when that moves:
-	// one made before the snapshot of the checkout would close right away.
+	// one made before the snapshot of the checkout would close right away. It
+	// closes the open file too, so it waits for edits begun meanwhile.
 	let landed = pending.checked_out
+		&& super::root(app, id).is_some_and(|root| editor::dirty_block_for(app, &root).is_none())
 		&& super::repo(app, id)
 			.is_some_and(|r| r.snap.head.branch() == Some(pending.source.as_str()));
 	if !landed {
@@ -166,6 +173,15 @@ fn keeps_open_plan(repo: &RepoSession, notes: &mut Notes) -> bool {
 		notes.push(Level::Info, tr!("git.rebase.plan_open"), tr!("git.rebase.plan_open_detail"));
 	}
 	kept
+}
+
+/// [`keeps_open_plan`] for `origin`'s repository.
+fn refuse_new_plan(app: &mut Tern, origin: &Origin) -> bool {
+	let mut refused = false;
+	app.session.repos.with(&origin.root, |repo, notes| {
+		refused = keeps_open_plan(repo, notes);
+	});
+	refused
 }
 
 /// Takes the message being typed in an open reword popover into the plan,
@@ -1145,15 +1161,12 @@ pub fn start_interactive_branch(
 		start_interactive(app, origin, Some(target), target_label);
 		return;
 	}
-	if super::dialog::guard_unsaved(
-		app,
-		origin,
-		super::dialog::AfterUnsaved::InteractiveRebaseBranch {
+	if refuse_new_plan(app, origin)
+		|| dialog::guard_unsaved(app, origin, AfterUnsaved::InteractiveRebaseBranch {
 			source:       source.to_owned(),
 			target:       target.clone(),
 			target_label: target_label.clone(),
-		},
-	) {
+		}) {
 		app.render();
 		return;
 	}
@@ -1198,6 +1211,14 @@ pub fn start_interactive(
 	if crate::view::phone::on(app) {
 		return;
 	}
+	if refuse_new_plan(app, origin)
+		|| dialog::guard_unsaved(app, origin, AfterUnsaved::InteractiveRebase {
+			base:  base.clone(),
+			label: base_label.clone(),
+		}) {
+		app.render();
+		return;
+	}
 	let auto_stash = app.session.settings.git.auto_stash_on_rebase;
 	let id = origin
 		.block
@@ -1206,10 +1227,8 @@ pub fn start_interactive(
 	if let Some(id) = id {
 		cancel_drag(app, id);
 	}
-	app.session.repos.with(&origin.root, |repo, notes| {
-		if !keeps_open_plan(repo, notes) {
-			repo.start_interactive_rebase(base, base_label, auto_stash);
-		}
+	app.session.repos.with(&origin.root, |repo, _| {
+		repo.start_interactive_rebase(base, base_label, auto_stash);
 	});
 	app.render();
 	if let Some(id) = id {
@@ -1222,6 +1241,12 @@ pub fn start_cherry_pick(app: &mut Tern, origin: &Origin, shas: Vec<String>) {
 	if crate::view::phone::on(app) {
 		return;
 	}
+	if refuse_new_plan(app, origin)
+		|| dialog::guard_unsaved(app, origin, AfterUnsaved::InteractiveCherryPick(shas.clone()))
+	{
+		app.render();
+		return;
+	}
 	let id = origin
 		.block
 		.filter(|&id| super::view(app, id).is_some())
@@ -1229,10 +1254,8 @@ pub fn start_cherry_pick(app: &mut Tern, origin: &Origin, shas: Vec<String>) {
 	if let Some(id) = id {
 		cancel_drag(app, id);
 	}
-	app.session.repos.with(&origin.root, |repo, notes| {
-		if !keeps_open_plan(repo, notes) {
-			repo.start_interactive_cherry_pick(shas);
-		}
+	app.session.repos.with(&origin.root, |repo, _| {
+		repo.start_interactive_cherry_pick(shas);
 	});
 	app.render();
 	if let Some(id) = id {
