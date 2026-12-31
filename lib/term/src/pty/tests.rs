@@ -2735,6 +2735,50 @@ fn shell_integration_executes_resume_file_verbatim_and_removes_it() {
 	let _ = std::fs::remove_dir_all(&fixture);
 }
 
+/// A dropped ssh connection leaves the remote full-screen program's
+/// alternate screen on; the shell's native prompt, blank columns on its own,
+/// must still show.
+#[test]
+fn the_native_prompt_returns_after_a_program_dies_on_the_alternate_screen() {
+	if !Path::new("/bin/bash").exists() {
+		return;
+	}
+	let fixture = std::env::temp_dir().join(format!("stencil-npp-alt-{}", std::process::id()));
+	let _ = std::fs::remove_dir_all(&fixture);
+	std::fs::create_dir_all(&fixture).expect("fixture");
+	let base = [
+		("HOME".to_owned(), fixture.to_string_lossy().into_owned()),
+		("PATH".to_owned(), "/usr/bin:/bin".to_owned()),
+		("BASH_SILENCE_DEPRECATION_WARNING".to_owned(), "1".to_owned()),
+	];
+	let mut term = Terminal::spawn_with(
+		SpawnOptions {
+			program:           "/bin/bash",
+			args:              &[],
+			launcher:          &[],
+			cwd:               &fixture,
+			cols:              100,
+			rows:              24,
+			config:            Config::default(),
+			shell_integration: ShellIntegration::NativePrompt(crate::PromptStyle::Lean),
+			base_env:          Some(&base),
+			env:               &[],
+			resume:            false,
+		},
+		stencil_thread::Wake::Noop,
+	)
+	.expect("spawn bash");
+	settle(&mut term, |_| true).unwrap();
+	term.write(
+		b"sh -c 'printf \"\\033[?1049h\\033[Hremote\\r\\nclient_loop: send disconnect: Broken pipe\\r\\n\"; exit 255'\n",
+	);
+	let ended = |term: &Terminal| term.screen().last_exit_status() == 255;
+	settle(&mut term, ended).unwrap();
+	term.write(b"echo still''here\n");
+	settle(&mut term, |term| screen_text(term).contains("stillhere")).unwrap();
+	let _ = std::fs::remove_dir_all(&fixture);
+}
+
 /// p10k's instant prompt points stdin at /dev/null and stdout and stderr at a
 /// file during startup, and full p10k gives them back only when it expands
 /// the first prompt, after the resume has run; `p10k clear-instant-prompt` is

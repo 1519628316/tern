@@ -341,6 +341,9 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tern opens with less CPU and memory from the second launch of a version on
+### Fixed
+
+- The native prompt stayed invisible after an SSH connection dropped while a full-screen program ran on the host
 
 ## 1.0.7
 
