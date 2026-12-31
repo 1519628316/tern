@@ -1679,8 +1679,7 @@
 	}
 	/* the line keeps its place under a bud (omp-composer.css wraps it round the bud), the bud's
 	   room over the box in its margin */
-	html:not(.tn-phone)
-		:scope:not(.sf-compact)
+	:scope:not(.sf-compact)
 		.sf-col[data-role^='omp.editor']:has(
 			> [data-role='omp.composer.line'] > [data-role='omp.composer.mode']
 		)

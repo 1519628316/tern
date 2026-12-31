@@ -424,6 +424,10 @@ versions (`src/changelog.rs`).
 
 - Plugin blocks from a remote host could stay blank after reconnecting if the plugin was updated meanwhile
 
+#### iOS & Android
+
+- The context share and window hung off the bottom of an omp chat's message box, onto the keys under it; they stand over its top edge again
+
 ## 1.0.5
 
 ### Changed
