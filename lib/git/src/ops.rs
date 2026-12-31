@@ -10,12 +10,12 @@ pub use exec::{
 };
 #[cfg(native)]
 pub(crate) use exec::{
-	apply_active_auth, current_branch, delete_branches, git, git_input, kind, operand, rev,
-	switch_to,
+	apply_active_auth, capture_discard_backup, current_branch, delete_branches, git, git_input,
+	in_progress, kind, operand, reset_keep, rev, staged_paths, switch_to,
 };
 
 use crate::{
-	merge::ConflictSide,
+	merge::{ConflictSide, ConflictStamp},
 	model::{LfsOp, LineSel, Oid, PullMode, Record, ResetMode, Scope},
 	rebase::RebasePlanStep,
 };
@@ -24,6 +24,17 @@ use crate::{
 mod exec;
 #[cfg(test)]
 pub(crate) use exec::{local_exists, tests};
+
+/// What [`Op::StashEntry`] does with its entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum StashVerb {
+	/// Apply and drop it.
+	Pop,
+	/// Apply it, keeping it.
+	Apply,
+	/// Drop it.
+	Drop,
+}
 
 /// One repository mutation.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -73,7 +84,8 @@ pub enum Op {
 		/// Files staged whole.
 		files: Vec<String>,
 	},
-	/// Restore worktree files from the index; untracked files are removed.
+	/// Restore worktree files from the index; untracked files are removed,
+	/// but never a folder holding another repository.
 	Discard(Vec<String>),
 	/// Remove a worktree file from disk.
 	DeleteFile(String),
@@ -243,14 +255,25 @@ pub enum Op {
 	},
 	/// Stash tracked and untracked changes.
 	Stash(Option<String>),
-	/// Apply and drop a stash entry.
+	/// Apply and drop whichever stash entry is at this index by now.
 	StashPop(usize),
-	/// Apply a stash entry, keeping it.
+	/// Apply whichever stash entry is at this index by now, keeping it.
 	StashApply(usize),
-	/// Drop a stash entry.
+	/// Drop whichever stash entry is at this index by now.
 	StashDrop(usize),
-	/// Drop multiple stash entries in one batch (sorted highest-index first).
-	StashDropMany(Vec<usize>),
+	/// Pop, apply or drop one known stash entry, wherever it is in the list by
+	/// now; fails when it is gone.
+	StashEntry {
+		/// What to do.
+		verb:   StashVerb,
+		/// Its index when the user chose it, for peers that know only
+		/// [`Op::StashPop`], [`Op::StashApply`] and [`Op::StashDrop`].
+		index:  usize,
+		/// Its commit.
+		target: Oid,
+	},
+	/// Drop several stash entries, named by their commits.
+	StashDropMany(Vec<Oid>),
 	/// `git fetch --all [--prune]`.
 	Fetch {
 		/// Prune stale remote-tracking branches.
@@ -308,33 +331,28 @@ pub enum Op {
 	Skip,
 	/// Abort the in-progress merge, rebase, cherry-pick or revert.
 	Abort,
-	/// Write resolved bytes for a conflicted path and optionally stage the
-	/// file (never deletes `~` or `.orig` files).
+	/// Write a resolved version of a conflicted path and optionally stage it.
 	SaveConflictResolution {
 		/// Repository-relative path.
-		path:        String,
-		/// Resolved bytes (with preserved EOL and encoding).
+		path:     String,
+		/// Resolved bytes as the repository stores them; git's filters make
+		/// the worktree file.
 		#[serde(with = "crate::wire::bytes")]
-		content:     Vec<u8>,
-		/// Stage the file (`git add`) after writing.
-		stage:       bool,
-		/// Retained for wire compatibility and ignored; neither `~` nor
-		/// `<path>.orig` files are deleted by this operation.
-		#[serde(default = "default_true")]
-		delete_orig: bool,
+		content:  Vec<u8>,
+		/// Stage the resolution too.
+		stage:    bool,
+		/// The conflict the resolution was made from; refused when the index
+		/// or the file changed since.
+		#[serde(default)]
+		expected: ConflictStamp,
 	},
 	/// Resolve an unmerged path by taking one side (`Ours`, `Theirs`, `Base`)
-	/// or deleting it (`Delete`), then staging the result (never deletes `~`
-	/// or `.orig` files).
+	/// or deleting it (`Delete`), then staging the result.
 	TakeConflictSide {
 		/// Repository-relative path.
-		path:        String,
+		path: String,
 		/// Side to keep or delete.
-		side:        ConflictSide,
-		/// Retained for wire compatibility and ignored; neither `~` nor
-		/// `<path>.orig` files are deleted by this operation.
-		#[serde(default = "default_true")]
-		delete_orig: bool,
+		side: ConflictSide,
 	},
 	/// Stage every currently unmerged path (`Mark All Resolved`).
 	MarkAllResolved,
@@ -473,20 +491,20 @@ pub enum Op {
 		/// Annotation message.
 		message: String,
 	},
-	/// Edit the message of `stash@{index}` while keeping its tree/parents.
+	/// Edit a stash entry's message, keeping its commit and its place.
 	EditStashMessage {
-		/// Stash index (`0` for `stash@{0}`).
-		index:   usize,
+		/// Its commit.
+		target:  Oid,
 		/// Replacement stash message.
 		message: String,
 	},
-	/// Create and check out branch `name` from `stash@{index}` (`git stash
+	/// Create and check out branch `name` from a stash entry (`git stash
 	/// branch`).
 	CreateBranchFromStash {
-		/// Stash index.
-		index: usize,
+		/// Its commit.
+		target: Oid,
 		/// New local branch name.
-		name:  String,
+		name:   String,
 	},
 	/// Drop one or more non-merge commits from the current branch's history via
 	/// an interactive rebase plan (`Drop` steps with auto-stash).
@@ -505,7 +523,8 @@ pub enum Op {
 	/// Append multiple patterns to `.gitignore` in one batch.
 	IgnoreMany(Vec<String>),
 	/// Restore one or more paths from `commit` (or stash commit) into the
-	/// working tree (`git checkout <commit> -- <paths>`).
+	/// working tree (`git checkout <commit> -- <paths>`); refused when it
+	/// would overwrite uncommitted changes.
 	RestoreFilesFromCommit {
 		/// Source commit or stash OID.
 		commit: Oid,
@@ -662,11 +681,6 @@ fn strip_url_userinfo(value: &str) -> String {
 		.unwrap_or(tail.len());
 	let rest = tail[..end].rfind('@').map_or(tail, |pos| &tail[pos + 1..]);
 	format!("{scheme}{rest}")
-}
-
-/// Default `true` for serde-optional `delete_orig` flags on conflict ops.
-const fn default_true() -> bool {
-	true
 }
 
 /// The commit a successful commit or amend made, including its optional push.

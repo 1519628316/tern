@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use stencil_hash::HashSet;
 use stencil_i18n::tr;
 
-use super::{AuthInput, AuthPromptKind, CommitOutcome, Op, Outcome};
+use super::{AuthInput, AuthPromptKind, CommitOutcome, Op, Outcome, StashVerb};
 use crate::{
 	GitConfig, GitError, Repo, base_command,
-	merge::ConflictSide,
+	merge::{ConflictSide, ConflictStamp},
 	model::{
 		LfsOp, LineSel, Oid, OperationKind, PullMode, Record, ResetMode, Scope, Upstream, short,
 	},
@@ -190,7 +190,15 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::StashPop(index) => stash_entry(repo, "pop", *index, "outcome.stash-pop"),
 		Op::StashApply(index) => stash_entry(repo, "apply", *index, "outcome.stash-apply"),
 		Op::StashDrop(index) => stash_entry(repo, "drop", *index, "outcome.stash-drop"),
-		Op::StashDropMany(indices) => stash_drop_many(repo, indices),
+		Op::StashEntry { verb, index: _, target } => {
+			let index = known_stash(repo, target)?;
+			match verb {
+				StashVerb::Pop => stash_entry(repo, "pop", index, "outcome.stash-pop"),
+				StashVerb::Apply => stash_entry(repo, "apply", index, "outcome.stash-apply"),
+				StashVerb::Drop => stash_entry(repo, "drop", index, "outcome.stash-drop"),
+			}
+		},
+		Op::StashDropMany(targets) => stash_drop_many(repo, targets),
 		Op::Fetch { prune } => fetch(repo, *prune),
 		Op::Pull(mode) => pull(repo, *mode),
 		Op::Push { force } => push(repo, *force),
@@ -255,8 +263,8 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::DeleteTagRemote { remote, name } => delete_tag_remote(repo, remote, name),
 		Op::DeleteTagAllRemotes(name) => delete_tag_all_remotes(repo, name),
 		Op::AnnotateTag { name, message } => annotate_tag(repo, name, message),
-		Op::EditStashMessage { index, message } => edit_stash_message(repo, *index, message),
-		Op::CreateBranchFromStash { index, name } => create_branch_from_stash(repo, *index, name),
+		Op::EditStashMessage { target, message } => edit_stash_message(repo, target, message),
+		Op::CreateBranchFromStash { target, name } => create_branch_from_stash(repo, target, name),
 		Op::DropCommits(ids) => drop_commits(repo, ids),
 		Op::SubmoduleDiscard(path) => submodule_discard(repo, path),
 		Op::SubmoduleRemove(path) => submodule_remove(repo, path),
@@ -328,6 +336,7 @@ pub const fn kind(op: &Op) -> &'static str {
 		Op::StashPop(_) => "stash_pop",
 		Op::StashApply(_) => "stash_apply",
 		Op::StashDrop(_) => "stash_drop",
+		Op::StashEntry { .. } => "stash_entry",
 		Op::StashDropMany(_) => "stash_drop_many",
 		Op::Fetch { .. } => "fetch",
 		Op::Pull(_) => "pull",
@@ -2717,23 +2726,32 @@ fn stash(repo: &Repo, message: Option<&str>) -> Result<Outcome, GitError> {
 
 /// `git stash <verb> stash@{index}`.
 fn stash_entry(repo: &Repo, verb: &str, index: usize, message: &str) -> Result<Outcome, GitError> {
-	let entry = format!("stash@{{{index}}}");
+	let entry = stash_name(index);
 	git(repo, &["stash", verb, &entry])?;
 	Ok(toast(tr!(message, entry = entry)))
 }
 
-/// Drops multiple stashes from highest index to lowest so indices never shift.
-fn stash_drop_many(repo: &Repo, indices: &[usize]) -> Result<Outcome, GitError> {
-	let mut ordered: Vec<usize> = indices.to_vec();
+/// Drops the stash entries `targets`, all found first, from highest index to
+/// lowest so indices never shift.
+fn stash_drop_many(repo: &Repo, targets: &[Oid]) -> Result<Outcome, GitError> {
+	let known = stash_oids(repo)?;
+	let mut ordered = targets
+		.iter()
+		.map(|target| {
+			known
+				.iter()
+				.position(|oid| oid == target)
+				.ok_or_else(|| GitError::Invalid(tr!("error.stash-gone").into_owned()))
+		})
+		.collect::<Result<Vec<usize>, _>>()?;
 	ordered.sort_unstable_by(|a, b| b.cmp(a));
 	ordered.dedup();
-	for index in &ordered {
-		let entry = format!("stash@{{{index}}}");
-		git(repo, &["stash", "drop", &entry])?;
+	for &index in &ordered {
+		git(repo, &["stash", "drop", &stash_name(index)])?;
 	}
 	match ordered.as_slice() {
 		[] => Ok(toast(tr!("outcome.nothing-to-delete"))),
-		[only] => Ok(toast(tr!("outcome.stash-drop", entry = format!("stash@{{{only}}}")))),
+		[only] => Ok(toast(tr!("outcome.stash-drop", entry = stash_name(*only)))),
 		all => Ok(toast(tr!("outcome.dropped-stashes", count = all.len()))),
 	}
 }
@@ -4524,91 +4542,77 @@ fn annotate_tag(repo: &Repo, name: &str, message: &str) -> Result<Outcome, GitEr
 	Ok(toast(tr!("outcome.annotated-tag", name = name)))
 }
 
-/// Best-effort re-stores stash `entries` (ordered newest-first) onto the stash
-/// stack without failing on error.
-fn restore_stash_entries(repo: &Repo, entries: &[(String, String)]) {
-	for (oid, msg) in entries.iter().rev() {
-		let label = if msg.trim().is_empty() {
-			"stash"
-		} else {
-			msg.as_str()
-		};
-		let _ = git(repo, &["stash", "store", "-m", label, oid]);
-	}
+/// Puts commit `oid` on top of the stash list as `message`.
+fn store_stash(repo: &Repo, oid: &str, message: &str) -> Result<(), GitError> {
+	let message = if message.trim().is_empty() {
+		"stash"
+	} else {
+		message
+	};
+	git(repo, &["stash", "store", "-m", message, oid])?;
+	Ok(())
 }
 
-/// Rewrites the reflog message of `stash@{index}` while keeping every stash's
-/// exact commit OID and position in the stack.
-fn edit_stash_message(repo: &Repo, index: usize, message: &str) -> Result<Outcome, GitError> {
+/// Rewrites the reflog message of the stash entry `target` while keeping every
+/// stash's exact commit OID and position in the stack.
+fn edit_stash_message(repo: &Repo, target: &str, message: &str) -> Result<Outcome, GitError> {
 	let message = required(message, "error.empty-stash-message")?;
-	if message.contains('\0') {
-		return Err(GitError::Invalid(tr!("error.empty-stash-message").into_owned()));
-	}
-	if message.contains(['\n', '\r']) {
-		return Err(GitError::Invalid(String::from("stash message must be a single line")));
-	}
-	let entry = format!("stash@{{{index}}}");
-	if rev(repo, "refs/stash")?.is_none() {
-		return Err(GitError::Invalid(tr!("error.unknown-stash", entry = entry)));
+	if message.contains(['\n', '\r', '\0']) {
+		return Err(GitError::Invalid(tr!("error.multiline-stash-message").into_owned()));
 	}
 	let raw = repo.git(&["stash", "list", "-z", "--no-show-signature", "--format=%H%x1f%gs"])?;
-	let mut entries: Vec<(String, String)> = raw
+	let mut top: Vec<(&str, &str)> = Vec::new();
+	for (oid, text) in raw
 		.split('\0')
-		.filter(|r| !r.is_empty())
-		.filter_map(|record| {
-			let (oid, msg) = record.split_once('\x1f')?;
-			let oid = oid.trim();
-			(!oid.is_empty()).then(|| (oid.to_owned(), msg.trim_end_matches(['\r', '\n']).to_owned()))
-		})
-		.collect();
-	if index >= entries.len() {
-		return Err(GitError::Invalid(tr!("error.unknown-stash", entry = entry)));
-	}
-	let original: Vec<(String, String)> = entries[..=index].to_vec();
-	for (oid, _) in &original {
-		if oid.len() < 4 || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
-			return Err(GitError::Invalid(tr!("error.unknown-stash", entry = entry)));
+		.filter_map(|record| record.split_once('\x1f'))
+	{
+		let (oid, text) = (oid.trim(), text.trim_end_matches(['\r', '\n']));
+		top.push((oid, text));
+		if oid == target {
+			break;
 		}
 	}
-	let top = &mut entries[..=index];
-	message.clone_into(&mut top[index].1);
-	for dropped in 0..=index {
-		if let Err(err) = git(repo, &["stash", "drop", "-q", "stash@{0}"]) {
-			restore_stash_entries(repo, &original[..dropped]);
-			return Err(err);
+	let Some(&(_, old)) = top.last().filter(|(oid, _)| *oid == target) else {
+		return Err(GitError::Invalid(tr!("error.stash-gone").into_owned()));
+	};
+	let index = top.len() - 1;
+	if index == 0 {
+		// Storing the commit already on top changes nothing: it goes first.
+		git(repo, &["stash", "drop", "-q", "stash@{0}"])?;
+		if let Err(error) = store_stash(repo, target, message) {
+			let _ = store_stash(repo, target, old);
+			return Err(error);
 		}
-	}
-	for (stored, (oid, msg)) in top.iter().rev().enumerate() {
-		let label = if msg.trim().is_empty() {
-			"stash"
-		} else {
-			msg.as_str()
-		};
-		if let Err(err) = git(repo, &["stash", "store", "-m", label, oid]) {
-			for _ in 0..stored {
-				let _ = git(repo, &["stash", "drop", "-q", "stash@{0}"]);
+	} else {
+		// The new copies first, then the old ones go: whatever stops this, no
+		// entry is missing.
+		for (stored, &(oid, text)) in top.iter().rev().enumerate() {
+			let text = if stored == 0 { message } else { text };
+			if let Err(error) = store_stash(repo, oid, text) {
+				for _ in 0..stored {
+					git(repo, &["stash", "drop", "-q", "stash@{0}"])?;
+				}
+				return Err(error);
 			}
-			restore_stash_entries(repo, &original);
-			return Err(err);
+		}
+		let first_old = stash_name(top.len());
+		for _ in 0..top.len() {
+			git(repo, &["stash", "drop", "-q", &first_old])?;
 		}
 	}
-	Ok(toast(tr!("outcome.edited-stash-message", entry = entry)))
+	Ok(toast(tr!("outcome.edited-stash-message", entry = stash_name(index))))
 }
 
-/// Creates and checks out branch `name` from `stash@{index}` (`git stash
-/// branch`), auto-stashing any dirty worktree changes first and adjusting the
-/// stash index accordingly.
-fn create_branch_from_stash(repo: &Repo, index: usize, name: &str) -> Result<Outcome, GitError> {
+/// Creates and checks out branch `name` from the stash entry `target` (`git
+/// stash branch`), auto-stashing any dirty worktree changes first.
+fn create_branch_from_stash(repo: &Repo, target: &str, name: &str) -> Result<Outcome, GitError> {
 	let name = ref_name(repo, name, "branch")?;
-	let entry = format!("stash@{{{index}}}");
-	if rev(repo, &entry)?.is_none() {
-		return Err(GitError::Invalid(tr!("error.unknown-stash", entry = entry)));
-	}
-	with_auto_stash_with(repo, "create branch from stash", |stashed| {
-		let target_idx = if stashed { index + 1 } else { index };
-		let target_entry = format!("stash@{{{target_idx}}}");
-		git(repo, &["stash", "branch", name, &target_entry])?;
-		Ok(toast(tr!("outcome.created-branch-from-stash", name = name, entry = entry)))
+	let shown = stash_name(known_stash(repo, target)?);
+	with_auto_stash(repo, "create branch from stash", || {
+		// Looked up again: the auto-stash moved it.
+		let entry = stash_name(known_stash(repo, target)?);
+		git(repo, &["stash", "branch", name, &entry])?;
+		Ok(toast(tr!("outcome.created-branch-from-stash", name = name, entry = shown)))
 	})
 }
 
@@ -7120,7 +7124,10 @@ pub mod tests {
 		t.exec(Op::Stash(Some(String::from("newest"))));
 		let oid_newest = t.rev("stash@{0}");
 
-		t.exec(Op::EditStashMessage { index: 1, message: String::from("renamed middle") });
+		t.exec(Op::EditStashMessage {
+			target:  oid_middle.clone(),
+			message: String::from("renamed middle"),
+		});
 		assert_eq!(t.rev("stash@{0}"), oid_newest);
 		assert_eq!(t.rev("stash@{1}"), oid_middle);
 		assert_eq!(t.rev("stash@{2}"), oid_oldest);
@@ -7132,26 +7139,47 @@ pub mod tests {
 		assert_eq!(msgs[1], "renamed middle");
 		assert!(msgs[2].contains("oldest"), "{msgs:?}");
 
-		// Out-of-bounds index and multi-line messages are rejected cleanly.
-		assert!(matches!(
-			execute(&t.repo, &Op::EditStashMessage { index: 5, message: String::from("nope") }),
-			Err(GitError::Invalid(_))
-		));
-		assert!(matches!(
-			execute(&t.repo, &Op::EditStashMessage {
-				index:   0,
-				message: String::from("line1\nline2"),
-			}),
-			Err(GitError::Invalid(_))
-		));
-		assert!(matches!(
-			execute(&t.repo, &Op::EditStashMessage {
-				index:   0,
-				message: String::from("line1\rline2"),
-			}),
-			Err(GitError::Invalid(_))
-		));
+		t.exec(Op::EditStashMessage {
+			target:  oid_newest.clone(),
+			message: String::from("renamed newest"),
+		});
 		assert_eq!(t.rev("stash@{0}"), oid_newest);
+		let list = t.git(&["stash", "list", "--format=%gs"]);
+		assert_eq!(list.lines().next(), Some("renamed newest"));
+		assert_eq!(list.lines().count(), 3);
+
+		// Unknown entries and multi-line messages are rejected cleanly.
+		for (target, message) in
+			[(t.head(), "nope"), (oid_newest.clone(), "line1\nline2"), (oid_newest.clone(), "1\r2")]
+		{
+			assert!(matches!(
+				execute(&t.repo, &Op::EditStashMessage { target, message: message.to_owned() }),
+				Err(GitError::Invalid(_))
+			));
+		}
+		assert_eq!(t.rev("stash@{0}"), oid_newest);
+	}
+
+	#[test]
+	fn stash_entries_are_found_by_commit_after_the_list_shifted() {
+		let t = TempRepo::with_commit();
+		t.write("a.txt", "old\n");
+		t.exec(Op::Stash(Some(String::from("old"))));
+		let old = t.rev("stash@{0}");
+		t.write("a.txt", "new\n");
+		t.exec(Op::Stash(Some(String::from("new"))));
+		let new = t.rev("stash@{0}");
+
+		// Chosen while it was `stash@{0}`.
+		let drop_old = Op::StashEntry { verb: StashVerb::Drop, index: 0, target: old.clone() };
+		t.exec(drop_old.clone());
+		assert_eq!(t.rev("stash@{0}"), new);
+		assert_eq!(t.git(&["stash", "list"]).lines().count(), 1);
+
+		assert!(matches!(execute(&t.repo, &drop_old), Err(GitError::Invalid(_))));
+		let both = Op::StashDropMany(vec![new.clone(), old]);
+		assert!(matches!(execute(&t.repo, &both), Err(GitError::Invalid(_))));
+		assert_eq!(t.rev("stash@{0}"), new, "a list with a gone entry drops nothing");
 	}
 
 	#[test]
@@ -7164,7 +7192,8 @@ pub mod tests {
 		// Dirty worktree triggers auto-stash, adjusts target stash index, and
 		// pops dirty work back.
 		t.write("dirty.txt", "local edit\n");
-		t.exec(Op::CreateBranchFromStash { index: 0, name: String::from("from-stash") });
+		let target = t.rev("stash@{0}");
+		t.exec(Op::CreateBranchFromStash { target, name: String::from("from-stash") });
 		assert_eq!(t.branch().as_deref(), Some("from-stash"));
 		assert_eq!(t.read("stashed.txt").as_deref(), Some("from stash\n"));
 		assert_eq!(t.read("dirty.txt").as_deref(), Some("local edit\n"));
