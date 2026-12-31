@@ -48660,9 +48660,6 @@ en = "Stash message"
 [git.prompt.tag_at]
 en = "Tag at {commit}"
 
-[git.refs.init_submodule]
-en = "Initialize submodule"
-
 [git.refs.lock_worktree]
 en = "Lock worktree"
 
@@ -48705,9 +48702,6 @@ en = "Removes the linked worktree directory and unregisters it from this reposit
 [git.refs.remove_worktree_name]
 en = "Remove worktree {name}?"
 
-[git.refs.remove_worktree_title]
-en = "Remove worktree {name}?"
-
 [git.refs.removing_worktree]
 en = "Removing worktree…"
 
@@ -48743,9 +48737,6 @@ en = "Show all"
 
 [git.refs.status_reset_unsolo]
 en = "Reset"
-
-[git.refs.status_soloing]
-en = "Soloing"
 
 [git.refs.status_viewing]
 en = "Viewing"
