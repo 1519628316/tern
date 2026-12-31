@@ -33,7 +33,7 @@ use stencil_kit::{
 	prefs::{self as kit, KeyEdit, actions, keys, section, segmented, switch, text},
 	toast_action,
 };
-use stencil_ui::{Document, Key, KeyPress, Modifiers, Shortcut, Tag, ui};
+use stencil_ui::{AttrValue, Document, Key, KeyPress, Modifiers, Shortcut, Tag, ui};
 use tern_icons::Icon;
 
 use super::{At, TernPrefsModel};
@@ -142,7 +142,7 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 	let presets = std::array::from_fn::<_, { KeymapPreset::ALL.len() }, _>(|i| {
 		(KeymapPreset::ALL[i], labels[i].as_ref())
 	});
-	segmented(
+	let ctl = segmented(
 		doc,
 		prefs,
 		model,
@@ -153,6 +153,13 @@ pub fn build(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		|s| s.keymap,
 		|s, v| s.keymap = v,
 	);
+	if let Some(row) = doc.parent(ctl)
+		&& let Some(q) = doc.attr(row, "data-q").and_then(AttrValue::text)
+	{
+		// Search finds the presets by name too.
+		let q = format!("{q} {}", stencil_i18n::search_key(&labels.join(" ")));
+		doc.set_attr(row, "data-q", q);
+	}
 	if model.settings.keymap == KeymapPreset::Tmux {
 		let prefix = keymap::caps(&[keymap::prefix(&model.settings)]);
 		let prefix = cap_refs(&prefix);
@@ -1353,7 +1360,29 @@ const fn topic(command: Command) -> usize {
 mod tests {
 	use stencil_ui::{Key, KeyPress, Modifiers, Physical};
 
-	use super::{Command, PluginKeys, Settings, TOPICS, digit_row, rows};
+	use super::{AttrValue, Command, KeymapPreset, PluginKeys, Settings, TOPICS, digit_row, rows};
+
+	#[test]
+	fn settings_search_finds_the_shortcut_presets_by_name() {
+		let session = crate::session::Session::new(Settings::default(), std::env::temp_dir(), true);
+		let mut app = crate::view::Tern::new(session);
+		crate::view::prefs::open(&mut app, Some(crate::view::prefs::Page::General));
+		let label = stencil_i18n::search_key(&stencil_i18n::tr!("prefs.keyboard.shortcuts"));
+		for preset in KeymapPreset::ALL {
+			let name = preset.localized_label();
+			stencil_kit::prefs::set_query(&mut app.ui, app.prefs.kit, &name);
+			stencil_kit::prefs::sync(&mut app.ui, app.prefs.kit);
+			let doc = &app.ui;
+			let shown = doc.query_all(".pf-row").unwrap().into_iter().any(|row| {
+				doc.attr(row, "hidden").is_none()
+					&& doc
+						.attr(row, "data-q")
+						.and_then(AttrValue::text)
+						.is_some_and(|q| q.starts_with(label.as_str()))
+			});
+			assert!(shown, "{name} finds the Shortcuts row");
+		}
+	}
 
 	#[test]
 	fn numbered_tabs_share_a_row_and_every_command_has_one() {
