@@ -506,6 +506,9 @@ versions (`src/changelog.rs`).
 #### Plugins & SDK
 
 - Plugin blocks from a remote host could stay blank after reconnecting if the plugin was updated meanwhile
+#### iOS & Android
+
+- Swipe sideways on an omp question to go to the next or previous one; a swipe never answers or submits
 
 ## 1.0.5
 
