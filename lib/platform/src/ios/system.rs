@@ -1,9 +1,12 @@
 //! System state: the app icon's badge, the accent (tint) color and the
 //! display.
 
+use std::sync::Arc;
+
 use block2::RcBlock;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::{
-	msg_send,
+	MainThreadMarker, MainThreadOnly, msg_send,
 	rc::{Retained, Weak},
 	runtime::AnyObject,
 };
@@ -66,22 +69,24 @@ pub fn set_app_icon(view: &StencilView, choice: Option<&crate::AppIconChoice>) {
 		return;
 	}
 	let name = want.map(NSString::from_str);
-	let target = Weak::from(view);
+	let target = Arc::new(MainThreadBound::new(Weak::from(view), view.mtm()));
 	let done = RcBlock::new(move |err: *mut AnyObject| {
 		// SAFETY: UIKit passes either nil or a valid `NSError*` whose
 		// `localizedDescription` returns an `NSString*`.
 		let error = unsafe { err.as_ref() }.map(|e| {
+			// SAFETY: as above, `e` is a live `NSError`.
 			let desc: Retained<NSString> = unsafe { msg_send![e, localizedDescription] };
 			desc.to_string()
 		});
-		let dispatch = move || {
-			let active = active_alternate_icon();
-			if let Some(view) = target.load() {
-				view.dispatch(Event::AppIconFinished { active, error });
-			}
-		};
+		let target = Arc::clone(&target);
 		// UIKit invokes the completion handler on an arbitrary queue.
-		dispatch2::DispatchQueue::main().exec_async(dispatch);
+		DispatchQueue::main().exec_async(move || {
+			if let Some(mtm) = MainThreadMarker::new()
+				&& let Some(view) = target.get(mtm).load()
+			{
+				view.dispatch(Event::AppIconFinished { active: active_alternate_icon(), error });
+			}
+		});
 	});
 	// SAFETY: `setAlternateIconName:completionHandler:` accepts a nullable
 	// `NSString*` and a completion block taking `NSError * _Nullable`.

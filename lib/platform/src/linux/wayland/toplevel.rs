@@ -876,7 +876,7 @@ impl Toplevel {
 
 	/// Whether this toplevel supports runtime icon overrides (an XDG toplevel
 	/// on a compositor advertising `xdg_toplevel_icon_manager_v1` + `wl_shm`).
-	pub const fn supports_icon(&self) -> bool {
+	pub fn supports_icon(&self) -> bool {
 		matches!(self.role, Role::Xdg(_)) && self.wl.supports_toplevel_icon()
 	}
 

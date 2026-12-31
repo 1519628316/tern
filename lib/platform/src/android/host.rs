@@ -12,9 +12,12 @@ use std::{
 };
 
 use android_activity::{AndroidAppWaker, WindowManagerFlags};
-use jni::{jni_sig, jni_str, objects::JValue};
+use jni::{
+	jni_sig, jni_str,
+	objects::{JString, JValue},
+};
 
-use super::{State, haptics, ime::on_ui_thread, now};
+use super::{IconRefusal, State, haptics, ime::on_ui_thread, now};
 #[cfg(feature = "share")]
 use crate::ShareData;
 #[cfg(feature = "tray")]
@@ -880,14 +883,43 @@ impl Host {
 	}
 
 	/// Switches the active launcher `<activity-alias>` via
-	/// `StencilActivity.setAppIcon`.
+	/// `StencilActivity.setAppIcon`; a refusal arrives as
+	/// [`Event::AppIconFinished`](crate::Event::AppIconFinished) with the icon
+	/// that stayed.
 	pub fn set_app_icon(&mut self, choice: Option<&crate::AppIconChoice>) {
-		let name = choice.and_then(|c| c.alternate).unwrap_or("").to_owned();
+		let name = choice.and_then(|c| c.alternate).unwrap_or("");
+		let refused = self.state.icon_refusals.0.clone();
+		let waker = self.state.activity.create_waker();
 		on_ui_thread(&self.state.activity, "set the app icon", move |env, activity| {
-			let jname = env.new_string(&name)?;
-			env.call_method(activity, jni_str!("setAppIcon"), jni_sig!("(Ljava/lang/String;)V"), &[
-				JValue::Object(&jname),
-			])?;
+			let name = env.new_string(name)?;
+			let error = env
+				.call_method(
+					activity,
+					jni_str!("setAppIcon"),
+					jni_sig!("(Ljava/lang/String;)Ljava/lang/String;"),
+					&[JValue::Object(&name)],
+				)?
+				.l()?;
+			if error.is_null() {
+				return Ok(());
+			}
+			let error = env.cast_local::<JString>(error)?.try_to_string(env)?;
+			let active = env
+				.call_method(
+					activity,
+					jni_str!("alternateAppIcon"),
+					jni_sig!("()Ljava/lang/String;"),
+					&[],
+				)?
+				.l()?;
+			let active = if active.is_null() {
+				None
+			} else {
+				Some(env.cast_local::<JString>(active)?.try_to_string(env)?)
+			};
+			if refused.send(IconRefusal { active, error }).is_ok() {
+				waker.wake();
+			}
 			Ok(())
 		});
 	}

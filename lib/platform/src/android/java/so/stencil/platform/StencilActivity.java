@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
+import android.content.pm.ResolveInfo;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -1387,58 +1388,78 @@ public final class StencilActivity extends NativeActivity {
     }
 
     /**
-     * Switches the active launcher {@code <activity-alias>} to {@code ".Launcher" + name}
-     * (or {@code ".LauncherDefault"} when {@code name} is empty). Discovers every
-     * launcher alias declared for this activity via {@link PackageManager} so the
-     * platform layer stays app-agnostic.
+     * The launcher {@code <activity-alias>}es declared for this activity, enabled or
+     * not, found through {@link PackageManager} so the platform layer stays app-agnostic.
      */
-    public void setAppIcon(String name) {
+    private ArrayList<ComponentName> launcherAliases() {
+        String pkg = getPackageName();
+        Intent query = new Intent(Intent.ACTION_MAIN);
+        query.addCategory(Intent.CATEGORY_LAUNCHER);
+        query.setPackage(pkg);
+        ArrayList<ComponentName> aliases = new ArrayList<>();
+        for (ResolveInfo info : getPackageManager()
+                .queryIntentActivities(query, PackageManager.MATCH_DISABLED_COMPONENTS)) {
+            if (info.activityInfo != null && info.activityInfo.name.startsWith(pkg + ".Launcher")) {
+                aliases.add(new ComponentName(pkg, info.activityInfo.name));
+            }
+        }
+        return aliases;
+    }
+
+    /**
+     * Switches the active launcher {@code <activity-alias>} to {@code ".Launcher" + name}
+     * (or {@code ".LauncherDefault"} when {@code name} is empty). Returns null once
+     * switched, else why it could not.
+     */
+    public String setAppIcon(String name) {
         try {
             PackageManager pm = getPackageManager();
             String pkg = getPackageName();
             String suffix = (name == null || name.isEmpty()) ? "Default" : name;
-            String wantClass = pkg + ".Launcher" + suffix;
-            Intent query = new Intent(Intent.ACTION_MAIN);
-            query.addCategory(Intent.CATEGORY_LAUNCHER);
-            query.setPackage(pkg);
-            int flags = PackageManager.MATCH_DISABLED_COMPONENTS | PackageManager.GET_ACTIVITIES;
-            java.util.List<android.content.pm.ResolveInfo> infos = pm.queryIntentActivities(query, flags);
-            boolean found = false;
-            for (android.content.pm.ResolveInfo info : infos) {
-                if (info.activityInfo != null && wantClass.equals(info.activityInfo.name)) {
-                    found = true;
-                    break;
-                }
+            ComponentName want = new ComponentName(pkg, pkg + ".Launcher" + suffix);
+            ArrayList<ComponentName> aliases = launcherAliases();
+            if (!aliases.contains(want)) {
+                return "no launcher alias named " + suffix;
             }
-            if (!found) {
-                return;
-            }
-            ComponentName want = new ComponentName(pkg, wantClass);
+            // The wanted alias first, so the launcher never sees none.
             if (pm.getComponentEnabledSetting(want) != PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
                 pm.setComponentEnabledSetting(
                         want,
                         PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                         PackageManager.DONT_KILL_APP);
             }
-            for (android.content.pm.ResolveInfo info : infos) {
-                if (info.activityInfo == null) {
-                    continue;
-                }
-                String cls = info.activityInfo.name;
-                if (!cls.startsWith(pkg + ".Launcher") || cls.equals(wantClass)) {
-                    continue;
-                }
-                ComponentName other = new ComponentName(pkg, cls);
-                if (pm.getComponentEnabledSetting(other) != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
+            for (ComponentName other : aliases) {
+                if (!other.equals(want)
+                        && pm.getComponentEnabledSetting(other)
+                                != PackageManager.COMPONENT_ENABLED_STATE_DISABLED) {
                     pm.setComponentEnabledSetting(
                             other,
                             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                             PackageManager.DONT_KILL_APP);
                 }
             }
+            return null;
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot switch launcher icon", e);
+            return e.toString();
         }
+    }
+
+    /** The name {@link #setAppIcon} switched to last, or null for the default icon. */
+    public String alternateAppIcon() {
+        PackageManager pm = getPackageManager();
+        String prefix = getPackageName() + ".Launcher";
+        for (ComponentName alias : launcherAliases()) {
+            // The manifest enables only the default alias, so an alternate is
+            // active only when it was enabled explicitly.
+            String name = alias.getClassName().substring(prefix.length());
+            if (!name.equals("Default")
+                    && pm.getComponentEnabledSetting(alias)
+                            == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return name;
+            }
+        }
+        return null;
     }
 
     /**

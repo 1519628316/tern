@@ -218,6 +218,14 @@ pub fn screen_dp() -> Option<ScreenDp> {
 	(smallest > 0 && width > 0 && height > 0).then_some(ScreenDp { smallest, width, height })
 }
 
+/// A launcher icon switch Android refused ([`Host::set_app_icon`]).
+struct IconRefusal {
+	/// The alternate icon that stayed (`None`: the app's default icon).
+	active: Option<String>,
+	/// Why the switch failed.
+	error:  String,
+}
+
 /// Values read from the activity's live `Resources` configuration.
 struct ActivityConfig {
 	/// `Configuration.densityDpi` (`0` is `DENSITY_DPI_UNDEFINED`).
@@ -352,6 +360,9 @@ pub(crate) struct State {
 	/// The push service's registration tokens, as Java reports them.
 	#[cfg(feature = "notifications")]
 	tokens:        push::Tokens,
+	/// The launcher icon switches Android refused, sent from the Java UI
+	/// thread.
+	icon_refusals: (flume::Sender<IconRefusal>, flume::Receiver<IconRefusal>),
 	/// The focused input's element id while text input is on.
 	text_input:    Cell<Option<u64>>,
 	/// The software keyboard is shown.
@@ -392,6 +403,7 @@ impl State {
 			clicks: notify::Clicks::new(&activity).expect("take Android's notification clicks"),
 			#[cfg(feature = "notifications")]
 			tokens: push::Tokens::new(&activity).expect("take Android's push tokens"),
+			icon_refusals: flume::unbounded(),
 			activity,
 			window: RefCell::new(None),
 			size: Cell::new(DSize::default()),
@@ -645,6 +657,7 @@ impl Looper {
 		self.picked();
 		#[cfg(feature = "share")]
 		self.shared();
+		self.icon_refused();
 		#[cfg(feature = "notifications")]
 		self.notification_clicks();
 		#[cfg(feature = "notifications")]
@@ -1068,6 +1081,13 @@ impl Looper {
 		while let Some((id, blobs)) = self.state.picker.next() {
 			let result = DialogResult::Open { files: Vec::new(), blobs };
 			self.dispatch(Event::Dialog { id, result });
+		}
+	}
+
+	/// Delivers the launcher icon switches Android refused.
+	fn icon_refused(&mut self) {
+		while let Ok(IconRefusal { active, error }) = self.state.icon_refusals.1.try_recv() {
+			self.dispatch(Event::AppIconFinished { active, error: Some(error) });
 		}
 	}
 

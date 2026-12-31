@@ -63,12 +63,14 @@ use super::{
 	super::touch::{self, Haptic},
 	TernPrefsModel, kit,
 };
+#[cfg(native)]
+use crate::settings::AppIconStyle;
 #[cfg(desktop)]
 use crate::settings::{BACKGROUND_FADE_MS_RANGE, BACKGROUND_INTERVAL_RANGE, BackgroundSource};
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		AppIconStyle, ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP, MAX_PADDING, MarkdownColors, Material, PaneHeaders, PileScope, PointerShape, ProgramSettings, ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, TabSorting, ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP, MAX_PADDING, MarkdownColors, Material, PaneHeaders, PileScope, PointerShape, ProgramSettings, ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, TabSorting, ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,
@@ -460,6 +462,12 @@ pub(crate) fn sync_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIco
 	super::with_model(doc, prefs, |m| {
 		m.settings.app_icon = style;
 	});
+	check_app_icon(doc, prefs, style);
+}
+
+/// Checks `style`'s tile in the mounted App icon picker, if it shows.
+#[cfg(native)]
+fn check_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIconStyle) {
 	let page = prefs.doc(doc);
 	if let Some(grid) = find(doc, page, "tn-ic") {
 		let want = style.slug();
@@ -484,19 +492,7 @@ fn pick_app_icon(doc: &mut Document, prefs: kit::Prefs, style: AppIconStyle) {
 		m.settings.app_icon = style;
 		changed
 	});
-	let page = prefs.doc(doc);
-	if let Some(grid) = find(doc, page, "tn-ic") {
-		let want = style.slug();
-		for tile in doc.children(grid).to_vec() {
-			let on = doc
-				.attr(tile, "data-icon")
-				.and_then(|v| v.text())
-				.is_some_and(|slug| slug == want);
-			doc.toggle_class(tile, "on", on);
-			doc.set_attr(tile, "aria-checked", on.to_string());
-		}
-		focus::rove(doc, grid);
-	}
+	check_app_icon(doc, prefs, style);
 	if !changed {
 		return;
 	}

@@ -523,10 +523,9 @@ pub enum Event {
 	#[cfg(feature = "share")]
 	ShareFinished(Option<String>),
 	/// A runtime app icon switch requested through
-	/// [`Host::set_app_icon`](crate::Host::set_app_icon) finished: `Ok(current)`
-	/// reports the active alternate icon name (`None`: primary bundled icon)
-	/// after the switch; `Err((current, message))` reports that the platform
-	/// rejected the switch and left `current` active (`None`: primary icon).
+	/// [`Host::set_app_icon`](crate::Host::set_app_icon) finished. iOS reports
+	/// every switch, Android only a refused one; elsewhere a switch takes
+	/// effect at once and this event never arrives.
 	AppIconFinished {
 		/// Active alternate icon name reported by the platform (`None`:
 		/// primary bundled icon).
