@@ -929,6 +929,36 @@ fn container_nested_breakpoints_settle_and_resize() {
 	assert_eq!(doc.nodes[child].style.computed.number(Property::Opacity), Some(1.));
 }
 
+/// A container whose own answer changes its width has no settled layout: a
+/// flush ends anyway, on the same answer each time, and the container goes
+/// on observing its size.
+#[test]
+fn container_query_that_resizes_its_container_ends_the_flush() {
+	// Matched, the item takes the column's second line and halves its width.
+	let mut doc = doc_with(
+		".column { display:flex; flex-flow:column wrap; height:100px; width:400px }
+		.first { height:50px }
+		.item { container-type:inline-size }
+		.leaf { height:10px }
+		@container (width > 250px) { .leaf { height:60px } }",
+	);
+	let body = doc.body();
+	let column = el(&mut doc, body, Tag::Div, "column");
+	el(&mut doc, column, Tag::Div, "first");
+	let item = el(&mut doc, column, Tag::Div, "item");
+	let leaf = el(&mut doc, item, Tag::Div, "leaf");
+	let height = |doc: &mut Document, width: &str| {
+		doc.set_style(column, width);
+		doc.update(doc.now);
+		assert!(!doc.needs_flush(), "nothing is left for the next frame");
+		doc.box_size(leaf).h
+	};
+	assert_eq!(height(&mut doc, "width:400px"), 10.);
+	assert_eq!(height(&mut doc, "width:420px"), 10., "resized, it ends on the same answer");
+	assert_eq!(height(&mut doc, "width:600px"), 60., "wide enough on a line of its own");
+	assert_eq!(height(&mut doc, "width:200px"), 10., "too narrow either way");
+}
+
 /// Hiding and showing a query container re-matches its contents only when a
 /// breakpoint they observe changed meanwhile, and they go on observing it.
 #[test]
