@@ -1745,8 +1745,15 @@ impl<D: Doc> DocWindow<D> {
 	/// and the next frame's request in step with what became of it. `now`:
 	/// its document time (ms).
 	fn present(&mut self, host: &mut Host, web: bool, now: f64, source: FrameSource) {
-		// A device lost since the frame drew takes no more work.
-		if self.device_lost() {
+		// A device lost since the frame drew takes no more work. The open
+		// setup scope may still refuse this window, and its question would
+		// close with it: `frame` reports once the scope passes.
+		let lost = if cfg!(windows) && matches!(self.setup, Setup::Pending) {
+			self.gpu.lost()
+		} else {
+			self.device_lost()
+		};
+		if lost {
 			return;
 		}
 		let Some(surface) = self.surface.as_mut() else {
@@ -1829,18 +1836,15 @@ impl<D: Doc> DocWindow<D> {
 		}
 	}
 
-	/// Stop drawing immediately. Only a surviving window can tell the app:
-	/// a Windows setup scope can still refuse one without a first present.
+	/// Whether the GPU device is lost; the first time its report is complete,
+	/// logs it and tells the app's GPU policy. The window stops drawing on a
+	/// lost device.
 	fn device_lost(&mut self) -> bool {
 		if self.loss_reported {
 			return true;
 		}
 		if !self.gpu.lost() {
 			return false;
-		}
-		#[cfg(windows)]
-		if !matches!(self.setup, Setup::Done) {
-			return true;
 		}
 		let reason = self.gpu.lost_reason();
 		// A courier stops the device before it asks the driver why. It wakes
@@ -3204,8 +3208,8 @@ mod loss_tests {
 		let scope = pending.setup_scope();
 		gpu.device.fail_d3d11_present();
 		pending_wake.try_recv().unwrap();
-		pending.wake(&mut secondary);
 		assert!(!pending.setup_ok(&mut secondary, scope));
+		pending.wake(&mut secondary);
 		survivor_wake.try_recv().unwrap();
 		survivor.wake(&mut primary);
 		assert_eq!((pending.doc.native_dialogs(), survivor.doc.native_dialogs()), (0, 1));
@@ -3242,13 +3246,15 @@ mod loss_tests {
 	}
 
 	#[test]
-	fn a_pending_frame_stops_without_reporting_loss() {
+	fn a_loss_before_the_first_present_still_offers_a_restart() {
 		let gpu = Rc::new(Gpu::d3d11_for_test());
 		let mut window = window(&gpu, &Rc::default());
 		gpu.device.fail_d3d11_present();
-		window.frame(&mut Host::for_test(), FrameTime { now: 0.0, target: 0.016 });
+		let mut host = Host::for_test();
+		window.frame(&mut host, FrameTime { now: 0.0, target: 0.016 });
 		assert!(window.device_lost());
-		assert!(window.doc.reports.is_empty());
+		assert_eq!(window.doc.reports.len(), 1);
+		assert_eq!(window.doc.native_dialogs(), 1);
 	}
 }
 
