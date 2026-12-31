@@ -573,9 +573,19 @@ pub fn text(kind: &str, value: &Value, chars: usize) -> String {
 				}
 				omitted(&mut out, value, &format!("{key}_more"), "rows");
 			}
-			if let Some(conflicts) = value["conflicts"].as_array() {
+			if let Some(conflicts) = value["conflicts"]["files"]
+				.as_array()
+				.or_else(|| value["conflicts"].as_array())
+			{
 				for path in conflicts {
 					let _ = writeln!(out, "!! {}", path.as_str().unwrap_or_default());
+				}
+			}
+			if let Some(active) = value["conflicts"]["active_file"].as_str() {
+				if let Some(unresolved) = value["conflicts"]["unresolved_hunks"].as_u64() {
+					let _ = writeln!(out, "Active conflict: {active} ({unresolved} unresolved)");
+				} else {
+					let _ = writeln!(out, "Active conflict: {active}");
 				}
 			}
 			omitted(&mut out, value, "conflicts_more", "rows");
@@ -906,5 +916,31 @@ mod tests {
 		assert!(text("file", &json!({"chars_clipped": true}), 100).contains("increase max_chars"));
 		assert_eq!(prefix("héllo", 2), "hé");
 		assert_eq!(prefix("héllo", 0), "");
+	}
+
+	#[test]
+	fn git_text_renders_structured_and_legacy_conflicts() {
+		let structured = json!({
+			"head": {"branch": "main", "oid": "abc1234"},
+			"conflicts": {
+				"count": 3,
+				"files": ["src/a.rs", "src/b.rs"],
+				"active_file": "src/a.rs",
+				"unresolved_hunks": 2,
+			},
+			"conflicts_more": 1,
+		});
+		let out = text("git", &structured, 1000);
+		assert!(out.contains("!! src/a.rs\n"));
+		assert!(out.contains("!! src/b.rs\n"));
+		assert!(out.contains("Active conflict: src/a.rs (2 unresolved)\n"));
+		assert!(out.contains("1 more; increase rows"));
+
+		let legacy = json!({
+			"head": {"branch": "main", "oid": "abc1234"},
+			"conflicts": ["src/legacy.rs"],
+		});
+		let legacy_out = text("git", &legacy, 1000);
+		assert!(legacy_out.contains("!! src/legacy.rs"));
 	}
 }

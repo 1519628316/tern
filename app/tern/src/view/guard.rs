@@ -106,6 +106,11 @@ pub fn close(app: &mut Tern, target: Target) -> Closing {
 	if super::notebook::guard_close(app, target) {
 		return Closing::Asking;
 	}
+	// Git inline editors with unsaved changes ask Save / Don't Save / Cancel
+	// first.
+	if super::git::editor::guard_close(app, target) {
+		return Closing::Asking;
+	}
 	let quitting = target == Target::Window && !super::windows::close_ends_sessions(app);
 	if let Some(running) = confirmation(app, target, quitting) {
 		super::ask::close(app, vec![target], &running);
@@ -158,7 +163,11 @@ pub fn close_tabs(app: &mut Tern, ids: &[u64]) -> Closing {
 	}
 	let targets: Vec<Target> = targets
 		.into_iter()
-		.filter(|&t| !super::sqlite::guard_close(app, t) && !super::notebook::guard_close(app, t))
+		.filter(|&t| {
+			!super::sqlite::guard_close(app, t)
+				&& !super::notebook::guard_close(app, t)
+				&& !super::git::editor::guard_close(app, t)
+		})
 		.collect();
 	if targets.is_empty() {
 		return Closing::Asking;

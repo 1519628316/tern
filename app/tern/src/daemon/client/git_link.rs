@@ -50,6 +50,60 @@ fn git_too_old(host: &str, to: &str) -> String {
 	format!("{}. {}", old.title, old.detail)
 }
 
+/// Whether `op` requires [`crate::daemon::wire::GIT_EXTENDED_OPS_LEVEL`].
+const fn is_extended_op(op: &stencil_git::ops::Op) -> bool {
+	use stencil_git::{model::PullMode, ops::Op};
+	matches!(
+		op,
+		Op::Pull(PullMode::Merge)
+			| Op::StashFiles { .. }
+			| Op::Deepen(_)
+			| Op::Unshallow
+			| Op::SubmoduleAdd { .. }
+			| Op::SubmoduleInit(_)
+			| Op::SubmoduleUpdate { .. }
+			| Op::SubmoduleSync(_)
+			| Op::WorktreeAdd { .. }
+			| Op::WorktreeLock { .. }
+			| Op::WorktreeUnlock(_)
+			| Op::WorktreePrune
+			| Op::WorktreeRemove { .. }
+	)
+}
+
+/// Whether `op` requires [`crate::daemon::wire::GIT_PARITY_OPS_LEVEL`].
+const fn is_parity_op(op: &stencil_git::ops::Op) -> bool {
+	use stencil_git::ops::Op;
+	matches!(
+		op,
+		Op::WorktreeRemoveWithBranch { .. }
+			| Op::FetchRemote(_)
+			| Op::EditRemote { .. }
+			| Op::SetUpstream { .. }
+			| Op::DeleteBranchBoth { .. }
+			| Op::PushTagAll(_)
+			| Op::DeleteTagRemote { .. }
+			| Op::DeleteTagAllRemotes(_)
+			| Op::AnnotateTag { .. }
+			| Op::EditStashMessage { .. }
+			| Op::CreateBranchFromStash { .. }
+			| Op::DropCommits(_)
+			| Op::SubmoduleDiscard(_)
+			| Op::SubmoduleRemove(_)
+			| Op::ApplyPatch(_)
+			| Op::DeleteFiles(_)
+			| Op::IgnoreMany(_)
+			| Op::MergeInto { .. }
+			| Op::RestoreFilesFromCommit { .. }
+			| Op::UnstageAndDiscard(_)
+			| Op::MarkConflicted(_)
+			| Op::SubmoduleEditUrl { .. }
+			| Op::SubmoduleCommit { .. }
+			| Op::Undo(stencil_git::model::Record::Discard { .. })
+			| Op::Redo(stencil_git::model::Record::Discard { .. })
+	)
+}
+
 /// What a [`GitSession`] shares with the reader.
 #[derive(Debug)]
 pub(super) struct GitTrack {
@@ -68,6 +122,8 @@ pub(super) struct GitTrackState {
 	events:           VecDeque<(u64, Event)>,
 	/// Its call settings (the last `Job::Configure` since the open).
 	config:           stencil_git::GitConfig,
+	/// Its graph ref visibility (initial or last `Job::SetVisibility`).
+	visibility:       stencil_git::model::RefVisibility,
 	/// Commits its snapshots read (the last `Job::Snapshot`'s limit): a
 	/// reopened engine starts there, so history paged in stays.
 	limit:            usize,
@@ -76,6 +132,10 @@ pub(super) struct GitTrackState {
 	opened:           Option<u64>,
 	/// Mutations in flight by ticket.
 	ops:              HashMap<u64, stencil_git::ops::Op>,
+	/// Per-file text encoding overrides applied on this engine (re-sent on
+	/// reopen; `Job::SetFileEncoding` produces no reply event so it must not
+	/// accumulate in `reads`).
+	file_encodings:   BTreeMap<String, stencil_git::Encoding>,
 	/// Reads in flight by ticket (answered once their last event came),
 	/// asked again after a reconnect but snapshots and refreshes (the
 	/// reopen reads a snapshot).
@@ -84,21 +144,28 @@ pub(super) struct GitTrackState {
 
 impl GitTrack {
 	/// The request that (re)starts its engine from `state`, once opened.
-	pub(super) fn open(&self, state: &GitTrackState) -> Option<GitRequest> {
+	/// `visibility` is included only when the daemon supports
+	/// [`wire::GIT_VISIBILITY_LEVEL`].
+	pub(super) fn open(&self, state: &GitTrackState, visibility: bool) -> Option<GitRequest> {
 		let ticket = state.opened?;
 		Some(GitRequest::Open {
 			root: self.root.clone(),
 			config: state.config.clone(),
 			ticket,
 			limit: state.limit,
+			visibility: if visibility {
+				state.visibility.clone()
+			} else {
+				stencil_git::model::RefVisibility::default()
+			},
 		})
 	}
 
 	/// The answer to `job` when the daemon runs it not (`runs` tells whether
 	/// the daemon passes a [`Shared`] level check): staging units, stored
-	/// files and review sources are "too old" (it would drop them
-	/// unanswered), diff previews unsupported (the asker shows what it
-	/// knows, with no error).
+	/// files, review sources and ref visibility filters are "too old" (it
+	/// would drop them unanswered), diff previews unsupported (the asker
+	/// shows what it knows, with no error).
 	fn refusal(&self, job: &Job, runs: impl Fn(fn(&Shared) -> bool) -> bool) -> Option<Event> {
 		match job {
 			Job::StageUnits { .. } if !runs(Shared::runs_git_host) => {
@@ -118,6 +185,98 @@ impl GitTrack {
 				let what = std::borrow::Cow::Borrowed("review");
 				Some(Event::Failed { what, error })
 			},
+			Job::OpWithAuth { op, .. } if !runs(Shared::runs_git_safety_ops) => {
+				let why = git_too_old(&self.host, "retry git operations with credentials there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_safety_ops)
+					&& matches!(op, stencil_git::ops::Op::InitialCommit { .. }) =>
+			{
+				let why = git_too_old(&self.host, "create an initial commit there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_safety_ops)
+					&& matches!(op, stencil_git::ops::Op::Maintenance) =>
+			{
+				let why = git_too_old(&self.host, "run repository maintenance there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::SetVisibility(_) if !runs(Shared::runs_git_visibility) => {
+				let error = git_too_old(&self.host, "filter or pin refs in the git graph there");
+				let what = std::borrow::Cow::Borrowed("visibility");
+				Some(Event::Failed { what, error })
+			},
+			Job::CommitStats { .. } if !runs(Shared::runs_git_commit_stats) => {
+				let error = git_too_old(&self.host, "read commit diffstats there");
+				let what = std::borrow::Cow::Borrowed("commit stats");
+				Some(Event::Failed { what, error })
+			},
+			Job::RebasePlan { .. } if !runs(Shared::runs_git_rebase) => {
+				let why = git_too_old(&self.host, "use interactive rebase there");
+				Some(Event::RebasePlan(Err(why)))
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_rebase)
+					&& matches!(
+						op,
+						stencil_git::ops::Op::RewordCommit { .. }
+							| stencil_git::ops::Op::InteractiveRebase { .. }
+							| stencil_git::ops::Op::InteractiveCherryPick { .. }
+					) =>
+			{
+				let why = git_too_old(&self.host, "use interactive rebase there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::MergeConflict { .. } if !runs(Shared::runs_git_merge) => {
+				let error = git_too_old(&self.host, "resolve merge conflicts there");
+				let what = std::borrow::Cow::Borrowed("merge conflict");
+				Some(Event::Failed { what, error })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_merge)
+					&& matches!(
+						op,
+						stencil_git::ops::Op::Skip
+							| stencil_git::ops::Op::SaveConflictResolution { .. }
+							| stencil_git::ops::Op::TakeConflictSide { .. }
+							| stencil_git::ops::Op::MarkAllResolved
+					) =>
+			{
+				let why = git_too_old(&self.host, "resolve merge conflicts there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_refs)
+					&& matches!(
+						op,
+						stencil_git::ops::Op::StashDropMany(_) | stencil_git::ops::Op::PushBranch { .. }
+					) =>
+			{
+				let to = match op {
+					stencil_git::ops::Op::StashDropMany(_) => "drop multiple stashes there",
+					stencil_git::ops::Op::PushBranch { .. } => "push a branch to another remote there",
+					_ => "run this git operation there",
+				};
+				let result = Err(git_too_old(&self.host, to));
+				Some(Event::Done { op: op.clone(), result })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_extended_ops) && is_extended_op(op) =>
+			{
+				let why = git_too_old(&self.host, "run that git operation there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::Op(op) | Job::OpWithAuth { op, .. }
+				if !runs(Shared::runs_git_parity_ops) && is_parity_op(op) =>
+			{
+				let why = git_too_old(&self.host, "run that git operation there");
+				Some(Event::Done { op: op.clone(), result: Err(why) })
+			},
+			Job::VerifySignature { id } if !runs(Shared::runs_git_parity_ops) => {
+				Some(Event::Signature { id: id.clone(), signature: None })
+			},
 			_ => None,
 		}
 	}
@@ -135,13 +294,21 @@ impl GitTrack {
 
 impl GitTrackState {
 	/// Notes read `job` in flight under `ticket`; a newer diff, detail,
-	/// file or whole-sides read replaces the older one (the engine drops it
-	/// unanswered), and a newer refresh the older ones (the engine answers
+	/// file, whole-sides or blame read replaces the older one (the engine drops
+	/// it unanswered), and a newer refresh the older ones (the engine answers
 	/// only the newest of those queued together, and the newest reads what
 	/// an older one would).
 	fn read(&mut self, ticket: u64, job: &Job) {
 		match job {
-			Job::Diff(_) | Job::Detail { .. } | Job::File(_) | Job::WholeSides(_) | Job::Refresh => {
+			Job::Diff(_)
+			| Job::Detail { .. }
+			| Job::File(_)
+			| Job::WholeSides(_)
+			| Job::Blame { .. }
+			| Job::MergeConflict { .. }
+			| Job::VerifySignature { .. }
+			| Job::Refresh
+			| Job::SetVisibility(_) => {
 				let kind = std::mem::discriminant(job);
 				self
 					.reads
@@ -154,12 +321,13 @@ impl GitTrackState {
 	}
 
 	/// The reads to ask again of its reopened engine, oldest first: the
-	/// reopen reads a whole snapshot at the history limit, which answers
-	/// every snapshot and refresh in flight, so those are retired.
+	/// reopen reads a whole snapshot at the history limit and current
+	/// visibility, which answers every snapshot, refresh and visibility
+	/// change in flight, so those are retired.
 	fn replay(&mut self) -> Vec<(u64, Job)> {
-		self
-			.reads
-			.retain(|_, job| !matches!(job, Job::Snapshot { .. } | Job::Refresh));
+		self.reads.retain(|_, job| {
+			!matches!(job, Job::Snapshot { .. } | Job::Refresh | Job::SetVisibility(_))
+		});
 		self
 			.reads
 			.iter()
@@ -390,12 +558,19 @@ impl GitLine {
 		if !shared.runs_git() {
 			return;
 		}
+		let runs_vis = shared.runs_git_visibility();
 		for (&id, track) in &state.tracks {
 			let mut kept = track.state.lock();
-			let Some(open) = track.open(&kept) else {
+			let Some(open) = track.open(&kept, runs_vis) else {
 				continue;
 			};
 			self.send(&state, id, &open);
+			for (path, &encoding) in &kept.file_encodings {
+				self.send(&state, id, &GitRequest::Job {
+					ticket: 0,
+					job:    Job::SetFileEncoding { path: path.clone(), encoding: Some(encoding) },
+				});
+			}
 			for (ticket, job) in kept.replay() {
 				// A daemon of an older build now may read no staging units,
 				// stored files, diff previews or review sources.
@@ -620,6 +795,7 @@ impl stencil_git::repos::Link for GitLink {
 		&self,
 		root: &Path,
 		config: stencil_git::GitConfig,
+		visibility: stencil_git::model::RefVisibility,
 	) -> Box<dyn stencil_git::worker::Engine> {
 		let id = self.line.id();
 		let track = Arc::new(GitTrack {
@@ -628,9 +804,11 @@ impl stencil_git::repos::Link for GitLink {
 			state: Mutex::new(GitTrackState {
 				events: VecDeque::new(),
 				config,
+				visibility,
 				limit: stencil_git::worker::DEFAULT_LIMIT,
 				opened: None,
 				ops: HashMap::default(),
+				file_encodings: BTreeMap::new(),
 				reads: BTreeMap::new(),
 			}),
 		});
@@ -660,6 +838,16 @@ impl stencil_git::repos::Link for GitLink {
 		{
 			drop(state);
 			done(Err(git_too_old(&self.host, "create repositories there")));
+			return;
+		}
+		if matches!(how, stencil_git::repos::Create::Clone { depth: Some(_), .. })
+			&& !state
+				.conn
+				.upgrade()
+				.is_some_and(|shared| shared.runs_git_extended_ops())
+		{
+			drop(state);
+			done(Err(git_too_old(&self.host, "create shallow clones there")));
 			return;
 		}
 		let id = self.line.id();
@@ -769,15 +957,20 @@ impl stencil_git::worker::Engine for GitSession {
 			match job {
 				Job::Open => {
 					track.opened = Some(ticket);
-					match self.track.open(&track) {
+					let runs_vis = line
+						.conn
+						.upgrade()
+						.is_some_and(|shared| shared.runs_git_visibility());
+					match self.track.open(&track, runs_vis) {
 						Some(open) => open,
 						None => return ticket,
 					}
 				},
 				job => {
 					// A daemon of an older build reads no staging units,
-					// stored files, diff previews or review sources (the
-					// reopen asks one reached meanwhile).
+					// stored files, diff previews, review sources or
+					// visibility filters (the reopen asks one reached
+					// meanwhile).
 					let runs = |check: fn(&Shared) -> bool| {
 						line.conn.upgrade().is_some_and(|shared| check(&shared))
 					};
@@ -789,15 +982,23 @@ impl stencil_git::worker::Engine for GitSession {
 					}
 					match &job {
 						// Its answer could never come while the link is down.
-						Job::Op(op) if line.down => {
+						Job::Op(op) | Job::OpWithAuth { op, .. } if line.down => {
 							let (op, result) = (op.clone(), Err(GIT_LOST.to_owned()));
 							track.events.push_back((ticket, Event::Done { op, result }));
 							return ticket;
 						},
-						Job::Op(op) => {
+						Job::Op(op) | Job::OpWithAuth { op, .. } => {
 							track.ops.insert(ticket, op.clone());
 						},
 						Job::Configure(config) => track.config = config.clone(),
+						Job::SetVisibility(vis) => track.visibility = (**vis).clone(),
+						Job::SetFileEncoding { path, encoding } => {
+							if let Some(encoding) = encoding {
+								track.file_encodings.insert(path.clone(), *encoding);
+							} else {
+								track.file_encodings.remove(path);
+							}
+						},
 						read => track.read(ticket, read),
 					}
 					GitRequest::Job { ticket, job }

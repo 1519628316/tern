@@ -212,6 +212,7 @@ pub mod sessworld;
 #[cfg(native)]
 pub mod share_logs;
 pub mod shell;
+pub mod shortcuts;
 pub mod sidebar;
 mod sidebar_feedback;
 pub mod softkeys;
@@ -534,6 +535,8 @@ pub struct Tern {
 	pub hosts:                hosts::Hosts,
 	/// The preferences page.
 	pub prefs:                prefs::Prefs,
+	/// The keyboard shortcuts cheatsheet modal (`Cmd+/`).
+	pub shortcuts:            shortcuts::Shortcuts,
 	/// The Files pane (the file tree).
 	pub tree:                 files::TreeView,
 	/// The Agent Inspector's column beside the stage.
@@ -769,6 +772,8 @@ pub struct Input {
 	/// The pane whose grid's input field shows its composer to the host's
 	/// text system ([`composer::publish`]).
 	pub host_text:  Option<u64>,
+	/// Whether the keydown currently being dispatched is a host auto-repeat.
+	pub key_repeat: bool,
 }
 
 /// Window services and frame deadlines shared by the mounted views.
@@ -966,9 +971,10 @@ impl Tern {
 			history: term_history::History::default(),
 			launch: window::Launch::default(),
 			wakes: ViewWakes::default(),
-			sessions: sessions::Sessions::default(),
+			sessions: sessions::Sessions,
 			hosts: hosts::Hosts::default(),
 			prefs: prefs::Prefs::default(),
+			shortcuts: shortcuts::Shortcuts::default(),
 			tree: files::TreeView::default(),
 			insp_dock: inspector_dock::Dock::default(),
 			bar: stencil_window::Menus::default(),

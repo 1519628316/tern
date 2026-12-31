@@ -68,6 +68,19 @@ versions (`src/changelog.rs`).
 - Right-click a session heading, a tab or empty space in the sidebar to start a new session
 - Drag a parked pane, or a block by its grip, onto empty space in the tab bar, or in side tabs grouped by session, to give it a new tab in that session
 
+#### Git
+
+- Inline git blame in diff, file, and history views, plus File History with commit navigation and graph jump
+- **Commit composer**: GPG signing, skip-hooks, co-author completion, template prefill, and subject-length guidance
+- **Graph navigation & shortcuts**: branch-aware commit stepping, Undo/Redo with reflog previews, and a Keyboard Shortcuts modal
+- **Graph layout**: customizable columns, author and search filters, compact density, inline stashes, minimap, and ref drag-and-drop
+- **Diff & inline editing**: Hunk, Inline, and Split views, one-click line staging, regex find, external diff, and inline file editing
+- **Signatures & repo safety**: GPG/SSH signature badges, commit hover previews, trust and init prompts, auto-stash, and repo maintenance
+- **Visual interactive rebase**: drag-and-drop commit reordering, Pick/Reword/Squash/Drop actions, inline rewording, and cherry-pick
+- **3-way merge conflict resolver**: side-by-side Ours and Theirs panes over a live editable output, with external merge tool support
+- **Refs sidebar & desktop menus**: fuzzy ref filter, branch and stash multi-select, rich context menus, and bottom-docked inspector
+- **Agent & PR bridge**: send pull requests to an agent, view inline diff annotations, and query Git or GitHub from scripts
+
 #### Browser blocks
 
 - **Tern for localhost**: Settings › General › Links › Open web links in can open `localhost` links in Tern and every other site in your default browser
