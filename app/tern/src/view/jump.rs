@@ -185,6 +185,13 @@ pub fn follow(app: &mut Tern, pane: u64, url: &str) -> bool {
 		return true;
 	};
 	let host = hosts::host_of(pane);
+	// Its host is known here; names, which `open` goes by, can repeat.
+	if link.host.is_none()
+		&& let Some(place) = link.target.live(&app.session, host)
+	{
+		place.go(app);
+		return true;
+	}
 	if link.host.is_none() && host != LOCAL {
 		link.host = app.session.host(host).map(|h| h.name.clone());
 	}
