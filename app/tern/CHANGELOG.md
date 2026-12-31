@@ -171,6 +171,7 @@ versions (`src/changelog.rs`).
 - A TikZ drawing could crash Tern when a label style kept adding labels to itself
 - Opening a USD model with instances that referred back to themselves could crash the viewer
 - A VRML shape with coordinates too large to draw could crash Tern instead of leaving the rest of the model visible
+- Split and other rows with buttons line up with the rest of their menu when it has a checkable item, like Keep pane awake
 
 #### omp & agent chats
 
