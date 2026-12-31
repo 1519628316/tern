@@ -314,7 +314,7 @@ final class LiveUpdate {
                         labels.get("allow", 0)));
                 if (state.askInfo != null && state.askInfo.scopes) {
                     builder.addAction(answer(context, grant, state.ask, "allow-session",
-                            labels.get("allow_session", 0));
+                            labels.get("allow_session", 0)));
                 }
                 builder.addAction(answer(context, grant, state.ask, "deny",
                         labels.get("deny", 0)));

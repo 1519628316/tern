@@ -907,9 +907,6 @@ impl PdfView {
 			);
 			self.shown_zoom_text.clear();
 			self.sync_toolbar_readouts(ui);
-			if self.locked {
-				self.show_password_prompt(ui, false);
-			}
 		}
 
 		// 0. Settle live GPU preview zoom once its debounce window elapses.
