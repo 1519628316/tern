@@ -67,6 +67,9 @@ const SIGNATURE_CACHE_LIMIT: usize = 512;
 /// stepping back and forth across commits avoids redundant worker round-trips.
 const DETAIL_CACHE_LIMIT: usize = 128;
 
+/// The most changed files of a [`CommitDetail`] worth keeping in that cache.
+const DETAIL_CACHE_FILES: usize = 2_000;
+
 /// Maximum per-commit diffstats entries kept in [`CommitStatsCache`].
 pub const COMMIT_STATS_CACHE_LIMIT: usize = 4_096;
 
@@ -1200,10 +1203,9 @@ pub struct RepoSession {
 	/// Commit ids whose diffstats batch failed (skipped until snapshot/reload).
 	stats_failed: HashSet<Oid>,
 	/// Set when the host daemon is too old to serve [`Job::CommitStats`].
-	stats_unsupported: bool,
-	/// Set when [`RefVisibility::pinned_branch`] was updated in memory without
-	/// submitting [`Job::SetVisibility`], so incoming snapshots reapply the pin.
-	pin_dirty: bool,
+	stats_unsupported:     bool,
+	/// That the host daemon is too old to serve [`Job::Blame`] was shown.
+	blame_noted:           bool,
 	/// Graph row the view should scroll to next (taken by the view).
 	pub reveal: Option<usize>,
 	/// The commit composer.
@@ -1287,7 +1289,7 @@ pub struct RepoSession {
 	signatures: FastHashMap<Oid, Option<Signature>>,
 	/// Bounded cache of immutable [`CommitDetail`] snapshots for instant
 	/// back/forward and arrow-key revisiting.
-	detail_cache: FastHashMap<Oid, Rc<CommitDetail>>,
+	detail_cache:          FastHashMap<Oid, Rc<CommitDetail>>,
 	/// Structured dubious-ownership error when git refused to read this
 	/// repository (`safe.directory`).
 	pub untrusted: Option<UntrustedRepo>,
@@ -1415,7 +1417,7 @@ impl RepoSession {
 			stats_batches: HashMap::default(),
 			stats_failed: HashSet::default(),
 			stats_unsupported: false,
-			pin_dirty: false,
+			blame_noted: false,
 			reveal: None,
 			composer: Composer::default(),
 			checked: BTreeSet::new(),
@@ -1533,24 +1535,7 @@ impl RepoSession {
 		if self.visibility == visibility {
 			return;
 		}
-		if self.visibility.same_filter(&visibility) {
-			self.visibility.pinned_branch = visibility.pinned_branch;
-			self.pin_dirty = true;
-			if !self.snap.commits.is_empty() {
-				let pinned_oid = self
-					.visibility
-					.pinned_oid(&self.snap.head, &self.snap.branches, &self.snap.tags)
-					.map(str::to_owned);
-				let snap = Rc::make_mut(&mut self.snap);
-				snap.layout =
-					crate::graph::layout_with_pin(&snap.commits, pinned_oid.as_deref(), snap.head.oid());
-				self.history += 1;
-			}
-			self.touch();
-			return;
-		}
 		self.visibility = visibility.clone();
-		self.pin_dirty = false;
 		self.tickets.snapshot = self.worker.submit(Job::SetVisibility(Box::new(visibility)));
 		self.touch();
 	}
@@ -1712,22 +1697,11 @@ impl RepoSession {
 			self.read_landed(true);
 		}
 		match event {
-			Event::Snapshot(mut snap) => {
+			Event::Snapshot(snap) => {
 				// A reconnect replays Open with its original ticket. Never
 				// replace live status with a preview, even under the same ticket.
 				if snap.provisional && (self.ready || ticket < self.tickets.snapshot) {
 					return None;
-				}
-				if self.pin_dirty && !snap.commits.is_empty() {
-					let pinned_oid = self
-						.visibility
-						.pinned_oid(&snap.head, &snap.branches, &snap.tags)
-						.map(str::to_owned);
-					snap.layout = crate::graph::layout_with_pin(
-						&snap.commits,
-						pinned_oid.as_deref(),
-						snap.head.oid(),
-					);
 				}
 				tracing::debug!(
 					ticket,
@@ -1826,12 +1800,15 @@ impl RepoSession {
 					}
 				}
 				let rc: Rc<CommitDetail> = Rc::from(detail);
-				if self.detail_cache.len() >= DETAIL_CACHE_LIMIT
-					&& !self.detail_cache.contains_key(&rc.id)
-				{
-					self.detail_cache.clear();
+				// A whole tree or a huge change is read again rather than kept.
+				if rc.tree.is_none() && rc.files.len() <= DETAIL_CACHE_FILES {
+					if self.detail_cache.len() >= DETAIL_CACHE_LIMIT
+						&& !self.detail_cache.contains_key(&rc.id)
+					{
+						self.detail_cache.clear();
+					}
+					self.detail_cache.insert(rc.id.clone(), Rc::clone(&rc));
 				}
-				self.detail_cache.insert(rc.id.clone(), Rc::clone(&rc));
 				self.detail = Some(rc);
 			},
 			Event::Range(range) => {
@@ -2864,7 +2841,13 @@ impl RepoSession {
 						.as_deref()
 						.and_then(pos)
 						.unwrap_or(anchor_idx);
-					let current: Vec<usize> = ids.iter().filter_map(|i| pos(i)).collect();
+					let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
+					let current: Vec<usize> = visible
+						.iter()
+						.enumerate()
+						.filter(|&(_, &i)| chosen.contains(self.snap.commits[i].id.as_str()))
+						.map(|(at, _)| at)
+						.collect();
 					shift_select_indices(&current, anchor_idx, last_idx, target_idx)
 						.into_iter()
 						.filter_map(|v_idx| visible.get(v_idx).and_then(|&ci| self.snap.commits.get(ci)))
@@ -2879,7 +2862,15 @@ impl RepoSession {
 						.as_deref()
 						.and_then(index)
 						.unwrap_or(anchor_idx);
-					let current: Vec<usize> = ids.iter().filter_map(|i| index(i)).collect();
+					let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
+					let current: Vec<usize> = self
+						.snap
+						.commits
+						.iter()
+						.enumerate()
+						.filter(|(_, c)| chosen.contains(c.id.as_str()))
+						.map(|(at, _)| at)
+						.collect();
 					shift_select_indices(&current, anchor_idx, last_idx, target_idx)
 						.into_iter()
 						.filter_map(|i| self.snap.commits.get(i).map(|c| c.id.clone()))
@@ -2916,7 +2907,7 @@ impl RepoSession {
 					None
 				} else {
 					ids.push(id.to_owned());
-					ids.sort_by_key(|i| index(i).unwrap_or(usize::MAX));
+					ids.sort_by_cached_key(|i| index(i).unwrap_or(usize::MAX));
 					Some(ids)
 				}
 			},
@@ -2966,19 +2957,12 @@ impl RepoSession {
 		if ids.len() < 2 {
 			return false;
 		}
-		let mut prev: Option<usize> = None;
-		for id in ids {
-			let Some(at) = self.snap.commits.iter().position(|c| &c.id == id) else {
-				return false;
-			};
-			if let Some(p) = prev
-				&& at != p + 1
-			{
-				return false;
-			}
-			prev = Some(at);
-		}
-		true
+		let commits = &self.snap.commits;
+		commits
+			.iter()
+			.position(|c| c.id == ids[0])
+			.and_then(|at| commits.get(at..at + ids.len()))
+			.is_some_and(|run| run.iter().zip(ids).all(|(c, id)| c.id == *id))
 	}
 
 	/// Whether `ids` (newest first) form a linear non-merge chain ending at
@@ -3446,11 +3430,7 @@ impl RepoSession {
 		if !self.author_filter.is_empty() {
 			let commits = &self.snap.commits;
 			let filter = &self.author_filter;
-			hits.retain(|&idx| {
-				commits
-					.get(idx)
-					.is_some_and(|c| filter.contains(&author_key(c)))
-			});
+			hits.retain(|&idx| commits.get(idx).is_some_and(|c| graph::is_by(filter, c)));
 		}
 		search.hits = hits;
 		search.cur = search.cur.min(search.hits.len().saturating_sub(1));
@@ -7609,17 +7589,9 @@ mod tests {
 		assert!(s.jump_pinned());
 		assert_eq!(s.sel.commit(), Some("a"));
 		assert_eq!(s.reveal, Some(1));
-		// Pin-only change updates in memory without submitting a git reload.
-		assert!(
-			!script
-				.0
-				.jobs
-				.borrow()
-				.iter()
-				.any(|job| matches!(job, Job::SetVisibility(_)))
-		);
-		// Changing a rev-walk filter submits Job::SetVisibility.
-		let filtered = RefVisibility { exclude_tags: true, ..vis };
+		// The worker lays the graph out again, by the pin as by a filter.
+		let filtered = RefVisibility { exclude_tags: true, ..vis.clone() };
+		assert!(matches!(script.0.jobs.borrow().last(), Some(Job::SetVisibility(v)) if **v == vis));
 		s.set_visibility(filtered.clone());
 		assert!(
 			script

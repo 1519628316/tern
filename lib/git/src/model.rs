@@ -1907,20 +1907,6 @@ impl RefVisibility {
 		!self.is_active()
 	}
 
-	/// Whether `self` and `other` have identical rev-walk filter settings
-	/// (every field except [`Self::pinned_branch`]).
-	#[must_use]
-	pub fn same_filter(&self, other: &Self) -> bool {
-		self.exclude_heads == other.exclude_heads
-			&& self.exclude_remotes == other.exclude_remotes
-			&& self.exclude_tags == other.exclude_tags
-			&& self.exclude_refs == other.exclude_refs
-			&& self.exclude_remotes_by_name == other.exclude_remotes_by_name
-			&& self.solo_refs == other.solo_refs
-			&& self.solo_remotes == other.solo_remotes
-			&& self.smart_branches == other.smart_branches
-	}
-
 	/// Whether `full_name` (or its `remote`) is explicitly soloed.
 	pub fn is_ref_soloed(&self, full_name: &str, remote: Option<&str>) -> bool {
 		self.solo_refs.iter().any(|r| r == full_name)

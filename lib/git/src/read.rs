@@ -39,7 +39,6 @@
 //! 0.6 s); in large worktrees `status --untracked-files=all` dominates.
 
 use std::{
-	cell::RefCell,
 	fmt::Write as _,
 	fs,
 	io::{Read as _, Seek as _, SeekFrom},
@@ -391,48 +390,22 @@ fn raw_commit_has_signature_header(data: &[u8]) -> bool {
 /// header (`Some(true)` / `Some(false)`), or `None` if the object cannot be
 /// inspected directly.
 ///
-/// Reuses a thread-local cached [`gix::Repository`] keyed by resolved git
-/// directory instead of calling `gix::open` on every commit.
+/// Opens the repository each time: a handle kept open maps its packs, which
+/// Windows then lets no `git gc` replace.
 fn commit_has_signature_header(repo: &Repo, id: &str) -> Option<bool> {
 	let git_dir = resolve_git_dir(&repo.root)?;
-	thread_local! {
-		static CACHED_GIX: RefCell<Option<(PathBuf, gix::Repository)>> = const { RefCell::new(None) };
-	}
-	let open_gix = |dir: &Path| {
-		gix::open::Options::isolated()
-			.with(gix::sec::Trust::Full)
-			.open_path_as_is(true)
-			.open(dir)
-			.ok()
-			.map(|r| r.to_thread_local())
+	let gix_repo = gix::open::Options::isolated()
+		.with(gix::sec::Trust::Full)
+		.open_path_as_is(true)
+		.open(git_dir)
+		.ok()?
+		.to_thread_local();
+	let oid = match gix::ObjectId::from_hex(id.as_bytes()) {
+		Ok(oid) => oid,
+		Err(_) => gix_repo.rev_parse_single(id).ok()?.detach(),
 	};
-	CACHED_GIX.with(|slot| {
-		let mut slot = slot.borrow_mut();
-		if slot.as_ref().is_none_or(|(dir, _)| *dir != git_dir) {
-			let opened = open_gix(&git_dir)?;
-			*slot = Some((git_dir.clone(), opened));
-		}
-		let check_commit = |gix_repo: &gix::Repository| -> Option<bool> {
-			let oid = match gix::ObjectId::from_hex(id.as_bytes()) {
-				Ok(oid) => oid,
-				Err(_) => gix_repo.rev_parse_single(id).ok()?.detach(),
-			};
-			let obj = gix_repo.find_object(oid).ok()?;
-			if obj.kind != gix::objs::Kind::Commit {
-				return None;
-			}
-			Some(raw_commit_has_signature_header(&obj.data))
-		};
-		if let Some(has_sig) = slot.as_ref().and_then(|(_, r)| check_commit(r)) {
-			return Some(has_sig);
-		}
-		// Refresh the handle once in case new packfiles/objects arrived
-		// since it was cached.
-		let reopened = open_gix(&git_dir)?;
-		*slot = Some((git_dir, reopened));
-		let (_, gix_repo) = slot.as_ref()?;
-		check_commit(gix_repo)
-	})
+	let object = gix_repo.find_object(oid).ok()?;
+	(object.kind == gix::objs::Kind::Commit).then(|| raw_commit_has_signature_header(&object.data))
 }
 
 /// Verifies a commit's cryptographic signature (GPG / SSH) off the critical

@@ -558,6 +558,19 @@ pub fn author_key(commit: &Commit) -> String {
 	identity(commit).trim().to_lowercase()
 }
 
+/// Whether `authors` (keys as [`author_key`] makes them) has `commit`'s.
+pub fn is_by<S: std::hash::BuildHasher>(
+	authors: &std::collections::HashSet<String, S>,
+	commit: &Commit,
+) -> bool {
+	let id = identity(commit).trim();
+	if id.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+		authors.contains(id)
+	} else {
+		authors.contains(&id.to_lowercase())
+	}
+}
+
 /// Unique authors across `commits`, sorted by commit count descending then
 /// name ascending (case-insensitive).
 pub fn unique_authors(commits: &[Commit]) -> Vec<AuthorEntry> {
@@ -618,7 +631,7 @@ pub fn visible_commit_indices<S: std::hash::BuildHasher>(
 		.iter()
 		.enumerate()
 		.filter(|(idx, commit)| {
-			if filter_authors && !author_filter.contains(&author_key(commit)) {
+			if filter_authors && !is_by(author_filter, commit) {
 				return false;
 			}
 			if filter_search && search_hits.binary_search(idx).is_err() {
