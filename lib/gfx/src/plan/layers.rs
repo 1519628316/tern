@@ -286,7 +286,7 @@ impl Canvas {
 		}
 		// Where the layer's drawn items are read from: its cache entry, or
 		// the planning scratch of its depth.
-		let (out, atlas_origin, rect, [uw, uh], items_at, mut layer_complete, cached) =
+		let (out, atlas_origin, rect, [uw, uh], items_at, layer_complete, cached) =
 			if let Some(cache_hit) = cache_hit {
 				self.keep(sh, key);
 				let found = match cache_hit {
@@ -706,12 +706,7 @@ impl Canvas {
 			],
 			extra: [comp_uv[0], comp_uv[1], mask_base, mask_n],
 		};
-		let mut comp_emitted = true;
-		if sh.pipes.comp_state(layer.blend) != EffectState::Ready {
-			self.skip_effect(EffectState::Pending);
-			layer_complete = false;
-			comp_emitted = false;
-		} else if layer.blend.needs_destination() {
+		if layer.blend.needs_destination() {
 			self.plan_blend(cx, sh, parent, comp, layer.blend, shown);
 		} else {
 			self.push_comp(parent, comp, Pipe::Comp(layer.blend), shown);
@@ -753,7 +748,7 @@ impl Canvas {
 		}
 		// A slotted layer composited at the top level: a replay patches its
 		// opacity ([`Replay`]).
-		let site = top && parent.depth == 0 && !inline && layer.slot.is_some() && comp_emitted;
+		let site = top && parent.depth == 0 && !inline && layer.slot.is_some();
 		let graph_output = geom.graph_output;
 		let first = self.surfaces.items[parent.depth].len();
 		let inside = self.replay.hashes.len();

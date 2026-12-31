@@ -2149,22 +2149,6 @@ impl Pipelines {
 		EffectState::Ready
 	}
 
-	/// Whether the composites of `mode` are built ([`Later`]): `Pending` while
-	/// phase 2 of the warm-up still builds them.
-	pub(crate) fn comp_state(&self, mode: BlendMode) -> EffectState {
-		let ready = seldom(mode).is_none_or(|slot| {
-			std::iter::once(&self.base)
-				.chain(&self.msaa)
-				.chain(&self.drawables)
-				.all(|raster| raster.seldom[slot].ready().is_some())
-		});
-		if ready || !self.warming() {
-			EffectState::Ready
-		} else {
-			EffectState::Pending
-		}
-	}
-
 	/// Epoch bumped whenever a phase-2 pipeline finishes compiling in the
 	/// background.
 	#[cfg(native)]
