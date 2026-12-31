@@ -2205,6 +2205,10 @@
 				font-size: 16px;
 				color: var(--t1);
 			}
+			/* the suggestions are a group of their own, as far from the field as a section */
+			.pf-sec-t {
+				margin-top: 20px;
+			}
 			.pf-pick-s {
 				display: flex;
 				align-items: center;

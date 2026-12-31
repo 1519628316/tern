@@ -65,6 +65,10 @@ versions (`src/changelog.rs`).
 
 - The context meter in Claude Code chats fills toward the point where Claude auto-compacts, not the model's full window, once Claude's ACP adapter reports it
 
+#### iOS & Android
+
+- Picking a font in Settings lists every family you have instead of the first 40, and says you can type a name to filter
+
 ### Fixed
 
 - Moving blocks with attached decorations during a view update could freeze the window
