@@ -203,33 +203,51 @@ fn pick_of(
 	}
 }
 
-/// The model option's single value whose id or name contains `wanted`
-/// (case-insensitively): Pi's `--model` also takes a fuzzy pattern. `None`
-/// when nothing or more than one matches.
-pub(super) fn config_model_pick(
+/// Whether a model's id ends in its release date (`-20250929`).
+fn dated(id: &str) -> bool {
+	id.rsplit_once('-')
+		.is_some_and(|(_, date)| date.len() == 8 && date.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The `provider/id` value of the model option Pi's own `--model` picks for
+/// the pattern `wanted` (`sonnet`, `anthropic/sonnet`): of the models whose
+/// id or name contains it, the one with that id, else an undated one before a
+/// dated one, else the latest. `None` when nothing matches, or several
+/// providers offer the one picked.
+pub(super) fn pi_model_pick(
 	config: &[acp::SessionConfigOption],
 	wanted: &str,
 ) -> Option<(acp::SessionConfigId, acp::SessionConfigValueId, bool)> {
 	let (option, select) = select_of(config, &acp::SessionConfigOptionCategory::Model)?;
 	let wanted = wanted.to_ascii_lowercase();
-	let mut hits = choices(select).into_iter().filter(|choice| {
-		let value = choice.value.0.to_ascii_lowercase();
-		let name = choice.name.to_ascii_lowercase();
-		if value.contains(&wanted) || name.contains(&wanted) {
-			return true;
+	let models: Vec<_> = choices(select)
+		.into_iter()
+		.map(|choice| {
+			let value = choice.value.0.to_ascii_lowercase();
+			(value, choice.name.to_ascii_lowercase(), choice)
+		})
+		.collect();
+	let matching = |provider: Option<&str>, pattern: &str| {
+		let mut hits = Vec::new();
+		for (value, name, choice) in &models {
+			let (from, id) = value.split_once('/').unwrap_or(("", value.as_str()));
+			if provider.is_none_or(|provider| provider == from)
+				&& (id.contains(pattern) || name.contains(pattern))
+			{
+				hits.push(((id == pattern, !dated(id), id), *choice));
+			}
 		}
-		// `provider/pattern`: the provider names the option's prefix and the
-		// pattern matches anywhere in its id or name (`anthropic/sonnet`).
-		let Some((provider, pattern)) = wanted.split_once('/') else {
-			return false;
-		};
-		let prefix = format!("{provider}/");
-		!pattern.is_empty()
-			&& (value.starts_with(&prefix) || name.starts_with(&prefix))
-			&& (value.contains(pattern) || name.contains(pattern))
-	});
-	let hit = hits.next()?;
-	if hits.next().is_some() {
+		hits
+	};
+	let mut hits = match wanted.split_once('/') {
+		Some((provider, pattern)) if !pattern.is_empty() => matching(Some(provider), pattern),
+		_ => Vec::new(),
+	};
+	if hits.is_empty() {
+		hits = matching(None, &wanted);
+	}
+	let &(best, hit) = hits.iter().max_by_key(|(rank, _)| *rank)?;
+	if hits.iter().filter(|(rank, _)| *rank == best).count() > 1 {
 		return None;
 	}
 	Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
@@ -876,9 +894,11 @@ impl App {
 			.effort
 			.take()
 			.map(|level| Effort { level: acp::SessionConfigValueId::new(level), by: By::Flag });
+		// Pi doesn't start on a model it can't find; other agents go on with
+		// their own.
 		let mut model_found = true;
 		if let Some(model) = self.launch.model.take() {
-			model_found = self.apply_model(&model, effort, By::Flag);
+			model_found = self.apply_model(&model, effort, By::Flag) || !self.pi();
 		} else if let Some(saved) = selection {
 			self.restore_selection(saved, effort);
 		} else {
@@ -905,8 +925,15 @@ impl App {
 						held: false,
 					});
 				} else {
-					// The requested model isn't the chat's: hold the prompt
-					// in the composer instead of running it on another model.
+					// The model asked for isn't the chat's: the prompt waits in
+					// the composer, ahead of what was typed meanwhile, instead
+					// of running on another one.
+					let typed = &self.draft.composer.text;
+					let text = if typed.is_empty() {
+						text
+					} else {
+						format!("{text}\n{typed}")
+					};
 					self.draft.composer.set(text, None);
 				}
 			}
@@ -1051,13 +1078,15 @@ impl App {
 		Some((overlay::ModelChoice::Legacy(hit.id.clone()), current))
 	}
 
-	/// `--model` and `/model`: the model [`Self::find_model`] finds, else the
-	/// single fuzzy match ([`config_model_pick`]), with a warning when there
-	/// is none, then thought level `effort`. Whether a model was found.
+	/// `--model` and `/model`: the model [`Self::find_model`] finds, for Pi
+	/// else the one its pattern picks ([`pi_model_pick`]), with a warning when
+	/// there is none, then thought level `effort`. Whether a model was found.
 	pub(super) fn apply_model(&mut self, model: &str, effort: Option<Effort>, by: By) -> bool {
 		let found = self.find_model(model).or_else(|| {
-			let (id, value, current) =
-				config_model_pick(&self.transcript.session.config, model)?;
+			if !self.pi() {
+				return None;
+			}
+			let (id, value, current) = pi_model_pick(&self.transcript.session.config, model)?;
 			Some((overlay::ModelChoice::Config(id, value), current))
 		});
 		let known = found.is_some();

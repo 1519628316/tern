@@ -587,6 +587,11 @@ impl App {
 		self.launch.agent.id == "agy" && self.launch.agent.source == Source::BuiltIn
 	}
 
+	/// Whether the agent is Tern's own Pi entry.
+	fn pi(&self) -> bool {
+		self.launch.agent.id == "pi" && self.launch.agent.source == Source::BuiltIn
+	}
+
 	/// Whether the agent is Antigravity: Tern's own entry, or another that
 	/// says so.
 	fn antigravity(&self) -> bool {

@@ -26,8 +26,8 @@ use super::{
 	render::{legacy_current, placeholder},
 	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
-		By, Preset, config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of,
-		saved_model, usable_dirs,
+		By, Preset, config_pick, legacy_find, list_request, mcp_for, merge_meta, pi_model_pick,
+		place_of, saved_model, usable_dirs,
 	},
 	sign_in::{AuthNeed, auth_need, merge_methods},
 	*,
@@ -2238,6 +2238,7 @@ fn a_launch_model_pattern_resolves_uniquely_or_holds_the_prompt() {
 	]))
 	.expect("options");
 	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.launch.agent.id = "pi".to_owned();
 	chat.app.transcript.session.config = config.clone();
 	assert!(chat.app.apply_model("anthropic/sonnet", None, By::User));
 	let picked = &chat.wire(1)[0]["params"];
@@ -2247,6 +2248,8 @@ fn a_launch_model_pattern_resolves_uniquely_or_holds_the_prompt() {
 	);
 
 	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.launch.agent.id = "pi".to_owned();
+	chat.app.draft.composer.set("typed", None);
 	chat.app.launch.model = Some("no-such-model".to_owned());
 	chat.app.launch.prompt = Some("hi".to_owned());
 	let id = acp::SessionId::new("s1");
@@ -2254,12 +2257,41 @@ fn a_launch_model_pattern_resolves_uniquely_or_holds_the_prompt() {
 		.app
 		.adopt(&mut chat.ui, id, None, Some(config), Preset::default());
 	assert!(chat.app.requests.ids(|_| true).is_empty(), "no model change");
-	assert_eq!(chat.app.draft.composer.text, "hi");
+	assert_eq!(chat.app.draft.composer.text, "hi\ntyped");
 	assert!(chat.app.prompts.queue.is_empty());
 	let warned = chat.app.transcript.items().iter().any(|item| {
 		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("no-such-model"))
 	});
 	assert!(warned);
+}
+
+#[test]
+fn a_model_pattern_picks_the_model_pi_would() {
+	let models = |ids: &[&str]| -> Vec<acp::SessionConfigOption> {
+		let options: Vec<Value> = ids
+			.iter()
+			.map(|id| json!({"value": id, "name": id}))
+			.collect();
+		serde_json::from_value(json!([{"id": "model", "name": "Model", "category": "model",
+			"type": "select", "currentValue": ids[0], "options": options}]))
+		.expect("options")
+	};
+	let config = models(&[
+		"openai/gpt-5",
+		"openai/gpt-5-mini",
+		"anthropic/claude-sonnet-4",
+		"anthropic/claude-sonnet-4-5",
+		"anthropic/claude-sonnet-4-5-20250929",
+		"openrouter/gpt-5-mini",
+	]);
+	let picked =
+		|wanted: &str| pi_model_pick(&config, wanted).map(|(_, value, _)| value.0.to_string());
+	assert_eq!(picked("Sonnet").as_deref(), Some("anthropic/claude-sonnet-4-5"));
+	assert_eq!(picked("20250929").as_deref(), Some("anthropic/claude-sonnet-4-5-20250929"));
+	assert_eq!(picked("gpt-5").as_deref(), Some("openai/gpt-5"));
+	assert_eq!(picked("openai/mini").as_deref(), Some("openai/gpt-5-mini"));
+	assert_eq!(picked("mini"), None, "two providers have it");
+	assert_eq!(picked("gemini"), None);
 }
 
 #[test]
