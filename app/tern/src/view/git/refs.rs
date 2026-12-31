@@ -36,7 +36,7 @@ use stencil_git::{
 		Branch, Head, Oid, Operation, RefKind, RefVisibility, Snapshot, SubmoduleState, WorktreeKind,
 		short,
 	},
-	ops::Op,
+	ops::{Op, StashVerb},
 	refs::{
 		REF_SECTION_SHORT_TITLE_WIDTH, RefRowKind, Slot1Icon, Slot1State, SubmoduleStatus,
 		ahead_behind_label, fuzzy_match, fuzzy_match_runs, parse_qualified_query,
@@ -621,7 +621,7 @@ pub(super) fn clear_selection_for_op(app: &mut Tern, op: &Op) {
 			app.git.refs.branch_anchor = None;
 			app.git.refs.selection_rev = app.git.refs.selection_rev.wrapping_add(1);
 		},
-		Op::StashDrop(_) | Op::StashDropMany(_)
+		Op::StashDropMany(_) | Op::StashEntry { verb: StashVerb::Drop | StashVerb::Pop, .. }
 			if !app.git.refs.selected_stashes.is_empty() || app.git.refs.stash_anchor.is_some() =>
 		{
 			app.git.refs.selected_stashes.clear();
@@ -3970,7 +3970,9 @@ fn double(app: &mut Tern, item: &Item) {
 		Item::Branch { name, .. } => Op::Checkout(name.clone()),
 		Item::Remote { remote, name, .. } => Op::Checkout(format!("{remote}/{name}")),
 		Item::Tag { name, .. } => Op::CheckoutDetached(name.clone()),
-		Item::Stash { index, .. } => Op::StashApply(*index),
+		Item::Stash { index, target } => {
+			Op::StashEntry { verb: StashVerb::Apply, index: *index, target: target.clone() }
+		},
 		_ => return,
 	};
 	super::run(app, &origin, op);
@@ -4018,20 +4020,19 @@ fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
 				&& app.git.refs.selected_stashes.contains(target)
 				&& visible_stashes.contains(target.as_str())
 			{
-				let (indices, targets): (Vec<usize>, Vec<String>) =
-					app.session.repos.get(&origin.root).map_or_default(|r| {
-						r.snap
-							.stashes
-							.iter()
-							.filter(|s| {
-								app.git.refs.selected_stashes.contains(&s.target)
-									&& visible_stashes.contains(s.target.as_str())
-							})
-							.map(|s| (s.index, s.target.clone()))
-							.unzip()
-					});
-				if indices.len() > 1 {
-					menus::stashes_batch(app, &origin, indices, targets, x, y);
+				let targets: Vec<String> = app.session.repos.get(&origin.root).map_or_default(|r| {
+					r.snap
+						.stashes
+						.iter()
+						.filter(|s| {
+							app.git.refs.selected_stashes.contains(&s.target)
+								&& visible_stashes.contains(s.target.as_str())
+						})
+						.map(|s| s.target.clone())
+						.collect()
+				});
+				if targets.len() > 1 {
+					menus::stashes_batch(app, &origin, targets, x, y);
 				} else {
 					menus::stash(app, &origin, *index, x, y);
 				}

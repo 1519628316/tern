@@ -15,7 +15,7 @@ use stencil_git::{
 		Commit, CommitDetail, Oid, RangeDetail, RefKind, RefLabel, ReviewSource, Snapshot, Stash,
 		short,
 	},
-	ops::Op,
+	ops::{Op, StashVerb},
 	rebase::{reword_chars_left, reword_descendants, update_message_enabled},
 	repo::{AiAsk, AiPanel, AiState, RepoSession},
 	settings::{FileListMode, GitSettings},
@@ -64,8 +64,7 @@ enum DetailAction {
 	Copy(String),
 	Run(Origin, Op),
 	CompareRange(Origin, Oid, Oid),
-	PhoneApplyStash(Origin, usize),
-	PhonePopStash(u64, Origin, usize),
+	PhonePopStash(u64, Origin, Op),
 	PhoneDropStash(u64, usize),
 	PhoneRunSuccess(Origin, Op),
 	PhoneMore(u64, Oid, NodeId),
@@ -182,19 +181,11 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 				Some(ReviewSource::Range { oldest: oldest.clone(), newest: newest.clone() }),
 			);
 		},
-		DetailAction::PhoneApplyStash(origin, index) => {
+		DetailAction::PhonePopStash(id, origin, op) => {
 			if unsupported_rebase(app, origin) {
 				return true;
 			}
-			git::run(app, origin, Op::StashApply(*index));
-			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
-			app.render();
-		},
-		DetailAction::PhonePopStash(id, origin, index) => {
-			if unsupported_rebase(app, origin) {
-				return true;
-			}
-			git::run(app, origin, Op::StashPop(*index));
+			git::run(app, origin, op.clone());
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 			git::phone_pop(app, *id, 1);
 		},
@@ -823,6 +814,12 @@ fn mount_wip_jump(doc: &mut Document, id: u64, sec: NodeId, count: usize) {
 	);
 }
 
+/// `verb` on the stash entry `stash`, by its commit: its place in the stack
+/// moves when another one is pushed or popped meanwhile.
+fn stash_op(stash: &Stash, verb: StashVerb) -> Op {
+	Op::StashEntry { verb, index: stash.index, target: stash.target.clone() }
+}
+
 fn mount_message(
 	app: &mut Tern,
 	id: u64,
@@ -864,7 +861,7 @@ fn mount_message(
 			.and_then(|r| r.split_once(": "))
 			.map(|(b, _)| format!("on {b}"))
 	});
-	let stash_index = c.stash.as_ref().filter(|_| !phone).map(|s| s.index);
+	let stash_acts = c.stash.as_ref().filter(|_| !phone);
 	let local = c.commit.as_ref().is_some_and(|c| c.local);
 	let loading = c.ai.as_ref().is_some_and(|a| a.state == AiState::Loading);
 	let has_body = !body.trim().is_empty();
@@ -938,26 +935,26 @@ fn mount_message(
 					}
 				</div>
 			}
-			if let Some(index) = stash_index {
+			if let Some(stash) = stash_acts {
 				<div class="ki-stash-acts">
 					<button class="btn sm tint" disabled={c.unsupported_rebase}
 						title={tr!("git.inspector_detail.apply_the_stash_keeping_it")}
-						on:click={DetailAction::Run(origin.clone(), Op::StashApply(index))}>
+						on:click={DetailAction::Run(origin.clone(), stash_op(stash, StashVerb::Apply))}>
 						<i:download/>{tr!("git.inspector_detail.apply")}
 					</button>
 					<button class="btn sm tint" disabled={c.unsupported_rebase}
 						title={tr!("git.inspector_detail.apply_the_stash_and_drop_it")}
-						on:click={DetailAction::Run(origin.clone(), Op::StashPop(index))}>
+						on:click={DetailAction::Run(origin.clone(), stash_op(stash, StashVerb::Pop))}>
 						<i:rewind/>{tr!("git.inspector_detail.pop")}
 					</button>
 					<button class="btn sm bad" disabled={c.unsupported_rebase}
 						title={tr!("git.inspector_detail.delete_the_stash")}
 						on:click={DetailAction::OpenDialog(origin.clone(), Form::Confirm {
-							title:  tr!("git.inspector_detail.drop_stash", stash = format!("stash@{{{index}}}")),
+							title:  tr!("git.inspector_detail.drop_stash", stash = format!("stash@{{{}}}", stash.index)),
 							body:   tr!("git.inspector_detail.the_stashed_changes_are_deleted").into_owned(),
 							action: tr!("git.inspector_detail.drop_2").into_owned(),
 							danger: true,
-							op:     Op::StashDrop(index),
+							op:     stash_op(stash, StashVerb::Drop),
 						})}>
 						<i:trash/>{tr!("git.inspector_detail.drop")}
 					</button>
@@ -1143,11 +1140,11 @@ fn mount_pill(
 			aria-label={tr!("git.inspector_detail.value_actions", value = short(&c.id))}>
 			if let Some(stash) = &c.stash {
 				<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
-					on:click={DetailAction::PhoneApplyStash(origin.clone(), stash.index)}>
+					on:click={DetailAction::PhoneRunSuccess(origin.clone(), stash_op(stash, StashVerb::Apply))}>
 					<i:download/>{tr!("git.inspector_detail.apply")}
 				</button>
 				<button class="gp-b gp-prim tp-press tp-btn" disabled={c.unsupported_rebase}
-					on:click={DetailAction::PhonePopStash(id, origin, stash.index)}>
+					on:click={DetailAction::PhonePopStash(id, origin, stash_op(stash, StashVerb::Pop))}>
 					<i:rewind/>{tr!("git.inspector_detail.pop")}
 				</button>
 				<button class="gp-b gp-bad tp-press tp-btn" disabled={c.unsupported_rebase}
