@@ -676,9 +676,9 @@ pub struct WebViewLook {
 	/// chords, its function keys and this Escape, and keeps its arrows,
 	/// Delete, Home and End. The web's frames keep their keys.
 	pub escapes:       bool,
-	/// Trackpad pinches over the page go to the web page itself (as synthetic
-	/// Ctrl+wheel on WPE WebKit, or native magnification on `WKWebView`)
-	/// rather than bubbling up to the host view.
+	/// Trackpad pinches over the page go to the web page itself, as synthetic
+	/// Ctrl+wheel, rather than bubbling up to the host view. Only macOS WPE
+	/// WebKit pages honor it ([`webview_pinch_to_page`]).
 	pub pinch_to_page: bool,
 	/// Areas the view does not cover: what the app draws above it there
 	/// shows through.

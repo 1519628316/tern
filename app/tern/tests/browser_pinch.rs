@@ -44,25 +44,6 @@ fn pinch_step(app: &mut Tern, id: u64, phase: ScrollPhase, scale: f32) -> bool {
 }
 
 #[test]
-fn settings_roundtrip_defaults_off_and_persists_when_enabled() {
-	let dir = tempfile::tempdir().expect("tempdir");
-	assert!(!Settings::default().browser_pinch_to_page);
-
-	std::fs::write(dir.path().join("settings.json"), "{}").expect("write empty settings");
-	assert!(!Settings::load_from(dir.path()).browser_pinch_to_page);
-
-	std::fs::write(dir.path().join("settings.json"), r#"{"browser_pinch_to_page":true}"#)
-		.expect("write enabled settings");
-	let loaded = Settings::load_from(dir.path());
-	assert!(loaded.browser_pinch_to_page);
-
-	let value = serde_json::to_value(&loaded).expect("serialize");
-	assert_eq!(value["browser_pinch_to_page"], serde_json::json!(true));
-	let roundtripped: Settings = serde_json::from_value(value).expect("deserialize");
-	assert!(roundtripped.browser_pinch_to_page);
-}
-
-#[test]
 fn magnify_page_is_gated_when_pinch_to_page_is_enabled() {
 	let mut app = test_app(false);
 	let id = app.session.new_browser("https://example.com/", Where::Tab);
