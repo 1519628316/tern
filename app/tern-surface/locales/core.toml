@@ -2567,6 +2567,10 @@ zh-Hant = "寫入了檔案"
 en = " · Spotlight {value}"
 vi = " · Spotlight {value}"
 
+[fold.spotlight_total]
+en = "Spotlight {value}"
+vi = "Spotlight {value}"
+
 [hold.actions]
 en = "Actions"
 ar = "الإجراءات"
