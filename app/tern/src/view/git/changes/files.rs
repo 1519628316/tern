@@ -1793,10 +1793,9 @@ fn handle_row_action(
 				ConflictSide::Theirs
 			};
 			let paths = targets(app, sheet, &kind, at, item.paths(&list.entries));
-			let delete_orig = app.session.settings.git.delete_orig_after_merge;
 			if let Some(origin) = sheet.origin(app) {
 				for path in paths {
-					git::run(app, &origin, Op::TakeConflictSide { path, side, delete_orig });
+					git::run(app, &origin, Op::TakeConflictSide { path, side });
 				}
 			}
 			app.render();
