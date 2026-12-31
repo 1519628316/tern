@@ -136,7 +136,6 @@ versions (`src/changelog.rs`).
 - Newly opened windows use less video memory at many sizes until enlarged, and idle windows on macOS use less memory, most noticeably after scrolling or animations
 - Terminal notifications sent in many pieces use less memory, especially when they include a large icon
 - Colored terminal output, accented, Greek and Cyrillic text, and programs that redraw the whole screen take less CPU
-- Faster updates in long chats and panes
 
 #### omp & agent chats
 
@@ -146,6 +145,7 @@ versions (`src/changelog.rs`).
 - Commands in an agent chat's `/` list have their own icons
 - The Agents tray shows the finished count in a narrow bar to the right of its other cards, leaving more room for running and failed agents
 - In Claude Code ACP chats, `/resume` opens the session list when the agent has no command of its own by that name
+- Streaming replies use less CPU in long chats: the code, table or list above the line being written is no longer drawn again with it
 
 #### Tabs
 
