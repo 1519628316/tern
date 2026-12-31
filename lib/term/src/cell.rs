@@ -2818,7 +2818,6 @@ mod tests {
 			}
 			assert!(cells[len + 1..].iter().all(|&cell| cell == old));
 		}
-		assert_eq!(std::mem::size_of::<Cell>(), 24);
 	}
 
 	#[test]

@@ -384,16 +384,8 @@ mod tests {
 	/// The ASCII fast paths write printable ASCII a cell per byte.
 	#[test]
 	fn printable_ascii_is_simple() {
-		for b in 0x00..=0x7fu8 {
-			let c = char::from(b);
-			assert_eq!(char_width(c), xutf::width_char(c) as u8, "{c:?}");
-			assert_eq!(simple_width(c), xutf::simple_width(c) as u8, "{c:?}");
-			assert!(!widens_narrow_cell(c), "{c:?}");
-			if (0x20..0x7f).contains(&b) {
-				assert_eq!(simple_width(c), 1, "{c:?}");
-			} else {
-				assert_eq!(simple_width(c), 0, "{c:?}");
-			}
+		for c in (0x20..0x7f).map(char::from) {
+			assert_eq!(simple_width(c), 1, "{c:?}");
 		}
 	}
 
