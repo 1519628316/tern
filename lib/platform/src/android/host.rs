@@ -198,6 +198,12 @@ impl Host {
 		false
 	}
 
+	/// Whether the software keyboard slides in or out: until it has landed,
+	/// the window's height follows it frame by frame.
+	pub fn keyboard_slides(&self) -> bool {
+		self.state.foot.get().is_some()
+	}
+
 	/// Always `false`: the window has no full-screen mode of its own.
 	pub const fn is_fullscreen(&self) -> bool {
 		false

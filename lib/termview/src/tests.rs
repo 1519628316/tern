@@ -95,6 +95,107 @@ impl stencil_term::Link for Silent {
 	fn clear(&mut self) {}
 }
 
+/// A pane's foot that slides up over a terminal, as on a software keyboard,
+/// takes the last row in use along from where it meets it, px by px, and lets
+/// it back down. Once it rests, the terminal has the rows that fit, and the
+/// last one springs from the foot into its place.
+#[test]
+fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
+	const ROW: f32 = 17.0;
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	// Each: what the program wrote, lines scrolled back, smooth scrolling, and
+	// whether the foot takes the rows along.
+	let lines = |n| "line\r\n".repeat(n);
+	// A prompt with a bar and what completes it below, the cursor back on it.
+	let bar = r#"{"v":1,"left":[{"k":"dir","t":[{"t":"~","s":"anchor"}]}]}"#;
+	let listed = |n| {
+		format!("\x1b_npp;p;{bar}\x1b\\\x1b]133;A\x07$ \x1b]133;B\x07\x1b7")
+			+ &"\r\nitem".repeat(n)
+			+ "\x1b8"
+	};
+	for (name, drawn, mut back, smooth, rides) in [
+		("full", lines(30), 0, true, true),
+		("full, without scrollback", lines(23), 0, true, true),
+		("whole rows", lines(30), 0, false, true),
+		("a list under the prompt", listed(22), 0, true, true),
+		("a list that fills the screen", listed(23), 0, true, true),
+		("a few lines", lines(3), 0, true, false),
+		("cleared", lines(30) + "\x1b[H\x1b[2Jline", 0, true, false),
+		("scrolled back", lines(60), 10, true, false),
+		("full screen", String::from("\x1b[?1049h") + &lines(30), 0, true, false),
+	] {
+		let mut doc = Document::new();
+		doc.add_compiled(&SHEET);
+		doc.set_viewport(800.0, 600.0, 1.0);
+		let body = doc.body();
+		let handle = GridHandle::mount(&mut doc, body, empty_source());
+		handle.with_grid(&mut doc, |grid, doc| {
+			grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: ROW, advance: 8.0 }));
+			grid.options.smooth_scroll = smooth;
+		});
+		let inbox = stencil_term::Inbox::new();
+		let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+		inbox.push(drawn.as_bytes());
+		term.pump();
+		let mut now = 0.0;
+		// Where the last row in use ends in a pane `h` px high (0: its top).
+		let mut frame = |h: f32, rows: Option<u16>| {
+			doc.set_style(handle.root(), format!("width:800px;height:{h}px"));
+			now += 8.0;
+			doc.update(now);
+			doc.run_callbacks();
+			handle
+				.with_grid(&mut doc, |grid, doc| {
+					grid.sizing.size = Some(gfx::Size::new(800.0, h));
+					let fit = match rows {
+						None => grid.fit_covered(doc),
+						Some(rows) => {
+							let fit = grid.fit_viewport(doc);
+							term.resize_interactive(80, rows, stencil_term::CellSize::new(8, 17), true);
+							fit
+						},
+					};
+					if fit.draw || rows.is_some() {
+						grid.draw(doc, &mut term);
+						term.scroll(std::mem::take(&mut back));
+					}
+					let last = i64::from(term.screen().used_rows()) - 1;
+					let y = grid.view.layout.y(last) - grid.view.scroll + f64::from(ROW);
+					y as f32 + grid.options.padding.y + grid.scrolling.band.over
+				})
+				.expect("a mounted grid")
+		};
+		// 24 rows and 6 px, then up to where 22 rows and 13 px fit.
+		frame(430.0, Some(24));
+		let rest = frame(430.0, Some(24));
+		let up = [430.0, 424.0, 420.0, 411.0, 403.0].map(|h| frame(h, None));
+		let down = [410.0, 424.0, 430.0].map(|h| frame(h, None));
+		let foot = |h: f32| h - 8.0;
+		if rides {
+			// All 24 rows fit above it down to 424 px.
+			let on = |h: f32| rest.min(foot(h));
+			assert_eq!(up, [rest, rest, on(420.0), on(411.0), foot(403.0)], "{name}");
+			assert_eq!(down, [on(410.0), rest, rest], "{name}");
+		} else {
+			assert_eq!((up, down), ([rest; 5], [rest; 3]), "{name}");
+		}
+		if name.starts_with("a list") {
+			// The shell draws the list again for the size it gets.
+			continue;
+		}
+		frame(403.0, None);
+		let landed = frame(403.0, Some(22));
+		if rides {
+			assert_eq!(landed, foot(403.0) - if smooth { 0.0 } else { 13.0 }, "{name}");
+			frame(403.0, Some(22));
+			assert_eq!(frame(403.0, Some(22)), foot(403.0) - 13.0, "{name}");
+		} else if name == "a few lines" || name == "cleared" {
+			assert_eq!(landed, rest, "{name}");
+		}
+	}
+}
+
 #[test]
 fn a_bar_stays_live_through_its_command_and_the_next_prompt_supersedes_it_in_one_draw() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();

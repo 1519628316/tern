@@ -970,11 +970,24 @@ pub struct Stage {
 	pressed:            Option<u64>,
 	/// `.tn-stage` size last passed to [`resized`].
 	last_size:          gfx::Size,
+	/// The software keyboard slides, the window's foot on it
+	/// ([`Stage::follow_keyboard`]).
+	sliding:            bool,
+	/// It landed since the last [`fit`].
+	landed:             bool,
 	/// How many panes each tab shown held at its last sync ([`balance`]).
 	counts:             HashMap<u64, usize>,
 }
 
 impl Stage {
+	/// The software keyboard set off (`sliding`), and the window follows it
+	/// frame by frame, or it landed.
+	#[cfg(any(test, target_os = "android"))]
+	pub(super) const fn follow_keyboard(&mut self, sliding: bool) {
+		self.landed |= self.sliding && !sliding;
+		self.sliding = sliding;
+	}
+
 	/// Opens the same-tick handoff from stage draws to the pane clocks.
 	pub(super) const fn begin_tick(&mut self) {
 		self.ticks += 1;
@@ -4981,6 +4994,13 @@ pub fn fit(app: &mut Tern) {
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
 	let visible_set: HashSet<u64> = visible.iter().copied().collect();
+	// The cards over the stage take the height it landed at after this fit:
+	// terminals take their sizes in the next.
+	let landed = std::mem::take(&mut stage.landed);
+	if landed {
+		ui.wake_at(ui.now);
+	}
+	let sliding = stage.sliding || landed;
 	let motion = stage.motion.as_ref();
 	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
 	let mut plans = Vec::new();
@@ -5007,7 +5027,7 @@ pub fn fit(app: &mut Tern) {
 		// full-screen program must hear each visible size so its redraw
 		// lands inside the box, not at the old screen's clipped edge.
 		let held = traveling(view.id) && !term.screen().alt_screen();
-		if held && view.surfaces.is_empty() {
+		if held && !sliding && view.surfaces.is_empty() {
 			view.pace.unsettled = true;
 			continue;
 		}
@@ -5017,7 +5037,16 @@ pub fn fit(app: &mut Tern) {
 		{
 			continue;
 		}
-		let sizing = if held {
+		// A size under a sliding keyboard lasts one frame. Terminals and their
+		// programs take the one it lands at. One without its pane's columns yet,
+		// shown for the first time, takes a size at once: until it has one it
+		// draws nothing, or as wide as on another device.
+		let sizing = if sliding
+			&& pane.term.is_some()
+			&& handle.get(ui).is_some_and(|grid| grid.fits_columns(term))
+		{
+			Sizing::Covered
+		} else if held {
 			Sizing::Fixed
 		} else if pane.hibernated || (pane.term.is_none() && pane.keeps_text()) {
 			Sizing::Local
@@ -5121,6 +5150,7 @@ pub fn fit(app: &mut Tern) {
 			&& !view.surfaces.folding()
 			&& !(wrote && ui.needs_flush())
 			&& !traveling(view.id)
+			&& !sliding
 			&& !postponed.contains(&view.id);
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);

@@ -3474,6 +3474,224 @@ fn a_full_screen_terminal_fits_the_visible_width_while_files_slides() {
 	assert_eq!(fitted(&app), wide);
 }
 
+/// A window `size` large with a terminal that the software keyboard slides
+/// over, and what its program is told.
+struct Slide {
+	app:  Tern,
+	id:   u64,
+	told: flume::Receiver<u16>,
+	now:  f64,
+}
+
+impl Slide {
+	/// `drawn`: what the program wrote so far.
+	fn new(size: [f32; 2], drawn: &[u8]) -> Self {
+		let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(size[0], size[1], 1.0);
+		let (id, told) = Self::program(&mut app, drawn);
+		let mut slide = Self { app, id, told, now: 0.0 };
+		slide.rest();
+		slide
+	}
+
+	/// Runs a program that wrote `drawn` in the focused pane, its terminal as
+	/// large as another device left it: the pane, and the rows it is told.
+	fn program(app: &mut Tern, drawn: &[u8]) -> (u64, flume::Receiver<u16>) {
+		struct Program(flume::Sender<u16>);
+		impl stencil_term::Link for Program {
+			fn write(&mut self, _: &[u8]) {}
+
+			fn resize(&mut self, _: u16, rows: u16, _: u16, _: u16) {
+				let _ = self.0.send(rows);
+			}
+
+			fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+			fn exit_status(&mut self) -> Option<i32> {
+				None
+			}
+
+			fn clear(&mut self) {}
+		}
+
+		let id = app.session.focus_id().unwrap();
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(drawn);
+		let (tx, told) = flume::unbounded();
+		let inbox = stencil_term::Inbox::new();
+		let term = stencil_term::Terminal::remote(screen, Program(tx), &inbox);
+		app.session.pane_mut(id).unwrap().term = Some(term);
+		(id, told)
+	}
+
+	fn frame(&mut self, ms: f64) -> u16 {
+		self.app.render();
+		self.now += ms;
+		frame_at(&mut self.app, self.now);
+		let pane = self.app.session.pane(self.id).unwrap();
+		pane.term.as_ref().unwrap().screen().rows()
+	}
+
+	/// Lets everything in motion land; the terminal's rows.
+	fn rest(&mut self) -> u16 {
+		for _ in 0..4 {
+			self.frame(1000.0);
+		}
+		self.frame(1000.0)
+	}
+
+	/// The terminal's height (px).
+	fn height(&self) -> f32 {
+		let handle = self.app.stage.grid_handle(self.id).unwrap();
+		self.app.ui.box_size(handle.root()).h
+	}
+
+	/// The terminal's rows in windows of `heights`, a frame each, and once
+	/// the keyboard has landed; then the rows its program was told.
+	fn through<const N: usize>(&mut self, heights: [f32; N]) -> (Vec<u16>, Vec<u16>) {
+		self.told.drain().for_each(drop);
+		let width = self.app.ui.viewport.w;
+		self.app.stage.follow_keyboard(true);
+		let mut rows = Vec::new();
+		for height in heights {
+			self.app.ui.set_viewport(width, height, 1.0);
+			rows.push(self.frame(8.0));
+		}
+		self.app.stage.follow_keyboard(false);
+		self.frame(8.0);
+		rows.push(self.frame(8.0));
+		(rows, self.told.drain().collect())
+	}
+}
+
+/// As the keyboard slides, every size lasts a frame. A terminal keeps its own
+/// until the last one, and that is the one its program hears of: at once, or
+/// for a shell at its prompt once it has held.
+#[test]
+fn a_program_hears_of_one_size_as_the_keyboard_slides() {
+	let prompt = b"\x1b]133;A\x07$ \x1b]133;B\x07".as_slice();
+	for (drawn, holds) in [(b"output".as_slice(), false), (b"\x1b[?1049h", false), (prompt, true)] {
+		let [tall, mid, short] = [800.0, 700.0, 500.0].map(|h| Slide::new([1280.0, h], drawn).rest());
+		let mut slide = Slide::new([1280.0, 800.0], drawn);
+		let mut told = |from: u16, heights: [f32; 4], to: u16| {
+			let (rows, mut told) = slide.through(heights);
+			assert_eq!(rows, [from, from, from, from, to]);
+			if holds {
+				assert_eq!(told, [0; 0], "told before the size held");
+				slide.frame(200.0);
+				told = slide.told.drain().collect();
+			}
+			told
+		};
+		assert_eq!(told(tall, [800.0, 700.0, 600.0, 700.0], mid), [mid]);
+		assert_eq!(told(mid, [700.0, 600.0, 550.0, 500.0], short), [short]);
+		// Turned around on the way.
+		assert_eq!(told(short, [500.0, 600.0, 550.0, 500.0], short), [0; 0]);
+		assert_eq!(told(short, [500.0, 600.0, 700.0, 800.0], tall), [tall]);
+	}
+}
+
+/// A terminal floating in a corner keeps its height as the window's changes,
+/// and so its rows.
+#[test]
+fn a_sliding_keyboard_leaves_a_floating_terminal_alone() {
+	let mut slide = Slide::new([1280.0, 800.0], b"");
+	slide.app.session.split(crate::layout::Axis::Row);
+	let corner = Some(crate::layout::Corner::TopRight);
+	assert!(slide.app.session.float(slide.id, None, corner));
+	let (rows, height) = (slide.rest(), slide.height());
+	for heights in [[800.0, 750.0, 700.0, 650.0], [650.0, 700.0, 750.0, 800.0]] {
+		assert_eq!(slide.through(heights), (vec![rows; 5], vec![]));
+		assert_eq!(slide.height(), height, "it changed with the window");
+	}
+}
+
+/// One as tall as its share of the window allows gets shorter with it, once
+/// the stage has fitted. Its program hears of the last height alone, also when
+/// that one comes as the keyboard lands.
+#[test]
+fn a_landing_keyboard_gives_a_tall_floating_terminal_one_size() {
+	let mut slide = Slide::new([1280.0, 800.0], b"");
+	slide.app.session.split(crate::layout::Axis::Row);
+	let corner = Some(crate::layout::Corner::TopRight);
+	assert!(slide.app.session.float(slide.id, None, corner));
+	let tab = slide.app.session.tab_of(slide.id).unwrap();
+	slide.app.session.tabs[tab].pips[0].size.h = 2000.0;
+	let tall = slide.rest();
+	slide.told.drain().for_each(drop);
+	slide.app.stage.follow_keyboard(true);
+	for height in [800.0, 700.0, 600.0] {
+		slide.app.ui.set_viewport(1280.0, height, 1.0);
+		assert_eq!(slide.frame(8.0), tall);
+	}
+	slide.app.stage.follow_keyboard(false);
+	slide.app.ui.set_viewport(1280.0, 500.0, 1.0);
+	let short = slide.rest();
+	assert!(short < tall, "the window's height did not reach it");
+	assert_eq!(slide.told.drain().collect::<Vec<_>>(), [short]);
+}
+
+/// Below 520 px, as the keyboard leaves a phone, the title bar slims by 8 px:
+/// the terminal does not lose or gain what the window does.
+#[test]
+fn a_program_hears_of_one_size_as_the_phones_title_bar_slims() {
+	// One of three heights 6 px apart has a row's edge within those 8 px.
+	for full in [700.0, 706.0, 712.0] {
+		let mut slide = Slide::new([390.0, full], b"");
+		crate::view::phone::Script::Phone(None)
+			.run(&mut slide.app)
+			.unwrap();
+		let (tall, height) = (slide.rest(), slide.height());
+		let (rows, told) = slide.through([full, 600.0, 519.0, 440.0]);
+		assert_eq!(told, [rows[4]]);
+		assert_eq!(slide.rest(), rows[4]);
+		assert_eq!(height - slide.height(), full - 440.0 - 8.0);
+		let (rows, told) = slide.through([440.0, 519.0, 600.0, full]);
+		assert_eq!((rows[4], told), (tall, vec![tall]));
+		assert_eq!((slide.rest(), slide.height()), (tall, height));
+	}
+}
+
+/// A terminal first shown as the keyboard slides has no size to keep. Its grid
+/// has no cell yet, or one from when the corner card showed it, with the
+/// terminal still as large as another device left it. It takes the window's
+/// size in its first frame, and then the one the keyboard lands at.
+#[test]
+fn a_terminal_first_shown_as_the_keyboard_slides_takes_a_size_at_once() {
+	let phone = |height: f32| {
+		let mut slide = Slide::new([390.0, height], b"");
+		crate::view::phone::Script::Phone(None)
+			.run(&mut slide.app)
+			.unwrap();
+		slide.app.session.new_tab();
+		(slide.id, slide.told) = Slide::program(&mut slide.app, b"");
+		slide
+	};
+	let [first, last] = [700.0, 540.0].map(|height| phone(height).rest());
+	for watched in [false, true] {
+		let mut slide = phone(800.0);
+		slide.app.session.select_tab(0);
+		slide.rest();
+		if watched {
+			crate::view::phone_watch::watch(&mut slide.app, slide.id);
+			slide.rest();
+		}
+		let cell = slide
+			.app
+			.stage
+			.grid(&slide.app.ui, slide.id)
+			.unwrap()
+			.cell();
+		assert_eq!(cell.is_some(), watched, "the grid's cell before it shows");
+		slide.app.session.select_tab(1);
+		let (rows, told) = slide.through([700.0, 650.0, 600.0, 540.0]);
+		assert_eq!(rows, [first, first, first, first, last], "watched before: {watched}");
+		assert_eq!(told, [first, last], "watched before: {watched}");
+	}
+}
+
 /// Moving the keys from one chat to another opens the new one's composer at
 /// once and folds the old one's in the next frame: no frame restyles both. Back
 /// before that frame, the first never folds.

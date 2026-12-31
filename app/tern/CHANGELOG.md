@@ -796,6 +796,11 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Window plugins can tell which program is in front in a terminal, such as `nvim` started from a shell: `foreground_program` on `cx.session:pane()` (macOS and Linux hosts)
+### Fixed
+
+#### iOS & Android
+
+- On Android 13 and later, the screen jumped when the keyboard opened or closed instead of moving with it
 
 ## 1.0.8
 

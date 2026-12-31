@@ -13,7 +13,9 @@
 //! screen, under a permission dialog or in picture-in-picture still
 //! animates. `NativeActivity`'s surface includes the system
 //! bars; its content rectangle defines the visible view inside that surface
-//! and above the software keyboard (`adjustResize`).
+//! and above the software keyboard (`adjustResize`), whose slide in and out
+//! the view follows frame by frame from Android 13 on
+//! (`WindowInsetsAnimation`).
 //!
 //! Input: fingers and styluses are touch and pen pointers through the iOS
 //! host's gesture recognizer (a second finger pinches or swipes unless the
@@ -100,7 +102,7 @@ use std::{
 /// The `NativeActivity` glue: what `android_main` receives.
 pub use android_activity::AndroidApp;
 use android_activity::{
-	InputStatus, MainEvent, PollEvent,
+	InputStatus, MainEvent, PollEvent, Rect,
 	input::{InputEvent, Keycode, MetaState, MotionAction},
 	ndk::native_window::NativeWindow,
 };
@@ -304,6 +306,9 @@ pub(crate) struct State {
 	content:       Cell<[u32; 4]>,
 	/// A content callback has supplied geometry for this surface size.
 	content_valid: Cell<bool>,
+	/// What the content's foot keeps clear of while the software keyboard
+	/// slides, in device pixels, as [`Looper::take_slide`] last took it.
+	foot:          Cell<Option<i32>>,
 	/// Device pixels per point.
 	scale:         Cell<f64>,
 	/// The night theme is in effect.
@@ -388,6 +393,7 @@ impl State {
 			surface_size: Cell::new([0, 0]),
 			content: Cell::new([0, 0, 0, 0]),
 			content_valid: Cell::new(false),
+			foot: Cell::new(None),
 			scale: Cell::new(1.0),
 			dark: Cell::new(false),
 			light_bars: Cell::new(None),
@@ -484,7 +490,7 @@ impl State {
 	/// Publishes content and surface geometry before app callbacks. A raw
 	/// resize can arrive before the matching content rectangle: wait for
 	/// that callback rather than showing the old viewport at the new size.
-	fn measure(&self, content_changed: bool) -> Option<(DSize, f64)> {
+	fn measure(&self, mut rect: Rect, content_changed: bool) -> Option<(DSize, f64)> {
 		let window = self.window.borrow();
 		let Some(window) = window.as_ref() else {
 			if content_changed {
@@ -499,7 +505,11 @@ impl State {
 		} else if previous != [0, 0] && previous != surface {
 			self.content_valid.set(false);
 		}
-		let rect = self.activity.content_rect();
+		// While the keyboard slides, the rectangle already is the one for its
+		// resting place.
+		if let Some(foot) = self.foot.get() {
+			rect.bottom = surface[1] as i32 - foot;
+		}
 		let valid = self.content_valid.get()
 			&& rect.left >= 0
 			&& rect.top >= 0
@@ -555,6 +565,8 @@ struct Looper {
 	reported: Option<([u32; 2], [u32; 4], f64)>,
 	/// The vsync whose frame waits for a finger's moves ([`moves`]).
 	held:     Option<crate::FrameTime>,
+	/// When the sliding software keyboard last moved; `None` while it rests.
+	slide:    Option<f64>,
 	/// The activity was not destroyed.
 	running:  bool,
 }
@@ -579,6 +591,7 @@ pub fn run(options: WindowOptions, app: Box<dyn App>) -> ! {
 		phase: None,
 		reported: None,
 		held: None,
+		slide: None,
 		running: true,
 	};
 	while looper.running {
@@ -596,6 +609,9 @@ impl Looper {
 	fn turn(&mut self) {
 		let activity = self.state.activity.clone();
 		activity.poll_events(self.timeout(), |event| self.poll_event(event));
+		if self.take_slide() {
+			self.measure(false);
+		}
 		// The looper may return for something else with a wake queued (the
 		// camera's callbacks run on this thread); while the flag stays set,
 		// no proxy wakes the looper again.
@@ -635,6 +651,7 @@ impl Looper {
 			self.held = vsync;
 		} else if let Some(time) = vsync
 			&& self.state.frame.get()
+			&& !self.sliding()
 			&& self
 				.state
 				.frame_gate
@@ -663,6 +680,44 @@ impl Looper {
 		let period = self.state.frames.period() as f64 / 1e9;
 		let asked = self.state.frame.get();
 		self.state.moves.wait(time.now, period, asked, now())
+	}
+
+	/// Takes where the software keyboard is, if it set off, moved on or
+	/// landed since the last call: the next [`Self::measure`] puts the
+	/// content's foot there. The app hears of the first and the last
+	/// ([`Host::keyboard_slides`]) on a turn of their own before that, as
+	/// neither need move anything.
+	fn take_slide(&mut self) -> bool {
+		if !ime::keyboard_slid() {
+			return false;
+		}
+		let foot = ime::keyboard_slide();
+		let turned = foot.is_some() != self.state.foot.replace(foot).is_some();
+		self.slide = foot.map(|_| now());
+		if turned && self.attached {
+			self.app.wake(&mut self.host);
+		}
+		true
+	}
+
+	/// The content rectangle, with the slide it was laid out for taken: as
+	/// the keyboard sets off, the system lays the window out for where it
+	/// comes to rest, just after it tells of the slide.
+	fn content_rect(&mut self) -> Rect {
+		loop {
+			let rect = self.state.activity.content_rect();
+			if !self.take_slide() {
+				return rect;
+			}
+		}
+	}
+
+	/// The keyboard slides, and its steps draw the frames
+	/// ([`Self::take_slide`]): a display callback would draw each of them
+	/// twice. False once it rests or stands still under the user's finger.
+	fn sliding(&self) -> bool {
+		let frame = self.state.frames.period() as f64 / 1e9;
+		self.slide.is_some_and(|at| now() - at < frame * 2.5)
 	}
 
 	/// No zero-timeout loop while a display callback is pending: the looper
@@ -819,7 +874,8 @@ impl Looper {
 			.frames
 			.configure(&self.state.activity, &window, self.state.frame_gate.limit());
 		self.state.window.replace(Some(window));
-		let _ = self.state.measure(false);
+		let rect = self.content_rect();
+		let _ = self.state.measure(rect, false);
 		self.reported = None;
 		if self.attached {
 			self.app.surface_created(&mut self.host);
@@ -847,7 +903,8 @@ impl Looper {
 	/// Reports changed content, backing surface or density, then draws the
 	/// frame [`App::resized`] promises.
 	fn measure(&mut self, content_changed: bool) {
-		let Some((size, scale)) = self.state.measure(content_changed) else {
+		let rect = self.content_rect();
+		let Some((size, scale)) = self.state.measure(rect, content_changed) else {
 			return;
 		};
 		let geometry = (self.state.surface_size.get(), self.state.content.get(), scale);

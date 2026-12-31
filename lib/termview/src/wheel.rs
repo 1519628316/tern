@@ -22,17 +22,33 @@ fn overscroll(ui: &mut Document, grid: &mut Grid, ev: &Event, delta: f32, past: 
 		Pull::Stretch => true,
 		Pull::Coast => grid.scrolling.settle.is_none(),
 	};
+	stretch(ui, grid);
+	if restart {
+		let_go_after(ui, grid, SETTLE_MS);
+	}
+}
+
+/// Springs the cells into place from `px` below it.
+pub fn spring_from(ui: &mut Document, grid: &mut Grid, px: f32) {
+	grid.scrolling.band.over = px;
+	stretch(ui, grid);
+	let_go_after(ui, grid, 0.0);
+}
+
+/// Shows the band as far as it is stretched.
+fn stretch(ui: &mut Document, grid: &Grid) {
 	ui.remove_class(grid.body, "settle");
 	ui.style(grid.body)
 		.set(P::Transform, Transform::translate_y(grid.scrolling.band.over));
-	if !restart {
-		return;
-	}
+}
+
+/// Releases the band in `ms`, unless it is stretched again before.
+fn let_go_after(ui: &mut Document, grid: &mut Grid, ms: f64) {
 	if let Some(timer) = grid.scrolling.settle.take() {
 		ui.cancel_timer_for(grid.root, timer);
 	}
 	let root = grid.root;
-	grid.scrolling.settle = Some(ui.after_for(root, SETTLE_MS, move |doc| {
+	grid.scrolling.settle = Some(ui.after_for(root, ms, move |doc| {
 		run_bare(doc, root, |grid, doc| {
 			grid.scrolling.settle = None;
 			grid.scrolling.band.release();

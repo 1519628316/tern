@@ -1247,6 +1247,8 @@ struct Sizing {
 	/// The element's height as last fitted (px): the dock rides its bottom
 	/// edge, so the content above it moves with every px, not whole rows.
 	box_h:        f32,
+	/// Its bottom edge slides over the rows ([`Grid::fit_covered`]).
+	covered:      bool,
 	/// Requested width before clamping to the latest pane size.
 	aside_want:   Option<f32>,
 	/// Width reserved at the right edge for a sheet in the layer (px,
@@ -1300,9 +1302,12 @@ struct Viewport {
 	/// included) as last laid out: a cleared screen's first row, else the
 	/// row under the live prompt bar.
 	pin:       Option<i64>,
-	/// The cursor's range row as last laid out: the tail keeps it in view
-	/// before the pinned row.
+	/// The cursor's range row as last laid out, or the last one in use while
+	/// the pane's foot slides over the rows ([`Grid::fit_covered`]): the tail
+	/// keeps it in view before the pinned row.
 	cursor_at: i64,
+	/// That foot has reached the last row in use, which moves up with it.
+	on_foot:   bool,
 	/// The scroll position kept across draws.
 	pos:       Pos,
 	/// Content y of the viewport's top as last drawn (px).
