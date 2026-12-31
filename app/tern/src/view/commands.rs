@@ -9,10 +9,11 @@
 //! preset's, else Tern's default (a ⌘ chord on Apple keyboards, kitty's
 //! Ctrl+Shift one on PCs).
 
-use std::{borrow::Cow, path::Path};
+use std::{borrow::Cow, path::Path, sync::Arc};
 
 use stencil_i18n::Locale;
 use stencil_macros::keymap;
+use stencil_term::PromptBar;
 use stencil_termview::CommandPart;
 use stencil_ui::Shortcut;
 use tern_icons::Icon;
@@ -543,6 +544,9 @@ pub enum Command {
 	/// Copy what the focused pane's command block in view printed.
 	#[key(label = "core.commands.copy_command_output", icon = Icon::Copy)]
 	CopyCommandOutput,
+	/// Copy that command line and, under it, what it printed, if anything.
+	#[key(label = "core.commands.copy_command_and_output", icon = Icon::Copy)]
+	CopyCommandAndOutput,
 	/// Fold or unfold the output of the focused pane's command block in
 	/// view, else the long output nearest its view.
 	#[key(
@@ -2068,6 +2072,7 @@ impl Command {
 			// The focused pane shows a command block with that to copy.
 			Self::CopyCommand => has_command(app, CommandPart::Line),
 			Self::CopyCommandOutput => has_command(app, CommandPart::Output),
+			Self::CopyCommandAndOutput => has_command(app, CommandPart::Both),
 			// The draft editor is open, or the focused pane's composer holds
 			// a draft.
 			Self::EditDraft => super::draft::available(app),
@@ -2548,6 +2553,13 @@ impl Command {
 			},
 			Self::CopyCommandOutput => {
 				copy_command(app, CommandPart::Output);
+				return;
+			},
+			Self::CopyCommandAndOutput => {
+				match app.menus.pressed_command() {
+					Some((id, command)) => copy_command_of(app, id, &command),
+					None => copy_command(app, CommandPart::Both),
+				}
 				return;
 			},
 			Self::FoldOutput => {
@@ -3340,16 +3352,18 @@ fn jump_reply(app: &mut Tern) {
 }
 
 /// Whether the focused pane shows a command block with `part` to copy
-/// ([`stencil_termview::Grid::has_command`]).
+/// ([`stencil_termview::Grid::has_command`]). Its blocks stay drawn when its
+/// screen is gone, as after a restart that failed: nothing to copy from then.
 fn has_command(app: &Tern, part: CommandPart) -> bool {
 	app.session
-		.focus_id()
-		.and_then(|id| app.stage.grid(&app.ui, id))
+		.focused()
+		.filter(|pane| pane.term.is_some() || pane.ended.is_some())
+		.and_then(|pane| app.stage.grid(&app.ui, pane.id))
 		.is_some_and(|grid| grid.has_command(part))
 }
 
-/// Copies `part` of the focused pane's command block in view
-/// ([`stencil_termview::Grid::copy_command`]).
+/// Copies `part` of the focused pane's command block in view, also once its
+/// shell ended ([`stencil_termview::Grid::copy_command`]).
 fn copy_command(app: &mut Tern, part: CommandPart) {
 	let Some(id) = app.session.focus_id() else {
 		return;
@@ -3358,10 +3372,28 @@ fn copy_command(app: &mut Tern, part: CommandPart) {
 		return;
 	};
 	let Tern { ui, session, .. } = app;
-	if let Some(term) = session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+	let pane = session.pane_mut(id);
+	if let Some(term) = pane.and_then(|p| p.term.as_mut().or(p.ended.as_mut())) {
 		handle.with_term(ui, Some(term), |grid, ui, term| {
 			if let Some(term) = term {
 				grid.copy_command(ui, term, part);
+			}
+		});
+	}
+}
+
+/// Copies the line and output of pane `id`'s `command`, also once its shell
+/// ended ([`stencil_termview::GridMenu::command`]).
+fn copy_command_of(app: &mut Tern, id: u64, command: &Arc<PromptBar>) {
+	let Some(handle) = app.stage.grid_handle(id) else {
+		return;
+	};
+	let Tern { ui, session, .. } = app;
+	let pane = session.pane_mut(id);
+	if let Some(term) = pane.and_then(|p| p.term.as_mut().or(p.ended.as_mut())) {
+		handle.with_term(ui, Some(term), |grid, ui, term| {
+			if let Some(term) = term {
+				grid.copy_command_of(ui, term, command);
 			}
 		});
 	}

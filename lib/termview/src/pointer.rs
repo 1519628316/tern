@@ -413,6 +413,11 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			grid.focus(ui);
 			pressed = match (copied, term) {
 				(CopyOutcome::None, Some(term)) => grid_press(ui, grid, term, ev, plain),
+				// No program runs: the host's menu still opens, as from a
+				// finger's long press.
+				(CopyOutcome::None, None) if secondary(ev) => {
+					Pressed::Menu { selected: false, link: None, selection_url: None }
+				},
 				_ => Pressed::Done,
 			};
 		}
@@ -434,7 +439,15 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			let link = link.map(|l| l.url);
 			doc.emit(
 				root,
-				TermAction::Menu(GridMenu { x, y, selected, link, hyperlink, selection_url }),
+				TermAction::Menu(GridMenu {
+					x,
+					y,
+					selected,
+					link,
+					hyperlink,
+					selection_url,
+					command: None,
+				}),
 			);
 		},
 		Pressed::Url(link) => open_link(doc, root, &link, ev.mods),

@@ -3209,6 +3209,7 @@ mod tests {
 				| Command::OpenScrollback
 				| Command::CopyCommand
 				| Command::CopyCommandOutput
+				| Command::CopyCommandAndOutput
 				| Command::FoldOutput
 				| Command::Clear
 				| Command::Restart,

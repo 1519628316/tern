@@ -948,6 +948,11 @@ versions (`src/changelog.rs`).
 #### Tabs
 
 - Drag a parked pane, or a block by its grip, onto empty space in the tab bar or sidebar to give it a new tab in that session
+- **Copy command and output** in a shell's right-click menu and the command palette, with Command blocks on (Settings › Terminal)
+
+### Fixed
+
+- In a shell that had exited, the command palette's Copy command and Copy output did nothing, and a right-click opened no menu
 
 ## 1.0.4
 
