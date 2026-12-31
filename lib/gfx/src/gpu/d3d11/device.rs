@@ -1048,6 +1048,7 @@ impl crate::Gpu {
 						info: Arc::new(crate::GpuInfo::of(device.info())),
 						device,
 						split_frame_data: None,
+						defer_pipelines: false,
 						pipelines: Arc::default(),
 					};
 				}

@@ -672,12 +672,21 @@ impl<B: Backend> Device<B> {
 	/// where building at once would only make them wait for each other.
 	#[must_use]
 	pub fn pipelines<const N: usize>(&self, descs: [PipelineDesc<'_, B>; N]) -> [Pipeline<B>; N] {
+		let mut built = [const { None }; N];
+		self.pipelines_into(&descs, &mut built);
+		built.map(|built| built.expect("a pipeline per description"))
+	}
+
+	/// [`Self::pipelines`] of a number known only at run time, each into its
+	/// slot of `built`.
+	pub fn pipelines_into(&self, descs: &[PipelineDesc<'_, B>], built: &mut [Option<Pipeline<B>>]) {
+		debug_assert_eq!(descs.len(), built.len());
 		#[cfg(native)]
 		{
 			use stencil_thread::Qos;
 
-			let parallel = self.0.caps.parallel_pipelines && N > 1;
-			if <B::Device as backend::Device<B>>::PREFETCHES && N > 1 {
+			let parallel = self.0.caps.parallel_pipelines && descs.len() > 1;
+			if <B::Device as backend::Device<B>>::PREFETCHES && descs.len() > 1 {
 				let prefetch = |desc: &PipelineDesc<'_, B>| {
 					if desc.buffers.len() <= MAX_VERTEX_BUFFERS
 						&& let Some(raw) = Self::raw_pipeline(desc)
@@ -686,24 +695,25 @@ impl<B: Backend> Device<B> {
 					}
 				};
 				if parallel {
-					stencil_thread::fan_out(Qos::Interactive, &descs, prefetch);
+					stencil_thread::fan_out(Qos::Interactive, descs, prefetch);
 				} else {
 					descs.iter().for_each(prefetch);
 				}
 			}
 			if parallel {
-				let mut built: [Option<Pipeline<B>>; N] = [const { None }; N];
 				stencil_thread::fan_out(
 					Qos::Interactive,
-					built.iter_mut().zip(&descs),
+					built.iter_mut().zip(descs),
 					|(slot, desc)| {
 						*slot = Some(self.pipeline(desc));
 					},
 				);
-				return built.map(|built| built.expect("fan_out builds every pipeline"));
+				return;
 			}
 		}
-		descs.map(|desc| self.pipeline(&desc))
+		for (slot, desc) in built.iter_mut().zip(descs) {
+			*slot = Some(self.pipeline(desc));
+		}
 	}
 
 	/// The resources of `layout`'s group `group`: one of `binds` per entry,

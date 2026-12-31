@@ -284,6 +284,11 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Replacing an emoji or an accented letter in a text field could delete text before it
+### Changed
+
+#### iOS & Android
+
+- On Android, the first start after an update is faster
 
 ## 1.0.8
 
