@@ -7,7 +7,8 @@
 //! - An aspect-ratio-preserving slide stage drawing the active slide's
 //!   background, basic shapes (CSS boxes and crisp vector SVGs), embedded
 //!   pictures, formatted text frames and tables at relative percentage
-//!   coordinates. Pinch to zoom, drag to pan, and change slides to refit.
+//!   coordinates. Pinch to zoom, drag or scroll to pan, and change slides to
+//!   refit.
 //! - A collapsible speaker notes drawer beneath the stage when notes exist or
 //!   are toggled on.
 //! - Toolbar controls in `.ed-tools` (navigator toggle, prev/next slide
@@ -318,6 +319,7 @@ impl SlidesView {
 		ui.on_event(root, EventKind::KeyDown, move |ui, ev| keydown(ui, root, ev));
 		for kind in [
 			EventKind::Magnify,
+			EventKind::Wheel,
 			EventKind::PointerDown,
 			EventKind::PointerMove,
 			EventKind::PointerUp,
@@ -538,11 +540,12 @@ impl SlidesView {
 			}
 			self.refresh_pictures(ui, &landed);
 		}
-		if let Some(camera) = &mut self.camera
-			&& camera.moving()
-		{
-			busy |= camera.tick(ui.now);
-			self.apply_pose(ui);
+		if let Some(camera) = &mut self.camera {
+			camera.set_elastic(ui.host_config().prefs.rubber_band);
+			if camera.moving() {
+				busy |= camera.tick(ui.now);
+				self.apply_pose(ui);
+			}
 		}
 		busy
 	}
@@ -627,6 +630,8 @@ impl SlidesView {
 				self.velocity.reset();
 				self.velocity.add(ev.time, f64::from(at.x), f64::from(at.y));
 				ui.set_pointer_capture(self.stage_wrap);
+				// The claimed press skips its default focus, which the slide keys need.
+				ui.focus(self.root);
 			},
 			EventKind::PointerMove if camera.dragging() => {
 				let Some(at) = at() else { return };
@@ -638,6 +643,14 @@ impl SlidesView {
 			},
 			EventKind::PointerCancel | EventKind::LostPointerCapture if camera.dragging() => {
 				camera.drag_end(Vec2::ZERO);
+			},
+			EventKind::Wheel if camera.pannable() && !(ev.mods.primary || ev.mods.secondary) => {
+				let delta = if ev.mods.shift && !ev.precise {
+					Vec2::new(ev.delta.y, ev.delta.x)
+				} else {
+					ev.delta
+				};
+				camera.wheel(delta, ev.time);
 			},
 			_ => return,
 		}
