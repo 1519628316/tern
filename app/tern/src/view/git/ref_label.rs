@@ -5,7 +5,8 @@ use std::cmp::Ordering;
 use stencil_git::model::{RefKind, RefLabel};
 use tern_icons::Icon;
 
-/// Hard render limit on ref groups rendered for one graph row.
+/// Ref groups the `+N` chip's hover popover shows at most (its menu pages
+/// through them all).
 pub(super) const MAX_REF_GROUPS: usize = 100;
 
 /// Maximum displayed ahead/behind count before clamping to `"99+"`.
@@ -112,11 +113,15 @@ pub(super) fn cmp_ref_group(a: &RefLabel, b: &RefLabel, pinned: Option<&str>) ->
 		.then_with(|| a.name.cmp(&b.name))
 }
 
-/// Returns `refs` sorted by [`cmp_ref_group`] and capped at [`MAX_REF_GROUPS`].
-pub(super) fn ordered_groups<'a>(refs: &'a [RefLabel], pinned: Option<&str>) -> Vec<&'a RefLabel> {
+/// The first `limit` of `refs` in [`cmp_ref_group`] order, without sorting
+/// the rest (a commit may carry thousands of tags).
+pub(super) fn ordered_groups<'a>(
+	refs: &'a [RefLabel],
+	pinned: Option<&str>,
+	limit: usize,
+) -> Vec<&'a RefLabel> {
 	let mut groups: Vec<&RefLabel> = refs.iter().collect();
-	groups.sort_by(|a, b| cmp_ref_group(a, b, pinned));
-	groups.truncate(MAX_REF_GROUPS);
+	super::refs::least(&mut groups, limit, |a, b| cmp_ref_group(a, b, pinned));
 	groups
 }
 
@@ -226,7 +231,7 @@ mod tests {
 			label(RefKind::Worktree, "wt-a", false, &[], false),
 			label(RefKind::Branch, "main", true, &["origin"], true),
 		];
-		let names: Vec<&str> = ordered_groups(&refs, None)
+		let names: Vec<&str> = ordered_groups(&refs, None, usize::MAX)
 			.into_iter()
 			.map(|r| r.name.as_str())
 			.collect();
@@ -245,12 +250,13 @@ mod tests {
 	}
 
 	#[test]
-	fn ordered_groups_enforces_100_group_cap() {
+	fn ordered_groups_keeps_the_first_of_the_whole_order() {
 		let refs: Vec<RefLabel> = (0..150)
+			.rev()
 			.map(|i| label(RefKind::Tag, &format!("t{i:03}"), false, &[], false))
 			.collect();
-		let groups = ordered_groups(&refs, None);
-		assert_eq!(groups.len(), MAX_REF_GROUPS);
+		let groups = ordered_groups(&refs, None, 100);
+		assert_eq!(groups.len(), 100);
 		assert_eq!(groups[0].name, "t000");
 		assert_eq!(groups[99].name, "t099");
 	}
@@ -271,7 +277,7 @@ mod tests {
 			label(RefKind::Branch, "Alpha", true, &[], false),
 			label(RefKind::Branch, "A", true, &[], false),
 		];
-		let names: Vec<&str> = ordered_groups(&refs, None)
+		let names: Vec<&str> = ordered_groups(&refs, None, usize::MAX)
 			.into_iter()
 			.map(|r| r.name.as_str())
 			.collect();

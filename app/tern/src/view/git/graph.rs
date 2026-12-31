@@ -865,6 +865,10 @@ enum GraphItem {
 /// [`Self::wips`]: refilling rows then would replace the nodes under a press
 /// in progress and lose its click.
 struct Model {
+	/// The snapshot [`Self::items`] and [`Self::commit_index`] index. Clicks
+	/// and menus resolve against it: the repository may already hold a newer
+	/// one whose commits sit at other rows.
+	snap:              Rc<Snapshot>,
 	/// [`RepoSession::history`](stencil_git::repo::RepoSession::history)
 	/// the rows were built from.
 	history:           u64,
@@ -898,6 +902,31 @@ struct Model {
 	/// When filtered by author or search-filter mode, the visible indices into
 	/// `snap.commits` in graph order.
 	visible:           Option<Rc<Vec<usize>>>,
+}
+
+impl Model {
+	/// What item row `item` stands for.
+	fn target(&self, item: usize) -> Option<Target> {
+		match self.items.get(item).copied()? {
+			GraphItem::Wip(wi) => self.wips.get(wi).map(|w| Target::Wip(w.linked.clone())),
+			GraphItem::Stash(si) => self
+				.snap
+				.stashes
+				.get(si)
+				.map(|s| Target::Stash { index: s.index, target: s.target.clone() }),
+			GraphItem::Commit(ci) => self
+				.snap
+				.commits
+				.get(ci)
+				.map(|c| Target::Commit(c.id.clone())),
+		}
+	}
+
+	/// The index of commit `commit` in [`Self::snap`] and the commit.
+	fn commit(&self, commit: &str) -> Option<(usize, &Commit)> {
+		let &row = self.commit_index.get(commit)?;
+		self.snap.commits.get(row).map(|c| (row, c))
+	}
 }
 
 /// A working-tree row.
@@ -1431,12 +1460,6 @@ impl Chip {
 	fn width_in(&self, narrow: bool) -> f32 {
 		if narrow { CHIP_NARROW_W } else { self.width() }
 	}
-}
-
-/// `refs` in strict `RefZone` display order (`HEAD > pinned > worktree > head >
-/// remote > tag > groupSize > alpha`), capped at [`ref_label::MAX_REF_GROUPS`].
-fn in_chip_order<'a>(refs: &'a [RefLabel], pinned: Option<&str>) -> Vec<&'a RefLabel> {
-	ref_label::ordered_groups(refs, pinned)
 }
 
 /// Chips a row measures in `avail` px: one more than fit at their
@@ -3499,7 +3522,7 @@ fn wips(snap: &Snapshot, summary: &str) -> Vec<Wip> {
 /// (WIP/conflict/warning rows, inline stashes, and commits, or filtered
 /// commits when an author or search filter is active).
 fn build_model(
-	snap: &Snapshot,
+	snap: &Rc<Snapshot>,
 	history: u64,
 	pinned: Option<String>,
 	pinned_oid: Option<&str>,
@@ -3529,6 +3552,7 @@ fn build_model(
 			}
 		}
 		return Model {
+			snap: Rc::clone(snap),
 			history,
 			pinned,
 			filter_key,
@@ -3610,6 +3634,7 @@ fn build_model(
 		layout_entries_with_pin(&entries, pinned_oid, snap.head.oid())
 	};
 	Model {
+		snap: Rc::clone(snap),
 		history,
 		pinned,
 		filter_key,
@@ -3671,10 +3696,13 @@ fn sync_model(app: &mut Tern, id: u64) {
 			let reuse_index = same_history.then(|| Rc::clone(&m.commit_index));
 			(unchanged, reuse_visible, reuse_index)
 		});
+	let snap = Rc::clone(&repo.snap);
 	if unchanged {
+		if let Some(model) = graph_mut(&mut app.stage, id).and_then(|g| g.model.as_mut()) {
+			model.snap = snap;
+		}
 		return;
 	}
-	let snap = Rc::clone(&repo.snap);
 	let filtered = !phone && repo.is_graph_filtered();
 	let filter_key = if phone {
 		FilterKey::default()
@@ -3707,6 +3735,7 @@ fn sync_model(app: &mut Tern, id: u64) {
 	if placed {
 		if let Some(model) = &mut g.model {
 			let wips_changed = model.wips != next_wips;
+			model.snap = snap;
 			model.filter_key = filter_key;
 			model.working_sig = working_sig;
 			model.composer_summary = composer_summary;
@@ -4667,10 +4696,11 @@ impl RowSource {
 			.as_ref()
 			.map_or_default(|s| (s.hits.clone(), s.hits.get(s.cur).copied()));
 		let phone = crate::view::phone::on(app);
-		let (wips, items, layout, commit_index, local_branch_meta, ghost_source, visible) =
+		let (snap, wips, items, layout, commit_index, local_branch_meta, ghost_source, visible) =
 			g.model.as_ref().map_or_else(
 				|| {
 					(
+						Rc::clone(&repo.snap),
 						Rc::new(Vec::new()),
 						Rc::new(Vec::new()),
 						Rc::new(Layout::default()),
@@ -4682,6 +4712,7 @@ impl RowSource {
 				},
 				|m| {
 					(
+						Rc::clone(&m.snap),
 						Rc::new(m.wips.clone()),
 						Rc::clone(&m.items),
 						Rc::clone(&m.layout),
@@ -4715,7 +4746,7 @@ impl RowSource {
 			.and_then(|trigger| {
 				DimFocus::resolve(
 					trigger,
-					&repo.snap.commits,
+					&snap.commits,
 					&commit_index,
 					&ghost_source,
 					pinned.as_deref(),
@@ -4728,7 +4759,8 @@ impl RowSource {
 			history: repo.history(),
 			stats_version: repo.stats_version(),
 			stats_evictions: repo.stats_evictions,
-			snap: Rc::clone(&repo.snap),
+			unsupported_rebase: snap.is_unsupported_rebase(),
+			snap,
 			wips,
 			items,
 			layout,
@@ -4736,7 +4768,6 @@ impl RowSource {
 			ghost_source,
 			cols,
 			now_secs: if show_date { fmt::now() } else { 0 },
-			unsupported_rebase: repo.snap.is_unsupported_rebase(),
 			pinned,
 			visible,
 			commit_stats,
@@ -5364,19 +5395,18 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			// Only the chips that can show, and the tooltip's names past them.
 			let scan = chip_scan(avail);
 			let pinned = src.pinned.as_deref();
-			let ordered = in_chip_order(&commit.refs, pinned);
-			let total_groups = ordered.len();
-			let mut all_chips: Vec<Chip> = ordered
-				.into_iter()
-				.take(scan + MORE_TITLE_NAMES)
-				.map(|r| {
-					if on_phone {
-						Chip::of(r, pinned)
-					} else {
-						Chip::of_with_meta(r, &src.local_branch_meta, false, pinned)
-					}
-				})
-				.collect();
+			let total_groups = commit.refs.len();
+			let mut all_chips: Vec<Chip> =
+				ref_label::ordered_groups(&commit.refs, pinned, scan + MORE_TITLE_NAMES)
+					.into_iter()
+					.map(|r| {
+						if on_phone {
+							Chip::of(r, pinned)
+						} else {
+							Chip::of_with_meta(r, &src.local_branch_meta, false, pinned)
+						}
+					})
+					.collect();
 			let widths: Vec<f32> = all_chips
 				.iter()
 				.take(scan)
@@ -6396,27 +6426,20 @@ fn open_ref_popover(app: &mut Tern, id: u64, anchor: NodeId, commit: &str) {
 		return;
 	}
 	close_ref_popover(app, id);
-	let Some((chips, color, snap)) = super::repo(app, id).and_then(|repo| {
-		let model = graph(&app.stage, id).and_then(|g| g.model.as_ref());
-		let row = model
-			.and_then(|m| m.commit_index.get(commit).copied())
-			.or_else(|| repo.snap.commits.iter().position(|c| c.id == commit))?;
-		let c = repo.snap.commits.get(row)?;
-		let color = repo.snap.layout.rows.get(row).map_or(0, |l| l.color);
-		let pinned = repo.visibility.pinned_branch.as_deref();
-		let fallback_meta;
-		let meta = if let Some(m) = model {
-			&*m.local_branch_meta
-		} else {
-			fallback_meta = build_local_branch_meta(&repo.snap.branches);
-			&fallback_meta
-		};
-		let chips: Vec<Chip> = in_chip_order(&c.refs, pinned)
-			.into_iter()
-			.map(|r| Chip::of_with_meta(r, meta, false, pinned))
-			.collect();
-		Some((chips, color, Rc::clone(&repo.snap)))
-	}) else {
+	let Some((chips, color, snap)) = graph(&app.stage, id)
+		.and_then(|g| g.model.as_ref())
+		.and_then(|m| {
+			let (row, c) = m.commit(commit)?;
+			let color = m.snap.layout.rows.get(row).map_or(0, |l| l.color);
+			let pinned = m.pinned.as_deref();
+			let chips: Vec<Chip> =
+				ref_label::ordered_groups(&c.refs, pinned, ref_label::MAX_REF_GROUPS)
+					.into_iter()
+					.map(|r| Chip::of_with_meta(r, &m.local_branch_meta, false, pinned))
+					.collect();
+			Some((chips, color, Rc::clone(&m.snap)))
+		})
+	else {
 		return;
 	};
 	if chips.is_empty() {
@@ -6688,26 +6711,20 @@ fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, commit: &str, skip: usize)
 	if is_unsupported_rebase(app, id) {
 		return;
 	}
-	let Some((page, rest)) = super::repo(app, id).and_then(|repo| {
-		let pinned = repo.visibility.pinned_branch.as_deref();
-		let commit_row = graph(&app.stage, id)
-			.and_then(|g| g.model.as_ref())
-			.and_then(|m| m.commit_index.get(commit).copied())
-			.and_then(|i| repo.snap.commits.get(i))
-			.or_else(|| repo.snap.commits.iter().find(|c| c.id == commit));
-		commit_row.map(|c| {
-			let ordered = in_chip_order(&c.refs, pinned);
-			let total = ordered.len();
-			let page: Vec<Chip> = ordered
+	let Some((page, rest)) = graph(&app.stage, id)
+		.and_then(|g| g.model.as_ref())
+		.and_then(|m| {
+			let (_, c) = m.commit(commit)?;
+			let pinned = m.pinned.as_deref();
+			let page: Vec<Chip> = ref_label::ordered_groups(&c.refs, pinned, skip + MORE_MENU_REFS)
 				.into_iter()
 				.skip(skip)
-				.take(MORE_MENU_REFS)
 				.map(|r| Chip::of(r, pinned))
 				.collect();
-			let rest = total.saturating_sub(skip + page.len());
-			(page, rest)
+			let rest = c.refs.len().saturating_sub(skip + page.len());
+			Some((page, rest))
 		})
-	}) else {
+	else {
 		return;
 	};
 	let r = app.ui.rect_now(anchor).raw();
@@ -7287,22 +7304,10 @@ enum Target {
 	Wip(Option<PathBuf>),
 }
 
-/// What item row `item` of git block `id` stands for.
+/// What item row `item` of git block `id` stands for, as the row shows it
+/// (not as a snapshot that arrived since would number it).
 fn target(app: &Tern, id: u64, item: usize) -> Option<Target> {
-	let model = graph(&app.stage, id)?.model.as_ref()?;
-	match model.items.get(item).copied()? {
-		GraphItem::Wip(wi) => model.wips.get(wi).map(|w| Target::Wip(w.linked.clone())),
-		GraphItem::Stash(si) => super::repo(app, id)?
-			.snap
-			.stashes
-			.get(si)
-			.map(|s| Target::Stash { index: s.index, target: s.target.clone() }),
-		GraphItem::Commit(ci) => super::repo(app, id)?
-			.snap
-			.commits
-			.get(ci)
-			.map(|c| Target::Commit(c.id.clone())),
-	}
+	graph(&app.stage, id)?.model.as_ref()?.target(item)
 }
 
 // ------------------------------------------------------------------ search
@@ -9439,7 +9444,7 @@ mod tests {
 			label(RefKind::Branch, "dev", true, &[], false),
 			label(RefKind::Branch, "main", true, &["origin"], true),
 		];
-		let order: Vec<(ChipKind, &str)> = in_chip_order(&refs, None)
+		let order: Vec<(ChipKind, &str)> = ref_label::ordered_groups(&refs, None, usize::MAX)
 			.into_iter()
 			.map(|r| (ChipKind::of_label(r), r.name.as_str()))
 			.collect();
@@ -9453,10 +9458,11 @@ mod tests {
 		]);
 
 		let pinned = Some("refs/remotes/origin/feature");
-		let pinned_order: Vec<(ChipKind, &str)> = in_chip_order(&refs, pinned)
-			.into_iter()
-			.map(|r| (ChipKind::of_label(r), r.name.as_str()))
-			.collect();
+		let pinned_order: Vec<(ChipKind, &str)> =
+			ref_label::ordered_groups(&refs, pinned, usize::MAX)
+				.into_iter()
+				.map(|r| (ChipKind::of_label(r), r.name.as_str()))
+				.collect();
 		assert_eq!(pinned_order[0], (ChipKind::Local, "main"));
 		assert_eq!(pinned_order[1], (ChipKind::Remote, "feature"));
 		let pinned_chip = Chip::of(&refs[3], pinned);
@@ -9617,7 +9623,7 @@ mod tests {
 			signature:  None,
 			co_authors: Vec::new(),
 		};
-		let snap = Snapshot {
+		let snap = Rc::new(Snapshot {
 			head: stencil_git::model::Head::Branch { name: "main".into(), oid: Some("c2".into()) },
 			commits: vec![commit("c2", &["c1"]), commit("c1", &[])],
 			stashes: vec![Stash {
@@ -9641,7 +9647,7 @@ mod tests {
 				}],
 			},
 			..Snapshot::default()
-		};
+		});
 		let model = build_model(
 			&snap,
 			1,
