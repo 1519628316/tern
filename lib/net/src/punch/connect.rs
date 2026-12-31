@@ -31,7 +31,7 @@ use tokio::{
 use super::{
 	discover,
 	mux::{Mux, UdpHandle},
-	portmap::{self, Mapping, Protocol},
+	portmap::{self, LeasePolicy, Mapping, Protocol},
 	probe::{self, ProbeInbox, PunchDemux, Target, attempt_tag},
 	seal::{self, EphemeralKey, KnockKey, SealError},
 	types::{
@@ -243,8 +243,8 @@ impl fmt::Debug for Puncher {
 }
 
 impl Puncher {
-	/// Starts discovery, router mapping and the signal dispatcher, as
-	/// `shared` calls for.
+	/// Starts discovery, router mapping (when serving) and the signal
+	/// dispatcher, as `shared` calls for.
 	fn start(shared: Shared) -> Self {
 		let shared = Arc::new(shared);
 		let local = shared.udp.local_addr();
@@ -255,19 +255,45 @@ impl Puncher {
 		} else {
 			shared.ready.send_replace(true);
 		}
-		if shared.config.portmap
-			&& shared.serving
-			&& shared.candidates == Candidates::Interfaces
-			&& !local.ip().to_canonical().is_loopback()
-		{
-			let shared = Arc::clone(&shared);
-			tasks.push(tokio::spawn(async move { shared.keep_mapped().await }).abort_handle());
-		}
 		if let Some(link) = shared.link.clone() {
 			let shared = Arc::clone(&shared);
 			tasks.push(tokio::spawn(async move { shared.dispatch(&link).await }).abort_handle());
 		}
-		Self { shared, tasks: Arc::new(Tasks(Mutex::new(tasks))) }
+		let puncher = Self {
+			shared,
+			tasks: Arc::new(Tasks(Mutex::new(TaskState {
+				handles:         tasks,
+				stopped:         false,
+				portmap_started: false,
+			}))),
+		};
+		if puncher.shared.serving {
+			puncher.start_portmap();
+		}
+		puncher
+	}
+
+	/// Starts the router-mapping loop once when configured and eligible.
+	///
+	/// Serving endpoints map at bind; client endpoints map on their first
+	/// dial so a warmed or unused client does not probe the local gateway.
+	fn start_portmap(&self) {
+		let local = self.shared.udp.local_addr();
+		if !(self.shared.config.portmap
+			&& self.shared.candidates == Candidates::Interfaces
+			&& !local.ip().to_canonical().is_loopback())
+		{
+			return;
+		}
+		let mut state = self.tasks.0.lock();
+		if state.stopped || state.portmap_started {
+			return;
+		}
+		state.portmap_started = true;
+		let shared = Arc::clone(&self.shared);
+		state
+			.handles
+			.push(tokio::spawn(async move { shared.keep_mapped().await }).abort_handle());
 	}
 
 	/// Connects to `peer`: punches a direct path first, over the relay's
@@ -289,6 +315,7 @@ impl Puncher {
 		timeout: Duration,
 	) -> Result<Punched, PunchError> {
 		let link = self.shared.link.clone().ok_or(RelayError::NoRelay)?;
+		self.start_portmap();
 		let was_up = link.is_up();
 		let deadline = Instant::now() + timeout;
 		let v3 = link.wait_up(timeout).await?;
@@ -323,6 +350,7 @@ impl Puncher {
 	) -> Result<ProbeReport, PunchError> {
 		let shared = &self.shared;
 		let link = shared.link.clone().ok_or(RelayError::NoRelay)?;
+		self.start_portmap();
 		let v3 = link.wait_up(per_method).await?;
 		let mut ready = shared.ready.subscribe();
 		let _ = tokio::time::timeout(per_method, ready.wait_for(|ready| *ready)).await;
@@ -382,13 +410,22 @@ impl Puncher {
 	}
 }
 
+/// Background task handles and lifecycle state for a [`Puncher`].
+struct TaskState {
+	handles:         Vec<AbortHandle>,
+	stopped:         bool,
+	portmap_started: bool,
+}
+
 /// The background tasks of a [`Puncher`], aborted with its last clone.
-struct Tasks(Mutex<Vec<AbortHandle>>);
+struct Tasks(Mutex<TaskState>);
 
 impl Tasks {
 	/// Aborts every task.
 	fn abort(&self) {
-		for task in self.0.lock().drain(..) {
+		let mut state = self.0.lock();
+		state.stopped = true;
+		for task in state.handles.drain(..) {
 			task.abort();
 		}
 	}
@@ -714,7 +751,12 @@ impl Shared {
 				mapped_router = router;
 				if let (Some(gateway), Some(lan)) = router {
 					let port = self.udp.local_addr().port();
-					mapping = portmap::map_any(gateway, lan, port).await.ok();
+					let policy = if self.serving {
+						LeasePolicy::AllowPermanent
+					} else {
+						LeasePolicy::FiniteOnly
+					};
+					mapping = portmap::map_any(gateway, lan, port, policy).await.ok();
 				}
 			}
 			self.set_mapped(mapping.as_ref());
@@ -1247,10 +1289,13 @@ impl Dial {
 			let slot = Arc::clone(&shared.guess_slots).try_acquire_owned().ok()?;
 			Some(Guessing { role, tag: guess_tag, inbox: guess_inbox, _slot: slot })
 		});
-		if plan.inbound.is_empty() && plan.punch.is_empty() && guessing.is_none() {
+		let listen_mapped = ours.mapped.is_some_and(|mapped| {
+			!mapped.private_wan && !RouterMapping::is_private_wan(*mapped.external.ip())
+		});
+		if plan.inbound.is_empty() && plan.punch.is_empty() && !listen_mapped && guessing.is_none() {
 			return self.fallback(NO_CANDIDATES).await;
 		}
-		self.race(plan, punch_inbox, guessing).await
+		self.race(plan, punch_inbox, listen_mapped, guessing).await
 	}
 
 	/// Races the tiers; the first connection wins and the rest are
@@ -1263,6 +1308,7 @@ impl Dial {
 		&self,
 		plan: Plan,
 		punch_inbox: ProbeInbox,
+		listen_mapped: bool,
 		guessing: Option<Guessing>,
 	) -> Result<Punched, PunchError> {
 		let mut race = JoinSet::new();
@@ -1272,7 +1318,7 @@ impl Dial {
 			race.spawn(async move { dial.direct(addr, method).await });
 			direct += 1;
 		}
-		if !plan.punch.is_empty() {
+		if !plan.punch.is_empty() || listen_mapped {
 			let (dial, targets) = (self.clone(), plan.punch);
 			race.spawn(async move { dial.punch(&targets, punch_inbox).await });
 			direct += 1;
@@ -1774,12 +1820,18 @@ fn plan(ours: &Offer, theirs: &Offer, vouch: Vouch) -> Plan {
 }
 
 /// Where a host punches toward the client offering `client`, backed by
-/// `vouch`: its fixed addresses, LAN ones on the same network, `IPv6` ones
-/// when both ends have it, and its reflexive address when no NAT is hard
-/// (vouched if the relay saw it, unvouched on an address-family mismatch,
-/// refused on a same-family mismatch).
+/// `vouch`: its fixed addresses, its public router mapping, LAN ones on the
+/// same network, `IPv6` ones when both ends have it, and its reflexive
+/// address when no NAT is hard. The mapping and the reflexive address count
+/// as far as the relay backs them ([`claimed`]).
 fn knock_targets(host: &Offer, client: &Offer, vouch: Vouch) -> Vec<Target> {
 	let mut targets: Vec<_> = client.fixed.iter().copied().map(Target::Vouched).collect();
+	if let Some(mapped) = client.mapped
+		&& !mapped.private_wan
+		&& !RouterMapping::is_private_wan(*mapped.external.ip())
+	{
+		targets.extend(claimed(mapped.external.into(), vouch));
+	}
 	for &method in punch_methods(host, client) {
 		if let Ok(addrs) = reach(method, host, client, vouch) {
 			targets.extend(addrs);
@@ -1846,13 +1898,7 @@ fn reach_offered(
 ) -> Result<Vec<Target>, &'static str> {
 	let ours_v4 = ours.public_v4();
 	let theirs_v4 = public_seen(theirs, vouch);
-	let reflexive = theirs
-		.reflexive
-		.and_then(|addr| match seen_at(addr.ip(), vouch) {
-			Claim::Vouched => Some(Target::Vouched(addr)),
-			Claim::Unvouched => Some(Target::Unvouched(addr)),
-			Claim::Refused => None,
-		});
+	let reflexive = theirs.reflexive.and_then(|addr| claimed(addr, vouch));
 	let no_reflexive = "the peer offers no public address";
 	match method {
 		Method::Lan => match (ours_v4, theirs_v4) {
@@ -1976,6 +2022,16 @@ const fn seen_at(ip: IpAddr, vouch: Vouch) -> Claim {
 				Claim::Refused
 			}
 		},
+	}
+}
+
+/// The target `addr`, which an end claims for itself, makes under `vouch`;
+/// `None` when it is refused.
+fn claimed(addr: SocketAddr, vouch: Vouch) -> Option<Target> {
+	match seen_at(addr.ip(), vouch) {
+		Claim::Vouched => Some(Target::Vouched(addr)),
+		Claim::Unvouched => Some(Target::Unvouched(addr)),
+		Claim::Refused => None,
 	}
 }
 
@@ -2275,6 +2331,47 @@ mod tests {
 
 		let plan_no_addr = plan(&unknown, &unknown_no_addr, seen_unknown);
 		assert!(plan_no_addr.punch.is_empty() && plan_no_addr.guess.is_none());
+	}
+
+	#[test]
+	fn hard_hosts_punch_clients_verified_public_mapping() {
+		let host = offer(Nat::Hard, "198.51.100.1:5000");
+		let public_map = RouterMapping {
+			protocol:    Protocol::Pcp,
+			external:    SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 7), 6100),
+			private_wan: false,
+		};
+		let client = Offer { mapped: Some(public_map), ..offer(Nat::Hard, "203.0.113.7:6000") };
+		let mapped = addr("203.0.113.7:6100");
+		let seen = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
+		assert_eq!(knock_targets(&host, &client, seen), [Target::Vouched(mapped)]);
+
+		// The relay saw the client over IPv6: only the small probe budget.
+		let v6 = Vouch::Relay("2001:db8::7".parse().unwrap());
+		assert_eq!(knock_targets(&host, &client, v6), [Target::Unvouched(mapped)]);
+
+		// Contradicted by the relay's observed IP: ignored.
+		let other = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 99)));
+		assert!(knock_targets(&host, &client, other).is_empty());
+
+		// Flagged private WAN: ignored even when the IP matches observed.
+		let flagged_private = Offer {
+			mapped: Some(RouterMapping { private_wan: true, ..public_map }),
+			..client.clone()
+		};
+		assert!(knock_targets(&host, &flagged_private, seen).is_empty());
+
+		// Private WAN IP with `private_wan` forged to false: still ignored.
+		let forged_private = Offer {
+			mapped: Some(RouterMapping {
+				protocol:    Protocol::Upnp,
+				external:    SocketAddrV4::new(Ipv4Addr::new(100, 64, 0, 9), 6100),
+				private_wan: false,
+			}),
+			..client
+		};
+		let cgnat = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(100, 64, 0, 9)));
+		assert!(knock_targets(&host, &forged_private, cgnat).is_empty());
 	}
 
 	#[test]

@@ -329,12 +329,13 @@ impl PunchConfig {
 		}
 	}
 
-	/// Defaults for a dialing client, with router mapping disabled.
+	/// Defaults for a dialing client.
 	///
-	/// Router discovery can trigger the Local Network dialog on `iOS`.
+	/// Router mapping is enabled on desktop targets and disabled on mobile
+	/// targets, where gateway discovery can trigger the Local Network dialog.
 	pub const fn for_client() -> Self {
 		let mut config = Self::for_server();
-		config.portmap = false;
+		config.portmap = cfg!(desktop);
 		config
 	}
 }
