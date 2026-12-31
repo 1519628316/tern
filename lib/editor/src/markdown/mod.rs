@@ -684,7 +684,7 @@ impl MarkdownEditor {
 				},
 				EditorEvent::SelectionChanged => {
 					self.epoch = ui.now;
-					if !out.iter().any(|d| matches!(d, Did::Moved)) {
+					if !out.iter().any(|d| matches!(d, Did::Edited(_) | Did::Moved)) {
 						out.push(Did::Moved);
 					}
 				},

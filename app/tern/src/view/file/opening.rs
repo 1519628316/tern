@@ -831,26 +831,33 @@ pub fn removed(app: &mut Tern, file: &FileRef) {
 /// Moves file block `id`'s caret to `line`, `col` (0-based) and shows it.
 pub fn goto(app: &mut Tern, id: u64, line: u32, col: u32) {
 	nav::record_current(app);
-	let Tern { ui, stage, files, session, .. } = app;
-	let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() else {
-		return;
+	let moved = {
+		let Tern { ui, stage, files, session, .. } = app;
+		let Some(handle) = stage.registered::<stencil_editor::FileHandle>(id).copied() else {
+			return;
+		};
+		// A text still loading may not hold the line yet: the target waits
+		// for the whole text (sync applies it).
+		let doc = session
+			.pane(id)
+			.and_then(Pane::file)
+			.and_then(|b| files.doc_of(&b.file))
+			.filter(|d| d.load == Load::Ready)
+			.and_then(|d| d.text.clone());
+		match doc {
+			Some(doc) => {
+				handle.with_view(ui, |ui, view| view.goto(ui, &doc.borrow(), line, col));
+				true
+			},
+			None => {
+				if let Some(block) = session.pane_mut(id).and_then(Pane::file_mut) {
+					block.goto = Some((line, col));
+				}
+				false
+			},
+		}
 	};
-	// A text still loading may not hold the line yet: the target waits
-	// for the whole text (sync applies it).
-	let doc = session
-		.pane(id)
-		.and_then(Pane::file)
-		.and_then(|b| files.doc_of(&b.file))
-		.filter(|d| d.load == Load::Ready)
-		.and_then(|d| d.text.clone());
-	match doc {
-		Some(doc) => {
-			handle.with_view(ui, |ui, view| view.goto(ui, &doc.borrow(), line, col));
-		},
-		None => {
-			if let Some(block) = session.pane_mut(id).and_then(Pane::file_mut) {
-				block.goto = Some((line, col));
-			}
-		},
+	if moved {
+		super::code_host::selection_changed(app, id);
 	}
 }

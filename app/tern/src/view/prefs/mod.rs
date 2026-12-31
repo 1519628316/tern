@@ -916,6 +916,9 @@ impl PrefsModel for TernPrefsModel {
 			let plugins = old.plugins != next.plugins
 				|| old.plugins_disabled != next.plugins_disabled
 				|| old.plugin_grants != next.plugin_grants;
+			let predictions = old.files.edit_predictions != next.files.edit_predictions
+				|| old.files.edit_prediction_endpoint != next.files.edit_prediction_endpoint
+				|| old.files.edit_prediction_model != next.files.edit_prediction_model;
 			let delay =
 				|s: &Settings| matches!(s.files.auto_save, crate::settings::AutoSave::AfterDelay(_));
 			#[cfg(desktop)]
@@ -945,6 +948,9 @@ impl PrefsModel for TernPrefsModel {
 			if plugins {
 				app.session.reload_plugins();
 				crate::plugins::reload(app);
+			}
+			if predictions {
+				super::file::predict::settings_changed(app);
 			}
 			// Keyboard rows read the live keymap, not just the edited preset.
 			if rebuild {
