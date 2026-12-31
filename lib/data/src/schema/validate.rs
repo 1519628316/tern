@@ -125,24 +125,43 @@ impl Eval<'_> {
 #[derive(Default)]
 pub(super) struct Cx {
 	/// The dynamic scope: resources entered, outermost first.
-	scope:  Vec<u32>,
-	depth:  u32,
-	steps:  usize,
-	issues: usize,
+	scope:     Vec<u32>,
+	depth:     u32,
+	steps:     usize,
+	/// The steps this instance may take.
+	max_steps: usize,
+	issues:    usize,
 }
 
 const MAX_DEPTH: u32 = 400;
+/// The steps any instance may take, however small.
 const MAX_STEPS: usize = 200_000;
+/// The further steps each value of the instance allows: honest validation
+/// grows with the document, so a large valid one must not run out.
+const STEPS_PER_VALUE: usize = 256;
 const MAX_ISSUES: usize = 4096;
 
 impl Cx {
-	fn exhausted(&self) -> bool {
-		self.steps > MAX_STEPS || self.issues > MAX_ISSUES
+	fn new(value: &Json) -> Self {
+		Self { max_steps: MAX_STEPS + STEPS_PER_VALUE * values(value), ..Self::default() }
 	}
 
-	fn record_issue(&mut self) -> bool {
+	const fn exhausted(&self) -> bool {
+		self.steps > self.max_steps || self.issues > MAX_ISSUES
+	}
+
+	const fn record_issue(&mut self) -> bool {
 		self.issues += 1;
 		!self.exhausted()
+	}
+}
+
+/// How many values `value` holds, itself included.
+fn values(value: &Json) -> usize {
+	1 + match value {
+		Json::Array(items) => items.iter().map(values).sum::<usize>(),
+		Json::Object(map) => map.values().map(values).sum::<usize>(),
+		_ => 0,
 	}
 }
 /// Enum values a message lists before `…`.
@@ -151,7 +170,7 @@ const LISTED: usize = 6;
 impl Store {
 	/// Whether `value` is valid against `id`.
 	pub fn is_valid(&self, id: Id, value: &Json) -> bool {
-		let mut cx = Cx::default();
+		let mut cx = Cx::new(value);
 		self
 			.eval(id, value, &Path::ROOT, &mut cx, None, false)
 			.valid
@@ -161,7 +180,7 @@ impl Store {
 	/// Every issue of `value` against `id`, its paths from `path`.
 	pub fn issues(&self, id: Id, value: &Json) -> Vec<Issue> {
 		let mut out = Vec::new();
-		let mut cx = Cx::default();
+		let mut cx = Cx::new(value);
 		self.eval(id, value, &Path::ROOT, &mut cx, Some(&mut out), false);
 		// Branches can discard local diagnostics or invert validity (`not`).
 		// Only the root can reliably report an incomplete validation.
@@ -846,10 +865,8 @@ impl Store {
 				if !one && !need {
 					break;
 				}
-			} else {
-				if !truncated {
-					failed.push(issues);
-				}
+			} else if !truncated {
+				failed.push(issues);
 			}
 		}
 		if truncated && passed == 0 {
