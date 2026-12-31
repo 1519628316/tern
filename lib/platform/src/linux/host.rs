@@ -191,7 +191,8 @@ impl Host {
 	/// while the window shows Wayland's client-side frame, 0 on X11 while
 	/// the window manager does not frame it. `None` where the server draws
 	/// a border, for frameless windows, and while the window is maximized,
-	/// full screen or tiled. Changes arrive as
+	/// full screen or, on Wayland, tiled; X11 does not report tiling, so an
+	/// unframed window tiled there still has an edge. Changes arrive as
 	/// [`window_radius`](Self::window_radius)'s do.
 	pub fn edge_radius(&self) -> Option<f64> {
 		self.win.edge_radius()
