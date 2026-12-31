@@ -361,6 +361,10 @@ versions (`src/changelog.rs`).
 
 - Codex's questions no longer appear twice, as the heading and again above the answers
 
+#### iOS & Android
+
+- iPhone: server-rendered React pages in a browser block no longer report a hydration mismatch, such as Next.js's "1 Issue" badge
+
 ## 1.0.7
 
 ### Changed
