@@ -207,8 +207,9 @@ fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 			}
 		}
 	}
+	// A late welcome must not take a window already in full screen out of it.
 	#[cfg(target_os = "macos")]
-	if place.full {
+	if place.full && !host.is_fullscreen() {
 		host.toggle_fullscreen();
 	}
 }
@@ -227,7 +228,8 @@ fn reopen(app: &mut Tern, host: &mut Host, _when: Reopen) {
 	} else if let Some(size) = place.size {
 		host.set_content_size(size.as_size());
 	}
-	if place.full {
+	// A late welcome must not take a window already in full screen out of it.
+	if place.full && !host.is_fullscreen() {
 		host.toggle_fullscreen();
 	}
 }
