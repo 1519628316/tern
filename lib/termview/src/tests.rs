@@ -659,6 +659,72 @@ fn the_input_field_follows_the_cursor() {
 	assert_eq!(doc.generation(), generation, "nothing marked");
 }
 
+/// OSC 12 and OSC 21 recolor the cursor, its trails and the character under
+/// it, without the cursor moving, until the program resets them.
+#[test]
+fn the_cursor_takes_the_colors_a_program_sets() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let mut grid = Grid::mount(&mut doc, body);
+	doc.set_style(
+		grid.root(),
+		"width:800px;height:600px;--tv-cur:#111111;--tv-cur-ink:#222222;--tv-fg:#333333;--tv-bg:#\
+		 444444;--ansi1:#555555",
+	);
+	grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	let inbox = stencil_term::Inbox::new();
+	let mut term = Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox);
+	doc.update(0.0);
+	grid.focus(&mut doc);
+	// The cursor's fill, the character under it and the trails.
+	let mut colors = |bytes: &str| {
+		inbox.push(bytes.as_bytes());
+		term.pump();
+		grid.draw(&mut doc, &mut term);
+		doc.update(0.0);
+		let of = |el, property| {
+			let color = doc.node(el).style().computed.color(property);
+			color.to_rgba8().rgb().to_string()
+		};
+		[
+			of(grid.cursor.el, P::BackgroundColor),
+			of(grid.cursor.el, P::Color),
+			of(grid.cursor.fx, P::Color),
+		]
+	};
+	let (cur, ink) = ("#111111", "#222222");
+	// On a red `x`.
+	assert_eq!(colors("\x1b[31mx\x1b[D"), [cur, ink, cur], "the theme's");
+	assert_eq!(colors("\x1b]12;#ff0000\x07"), ["#ff0000", ink, "#ff0000"]);
+	assert_eq!(
+		colors("\x1b]21;cursor_text=#00ff00\x07"),
+		["#ff0000", "#00ff00", "#ff0000"],
+		"its own text color"
+	);
+	assert_eq!(
+		colors("\x1b]21;cursor_text=\x07"),
+		["#ff0000", "#444444", "#ff0000"],
+		"text in the cell's background"
+	);
+	assert_eq!(
+		colors("\x1b]21;cursor=\x07"),
+		["#555555", "#444444", "#555555"],
+		"the cell reversed"
+	);
+	assert_eq!(colors("\x1b[C"), ["#333333", "#444444", "#333333"], "and a blank one");
+	assert_eq!(
+		colors("\x1b[?2026h\x1b]12;#ff0000\x07"),
+		["#333333", "#444444", "#333333"],
+		"held with its update"
+	);
+	assert_eq!(colors("\x1b[?2026l")[0], "#ff0000");
+	assert_eq!(colors("\x1b]112\x07\x1b]21;cursor_text\x07"), [cur, ink, cur], "reset");
+}
+
 #[test]
 fn the_cursor_stops_blinking_once_idle_until_typing_or_focus() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();

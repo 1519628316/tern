@@ -600,6 +600,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Plugin styles could stay out of date on long lists after a class or attribute changed
+### Fixed
+
+- The cursor takes the color a program or shell sets for it, and keeps it when a window reattaches
 
 ## 1.0.6
 

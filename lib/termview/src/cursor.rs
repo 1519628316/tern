@@ -245,6 +245,11 @@ impl Grid {
 		if let Some(size) = self.cursor.font {
 			style = style.with(P::FontSize, size);
 		}
+		for (name, tone) in look::CURSOR_VARS.into_iter().zip(self.cursor.tones) {
+			if let Some(tone) = tone {
+				style = style.with_var(name, &tone.css());
+			}
+		}
 		ui.set_style(self.cursor.el, style);
 	}
 
