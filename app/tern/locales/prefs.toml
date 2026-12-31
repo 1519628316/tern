@@ -69458,6 +69458,12 @@ vi = "Ghi phím bổ trợ cùng một chữ số; {tenth} hiển thị thẻ th
 zh-Hans = "请按下修饰键加数字键；{tenth} 用于切换到第 10 个标签页 · goto_tab:N"
 zh-Hant = "以數字記錄修飾鍵；{tenth} 表示第十個。 · goto_tab:N"
 
+[prefs.keyboard.bind_any_digit_hint]
+en = "Record modifiers with a digit. · goto_tab:N"
+
+[prefs.keyboard.tenth_tab]
+en = "{tenth} shows the tenth"
+
 [prefs.keyboard.add_modifier]
 en = "Add {ctrl}, {alt} or {primary}: programs need {key}"
 ar = "أضف {ctrl} أو {alt} أو {primary}: تحتاج البرامج إلى {key}"

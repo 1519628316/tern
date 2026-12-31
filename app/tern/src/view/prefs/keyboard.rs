@@ -125,20 +125,18 @@ pub fn cheatsheet_groups(
 			.filter(|row| !row.chords.is_empty())
 			.map(|row| {
 				let hint = match &row.target {
+					// The caps say which tabs (`⌘1–9`); only the tenth's own key
+					// needs words.
 					Target::Tabs => {
+						let tenth = keymap::shown_label(&Action::Tab(9));
 						let zero_based = row
 							.chords
 							.iter()
 							.any(|c| c.caps.last().is_some_and(|cap| cap.as_ref() == "0–9"));
-						if zero_based {
-							String::from("Switch directly to tab 0–9")
+						if zero_based || tenth.is_empty() {
+							String::new()
 						} else {
-							let tenth = keymap::shown_label(&Action::Tab(9));
-							if tenth.is_empty() {
-								String::from("Switch directly to tab 1–9")
-							} else {
-								format!("Switch directly to tab 1–9 ({tenth} shows the tenth)")
-							}
+							tr!("prefs.keyboard.tenth_tab", tenth = stencil_i18n::Arg::display(&tenth))
 						}
 					},
 					Target::One(_) => row.hint.clone(),
@@ -904,7 +902,7 @@ fn rows(settings: &Settings, plugins: &PluginCommands, plugin_keys: &PluginKeys)
 	let (topic, order) = place(&Action::Run(Command::NextTab));
 	let tenth = keymap::shown_label(&Action::Tab(9));
 	let tab_hint = if tenth.is_empty() {
-		String::from("Record modifiers with a digit. · goto_tab:N")
+		tr!("prefs.keyboard.bind_any_digit_hint").into_owned()
 	} else {
 		tr!("prefs.keyboard.bind_digit_hint", tenth = stencil_i18n::Arg::display(&tenth))
 	};
