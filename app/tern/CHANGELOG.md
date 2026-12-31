@@ -64,6 +64,7 @@ versions (`src/changelog.rs`).
 - On macOS, process lists showed the ovnfs that Tern installs as a bare version number; it goes by its name after its next update and `ovnfs restart`
 - While saving a session was stalled, Tern could keep waking up unnecessarily or fail to report that it could no longer save
 - Showing something for the first time since launch, such as the first code block of a chat, could stall the window when a lot was open
+- Saving a new notebook to the same place again after its first save failed or was cancelled never finished
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
 - Refreshing tab icons could freeze the window while a remote pane was processing output
