@@ -110,6 +110,9 @@ pub(super) fn wire(ui: &mut Document, root: NodeId, id: u64) {
 		ui.append(root, grip);
 		ui!(patch ui, grip => <div class="tn-pip-grip" aria-label={label}/>);
 		ui.add_class(grip, axis);
+		// Native pages must leave the resize target reachable, like a split
+		// divider.
+		ui.set_native_hole(grip, true);
 		ui.on_event(grip, EventKind::PointerDown, move |doc, ev| {
 			if ev.button != PointerButton::Primary {
 				return;

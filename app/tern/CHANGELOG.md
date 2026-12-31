@@ -692,6 +692,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Some H.264 videos could fail to play or show corrupted frames on Android devices; playback now falls back to software decoding
+### Fixed
+
+- A browser in picture in picture could ignore drags on its resize edges.
 
 ## 1.0.6
 
