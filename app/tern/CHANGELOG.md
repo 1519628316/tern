@@ -227,6 +227,10 @@ versions (`src/changelog.rs`).
 
 - Chat width (Settings › Appearance › Programs) now applies to the Console chat style too
 
+#### omp & agent chats
+
+- Console chats no longer show triple-backtick fences around commands, code cells, code blocks and diagrams
+
 ### Fixed
 
 #### omp & agent chats
