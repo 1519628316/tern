@@ -195,6 +195,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Plugin panels made for the sidebar never showed on phones; they're now in the drawer, under the sessions
+### Fixed
+
+- `opencode --help` now shows subcommands and their descriptions in a table instead of running them together in one paragraph.
 
 ## 1.0.6
 
