@@ -601,7 +601,8 @@ pub(crate) fn carry(ui: &mut Document, st: &mut State, doc: &stencil_term::Docum
 
 /// The node of `w`, a live page carried over ([`carry`]), was drawn again:
 /// the page is one of the view's, where it got to meanwhile, with its time
-/// to go idle starting over.
+/// to go idle starting over. A pane that lost focus meanwhile takes the
+/// keyboard back.
 fn go_on(w: &mut Web, c: &mut Ctl<'_>) {
 	let Some(els) = w.els else {
 		return;
@@ -616,7 +617,11 @@ fn go_on(w: &mut Web, c: &mut Ctl<'_>) {
 	}
 	c.webs.live.push(w.id.clone());
 	if w.focused {
-		c.webs.focused = Some(w.id.clone());
+		if c.webs.pane {
+			c.webs.focused = Some(w.id.clone());
+		} else {
+			unfocus(w, c, true);
+		}
 	}
 	match w.phase {
 		Phase::Live if !w.focused => arm(w, c, IDLE_MS, Due::Idle),
