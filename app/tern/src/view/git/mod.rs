@@ -1868,6 +1868,9 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 			| Op::MarkConflicted(_)
 			| Op::DropCommits(_)
 			| Op::CherryPick(_)
+			| Op::CherryPickMany(_)
+			| Op::RewordCommit { .. }
+			| Op::ApplyPatch(_)
 			| Op::Revert(_)
 			| Op::FastForward(_)
 			| Op::FastForwardTo { .. }

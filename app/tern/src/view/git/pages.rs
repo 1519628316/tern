@@ -2321,13 +2321,7 @@ pub fn commit_actions(app: &Tern, id: u64, commit: &str) -> Vec<Vec<Act>> {
 	if is_head {
 		let o = origin.clone();
 		rewrite.push(Act::new(tr!("git.pages.edit_message"), Icon::Pen, move |app| {
-			let detail = app
-				.session
-				.repos
-				.get(&o.root)
-				.and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_default(|d| (d.subject.clone(), d.body.clone()));
-			super::dialog::open(app, &o, Form::EditMessage { summary, body });
+			super::dialog::edit_message(app, &o);
 		}));
 	}
 	// HEAD itself is already on its branch: no cherry-pick, no soft reset.

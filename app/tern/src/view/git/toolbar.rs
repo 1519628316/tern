@@ -100,7 +100,7 @@ struct Tools {
 	/// The repository Back returns to (its name).
 	back:               Option<String>,
 	/// HEAD's label and whether detached.
-	head:               Option<(String, bool)>,
+	head:        Option<(String, bool)>,
 	/// Ahead / behind the upstream.
 	ab:                 (u32, u32),
 	/// Active pull mode (shown in Pull tooltip).

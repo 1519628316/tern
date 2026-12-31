@@ -123,34 +123,6 @@ impl Frecency {
 	}
 }
 
-/// Cached `descendants_of` result for the palette's selected commit, keyed by
-/// the snapshot's weak [`Rc`] identity (preventing address reuse) plus
-/// `(head, target)`.
-#[derive(Default)]
-pub(super) struct AncestryCache {
-	snap:   Weak<Snapshot>,
-	head:   String,
-	target: String,
-	result: bool,
-}
-
-impl AncestryCache {
-	fn is_ancestor(&mut self, snap: &Rc<Snapshot>, head: &str, target: &str) -> bool {
-		if std::ptr::eq(self.snap.as_ptr(), Rc::as_ptr(snap))
-			&& self.head == head
-			&& self.target == target
-		{
-			return self.result;
-		}
-		let result = stencil_git::rebase::descendants_of(&snap.commits, head, target).is_some();
-		self.snap = Rc::downgrade(snap);
-		head.clone_into(&mut self.head);
-		target.clone_into(&mut self.target);
-		self.result = result;
-		result
-	}
-}
-
 /// Detects the live `SEARCH_COMMITS` domain prefix (`commits:`, `commit:`, `#`)
 /// and returns the commit sub-query when present.
 #[must_use]
@@ -623,7 +595,7 @@ pub struct OpenCtx {
 #[derive(Clone, Debug)]
 pub struct RepoCtx<'a> {
 	/// `HEAD`.
-	pub head:               &'a Head,
+	pub head:       &'a Head,
 	/// Local and remote-tracking branches.
 	pub branches:           &'a [Branch],
 	/// Loaded commits, newest first.
@@ -1552,11 +1524,17 @@ fn selected_commands(
 					.sub(short.clone())
 					.keys(rebase_keys),
 				);
-				items.push(
-					Item::new(g, reword_label, Icon::Pen, Action::RewordCommit(oid()))
-						.sub(short.clone())
-						.keys(reword_keys),
-				);
+				if repo
+					.commits
+					.iter()
+					.any(|c| c.id == id && c.parents.len() < 2)
+				{
+					items.push(
+						Item::new(g, reword_label, Icon::Pen, Action::RewordCommit(oid()))
+							.sub(short.clone())
+							.keys(reword_keys),
+					);
+				}
 			}
 		}
 	}
@@ -1852,15 +1830,7 @@ pub fn rows(app: &Tern, scope: Scope, query: &str) -> Vec<Section> {
 		phone:   crate::view::phone::on(app),
 		now:     super::fmt::now(),
 	};
-	let ancestry_fn = |head: &str, target: &str| {
-		snap
-			.as_ref()
-			.is_some_and(|s| app.git.ancestry.borrow_mut().is_ancestor(s, head, target))
-	};
-	let ancestry = snap
-		.is_some()
-		.then_some(&ancestry_fn as &dyn Fn(&str, &str) -> bool);
-	search_inner(&ctx, scope, query, Some(&app.git.frecency), ancestry)
+	search_with_frecency(&ctx, scope, query, Some(&app.git.frecency))
 }
 
 /// The palette's view of repository `repo` at `origin`.
@@ -2335,13 +2305,7 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		}),
 		Action::Reset(to, mode) => git(app, Op::Reset { to, mode }),
 		Action::EditMessage => {
-			let detail = app
-				.session
-				.repos
-				.get(&origin.root)
-				.and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_default(|d| (d.subject.clone(), d.body.clone()));
-			dialog::open(app, origin, Form::EditMessage { summary, body });
+			dialog::edit_message(app, origin);
 		},
 		Action::CopySha(id) => menus::copy(app, &id),
 		Action::CopyBranch(name) => menus::copy(app, &name),

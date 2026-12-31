@@ -343,6 +343,138 @@ pub fn guard_unsaved(app: &mut Tern, origin: &Origin, after: AfterUnsaved) -> bo
 	true
 }
 
+/// Asks about the conflicts of window `app` with picks or edits not saved
+/// yet, once per close or quit: `after` goes on when they are given up.
+pub fn guard_conflicts(app: &mut Tern, after: AfterUnsaved) -> bool {
+	if std::mem::take(&mut app.git.dialog.conflicts_dropped) {
+		return false;
+	}
+	let Some((root, paths)) = unsaved_conflicts(app) else {
+		return false;
+	};
+	open(app, &Origin::repo(root), Form::UnsavedConflicts { paths, after });
+	true
+}
+
+/// A repository of window `app` with unsaved conflict picks or edits, and the
+/// files they are in.
+fn unsaved_conflicts(app: &Tern) -> Option<(Place, Vec<String>)> {
+	let repos = &app.session.repos;
+	let mut first = None;
+	let mut paths = Vec::new();
+	for root in repos.roots() {
+		let Some(repo) = repos.get(root) else {
+			continue;
+		};
+		let before = paths.len();
+		paths.extend(repo.unsaved_conflicts().map(str::to_owned));
+		if first.is_none() && paths.len() > before {
+			first = Some(root.clone());
+		}
+	}
+	first.map(|root| (root, paths))
+}
+
+/// The git block of window `app` with unsaved inline edits, and their file.
+fn dirty_block(app: &Tern) -> Option<(Origin, u64, String)> {
+	use crate::view::guard::{self, Target};
+
+	let id = guard::blocks(app, Target::Window)
+		.into_iter()
+		.find(|&id| super::editor::is_dirty(app, id))?;
+	let root = super::root(app, id)?;
+	let (block, path) = super::editor::dirty_block_for(app, &root)?;
+	Some((Origin { root, block: Some(block) }, block, path))
+}
+
+/// A quit begins: conflicts an earlier one gave up are asked about again.
+pub fn start_quit(app: &mut Tern) {
+	app.git.dialog.conflicts_dropped = false;
+}
+
+/// Asks about what quitting would lose in window `app`: unsaved inline edits,
+/// then unsaved conflicts. True while it asks or saves; the answer goes on
+/// with the quit.
+pub fn guard_quit(app: &mut Tern) -> bool {
+	if quit_waits(app) {
+		return true;
+	}
+	if let Some((origin, block, path)) = dirty_block(app) {
+		open(app, &origin, Form::UnsavedChanges { block, path, after: AfterUnsaved::Quit });
+		return true;
+	}
+	let dropped = app.git.dialog.conflicts_dropped;
+	let asks = guard_conflicts(app, AfterUnsaved::Quit);
+	app.git.dialog.conflicts_dropped = dropped;
+	asks
+}
+
+/// Whether a quit waits for an answer here, or for the save it asked for.
+pub fn quit_waits(app: &Tern) -> bool {
+	super::editor::saving_for_quit(app)
+		|| matches!(
+			app.git.dialog.form,
+			Some(
+				Form::UnsavedChanges { .. }
+					| Form::UnsavedConflicts { .. }
+					| Form::ExternalModified { .. }
+			)
+		)
+}
+
+/// Whether [`guard_quit`] would ask.
+pub fn quit_loses(app: &Tern) -> bool {
+	dirty_block(app).is_some()
+		|| (!app.git.dialog.conflicts_dropped && unsaved_conflicts(app).is_some())
+}
+
+/// Opens the form that edits `HEAD`'s message on `origin`'s repository. Its
+/// fields wait for the commit's detail when that is not loaded: the
+/// description must not be lost.
+pub fn edit_message(app: &mut Tern, origin: &Origin) {
+	let Some((head, detail)) = app.session.repos.get(&origin.root).and_then(|r| {
+		let head = r.snap.head.oid()?.to_owned();
+		let detail = r.detail.clone().filter(|d| d.id == head);
+		Some((head, detail))
+	}) else {
+		return;
+	};
+	if let Some(detail) = detail {
+		open(app, origin, Form::EditMessage {
+			summary: detail.subject.clone(),
+			body:    detail.body.clone(),
+		});
+		return;
+	}
+	app.session
+		.repos
+		.with(&origin.root, |repo, _| repo.select_commit(&head, false, false));
+	open(app, origin, Form::EditMessage { summary: String::new(), body: String::new() });
+	app.git.dialog.loading = true;
+	revalidate(app);
+}
+
+/// Fills the message form [`edit_message`] opened once the commit's detail is
+/// there.
+fn fill_message(app: &mut Tern) {
+	if !app.git.dialog.loading {
+		return;
+	}
+	let Some(detail) = repo(app)
+		.and_then(|r| r.detail.clone())
+		.filter(|d| app.git.dialog.head.as_deref() == Some(d.id.as_str()))
+	else {
+		return;
+	};
+	app.git.dialog.loading = false;
+	for (f, text) in [(F::Summary, &detail.subject), (F::Body, &detail.body)] {
+		if let Some(node) = field(app, f) {
+			app.ui.set_input_value(node, text);
+		}
+	}
+	revalidate(app);
+}
+
 /// Reason a local branch qualifies for the Branch Cleanup wizard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CleanupReason {
@@ -532,6 +664,13 @@ pub struct Dialog {
 	pub(super) pickers: Vec<Picker>,
 	/// What held focus when the dialog opened (it returns there on close).
 	prior:              Option<NodeId>,
+	/// `HEAD` when the form opened: the commit whose message
+	/// [`Form::EditMessage`] rewrites, whatever is committed meanwhile.
+	head:               Option<Oid>,
+	/// [`Form::EditMessage`] waits for the commit's message.
+	loading:            bool,
+	/// The user gave up the unsaved conflicts for the close or quit under way.
+	conflicts_dropped:  bool,
 	/// The phone's “Check out after creating” switch is off (remembered
 	/// while Tern runs; on by default).
 	no_checkout:        bool,
@@ -572,7 +711,14 @@ pub fn open(app: &mut Tern, origin: &Origin, form: Form) {
 		(HashSet::default(), None)
 	};
 	let prior = app.ui.focused();
+	let head = app
+		.session
+		.repos
+		.get(&origin.root)
+		.and_then(|r| r.snap.head.oid().map(str::to_owned));
 	let d = &mut app.git.dialog;
+	d.head = head;
+	d.loading = false;
 	d.prior = prior;
 	d.form = Some(form);
 	d.origin = Some(origin.clone());
@@ -701,6 +847,7 @@ pub fn sync(app: &mut Tern) {
 		(Some(_), None) => build(app),
 		_ => {},
 	}
+	fill_message(app);
 }
 
 // ------------------------------------------------------------------ build
@@ -855,9 +1002,12 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			}
 		},
 		Form::EditMessage { .. } => {
-			let head = repo(app)
-				.and_then(|r| r.snap.commits.first())
-				.map(|c| short(&c.id).to_owned());
+			let head = app
+				.git
+				.dialog
+				.head
+				.as_deref()
+				.map(|id| short(id).to_owned());
 			Spec {
 				note: Some((
 					Icon::Info,
@@ -2391,13 +2541,22 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			Ok(Submit::Op(Op::CreateTag { name, at: at.clone(), message }))
 		},
 		Form::EditMessage { .. } => {
+			if app.git.dialog.loading {
+				return Err(blank(tr!("git.mod.still_loading_the_repository")));
+			}
 			let summary = value(app, F::Summary);
 			if summary.is_empty() {
 				return Err(blank(tr!("git.dialog.write_a_summary")));
 			}
 			let body =
 				field(app, F::Body).map_or_default(|n| app.ui.input_value(n).trim_end().to_owned());
-			Ok(Submit::Op(Op::Reword { summary, body }))
+			// An older Tern on another host knows only `Reword`, which rewrites
+			// whatever `HEAD` is: enough while it has not moved.
+			let moved = repo.and_then(|r| r.snap.head.oid()) != app.git.dialog.head.as_deref();
+			Ok(Submit::Op(match &app.git.dialog.head {
+				Some(sha) if here || moved => Op::RewordCommit { sha: sha.clone(), summary, body },
+				_ => Op::Reword { summary, body },
+			}))
 		},
 		Form::Squash { oldest, newest, .. } => {
 			let summary = value(app, F::Summary);

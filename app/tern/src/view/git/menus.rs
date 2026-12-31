@@ -323,6 +323,25 @@ fn commit_web_url(page: &str, id: &str) -> String {
 	}
 }
 
+/// Whether the history from `head` down to `target` holds no merge commit: a
+/// rebase of it onto `target` keeps every commit. `commits` list children
+/// before their parents (`git log --date-order`).
+pub(super) fn linear_since(commits: &[Commit], head: &str, target: &str) -> bool {
+	let mut at = head;
+	for commit in commits {
+		if at == target {
+			return true;
+		}
+		if commit.id == at {
+			let [parent] = commit.parents.as_slice() else {
+				return false;
+			};
+			at = parent;
+		}
+	}
+	at == target
+}
+
 /// Whether single commit `id` can be dropped via `Op::DropCommits` (must be a
 /// non-merge commit with a parent, reachable from `HEAD`, with no merges above
 /// it on `HEAD`'s ancestry path).
@@ -802,13 +821,7 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 	} else if is_head {
 		let o = origin.clone();
 		items.push(item(&tr!("git.menus.edit_message"), Icon::Pen, move |app| {
-			let detail = app
-				.session
-				.repos
-				.get(&o.root)
-				.and_then(|r| r.detail.clone());
-			let (summary, body) = detail.map_or_default(|d| (d.subject.clone(), d.body.clone()));
-			super::dialog::open(app, &o, Form::EditMessage { summary, body });
+			super::dialog::edit_message(app, &o);
 		}));
 	} else {
 		if can_reword {
@@ -893,13 +906,14 @@ pub fn commit(app: &mut Tern, origin: &Origin, id: &str, x: f32, y: f32) {
 			move |app| copy(app, &id)
 		}),
 		item(&tr!("git.menus.copy_message"), Icon::Message, {
-			let o = origin.clone();
+			let (o, id) = (origin.clone(), id.clone());
 			move |app| {
 				let detail = app
 					.session
 					.repos
 					.get(&o.root)
-					.and_then(|r| r.detail.clone());
+					.and_then(|r| r.detail.clone())
+					.filter(|d| d.id == id);
 				let text = detail.map_or_else(
 					|| subject.clone(),
 					|d| {
@@ -1498,23 +1512,8 @@ pub fn detached_head(app: &mut Tern, origin: &Origin, oid: &str, x: f32, y: f32)
 		}),
 		MenuItem::separator(),
 		item(&tr!("git.menus.edit_message"), Icon::Pen, {
-			let (o, id) = (origin.clone(), id.clone());
-			move |app| {
-				let (summary, body) = app.session.repos.get(&o.root).map_or_default(|r| {
-					if let Some(d) = r.detail.as_ref().filter(|d| d.id == id) {
-						(d.subject.clone(), d.body.clone())
-					} else {
-						let s = r
-							.snap
-							.commits
-							.iter()
-							.find(|c| c.id == id)
-							.map_or_default(|c| c.subject.clone());
-						(s, String::new())
-					}
-				});
-				super::dialog::open(app, &o, Form::EditMessage { summary, body });
-			}
+			let o = origin.clone();
+			move |app| super::dialog::edit_message(app, &o)
 		}),
 		item(&tr!("git.menus.cherry_pick"), Icon::Cherry, {
 			let (o, id) = (origin.clone(), id.clone());
