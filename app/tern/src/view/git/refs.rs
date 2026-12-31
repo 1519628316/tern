@@ -3306,6 +3306,27 @@ fn ref_target_of(item: &Item) -> Option<RefTarget> {
 	}
 }
 
+/// The tooltip: the name in full (the row shows a branch's last part, and a
+/// narrow pane cuts that).
+fn row_title(row: &Row) -> String {
+	let text = || {
+		row.dim_runs
+			.iter()
+			.chain(&row.label_runs)
+			.map(|(part, _)| part.as_str())
+			.collect::<String>()
+	};
+	match &row.item {
+		Item::Branch { name, .. } => name.clone(),
+		Item::Worktree { path, kind: WorktreeKind::Checkout, .. } => tr!(
+			"git.refs.ovnfs_checkout_value_value2",
+			value = text(),
+			value2 = stencil_i18n::Arg::display(&path.display())
+		),
+		_ => text(),
+	}
+}
+
 fn row_icon(row: &Row) -> Icon {
 	match &row.item {
 		Item::Folder { .. } => Icon::Folder,
@@ -3461,7 +3482,7 @@ fn patch_rows(doc: &mut Document, container: NodeId, origin: Option<&Origin>, ro
 				_ => tr!("git.refs.locked").into_owned(),
 			};
 			ui!(patch doc, node =>
-				<button class="nav-row" class:cur={row.cur} class:sel={row.selected}
+				<button class="nav-row" title={row_title(row)} class:cur={row.cur} class:sel={row.selected}
 					class:dimmed={row.dimmed} class:soloed={row.soloed}
 					class:vis-hidden={row.hidden} class:vis-solo={row.soloed}
 					class:vis-pin={row.pinned} class:vis-dim={row.dimmed}
