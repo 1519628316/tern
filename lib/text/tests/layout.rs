@@ -821,8 +821,6 @@ fn light_hinting_lands_flat_edges_on_whole_rows() {
 #[cfg(portable)]
 #[test]
 fn fallback_faces_draw_what_the_families_lack() {
-	use skrifa::{FontRef, MetadataProvider, string::StringId};
-
 	let mut fonts = fonts();
 	let dir = Path::new(FONTS).join("web");
 	for name in ["Inter-Fallback.ttf", "DejaVuSans-Fallback.ttf", "Twemoji.ttf"] {
@@ -830,34 +828,16 @@ fn fallback_faces_draw_what_the_families_lack() {
 			.add_fallback_data(name, std::fs::read(dir.join(name)).unwrap(), 0)
 			.unwrap();
 	}
-	let mut face_info = |style: &TextStyle, ch| {
-		let (_, face) = fonts.face_for_char(style, ch)?;
-		let font = FontRef::from_index(&face.data, face.index).ok()?;
-		let family = [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME]
-			.into_iter()
-			.find_map(|id| font.localized_strings(id).english_or_first())?
-			.to_string();
-		Some((family, face.color))
-	};
+	// Faces 0 Geist, 1 and 2 Ioskeley Mono, 3 Excalifont, then the fallbacks.
+	let (ioskeley, inter, dejavu, twemoji) = (1, 4, 5, 6);
+	let mut face = |style: &TextStyle, ch| fonts.face_for_char(style, ch).map(|(id, _)| id);
 	let (sans, mono) = (sans(13.0), mono(13.0));
-	assert_eq!(face_info(&sans, 'a'), Some(("Geist".into(), false)));
-	assert_eq!(
-		face_info(&sans, '█'),
-		Some(("DejaVu Sans".into(), false)),
-		"a fallback face, not the code font"
-	);
-	assert_eq!(
-		face_info(&mono, '█'),
-		Some(("Ioskeley Mono Term".into(), false)),
-		"the code font keeps its own"
-	);
-	assert_eq!(face_info(&sans, '⌘'), Some(("Inter Variable".into(), false)));
-	assert_eq!(face_info(&sans, '✻'), Some(("DejaVu Sans".into(), false)), "Inter lacks it");
-	assert_eq!(
-		face_info(&sans, '✨'),
-		Some(("Twemoji Mozilla".into(), true)),
-		"emoji presentation takes the color face"
-	);
+	assert_eq!(face(&sans, 'a'), Some(0));
+	assert_eq!(face(&sans, '█'), Some(dejavu), "a fallback face, not the code font");
+	assert_eq!(face(&mono, '█'), Some(ioskeley), "the code font keeps its own");
+	assert_eq!(face(&sans, '⌘'), Some(inter));
+	assert_eq!(face(&sans, '✻'), Some(dejavu), "Inter lacks it");
+	assert_eq!(face(&sans, '✨'), Some(twemoji), "emoji presentation takes the color face");
 }
 
 /// The missing-character hook hears of a character no face draws once,

@@ -184,9 +184,6 @@ impl Family {
 	/// `cursive` …), else the named family, normalized. Renderers matching
 	/// families themselves (SVG figures) resolve names as the text stack does.
 	pub fn from_name(name: &str) -> Self {
-		if let Some(generic) = generic_family(name) {
-			return generic;
-		}
 		let key = normalize_family(name);
 		generic_family(&key).unwrap_or(Self::Named(key))
 	}
@@ -249,7 +246,6 @@ pub struct TextStyle {
 	/// CSS oblique angle in degrees, positive when slanting right.
 	pub oblique:                Option<f32>,
 	/// Explicit OpenType coordinates, in cascade order.
-	#[expect(clippy::type_complexity, reason = "CSS variation coordinate list")]
 	pub variations:             Option<Arc<[([u8; 4], f32)]>>,
 	/// `font-optical-sizing: none`.
 	pub disable_optical_sizing: bool,
@@ -451,25 +447,14 @@ impl From<Arc<dyn AsRef<[u8]> + Send + Sync>> for FaceData {
 	}
 }
 
-/// Lazily initialized [`ShaperData`] for a [`Face`]: defers building
-/// harfrust's OpenType/AAT shaping caches until the face is first shaped.
+/// A face's harfrust shaping tables, read when it first shapes text.
+#[derive(Default)]
 pub struct LazyShaperData(OnceLock<ShaperData>);
 
 impl LazyShaperData {
-	/// Creates an uninitialized shaper cache.
-	pub(crate) const fn new() -> Self {
-		Self(OnceLock::new())
-	}
-
-	/// Returns a shaper builder for `font`, initializing the underlying
-	/// [`ShaperData`] on first use.
+	/// A shaper builder for `font`, the face these tables are of.
 	pub fn shaper<'a>(&'a self, font: &harfrust::FontRef<'a>) -> harfrust::ShaperBuilder<'a> {
 		self.0.get_or_init(|| ShaperData::new(font)).shaper(font)
-	}
-
-	#[cfg(test)]
-	pub(crate) fn is_initialized(&self) -> bool {
-		self.0.get().is_some()
 	}
 }
 
@@ -479,7 +464,7 @@ pub struct Face {
 	pub data:        FaceData,
 	/// Face index inside a collection.
 	pub index:       u32,
-	/// harfrust caches for this face, initialized on first shape.
+	/// harfrust caches for this face, built when it first shapes text.
 	pub shaper:      LazyShaperData,
 	/// Design units per em.
 	pub upem:        f32,
@@ -558,7 +543,7 @@ impl Face {
 		Ok(Self {
 			data,
 			index,
-			shaper: LazyShaperData::new(),
+			shaper: LazyShaperData::default(),
 			upem,
 			weight: weight.or(wght).unwrap_or((os2_weight, os2_weight)),
 			italic,
@@ -1151,28 +1136,6 @@ enum Symbols {
 	Broken,
 }
 
-/// Load state of the designated emoji face ([`FontSystem::set_emoji_face`]).
-enum EmojiFace {
-	/// None registered.
-	Unregistered,
-	/// Registered; no emoji cluster has needed it yet.
-	Unloaded(String, FaceData),
-	/// Loaded as this face.
-	Face(FaceId),
-	/// Its bytes do not parse.
-	Broken,
-}
-
-/// A registered `@font-face` whose SFNT header was validated on registration
-/// and whose [`Face`] is constructed on first family or fallback lookup.
-struct PendingFace {
-	data:   FaceData,
-	index:  u32,
-	weight: (f32, f32),
-	italic: bool,
-	order:  usize,
-}
-
 /// Registry of faces plus every cache of the text stack (matching, fallback,
 /// instances, metrics, shaping).
 pub struct FontSystem {
@@ -1180,14 +1143,6 @@ pub struct FontSystem {
 	pub(crate) faces:         Vec<Face>,
 	/// Registered `@font-face` families by lowercase name.
 	families:                 HashMap<String, SmallVec<[FaceId; 4]>>,
-	/// Registered `@font-face` families deferred until first lookup.
-	pending_families:         HashMap<String, SmallVec<[PendingFace; 2]>>,
-	/// First-seen order of keys in [`Self::pending_families`] so full
-	/// materialization preserves registration order.
-	pending_order:            Vec<String>,
-	/// Monotonic sequence preserving `@font-face` registration order across
-	/// out-of-order lazy materialization.
-	next_registered_order:    usize,
 	/// System family lookups: name → (weight, italic) → face and synthetic
 	/// italic.
 	system:                   HashMap<String, WeightCache>,
@@ -1212,7 +1167,7 @@ pub struct FontSystem {
 	/// The [`backend::installed_generation`] `chains` were resolved at.
 	chains_generation:        u64,
 	/// Explicitly registered family faces in registration order.
-	registered_faces:         Vec<(usize, FaceId)>,
+	registered_faces:         Vec<FaceId>,
 	/// Registered fallback by (base character, primary face, presentation,
 	/// weight).
 	registered_fallbacks:     HashMap<(char, FaceId, Presentation, u16), Option<FaceId>>,
@@ -1230,15 +1185,12 @@ pub struct FontSystem {
 	/// The private-use fallback face, loaded on first use.
 	symbols:                  Symbols,
 	/// The host's face for emoji-presentation clusters, ahead of the family
-	/// list, loaded on first emoji lookup.
-	emoji:                    EmojiFace,
+	/// list.
+	emoji:                    Option<FaceId>,
 	/// Faces registered for the cascade alone
 	/// ([`FontSystem::add_fallback_data`]), in registration order.
 	#[cfg(portable)]
 	pub(crate) cascade_faces: Vec<FaceId>,
-	/// Cascade-only fallback faces deferred until first fallback lookup.
-	#[cfg(portable)]
-	pending_cascade_faces:    Vec<(String, FaceData, u32)>,
 	/// Told of characters no face draws ([`FontSystem::on_missing`]).
 	#[cfg(portable)]
 	missing:                  Option<MissingHook>,
@@ -1291,9 +1243,6 @@ impl FontSystem {
 		Self {
 			faces: Vec::new(),
 			families: HashMap::default(),
-			pending_families: HashMap::default(),
-			pending_order: Vec::new(),
-			next_registered_order: 0,
 			system: HashMap::default(),
 			face_names: HashMap::default(),
 			by_postscript: HashMap::default(),
@@ -1309,11 +1258,9 @@ impl FontSystem {
 			cascade: 0,
 			device_scale: 1.0,
 			symbols: Symbols::Unregistered,
-			emoji: EmojiFace::Unregistered,
+			emoji: None,
 			#[cfg(portable)]
 			cascade_faces: Vec::new(),
-			#[cfg(portable)]
-			pending_cascade_faces: Vec::new(),
 			#[cfg(portable)]
 			missing: None,
 			#[cfg(portable)]
@@ -1421,23 +1368,18 @@ impl FontSystem {
 		italic: bool,
 	) -> Result<(), Error> {
 		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
-		// Validate the SFNT header now so bad bytes report `Error::Parse` on
-		// registration while deferring full table parsing until first lookup.
-		skrifa::FontRef::from_index(&data, index)
-			.map_err(|e| Error::Parse { family: family.to_owned(), message: e.to_string() })?;
 		let weight = (weight.0.min(weight.1), weight.0.max(weight.1));
-		let order = self.next_registered_order;
-		self.next_registered_order += 1;
-		let key = normalize_family(family);
-		if !self.pending_families.contains_key(&key) {
-			self.pending_order.push(key.clone());
-		}
-		self
-			.pending_families
-			.entry(key)
-			.or_default()
-			.push(PendingFace { data: data.clone(), index, weight, italic, order });
+		let face =
+			Face::new(data.clone(), index, Some(weight), italic, false, None, Default::default())
+				.map_err(|message| Error::Parse { family: family.to_owned(), message })?;
+		let id = self.push_face(face);
+		self.registered_faces.push(id);
 		self.registered_fallbacks.clear();
+		self
+			.families
+			.entry(normalize_family(family))
+			.or_default()
+			.push(id);
 		self.registrations.push(Registration::Face {
 			family: family.to_owned(),
 			data,
@@ -1474,13 +1416,9 @@ impl FontSystem {
 	/// # Errors
 	/// [`Error::Parse`] if the font data cannot be read.
 	pub fn set_emoji_face(&mut self, name: &str, data: impl Into<FaceData>) -> Result<(), Error> {
-		let _span = tracing::debug_span!("font_register_emoji", name).entered();
 		let data = data.into();
-		skrifa::FontRef::from_index(&data, 0)
-			.map_err(|e| Error::Parse { family: name.to_owned(), message: e.to_string() })?;
-		let replaced = !matches!(self.emoji, EmojiFace::Unregistered);
-		self.emoji = EmojiFace::Unloaded(name.to_owned(), data.clone());
-		if replaced {
+		let face = self.add_cascade_face(name, &data, 0)?;
+		if self.emoji.replace(face).is_some() {
 			self
 				.registrations
 				.retain(|registration| !matches!(registration, Registration::Emoji { .. }));
@@ -1488,9 +1426,21 @@ impl FontSystem {
 		self
 			.registrations
 			.push(Registration::Emoji { name: name.to_owned(), data });
+		Ok(())
+	}
+
+	fn add_cascade_face(
+		&mut self,
+		name: &str,
+		data: &FaceData,
+		index: u32,
+	) -> Result<FaceId, Error> {
+		let _span = tracing::debug_span!("font_register", bytes = data.len()).entered();
+		let face = Face::new(data.clone(), index, None, false, false, None, FaceHandle::default())
+			.map_err(|message| Error::Parse { family: name.to_owned(), message })?;
 		self.derived.clear();
 		self.cascade += 1;
-		Ok(())
+		Ok(self.push_face(face))
 	}
 
 	/// Registers face `index` of a font file (0 unless it is a collection) no
@@ -1510,19 +1460,13 @@ impl FontSystem {
 		data: impl Into<FaceData>,
 		index: u32,
 	) -> Result<(), Error> {
-		let _span = tracing::debug_span!("font_register_fallback", name).entered();
 		let data = data.into();
-		skrifa::FontRef::from_index(&data, index)
-			.map_err(|e| Error::Parse { family: name.to_owned(), message: e.to_string() })?;
-		self
-			.pending_cascade_faces
-			.push((name.to_owned(), data.clone(), index));
+		let id = self.add_cascade_face(name, &data, index)?;
+		self.cascade_faces.push(id);
 		self
 			.registrations
 			.push(Registration::Fallback { name: name.to_owned(), data, index });
-		self.derived.clear();
 		self.fallbacks.clear();
-		self.cascade += 1;
 		Ok(())
 	}
 
@@ -2066,134 +2010,12 @@ impl FontSystem {
 		}
 	}
 
-	/// Materializes any deferred faces registered for normalized family `key`.
-	fn materialize_family(&mut self, key: &str) {
-		let Some(pending) = self.pending_families.remove(key) else {
-			return;
-		};
-		if self.pending_families.is_empty() {
-			self.pending_order.clear();
-		}
-		for entry in pending {
-			match Face::new(
-				entry.data,
-				entry.index,
-				Some(entry.weight),
-				entry.italic,
-				false,
-				None,
-				Default::default(),
-			) {
-				Ok(face) => {
-					let id = self.push_face(face);
-					self.insert_registered_face(entry.order, id);
-					self.families.entry(key.to_owned()).or_default().push(id);
-				},
-				Err(error) => {
-					tracing::warn!(family = key, %error, "cannot parse deferred @font-face");
-				},
-			}
-		}
-	}
-
-	/// Materializes every deferred `@font-face` family in first-seen
-	/// registration order.
-	fn materialize_all_pending_families(&mut self) {
-		if self.pending_families.is_empty() {
-			return;
-		}
-		for key in std::mem::take(&mut self.pending_order) {
-			if self.pending_families.contains_key(&key) {
-				self.materialize_family(&key);
-			}
-		}
-	}
-
-	/// Inserts a materialized `@font-face` into [`Self::registered_faces`]
-	/// while preserving original registration order.
-	fn insert_registered_face(&mut self, order: usize, id: FaceId) {
-		if self
-			.registered_faces
-			.last()
-			.is_none_or(|&(last, _)| last < order)
-		{
-			self.registered_faces.push((order, id));
-		} else {
-			let at = self
-				.registered_faces
-				.partition_point(|&(existing, _)| existing < order);
-			self.registered_faces.insert(at, (order, id));
-		}
-	}
-
-	/// Loads the designated emoji face ([`Self::set_emoji_face`]) on first use.
-	fn emoji_face(&mut self) -> Option<FaceId> {
-		let (name, data) = match &self.emoji {
-			EmojiFace::Unregistered | EmojiFace::Broken => return None,
-			EmojiFace::Face(id) => return Some(*id),
-			EmojiFace::Unloaded(name, data) => (name.clone(), data.clone()),
-		};
-		match Face::new(data, 0, None, false, false, None, FaceHandle::default()) {
-			Ok(face) => {
-				let id = self.push_face(face);
-				self.emoji = EmojiFace::Face(id);
-				Some(id)
-			},
-			Err(error) => {
-				tracing::warn!(family = %name, %error, "cannot parse the emoji face");
-				self.emoji = EmojiFace::Broken;
-				None
-			},
-		}
-	}
-
-	/// Materializes deferred cascade-only fallback faces in registration order.
-	#[cfg(portable)]
-	fn materialize_cascade_faces(&mut self) {
-		if self.pending_cascade_faces.is_empty() {
-			return;
-		}
-		for (name, data, index) in std::mem::take(&mut self.pending_cascade_faces) {
-			match Face::new(data, index, None, false, false, None, FaceHandle::default()) {
-				Ok(face) => {
-					let id = self.push_face(face);
-					self.cascade_faces.push(id);
-				},
-				Err(error) => {
-					tracing::warn!(family = %name, %error, "cannot parse deferred fallback face");
-				},
-			}
-		}
-	}
-
 	/// The first loaded face. With none loaded, an installed face drawing
 	/// Latin where the system UI font needs an alias (DirectWrite's and the
 	/// portable backend's `latin`), else, with no font installed either,
 	/// the [`BLANK_FONT`]: text lays out in blank `.notdef` glyphs and
 	/// [`Self::face_for_char`] finds no face, rather than failing.
 	fn first_face(&mut self) -> FaceId {
-		loop {
-			let earliest_loaded = self
-				.registered_faces
-				.first()
-				.map_or(usize::MAX, |&(order, _)| order);
-			let next_pending = self
-				.pending_order
-				.iter()
-				.filter_map(|key| {
-					let order = self.pending_families.get(key.as_str())?.first()?.order;
-					(order < earliest_loaded).then_some((order, key))
-				})
-				.min_by_key(|&(order, _)| order)
-				.map(|(_, key)| key.clone());
-			let Some(key) = next_pending else {
-				break;
-			};
-			self.materialize_family(&key);
-		}
-		if let Some(&(_, id)) = self.registered_faces.first() {
-			return id;
-		}
 		if !self.faces.is_empty() {
 			return 0;
 		}
@@ -2323,7 +2145,7 @@ impl FontSystem {
 		};
 		let presentation = Presentation::of(cluster, style.emoji);
 		let emoji = |fonts: &mut Self| {
-			let face = fonts.emoji_face()?;
+			let face = fonts.emoji?;
 			(fonts.faces[face as usize].glyph(ch) != 0).then_some(Resolved {
 				face,
 				synthetic: false,
@@ -2408,12 +2230,11 @@ impl FontSystem {
 		if let Some(found) = self.registered_fallbacks.get(&key) {
 			return *found;
 		}
-		self.materialize_all_pending_families();
 		let base = &self.faces[primary as usize];
 		let (width, italic, weight) = (base.width, base.italic, f32::from(weight));
 		let color = presentation == Presentation::Emoji;
 		let mut best = None;
-		for &(_, id) in &self.registered_faces {
+		for &id in &self.registered_faces {
 			if id == primary {
 				continue;
 			}
@@ -2487,11 +2308,9 @@ impl FontSystem {
 		if let Some(found) = self.fallbacks.get(&key) {
 			return *found;
 		}
-		let found = self.symbols_for(ch).or_else(|| {
-			#[cfg(portable)]
-			self.materialize_cascade_faces();
-			backend::fallback(self, primary, ch, presentation, weight)
-		});
+		let found = self
+			.symbols_for(ch)
+			.or_else(|| backend::fallback(self, primary, ch, presentation, weight));
 		#[cfg(portable)]
 		if found.is_none() && !self.installed.waits_for(ch, presentation, weight) {
 			self.tell_missing(ch, presentation);
@@ -2582,9 +2401,6 @@ impl FontSystem {
 			Family::Cursive => None,
 			Family::Named(name) => {
 				let key = normalize_family(name);
-				if !self.pending_families.is_empty() && self.pending_families.contains_key(&key) {
-					self.materialize_family(&key);
-				}
 				if let Some(ids) = self.families.get(&key) {
 					return self
 						.match_registered(ids, weight, italic, width)
@@ -2646,9 +2462,6 @@ impl FontSystem {
 			.map_or(weight, |named| named_weight(named, weight));
 		let italic = italic || read.italic;
 		let found = if read.registered {
-			if !self.pending_families.is_empty() && self.pending_families.contains_key(&*read.family) {
-				self.materialize_family(&read.family);
-			}
 			let ids = self.families.get(&*read.family)?;
 			self.match_registered(ids, weight, italic, width)
 		} else {
@@ -2662,17 +2475,16 @@ impl FontSystem {
 	fn read_face_name(&mut self, name: &str) -> Option<FaceName> {
 		for (family, weight, italic) in face_name_readings(name) {
 			let key = normalize_family(family);
-			let (family, registered) =
-				if self.families.contains_key(&key) || self.pending_families.contains_key(&key) {
-					(key, true)
-				} else if self
-					.system(family, weight.unwrap_or(400.0), italic, 100.0)
-					.is_some()
-				{
-					(family.to_owned(), false)
-				} else {
-					continue;
-				};
+			let (family, registered) = if self.families.contains_key(&key) {
+				(key, true)
+			} else if self
+				.system(family, weight.unwrap_or(400.0), italic, 100.0)
+				.is_some()
+			{
+				(family.to_owned(), false)
+			} else {
+				continue;
+			};
 			return Some(FaceName { family: family.into(), registered, weight, italic });
 		}
 		None
@@ -2680,17 +2492,12 @@ impl FontSystem {
 
 	/// The registered family `family` is aliased to, matched at `weight`/style.
 	fn aliased(
-		&mut self,
+		&self,
 		family: &Family,
 		weight: f32,
 		italic: bool,
 		width: f32,
 	) -> Option<(FaceId, bool)> {
-		let target = self.aliases.get(family)?;
-		if !self.pending_families.is_empty() && self.pending_families.contains_key(target) {
-			let key = target.clone();
-			self.materialize_family(&key);
-		}
 		let ids = self.families.get(self.aliases.get(family)?)?;
 		self.match_registered(ids, weight, italic, width)
 	}
@@ -3074,7 +2881,7 @@ pub struct FaceStyle {
 
 /// Normalizes an axis bound pair to `(lo, hi)` with `lo <= hi`, rejecting
 /// non-finite bounds so downstream `f32::clamp` calls never panic.
-const fn normalize_axis_bounds(min: f32, max: f32) -> Option<(f32, f32)> {
+fn normalize_axis_bounds(min: f32, max: f32) -> Option<(f32, f32)> {
 	if !min.is_finite() || !max.is_finite() {
 		return None;
 	}
@@ -3353,7 +3160,6 @@ mod tests {
 		fonts
 			.add_face_data("SVG test face", data, (400.0, 400.0), false)
 			.unwrap();
-		fonts.materialize_family("svg test face");
 		fonts
 	}
 
@@ -3847,148 +3653,5 @@ mod tests {
 			),
 			None
 		);
-	}
-
-	#[test]
-	fn shaper_data_initializes_lazily_on_first_shape() {
-		let mut fonts = FontSystem::new();
-		let data = include_bytes!("../tests/fixtures/GeistVariable.ttf");
-		fonts
-			.add_face_data("Lazy Shaper", data.as_slice(), (100.0, 900.0), false)
-			.unwrap();
-		let style = TextStyle {
-			families: vec![Family::Named("Lazy Shaper".to_owned())],
-			size: 16.0,
-			..TextStyle::default()
-		};
-		let instance = fonts.primary_font(&style);
-		let face_id = fonts.fonts[instance as usize].face;
-		assert!(
-			!fonts.faces[face_id as usize].shaper.is_initialized(),
-			"resolving and interning a face must not build ShaperData"
-		);
-		let item = InlineItem::Text { text: "café".to_owned(), style, span: 0 };
-		let _ = crate::layout(&mut fonts, &[item], None, &ParagraphStyle::default());
-		assert!(
-			fonts.faces[face_id as usize].shaper.is_initialized(),
-			"shaping non-ASCII text must initialize ShaperData"
-		);
-	}
-
-	#[test]
-	fn registered_faces_and_emoji_defer_face_construction_until_lookup() {
-		let mut fonts = FontSystem::new();
-		// Invalid bytes still report parse errors immediately on registration.
-		assert!(
-			fonts
-				.add_face_data("Broken", b"not-a-font".as_slice(), (400.0, 400.0), false)
-				.is_err()
-		);
-		assert!(
-			fonts
-				.set_emoji_face("Broken Emoji", b"not-a-font".as_slice())
-				.is_err()
-		);
-
-		let geist = include_bytes!("../tests/fixtures/GeistVariable.ttf");
-		let excalifont = std::fs::read(font_dir().join("Excalifont-Regular.ttf")).unwrap();
-		fonts
-			.add_face_data("Geist", geist.as_slice(), (100.0, 900.0), false)
-			.unwrap();
-		fonts
-			.add_face_data("Excalifont", excalifont, (400.0, 400.0), false)
-			.unwrap();
-		fonts
-			.set_emoji_face("Deferred Emoji", geist.as_slice())
-			.unwrap();
-		fonts.alias(Family::Cursive, "Excalifont");
-
-		assert!(fonts.faces.is_empty(), "registration must defer Face construction");
-		assert_eq!(fonts.registrations().0.len(), 4);
-
-		// Looking up Geist materializes only Geist, leaving Excalifont and emoji
-		// unloaded.
-		let geist_style =
-			TextStyle { families: vec![Family::Named("Geist".to_owned())], ..TextStyle::default() };
-		assert!(fonts.resolved_family(&geist_style).is_some());
-		assert_eq!(fonts.faces.len(), 1);
-		assert!(fonts.pending_families.contains_key("excalifont"));
-		assert!(matches!(fonts.emoji, super::EmojiFace::Unloaded(..)));
-
-		// First lookup of Excalifont materializes it with identical resolution.
-		let excalifont_style = TextStyle {
-			families: vec![Family::Named("Excalifont".to_owned())],
-			..TextStyle::default()
-		};
-		assert!(fonts.resolved_family(&excalifont_style).is_some());
-		assert_eq!(fonts.faces.len(), 2);
-		assert!(fonts.pending_families.is_empty());
-		assert!(
-			fonts.pending_order.is_empty(),
-			"pending_order must clear once all pending families materialize"
-		);
-		assert!(matches!(fonts.emoji, super::EmojiFace::Unloaded(..)));
-
-		// First emoji cluster materializes the deferred emoji face.
-		let _ = fonts.face_for_char(&geist_style, '😀');
-		assert!(matches!(fonts.emoji, super::EmojiFace::Face(_)));
-	}
-
-	#[test]
-	fn first_face_materializes_pending_registered_family_even_when_other_faces_exist() {
-		let mut fonts = FontSystem::new();
-		let geist = include_bytes!("../tests/fixtures/GeistVariable.ttf");
-		let excalifont = std::fs::read(font_dir().join("Excalifont-Regular.ttf")).unwrap();
-		fonts
-			.add_face_data("First Registered", geist.as_slice(), (100.0, 900.0), false)
-			.unwrap();
-		fonts.set_emoji_face("Emoji First", excalifont).unwrap();
-		// Populate faces[0] with the emoji face before any @font-face
-		// materializes.
-		let emoji_id = fonts.emoji_face().expect("emoji face loads");
-		assert_eq!(emoji_id, 0);
-		assert!(fonts.registered_faces.is_empty());
-
-		// first_face() must materialize the first pending @font-face and return
-		// it rather than blindly returning faces[0] (the emoji face).
-		let first = fonts.first_face();
-		assert_ne!(first, emoji_id);
-		assert_eq!(fonts.registered_faces.first().map(|&(_, id)| id), Some(first));
-		assert!(fonts.pending_families.is_empty());
-		assert!(fonts.pending_order.is_empty());
-	}
-
-	#[test]
-	fn first_face_preserves_registration_order_after_later_family_lookup() {
-		let geist = include_bytes!("../tests/fixtures/GeistVariable.ttf");
-		let excalifont = std::fs::read(font_dir().join("Excalifont-Regular.ttf")).unwrap();
-
-		let mut fresh = FontSystem::new();
-		fresh
-			.add_face_data("Geist", geist.as_slice(), (100.0, 900.0), false)
-			.unwrap();
-		fresh
-			.add_face_data("Excalifont", excalifont.clone(), (400.0, 400.0), false)
-			.unwrap();
-		let fresh_first = fresh.first_face();
-		let fresh_bytes: &[u8] = &fresh.faces[fresh_first as usize].data;
-
-		// Looking up the second registered family first must not change which
-		// face `first_face()` returns.
-		let mut after_lookup = FontSystem::new();
-		after_lookup
-			.add_face_data("Geist", geist.as_slice(), (100.0, 900.0), false)
-			.unwrap();
-		after_lookup
-			.add_face_data("Excalifont", excalifont, (400.0, 400.0), false)
-			.unwrap();
-		let excalifont_style = TextStyle {
-			families: vec![Family::Named("Excalifont".to_owned())],
-			..TextStyle::default()
-		};
-		assert!(after_lookup.resolved_family(&excalifont_style).is_some());
-		let second_first = after_lookup.first_face();
-		let second_bytes: &[u8] = &after_lookup.faces[second_first as usize].data;
-		assert_eq!(second_bytes, fresh_bytes);
 	}
 }
