@@ -19,8 +19,10 @@ pub(super) const YV12: i32 = i32::from_le_bytes(*b"YV12");
 pub(super) const MAX_RECOVERY_PACKETS: usize = 32;
 pub(super) const MAX_RECOVERY_BYTES: usize = 8 << 20;
 
-const MAX_SEEK_SAMPLES: usize = 120;
-const MAX_SEEK_PACKETS: usize = 512;
+/// Covers a 250-frame GOP (x264's default).
+pub(super) const MAX_SEEK_SAMPLES: usize = 300;
+/// [`MAX_SEEK_SAMPLES`] plus the audio packets between them.
+const MAX_SEEK_PACKETS: usize = 1024;
 const MAX_SEEK_ATTEMPTS: usize = 4;
 
 pub(super) struct Initial {
@@ -176,6 +178,10 @@ pub(super) fn write_sample(
 	Some(written)
 }
 
+#[cfg_attr(
+	not(target_os = "android"),
+	allow(dead_code, reason = "only the Android decoder seeks AVC")
+)]
 pub(super) fn mp4_seek(
 	format: &mut dyn FormatReader,
 	track: u32,
@@ -213,6 +219,7 @@ pub(super) fn mp4_seek(
 		return Err(seek_error(err));
 	}
 
+	let mut fallback = time;
 	let mut packets = 0;
 	let mut candidate = None;
 	let mut previous = None;
@@ -225,7 +232,11 @@ pub(super) fn mp4_seek(
 			candidate = Some(pts);
 			break;
 		}
-		if pts <= Timestamp::ZERO || previous.is_some_and(|prev| pts >= prev) {
+		if pts <= Timestamp::ZERO {
+			fallback = Time::ZERO;
+			break;
+		}
+		if previous.is_some_and(|prev| pts >= prev) {
 			break;
 		}
 		previous = Some(pts);
@@ -234,7 +245,7 @@ pub(super) fn mp4_seek(
 
 	match candidate {
 		Some(ts) => seek_ts(format, track, ts),
-		None => seek_time(format, track, base, Time::ZERO),
+		None => seek_time(format, track, base, fallback),
 	}
 	.map_err(seek_error)?;
 	Ok(())

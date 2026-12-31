@@ -36,8 +36,6 @@ use rav1d::{PixelLayout, PlanarImageComponent, Settings};
 use stencil_image::Bitmap;
 use stencil_platform::audio::{AudioSink, open_sink};
 use stencil_thread::{Builder, Qos, Wake};
-#[cfg(target_os = "android")]
-use symphonia::core::formats::{probe::Hint, well_known::FORMAT_ID_ISOMP4};
 use symphonia::core::{
 	audio::sample::Sample,
 	codecs::{
@@ -49,7 +47,10 @@ use symphonia::core::{
 		},
 	},
 	errors::Error as SymphoniaError,
-	formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType},
+	formats::{
+		FormatOptions, FormatReader, SeekMode, SeekTo, TrackType, probe::Hint,
+		well_known::FORMAT_ID_ISOMP4,
+	},
 	meta::MetadataOptions,
 	units::{Time, TimeBase},
 };
@@ -453,7 +454,17 @@ fn run_worker(
 					shared.lock().playing = false;
 					notify_wake(wake.as_ref());
 				},
-				Cmd::Seek(secs) => {
+				Cmd::Seek(mut secs) => {
+					// Only the newest of queued seeks runs, so a scrub leaves
+					// no backlog playing out after it.
+					while let Ok(next) = cmd_rx.try_recv() {
+						if let Cmd::Seek(newer) = next {
+							secs = newer;
+						} else {
+							pending_cmd = Some(next);
+							break;
+						}
+					}
 					let target = shared
 						.lock()
 						.duration_secs
@@ -784,7 +795,6 @@ fn picture_to_rgba_frame(picture: &rav1d::Picture, pts_secs: f64) -> Result<Rgba
 /// Symphonia-backed video + optional audio demuxer and decoder.
 struct SymphoniaVideoStream {
 	format:        Option<Box<dyn FormatReader>>,
-	#[cfg(target_os = "android")]
 	mp4_eof:       bool,
 	video_track:   u32,
 	video_tb:      Option<TimeBase>,
@@ -890,7 +900,6 @@ impl SymphoniaVideoStream {
 
 		Ok(Self {
 			format: Some(format),
-			#[cfg(target_os = "android")]
 			mp4_eof: false,
 			video_track: video_track.id,
 			video_tb: video_track.time_base,
@@ -910,9 +919,9 @@ impl SymphoniaVideoStream {
 			let packet = match format.next_packet() {
 				Ok(Some(pkt)) => pkt,
 				Ok(None) => {
+					self.mp4_eof = format.format_info().format == FORMAT_ID_ISOMP4;
 					#[cfg(target_os = "android")]
 					if let SymphoniaVideoCodec::Avc(avc) = &mut self.video_codec {
-						self.mp4_eof = format.format_info().format == FORMAT_ID_ISOMP4;
 						return avc.drain();
 					}
 					if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
@@ -972,7 +981,6 @@ impl SymphoniaVideoStream {
 		}
 	}
 
-	#[cfg(target_os = "android")]
 	fn reprobe_mp4(&mut self) -> Result<()> {
 		let mut source = self
 			.format
@@ -992,13 +1000,11 @@ impl SymphoniaVideoStream {
 	fn seek(&mut self, secs: f64) -> Result<Option<RgbaFrame>> {
 		let secs = secs.max(0.0);
 		let target_time = Time::try_from_secs_f64(secs).unwrap_or_default();
-		#[cfg(target_os = "android")]
 		let reprobed = self.mp4_eof
 			&& self
 				.format
 				.as_ref()
 				.is_some_and(|format| format.format_info().format == FORMAT_ID_ISOMP4);
-		#[cfg(target_os = "android")]
 		if reprobed {
 			self.reprobe_mp4()?;
 		}
@@ -1038,10 +1044,12 @@ impl SymphoniaVideoStream {
 		}
 		#[cfg(not(target_os = "android"))]
 		{
-			let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
-				time:     target_time,
-				track_id: Some(self.video_track),
-			});
+			if !reprobed || secs > 0.0 {
+				let _ = format.seek(SeekMode::Coarse, SeekTo::Time {
+					time:     target_time,
+					track_id: Some(self.video_track),
+				});
+			}
 			if let SymphoniaVideoCodec::Av1(av1) = &mut self.video_codec {
 				av1.reset()?;
 			}
@@ -1053,7 +1061,15 @@ impl SymphoniaVideoStream {
 		// Decode forward until we reach at least `secs` (bounded to avoid slow
 		// stalls on huge GOPs).
 		let mut latest = None;
-		for _ in 0..120 {
+		#[cfg(target_os = "android")]
+		let limit = if matches!(self.video_codec, SymphoniaVideoCodec::Avc(_)) {
+			avc::MAX_SEEK_SAMPLES
+		} else {
+			120
+		};
+		#[cfg(not(target_os = "android"))]
+		let limit = 120;
+		for _ in 0..limit {
 			match self.next_video_frame(false, 0.0)? {
 				Some(frame) => {
 					let reached = frame.pts_secs + (0.5 / f64::from(self.info.fps.max(1.0))) >= secs;
