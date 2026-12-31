@@ -282,26 +282,37 @@ impl App {
 	/// once forked. For a rewind it is cut after the message `cut` names, with
 	/// the transcript entries to keep should the agent refuse.
 	pub(super) fn fork_session(&mut self, id: acp::SessionId, cut: Option<(&ForkPoint, usize)>) {
-		let dirs = self.launch.add_dirs.clone();
-		let (servers, dirs) = self.extras(&dirs);
-		let mut meta = self.session_meta();
-		if let Some((at, _)) = cut {
-			let fork = ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence);
-			meta = Some(merge_meta(meta, fork));
-		}
+		let at = cut
+			.map(|(at, _)| ext::fork_meta(&at.message_id, at.fingerprint.as_deref(), at.occurrence));
 		// The open chat can be on another choice than the saved one.
 		let selection = if self.session.id.as_ref() == Some(&id) {
 			self.selection()
 		} else {
 			self.saved_selection(&id)
 		};
-		let request = acp::ForkSessionRequest::new(id, self.launch.cwd.clone())
-			.mcp_servers(servers)
-			.additional_directories(dirs)
-			.meta(meta);
+		let request = self.fork_request(id, at);
 		let keep = cut.map(|(_, keep)| keep);
 		let copied = Copied { selection, keep };
 		self.request(acp::AGENT_METHOD_NAMES.session_fork, &request, Pending::Fork(copied));
+	}
+
+	/// A `session/fork` of session `id` in the chat's folder, whole or up to
+	/// the fork point `at` ([`ext::fork_meta`]).
+	pub(super) fn fork_request(
+		&mut self,
+		id: acp::SessionId,
+		at: Option<acp::Meta>,
+	) -> acp::ForkSessionRequest {
+		let dirs = self.launch.add_dirs.clone();
+		let (servers, dirs) = self.extras(&dirs);
+		let mut meta = self.session_meta();
+		if let Some(at) = at {
+			meta = Some(merge_meta(meta, at));
+		}
+		acp::ForkSessionRequest::new(id, self.launch.cwd.clone())
+			.mcp_servers(servers)
+			.additional_directories(dirs)
+			.meta(meta)
 	}
 
 	/// `session/new`.
@@ -449,6 +460,7 @@ impl App {
 				Place { cwd: self.launch.cwd.clone(), add_dirs: self.launch.add_dirs.clone() };
 			return self.renew_in(here);
 		}
+		self.stop_asides();
 		// Picking another session replaces the replay. A late answer to the
 		// previous pick must neither adopt it nor roll back the new replay.
 		if self.session.opening.is_some() {
@@ -595,9 +607,9 @@ impl App {
 		}
 	}
 
-	/// `session/close` of `session`, replaced by another, when the agent
-	/// supports it.
-	fn close_session(&mut self, session: acp::SessionId) {
+	/// `session/close` of `session`, replaced by another or a side question's
+	/// fork, when the agent supports it.
+	pub(super) fn close_session(&mut self, session: acp::SessionId) {
 		if self.agent.can_close() {
 			let request = acp::CloseSessionRequest::new(session);
 			self.request(acp::AGENT_METHOD_NAMES.session_close, &request, Pending::Close);
@@ -717,6 +729,7 @@ impl App {
 		}
 		if let Some(old) = self.session.id.take_if(|old| *old != id) {
 			self.prompts.claude = super::ClaudeCycle::default();
+			self.stop_asides();
 			self.close_session(old);
 			self.status.clear(ui);
 		}

@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use serde_json::Value;
 use stencil_acp::{Client, RpcError, acp, ext::cursor};
 
-use super::{params, session::Place};
+use super::{btw::Step, params, session::Place};
 use crate::{agy::Selection, osc, overlay::Stack};
 
 /// An optimistic Antigravity pick belongs to the conversation that made
@@ -75,6 +75,13 @@ pub(super) enum Pending {
 	Delete(acp::SessionId),
 	/// `session/close` of a replaced session.
 	Close,
+	/// A side question's request.
+	Aside {
+		/// Its note's entry id.
+		note: u64,
+		/// Which request.
+		step: Step,
+	},
 	/// `logout`.
 	Logout,
 	/// `quota/status`: the account's quota snapshot.
@@ -116,7 +123,7 @@ pub(super) enum Waiting {
 
 impl Waiting {
 	/// The JSON-RPC id it answers.
-	const fn id(&self) -> &Value {
+	pub(super) const fn id(&self) -> &Value {
 		match self {
 			Self::Permission(id, _)
 			| Self::Ask(id, ..)

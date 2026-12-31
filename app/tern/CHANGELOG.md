@@ -1010,6 +1010,9 @@ versions (`src/changelog.rs`).
 
 - **Numbered lists continue themselves**: ⇧↩ (Shift+Enter) after `1.` in the composer starts `2.`, and on an empty item ends the list
 - `tern browser` can target a window even with a local window open: use the epoch and connection from `{"op":"clients"}` in `{"op":"on_client","epoch":"…","conn":3,"request":{"op":"blocks"}}`.
+#### omp & agent chats
+
+- **`/btw` in Antigravity chats**: ask a side question and read the answer in a note, without touching the running turn or the chat
 
 ## 1.0.6
 

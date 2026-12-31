@@ -124,6 +124,62 @@ pub enum Entry {
 	/// never reach the agent, a copy or a stored session. `None` once a newer
 	/// card replaced it: it draws nothing, and no entry's index moves.
 	News(Option<Notes>),
+	/// A side question (`/btw`). For the user alone, like the release notes.
+	Aside(Box<Aside>),
+}
+
+/// How a side question went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AsideStatus {
+	/// Being answered.
+	Live,
+	/// Answered.
+	Done,
+	/// Stopped before its answer ended.
+	Stopped,
+	/// It couldn't be asked or answered, and why.
+	Failed(String),
+}
+
+/// A side question and its answer, shown where it was asked.
+#[derive(Clone, Debug)]
+pub struct Aside {
+	/// What the user asked.
+	pub question: String,
+	/// The answer so far (Markdown).
+	pub answer:   String,
+	/// The call it runs: its id and title.
+	pub call:     Option<(String, String)>,
+	/// A call came after the last text: the next one is its own paragraph.
+	pub split:    bool,
+	/// How it went.
+	pub status:   AsideStatus,
+	/// Folded to one line.
+	pub folded:   bool,
+}
+
+impl Aside {
+	/// `question`, just asked.
+	pub const fn new(question: String) -> Self {
+		Self {
+			question,
+			answer: String::new(),
+			call: None,
+			split: false,
+			status: AsideStatus::Live,
+			folded: false,
+		}
+	}
+
+	/// Appends `text` to the answer.
+	pub fn say(&mut self, text: &str) {
+		if std::mem::take(&mut self.split) && !self.answer.is_empty() {
+			self.answer.truncate(self.answer.trim_end().len());
+			self.answer.push_str("\n\n");
+		}
+		self.call = None;
+		self.answer.push_str(text);
+	}
 }
 
 /// A user prompt.

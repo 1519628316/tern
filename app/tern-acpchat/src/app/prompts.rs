@@ -411,7 +411,7 @@ impl App {
 
 	/// `text` and `attachments` as prompt blocks for this agent, with a
 	/// notice when images had to stay behind.
-	fn build(&mut self, text: &str, attachments: Vec<Attachment>) -> prompt::Prompt {
+	pub(super) fn build(&mut self, text: &str, attachments: Vec<Attachment>) -> prompt::Prompt {
 		let none = acp::PromptCapabilities::default();
 		let caps = self.agent.caps().map_or(&none, |c| &c.prompt_capabilities);
 		let mut built = prompt::build(text, &self.launch.cwd, attachments, caps);
@@ -497,8 +497,7 @@ impl App {
 	/// What goes ahead of `new` in a session that began without the messages
 	/// before it: all of them, for Antigravity as many as it reads along.
 	pub(super) fn earlier_messages(&self, new: &prompt::Prompt) -> Option<acp::ContentBlock> {
-		let server = self.agent.init.as_ref().and_then(|i| i.agent_info.as_ref());
-		let room = if self.agy() || server.is_some_and(|info| info.name == ext::ANTIGRAVITY) {
+		let room = if self.antigravity() {
 			agy::REWOUND_PROMPT.saturating_sub(new.text_len())
 		} else {
 			usize::MAX

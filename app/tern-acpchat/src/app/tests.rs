@@ -38,6 +38,7 @@ use crate::{
 	view::dock::{self, Delivery, Dock},
 };
 
+mod btw;
 mod news;
 mod selection;
 
