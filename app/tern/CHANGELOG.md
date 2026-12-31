@@ -346,6 +346,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Scrolling an agent chat put the keyboard away, so you couldn't read back while writing a reply
+### Fixed
+
+#### omp & agent chats
+
+- Zooming a **Recorded changes** review or updating message action buttons could stack duplicate icons
 
 ## 1.0.6
 
