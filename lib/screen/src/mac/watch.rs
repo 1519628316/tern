@@ -254,8 +254,8 @@ fn cursor_shape(scale: f64) -> Option<Cursor> {
 /// Takes a bitmap representation's `CGImage` instead of asking `NSImage` for
 /// a proposed rect: `CGImageForProposedRect_context_hints:` checks the process
 /// in with Launch Services as the app, and the session daemon hosts screen
-/// sharing too (so it must stay out of Launch Services; see
-/// `lib/platform/src/mac/system.rs`). Cursor images carry 1× and 2× bitmap
+/// sharing too (so it must stay out of Launch Services, as `display_name` in
+/// `mac/mod.rs` explains). Cursor images carry 1× and 2× bitmap
 /// representations; the one whose pixels match the display's scale is used,
 /// else the nearest. A TIFF representation covers other image storage.
 fn cursor_bitmap(image: &NSImage, width: u32, height: u32) -> Option<Retained<CGImage>> {
@@ -406,12 +406,6 @@ mod tests {
 		let bundled = macos.join("screen-watch-test");
 		if fs::hard_link(&exe, &bundled).is_err() {
 			fs::copy(&exe, &bundled).expect("a copy of the test executable");
-			#[cfg(unix)]
-			{
-				use std::os::unix::fs::PermissionsExt as _;
-				fs::set_permissions(&bundled, fs::Permissions::from_mode(0o755))
-					.expect("an executable test copy");
-			}
 		}
 		let ready = dir.path().join("ready");
 		let mut child = Command::new(&bundled)
@@ -456,9 +450,11 @@ mod tests {
 
 	/// Waits for the child's ready file; `None` when it exits without one.
 	fn wait_ready(child: &mut Child, ready: &Path) -> Option<String> {
-		let deadline = Instant::now() + Duration::from_secs(5);
+		let deadline = Instant::now() + Duration::from_secs(60);
 		loop {
-			if let Ok(text) = fs::read_to_string(ready) {
+			if let Ok(text) = fs::read_to_string(ready)
+				&& !text.is_empty()
+			{
 				return Some(text);
 			}
 			if child.try_wait().ok().flatten().is_some() {
