@@ -653,3 +653,18 @@ impl Pane {
 pub fn apc(verb: &str, body: &Value) -> Vec<u8> {
 	format!("\x1b_tsp;{verb};{body}\x1b\\").into_bytes()
 }
+
+/// Real bytes sent through the protocol's blob verb, and the id (their
+/// sha256) Tern names them by.
+pub fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
+	use sha2::{Digest as _, Sha256};
+	use stencil_encoding::{
+		base64::{Engine as _, STANDARD},
+		hex,
+	};
+
+	let id = hex::encode(&Sha256::digest(bytes));
+	let data = STANDARD.encode(bytes);
+	let wire = format!("\x1b_tsp;b;mime={mime};{data}\x1b\\").into_bytes();
+	(id, wire)
+}

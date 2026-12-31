@@ -24,7 +24,7 @@ use tern_surface::{
 	view::{DESIGN_FONT, TAB_WIDTH, View},
 };
 
-use crate::support::{Pane, apc};
+use crate::support::{Pane, apc, image_blob};
 
 #[test]
 fn phone_select_text_closes_on_the_first_outside_touch() {
@@ -1495,21 +1495,6 @@ fn console_thinking_stays_whole_then_folds_and_reopens() {
 			.computed
 			.is(Property::Visibility, Keyword::Visible)
 	);
-}
-
-/// Real bytes sent through the protocol's blob verb, and the id (their
-/// sha256) Tern names them by.
-fn image_blob(bytes: &[u8], mime: &str) -> (String, Vec<u8>) {
-	use sha2::{Digest as _, Sha256};
-	use stencil_encoding::{
-		base64::{Engine as _, STANDARD},
-		hex,
-	};
-
-	let id = hex::encode(&Sha256::digest(bytes));
-	let data = STANDARD.encode(bytes);
-	let wire = format!("\x1b_tsp;b;mime={mime};{data}\x1b\\").into_bytes();
-	(id, wire)
 }
 
 /// A real PNG with the requested dimensions.

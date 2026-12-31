@@ -251,6 +251,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Rule counts and path checks no longer hang on a `.gitattributes` file whose macros nest or repeat heavily
+### Fixed
+
+#### Plugins & SDK
+
+- An avatar with a picture went back to its initials when anything else about it changed, such as its status
 
 ## 1.0.6
 
