@@ -1238,10 +1238,8 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Omp
 		| Program::Hermes
 		| Program::Gemini
-		| Program::Copilot
 		| Program::CursorAgent
 		| Program::Opencode
-		| Program::Antigravity
 		| Program::Agent
 		| Program::Vim
 		| Program::Helix
@@ -1251,6 +1249,17 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Monitor
 		| Program::Lazygit
 		| Program::Pager => true,
+		// Not with a first prompt, which would be sent again.
+		Program::Copilot | Program::Antigravity => {
+			!tern_lens::command::words(line).iter().skip(1).any(|word| {
+				matches!(
+					word.split('=').next(),
+					Some(
+						"-i" | "--i" | "--interactive" | "-prompt-interactive" | "--prompt-interactive"
+					)
+				)
+			})
+		},
 		// Not the GUI editors' launchers, which open windows of their own.
 		Program::Editor => !matches!(name, "zed" | "code" | "cursor" | "subl" | "windsurf"),
 		// Not emacsclient, which may open a frame of the server's.
@@ -2877,6 +2886,7 @@ mod tests {
 			"emacs -nw notes.org",
 			"emacs.exe",
 			"nvim.exe",
+			"copilot --sandbox",
 		] {
 			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
 			// An agent pane whose chat reported no session runs it again.
@@ -2906,6 +2916,8 @@ mod tests {
 			"less x > y",
 			"claude\nmake",
 			"ssh host",
+			"copilot --sandbox -i hello",
+			"agy --prompt-interactive=hello",
 		] {
 			assert!(!restartable(line), "{line:?}");
 			assert_eq!(rerun("/bin/zsh", &own(&["-l", "-c", line])), None, "{line:?}");
