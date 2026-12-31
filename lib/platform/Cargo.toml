@@ -179,6 +179,7 @@ windows.workspace = true
 windows-collections = { workspace = true, optional = true }
 windows-core.workspace = true
 windows-sys = { workspace = true, features = [
+	"Win32_Devices_Display",
 	"Win32_Media",
 	"Win32_Media_Audio",
 	"Win32_UI_Accessibility",

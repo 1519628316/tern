@@ -34,6 +34,7 @@ use windows_sys::Win32::UI::{
 };
 use windows_sys::{
 	Win32::{
+		Devices::Display::{AR_ENABLED, AR_NOSENSOR, AR_NOT_SUPPORTED, GetAutoRotationState},
 		Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
 		Graphics::{
 			Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
@@ -3261,12 +3262,18 @@ fn increase_contrast() -> bool {
 	read != 0 && setting.dwFlags & HCF_HIGHCONTRASTON != 0
 }
 
-/// Slate mode is not defined for desktops, so require integrated touch.
+/// Slate mode is not defined for desktops, so require integrated touch and a
+/// screen that can rotate: a touch all-in-one may read as a slate for good,
+/// but has no rotation sensor.
 fn tablet_posture() -> bool {
-	// SAFETY: reads device settings without pointers.
+	let mut rotation = AR_ENABLED;
+	// SAFETY: the metrics take no pointers; GetAutoRotationState writes one
+	// AR_STATE to the live local.
 	unsafe {
 		GetSystemMetrics(SM_CONVERTIBLESLATEMODE) == 0
 			&& GetSystemMetrics(SM_DIGITIZER) as u32 & NID_INTEGRATED_TOUCH != 0
+			&& (GetAutoRotationState(&raw mut rotation) == 0
+				|| rotation & (AR_NOSENSOR | AR_NOT_SUPPORTED) == 0)
 	}
 }
 
