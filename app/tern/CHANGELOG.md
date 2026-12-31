@@ -219,6 +219,7 @@ versions (`src/changelog.rs`).
 - Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
 - Waking a hibernated chat could fail on the first try with "Retained shell is no longer at its prompt", then start in a new shell
+- Opening Settings › Agents or searching settings could freeze the window while the system looked up microphones and speakers
 - Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
