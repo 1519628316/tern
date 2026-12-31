@@ -290,6 +290,16 @@
 			bottom: auto;
 			top: 0;
 		}
+		/* the edges run to the card's outer end, or the page would jut out there */
+		.tn-pane.pip-b &.x {
+			bottom: 0;
+		}
+		.tn-pane.pip:not(.pip-b, .pip-r) &.y {
+			left: 0;
+		}
+		.tn-pane.pip-r:not(.pip-b) &.y {
+			right: 0;
+		}
 		.tn-pane.pip-r &.c,
 		.tn-pane.pip-b &.c {
 			cursor: nesw-resize;
