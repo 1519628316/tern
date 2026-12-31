@@ -166,6 +166,7 @@ versions (`src/changelog.rs`).
 - Extracting text from a PDF could use excessive memory when a font mapped many characters to long strings
 - Linux: turning the mouse wheel over a browser block scrolls smoothly instead of jumping
 - The Find box closes when you switch from a floating Markdown editor to another file in the Files sidebar
+- Expanding unchanged lines in a chat diff could show the wrong lines or crash after a deletion at the start of the file
 
 #### omp & agent chats
 
