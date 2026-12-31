@@ -269,11 +269,10 @@ fn open_terminal(app: &mut Tern) {
 	else {
 		return;
 	};
-	let exe = std::env::current_exe()
-		.map_or_else(|_| String::from("tern"), |p| crate::browse::shell_quote(&p.to_string_lossy()));
-	let command = format!("{exe} remote setup {}", crate::browse::shell_quote(&destination));
+	let exe = crate::exe().unwrap_or("tern").to_owned();
 	cancel_dialog(app);
-	app.session.open_here(command);
+	app.session
+		.open_here(&[exe, String::from("remote"), String::from("setup"), destination]);
 	app.render();
 	super::super::stage::focus_grid(app);
 }

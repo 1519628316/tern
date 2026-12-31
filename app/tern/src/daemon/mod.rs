@@ -818,6 +818,16 @@ pub use whoami::main as whoami;
 /// daemons side by side).
 pub const SOCKET_ENV: &str = "TERN_DAEMON_SOCKET";
 
+/// Turns launch words into a command line for a pane's shell, using POSIX
+/// quoting for shells without a known flavor. A single word is shell text.
+#[cfg(native)]
+pub(crate) fn shell_command_line(shell: &str, words: &[String]) -> Option<String> {
+	match state::Flavor::of(shell) {
+		Some(flavor) => flavor.command_line(words),
+		None => crate::browse::command_line(words),
+	}
+}
+
 /// The quick terminal's window key.
 ///
 /// The quick terminal (toggled by a global key, [`wire::Show::Quick`]) is a
