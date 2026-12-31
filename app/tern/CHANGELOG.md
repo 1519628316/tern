@@ -187,6 +187,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Text before the first titled Markdown tab, column or card could be missing from a copy
+### Fixed
+
+- Clicking into a web page while editing its address sends typing to the page instead of the address bar
 
 ## 1.0.8
 
