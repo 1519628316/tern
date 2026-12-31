@@ -248,12 +248,15 @@ fn fill(app: &mut Tern) {
 	let group = phone_sheet::group(ui, page, &heading);
 	for offer in offers {
 		let kind = Kind::Plugin(offer.kind);
-		Row::new(offer.title)
-			.icon(offer.icon)
-			.on_click(move |doc| {
-				doc.emit(page, NewAction::Create(kind.clone()));
-			})
-			.mount(ui, group);
+		let mut row = Row::new(offer.title).icon(offer.icon);
+		// Two plugins may title their blocks alike.
+		if offer.plugin != offer.title {
+			row = row.value(offer.plugin);
+		}
+		row.on_click(move |doc| {
+			doc.emit(page, NewAction::Create(kind.clone()));
+		})
+		.mount(ui, group);
 	}
 }
 

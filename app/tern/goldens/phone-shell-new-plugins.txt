@@ -1,6 +1,6 @@
 # New with the host's plugins: dragged up to Large and scrolled to its end, the sheet lists the block
-# types they offer under Plugins, after Workspace blocks, each with its title and icon (the hello
-# plugin's own).
+# types they offer under Plugins, after Workspace blocks, each with its title, icon (the hello
+# plugin's own) and plugin.
 size 390 844 3
 phone
 home-indicator 34

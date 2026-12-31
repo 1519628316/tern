@@ -121,7 +121,7 @@ fn new_lists_offered_plugin_blocks_and_opens_them_where_it_says() {
 	let ui = &session.app().ui;
 	let rows = ui.query_all(ROWS).expect("a selector");
 	let labels: Vec<String> = rows.iter().map(|&row| ui.text_content(row)).collect();
-	assert_eq!(labels, ["Villa"], "without the block declared `palette = false`");
+	assert_eq!(labels, ["VillaLaunch"], "its title and plugin, without the `palette = false` one");
 	let icons: Vec<_> = ui
 		.query_all(".pn-new .ps-row > svg")
 		.expect("a selector")
