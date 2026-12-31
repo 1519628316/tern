@@ -51,6 +51,7 @@ pub use theme::{
 };
 
 use crate::loopback;
+use crate::layout::Dir;
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";
@@ -829,10 +830,11 @@ pub struct Settings {
 	/// the first and last tab stop it), or wrap to the opposite edge
 	/// (`view::commands::focus_dir`).
 	pub focus_edge:              FocusEdge,
-	/// The Files pane is the left edge's neighbor for the focus keys: moving
-	/// focus left from a block along the stage's left edge focuses it while
-	/// it shows (Settings › General › Move focus left into Files). Off, the
-	/// focus keys stay on the blocks; → still leaves a focused Files pane
+	/// The Files pane is a neighbor of the stage's edge on its side
+	/// ([`FileTreeSettings::side`]) for the focus keys: moving focus towards
+	/// it from a block along that edge focuses it while it shows (Settings ›
+	/// Files & Editor › Move focus into Files). Off, the focus keys stay on
+	/// the blocks; moving back still leaves a focused Files pane
 	/// (`view::commands::focus_dir`).
 	pub focus_enters_files:      bool = true,
 	/// Moving the mouse over a pane focuses the pane, without a click
@@ -1400,6 +1402,31 @@ impl FilesSort {
 	}
 }
 
+/// The side of the panes the Files pane stands on ([`FileTreeSettings::side`]).
+///
+/// Scenarios spell it by its word (`files side right`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Grammar)]
+#[serde(rename_all = "snake_case")]
+pub enum FilesSide {
+	/// Left of the panes, right of side tabs.
+	#[default]
+	#[op("left")]
+	Left,
+	/// At the window's right edge, beyond the Agent Inspector.
+	#[op("right")]
+	Right,
+}
+
+impl FilesSide {
+	/// The direction the pane lies in from the panes.
+	pub const fn dir(self) -> Dir {
+		match self {
+			Self::Left => Dir::Left,
+			Self::Right => Dir::Right,
+		}
+	}
+}
+
 /// How a window lays out its Files pane, kept in its [`WindowChrome`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1549,8 +1576,9 @@ impl FileTreeSettings {
 	}
 }
 
-/// The Files pane (`view::files`): what it lists, and the [`FilesLayout`] a
-/// new window starts with, that of the window whose own changed last.
+/// The Files pane (`view::files`): its side, what it lists, and the
+/// [`FilesLayout`] a new window starts with, that of the window whose own
+/// changed last.
 #[settings]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1559,6 +1587,8 @@ pub struct FileTreeSettings {
 	pub open:           bool,
 	/// Its width in a new window (px, [`MIN_TREE_WIDTH`]–[`MAX_TREE_WIDTH`]).
 	pub width:          u16 = DEFAULT_TREE_WIDTH,
+	/// The side of the panes it stands on.
+	pub side:           FilesSide = FilesSide::Left,
 	/// Dotfiles show (⇧⌘.).
 	pub hidden:         bool = true,
 	/// Git-ignored entries show, dimmed.
@@ -1580,9 +1610,10 @@ pub struct FileTreeSettings {
 	/// selects it, and a double click or Space glimpses it.
 	pub preview_click:  bool = true,
 	/// In a git checkout the views (Files, Changes, Branches & tags) show as
-	/// one-click tabs in the title bar over the pane, or with Side tabs in
-	/// the pane's header, where there is room (`view::files::band`); without
-	/// room, or off, they drop out of the header's title.
+	/// one-click tabs in the title bar over the pane, or with Side tabs or
+	/// the pane on the right in the pane's header, where there is room
+	/// (`view::files::band`); without room, or off, they drop out of the
+	/// header's title.
 	pub view_tabs:      bool = true,
 }
 
