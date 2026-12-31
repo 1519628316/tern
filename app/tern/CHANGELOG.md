@@ -15,7 +15,17 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 - **Session colors**: pick a color for any session from its menu, the Rename session popover, or mobile session actions; the active session's color tints the top bar (and column head or dock capsule) across layouts
+
+### Changed
+
+- On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
+
+### Fixed
+
+- Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
+- Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
 
 ## 1.0.8
 
