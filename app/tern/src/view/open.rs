@@ -30,7 +30,7 @@ use super::{
 	services::Capability,
 };
 use crate::{
-	daemon::open::{Feedback, Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch},
+	daemon::open::{Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch},
 	plugins::Origin,
 	session::{
 		Pane,
@@ -134,7 +134,7 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 		return;
 	}
 	if let Some(feedback) = request.feedback {
-		reply.send(&match draft(app, feedback) {
+		reply.send(&match super::report::draft(app, feedback) {
 			Ok(()) => Reply::Drafted,
 			Err(error) => Reply::Failed { error },
 		});
@@ -265,20 +265,6 @@ fn compared(app: &mut Tern, pending: &mut PendingReview) -> Option<Result<Review
 	let base = pending.review.base.clone();
 	repos.with(&pending.place, |repo, _| pending.comparison = Some(repo.compare_branch(base)));
 	None
-}
-
-/// Opens the feedback an agent drafted in the report dialog, which only a
-/// desktop has.
-fn draft(app: &mut Tern, feedback: Feedback) -> Result<(), String> {
-	#[cfg(desktop)]
-	{
-		super::report::draft(app, feedback)
-	}
-	#[cfg(not(desktop))]
-	{
-		let _ = (app, feedback);
-		Err("Tern on a phone or tablet can't draft feedback".into())
-	}
 }
 
 /// Opens `request`'s files on host `host`: the first beside the pane that

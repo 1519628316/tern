@@ -2151,8 +2151,8 @@ them doesn't re-enter the plugin to run that callback.
 Carly's `actions` tool; unknown and ambiguous labels error. `cx:action(name, args?)`
 is the shortcut to the same dispatch. Closing is noninteractive, like Carly's tool.
 
-On desktop, `report_issue` accepts an optional table with `text`, `kind`
-(`"issue"` by default, `"feature"` or `"performance"`), and `submit`. Omit
+On a desktop or a phone, `report_issue` accepts an optional table with `text`,
+`kind` (`"issue"` by default, `"feature"` or `"performance"`), and `submit`. Omit
 `submit` to let the user review the draft, choose a screenshot and decide
 whether to include logs. A new draft won't overwrite an open one.
 
