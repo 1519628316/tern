@@ -1073,15 +1073,39 @@ pub fn state(app: &mut Tern) -> Value {
 
 #[cfg(test)]
 mod tests {
-	use stencil_ui::{Key, KeyPress, Modifiers};
+	use stencil_ui::{InputEvent, Key, KeyPress, Modifiers};
 
 	use super::*;
+	use crate::view::keys;
+
+	fn rendered_draft(dir: &tempfile::TempDir, settings: Settings, text: &str) -> Tern {
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		keys::apply(&mut app);
+		app.render();
+		let id = app.session.focus_id().unwrap();
+		open_local(&mut app, id, text, Source::Recovered);
+		mode(&mut app, Mode::Rendered);
+		app
+	}
+
+	#[test]
+	fn reading_markdown_files_does_not_lock_a_rendered_draft() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut settings = Settings::default();
+		settings.files.markdown_editing = false;
+		let mut app = rendered_draft(&dir, settings, "draft");
+		app.ui.handle_input(InputEvent::Text("New ".into()));
+		assert_eq!(state(&mut app)["text"].as_str().unwrap().trim_end(), "New draft");
+	}
 
 	#[test]
 	fn markdown_hints_skip_shadowed_bindings_and_modifier_taps_in_drafts() {
 		use stencil_editor::markdown::keys::Chord;
 
-		use crate::{settings::Binding, view::keys};
+		use crate::settings::Binding;
 
 		let dir = tempfile::tempdir().unwrap();
 		let settings = Settings {
@@ -1096,15 +1120,7 @@ mod tests {
 			.into(),
 			..Settings::default()
 		};
-		let mut app =
-			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
-		app.session.set_wake(stencil_thread::Wake::Noop);
-		app.ui.set_viewport(1280.0, 800.0, 1.0);
-		keys::apply(&mut app);
-		app.render();
-		let id = app.session.focus_id().unwrap();
-		open_local(&mut app, id, "First\n\nSecond", Source::Recovered);
-		mode(&mut app, Mode::Rendered);
+		let mut app = rendered_draft(&dir, settings, "First\n\nSecond");
 		keys::publish(&mut app);
 		let root = app.draft.open.as_ref().unwrap().view.root();
 		let policy = app.ui.context::<EditorPolicy>(root).unwrap();

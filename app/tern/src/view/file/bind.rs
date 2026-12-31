@@ -174,6 +174,8 @@ impl Reaction for FilePane {
 			git_changes: settings.files.git_changes.into(),
 			blame_inline: settings.files.git_blame_inline,
 			blame_gutter: settings.files.git_blame_gutter,
+			// A new note opens rendered, ready to type in.
+			markdown_editing: settings.files.markdown_editing || block.is_note(),
 			..editor_prefs(settings, files)
 		};
 		let table = if block.kind == Kind::Data {

@@ -342,6 +342,19 @@ pub(in crate::view) fn run_target(app: &mut Tern, id: u64, runnable: &stencil_co
 /// Flashes the read-only lock and shows the read-only toast once for block
 /// `id`.
 pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
+	let Some(block) = app.session.pane(id).and_then(Pane::file) else {
+		return;
+	};
+	// Reading rendered Markdown doesn't lock the file or require Save As.
+	if block.kind == Kind::Markdown
+		&& block.mode == Mode::Rendered
+		&& app
+			.files
+			.doc_of_block(id)
+			.is_some_and(|d| d.read_only.is_none())
+	{
+		return;
+	}
 	if let Some(handle) = file_handle(app, id) {
 		handle.with_view(&mut app.ui, |ui, view| view.flash_lock(ui));
 	}
@@ -349,14 +362,7 @@ pub(in crate::view) fn refused(app: &mut Tern, id: u64) {
 		return;
 	}
 	app.files.told.push(id);
-	let Some(name) = app
-		.session
-		.pane(id)
-		.and_then(Pane::file)
-		.map(|b| b.file.name().to_owned())
-	else {
-		return;
-	};
+	let name = block.file.name();
 	stencil_kit::toast_level(
 		&mut app.ui,
 		stencil_kit::ToastLevel::Info,

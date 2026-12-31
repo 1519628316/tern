@@ -571,6 +571,21 @@ impl MarkdownEditor {
 		if !editable {
 			let hooks = hooks(ui, self.root);
 			self.editor.close_math(ui, &mut self.kit.views(&hooks));
+			chrome::handle::disable(self, ui);
+			chrome::link_card::close(self, ui);
+		}
+		// A live change must not leave focus in a hidden replacement row.
+		if self.find.is_open() {
+			self.find.set_replaces(ui, editable);
+			let bar = self.find.nodes();
+			if !editable
+				&& ui
+					.focused()
+					.is_some_and(|f| ui.ancestors(f).any(|a| a == bar.replace_row))
+			{
+				ui.focus(bar.query);
+			}
+			self.find.set_replacing(ui, editable && self.find.docked());
 		}
 		self.editor.set_editable(ui, editable);
 		ui.toggle_class(self.root, "editable", editable);

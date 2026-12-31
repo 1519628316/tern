@@ -162,6 +162,8 @@ pub struct Prefs {
 	pub vim_mode:          bool,
 	/// Optional Vim settings and mappings shared by the host's editors.
 	pub vimrc:             Option<Arc<stencil_code::Vimrc>>,
+	/// Allow editing in rendered Markdown without affecting Source.
+	pub markdown_editing:  bool,
 	/// Automatic math delimiter conversion while typing in the Markdown
 	/// editor.
 	pub math_input:        stencil_markdown::edit::rules::MathInput,
@@ -189,6 +191,7 @@ impl Default for Prefs {
 			ime:               true,
 			vim_mode:          false,
 			vimrc:             None,
+			markdown_editing:  true,
 			math_input:        stencil_markdown::edit::rules::MathInput::default(),
 		}
 	}
@@ -1992,33 +1995,27 @@ impl FileView {
 			|| matches!(self.mode, Mode::Hex | Mode::Pdf)
 			|| (data::data_mode(self.mode) && self.views.data.is_some())
 			|| (self.mode == Mode::Table && self.views.csv.is_some());
-		let editable = self.touch.on
-			&& ready
-			&& text
-			&& status.is_none_or(|s| s.read_only.is_none())
-			&& !self.editing(ui);
 		let editing = self.touch.on && self.editing(ui);
+		let writable =
+			self.touch.on && ready && text && status.is_none_or(|s| s.read_only.is_none()) && !editing;
 		ui.toggle_class(self.root, "editing", editing);
 		// The Markdown key strip rides the keyboard while it is in the text.
-		if let Some(md) = self.views.markdown
-			&& let Some(keys) = md.keys(ui)
-			&& let Some(ed) = md.view(ui)
-		{
-			let typing = editing && self.mode == Mode::Rendered && ed.editable();
-			ui.set_attr(keys, "hidden", !typing);
+		if let Some(keys) = self.views.markdown.and_then(|md| md.keys(ui)) {
+			ui.set_attr(keys, "hidden", !editing || self.mode != Mode::Rendered);
 		}
-		let save = editable && status.is_some_and(|s| s.dirty && !s.auto_save);
+		let save = writable && status.is_some_and(|s| s.dirty && !s.auto_save);
+		let edit = writable && !save && (self.mode != Mode::Rendered || self.markdown_editing());
 		let info = self.touch.on && self.mode == Mode::Model;
 		let share = self.touch.on && self.mode == Mode::Image;
 		// The table shows and hides its own `+`.
 		let add = self.touch.on && self.mode == Mode::Table && self.views.csv.is_some();
 		ui.set_attr(p.find, "hidden", !(self.touch.on && ready && finds));
 		ui.set_attr(p.save, "hidden", !save);
-		ui.set_attr(p.edit, "hidden", !editable || save);
+		ui.set_attr(p.edit, "hidden", !edit);
 		ui.set_attr(p.info, "hidden", !info);
 		ui.set_attr(p.share, "hidden", !share);
 		// With no button to hold, the switch ends the pill.
-		ui.set_attr(p.end, "hidden", !(editable || info || share || add));
+		ui.set_attr(p.end, "hidden", !(edit || save || info || share || add));
 	}
 }
 

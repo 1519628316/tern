@@ -690,6 +690,7 @@ versions (`src/changelog.rs`).
 
 - On macOS, Control-clicking an image in an omp chat also opened the viewer over the context menu
 - **Use .vimrc**: opt into custom Vim shortcuts and system clipboard sharing on desktop in Settings › Files & Editor
+- Turn off **Settings › Files & Editor › Edit rendered Markdown** to read without making changes, open links with one click, and edit in Source
 
 ## 1.0.8
 

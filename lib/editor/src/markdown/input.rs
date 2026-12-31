@@ -375,7 +375,7 @@ pub fn run_chord(ui: &mut stencil_ui::Document, root: NodeId, chord: Chord) -> b
 		{
 			return false;
 		}
-		if !ed.editor.editable() && chord != Chord::Link && !matches!(chord, Chord::ExtendBlocks(_)) {
+		if !ed.editor.editable() && !matches!(chord, Chord::ExtendBlocks(_) | Chord::Link) {
 			out.push(Did::Refused);
 			return true;
 		}

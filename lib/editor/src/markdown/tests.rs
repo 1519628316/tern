@@ -1054,6 +1054,29 @@ mod find {
 	}
 
 	#[test]
+	fn turning_off_editing_keeps_find_but_hides_the_open_replace_row() {
+		let mut app = app(SRC);
+		replacing(&mut app, "bold", "new");
+		let bar = app.md().find.nodes();
+		let more = app.ui.query_all(".find-more").expect("selector")[0];
+		app.with(|md, ui, _| md.set_editable(ui, false));
+		frame(&mut app, 50.0);
+		assert_eq!(app.ui.focused(), Some(bar.query));
+		assert_eq!(app.ui.rect(bar.replace_row).raw().h, 0.0);
+		assert_eq!(app.ui.rect(more).raw().w, 0.0);
+		replace_all(&mut app);
+		assert_eq!(app.text(), SRC);
+		app.key(Key::Enter);
+		assert_eq!(selected(&mut app), drawn()[1]);
+
+		app.with(|md, ui, _| md.set_editable(ui, true));
+		frame(&mut app, 100.0);
+		click(&mut app, more);
+		app.key(Key::Enter);
+		assert_eq!(app.text(), SRC.replacen("[bold]", "[new]", 1));
+	}
+
+	#[test]
 	fn a_match_stays_selected_in_source_mode() {
 		let mut app = app(SRC);
 		let m = drawn();
