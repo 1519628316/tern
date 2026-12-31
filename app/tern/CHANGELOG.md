@@ -181,6 +181,7 @@ versions (`src/changelog.rs`).
 - Split and other rows with buttons line up with the rest of their menu when it has a checkable item, like Keep pane awake
 - Some glTF, FBX and COLLADA files could crash the model preview
 - Opening an Excel `.xls` file could exhaust memory when sheets shared data or repeated long strings
+- SVG previews could use too much memory when CSS variables repeatedly combined other variables
 
 #### omp & agent chats
 
