@@ -677,9 +677,8 @@ pub(super) fn gauge_title(limited: &str) -> String {
 	stencil_i18n::tr!("core.tabbar.limited_to_limited", limited = limited)
 }
 
-/// Labels tab node `root` with `color` (`data-tc`, which tints the `.tn-tc`
-/// dot ending its row and, where the active tab is a floating fill, the
-/// fill), or clears it.
+/// Labels tab node `root` with `color` (`data-tc`, which tints the tab's
+/// surface, or its `.tn-tc` dot where the layout keeps one), or clears it.
 pub fn color(ui: &mut Document, root: NodeId, color: Option<TabColor>) {
 	match color {
 		Some(c) => ui.set_attr(root, "data-tc", c.key()),
