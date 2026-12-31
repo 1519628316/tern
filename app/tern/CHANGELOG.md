@@ -170,6 +170,7 @@ versions (`src/changelog.rs`).
 - Expanding unchanged lines in a chat diff could show the wrong lines or crash after a deletion at the start of the file
 - A stylesheet with repeated `&` selectors could freeze Tern while loading
 - Opening a JSON or JSONL table with different keys on every row could run out of memory
+- Rendering a PDF with complex shading or spot colors could freeze or crash Tern
 
 #### omp & agent chats
 
