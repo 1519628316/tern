@@ -19,7 +19,7 @@
 //! takes focus to finish the prompt. The window keeps the agent blocks in
 //! the order they last had focus ([`note_focus`], each render).
 
-use std::path::Path;
+use std::{path::Path, rc::Rc};
 
 use super::FileRef;
 use crate::{
@@ -33,14 +33,24 @@ use crate::{
 	},
 };
 
+/// A file or folder as selected, without inspecting the agent's filesystem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SendPath {
+	/// The selected entry's host and path.
+	pub file:   FileRef,
+	/// Whether the tree showed a folder when selected, not a check on the
+	/// agent's host.
+	pub folder: bool,
+}
+
 /// A selection on its way to an agent: what [`Snippet::prompt`] writes into
 /// the agent's draft.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Snippet {
 	/// A file block's text.
 	File(FileSnippet),
-	/// A whole file, by its path: what a person means by "send this file".
-	Path(FileRef),
+	/// Files and folders by path, in selection order.
+	Paths(Rc<[SendPath]>),
 	/// A git diff's lines.
 	Diff(DiffSnippet),
 }
@@ -50,16 +60,37 @@ impl Snippet {
 	pub fn prompt(&self, host: hosts::HostId, cwd: &Path) -> String {
 		match self {
 			Self::File(s) => s.prompt(host, cwd),
-			Self::Path(file) => {
-				format!("{} ", shown(&file.path, file.host, host, cwd).display())
+			Self::Paths(paths) => {
+				let mut text = String::new();
+				for SendPath { file, folder } in paths.iter() {
+					let path = shown(&file.path, file.host, host, cwd).to_string_lossy();
+					// A raw newline can act as Enter without bracketed paste.
+					let quote = path.contains(|c: char| {
+						c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '\'')
+					});
+					if quote {
+						text.push('"');
+						text.extend(path.escape_debug());
+					} else {
+						text.push_str(&path);
+					}
+					if *folder {
+						text.push('/');
+					}
+					if quote {
+						text.push('"');
+					}
+					text.push(' ');
+				}
+				text
 			},
 			Self::Diff(s) => s.prompt(host, cwd),
 		}
 	}
 
-	/// Whether it is a whole file, which the picker words as one.
-	pub const fn is_path(&self) -> bool {
-		matches!(self, Self::Path(_))
+	/// Only a single file gets the file-specific picker and toast wording.
+	pub fn is_single_file(&self) -> bool {
+		matches!(self, Self::Paths(paths) if matches!(&**paths, [SendPath { folder: false, .. }]))
 	}
 }
 
@@ -226,10 +257,9 @@ pub fn send(app: &mut Tern) {
 	dispatch(app, snippet);
 }
 
-/// Sends `file`'s path to an agent's prompt (a file block's menu, a row of
-/// the Files pane): the same hand-off as a selection, without the text.
-pub fn send_file(app: &mut Tern, file: FileRef) {
-	dispatch(app, Snippet::Path(file));
+/// Send the paths together so the user picks one agent and gets one paste.
+pub fn send_paths(app: &mut Tern, paths: Rc<[SendPath]>) {
+	dispatch(app, Snippet::Paths(paths));
 }
 
 /// Hands `snippet` to the session's only agent block, else the picker's
@@ -241,7 +271,7 @@ fn dispatch(app: &mut Tern, snippet: Snippet) {
 			stencil_kit::toast(
 				&mut app.ui,
 				&stencil_i18n::tr!("files_carly.file_send.no_agent_block_to_send_to"),
-				&if snippet.is_path() {
+				&if snippet.is_single_file() {
 					stencil_i18n::tr!(
 						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_file"
 					)
@@ -271,8 +301,8 @@ pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
 			last = s.last,
 			"selection sent to an agent"
 		),
-		Snippet::Path(file) => {
-			tracing::debug!(pane, path = %file.path.display(), "file sent to an agent");
+		Snippet::Paths(paths) => {
+			tracing::debug!(pane, count = paths.len(), "paths sent to an agent");
 		},
 		Snippet::Diff(s) => tracing::debug!(
 			pane,
@@ -300,6 +330,39 @@ mod tests {
 			last,
 			text: text.to_owned(),
 		}
+	}
+
+	#[test]
+	fn paths_use_the_chosen_agents_folder_and_keep_directories_distinct() {
+		let path = |name: &str, folder| SendPath {
+			file: FileRef { host: hosts::LOCAL, path: PathBuf::from(name) },
+			folder,
+		};
+		let src = path("/repo/src", true);
+		let readme = path("/repo/Read me.md", false);
+		let cwd = Path::new("/repo");
+		let folder = Snippet::Paths(Rc::new([src.clone()]));
+		assert_eq!(folder.prompt(hosts::LOCAL, cwd), "src/ ");
+		assert_eq!(folder.prompt(hosts::LOCAL + 1, cwd), "/repo/src/ ");
+		let files = Snippet::Paths(Rc::new([readme.clone(), path("/repo/main.rs", false)]));
+		assert_eq!(files.prompt(hosts::LOCAL, cwd), "\"Read me.md\" main.rs ");
+		let mixed = Snippet::Paths(Rc::new([src, readme]));
+		assert_eq!(mixed.prompt(hosts::LOCAL, cwd), "src/ \"Read me.md\" ");
+	}
+
+	#[test]
+	fn paths_are_distinct_single_line_tokens_even_without_bracketed_paste() {
+		let prompt = |names: &[&str]| {
+			let paths = names
+				.iter()
+				.map(|&name| SendPath { file: FileRef::local(name), folder: false })
+				.collect();
+			Snippet::Paths(paths).prompt(hosts::LOCAL, Path::new("/repo"))
+		};
+		assert_eq!(prompt(&["a b", "c"]), r#""a b" c "#);
+		assert_eq!(prompt(&["\"a", "b\"", "c"]), r#""\"a" "b\"" c "#);
+		assert_eq!(prompt(&["a b"]), r#""a b" "#);
+		assert_eq!(prompt(&["a\r\nb\t\u{1b}", r"a\nb"]), r#""a\r\nb\t\u{1b}" "a\\nb" "#);
 	}
 
 	#[test]

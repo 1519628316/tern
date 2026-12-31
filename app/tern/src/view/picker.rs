@@ -951,7 +951,7 @@ pub fn open_pip_over(app: &mut Tern) {
 /// Opens Send selection to agent for `snippet`: the session's agent blocks
 /// ([`super::file::send::targets`]), the most recent highlighted.
 pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
-	let file = snippet.is_path();
+	let file = snippet.is_single_file();
 	let mode = Mode::SendTo(Rc::new(snippet));
 	open(
 		app,

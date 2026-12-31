@@ -242,6 +242,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - omp in a tmux pane sometimes started in plain text instead of drawing natively
+- Send to Agent… in the Files pane now accepts folders and multiple files or folders together
 
 ## 1.0.8
 
