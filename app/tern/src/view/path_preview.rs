@@ -257,6 +257,8 @@ pub fn hold(app: &mut Tern, id: u64, x: f32, y: f32) -> bool {
 			Target::Path { file, written, line, col, dir }
 		},
 		Link::Url { url, hyperlink } => Target::Url { url, hyperlink },
+		// A pane or tab has nothing to preview: the press selects the id.
+		Link::Id(_) => return false,
 	};
 	open(app, id, target, at);
 	true

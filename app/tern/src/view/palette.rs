@@ -91,12 +91,15 @@ use super::{
 	Tern,
 	commands::Command,
 	file::{FileRef, Open, Where},
+	jump::Place,
 	reactive::{self, Change, Phase, Reaction},
 	search::{Landed, Light},
 	services::Capability,
 };
 use crate::{session::display_path, settings::ThemePref};
 
+/// What a row found by its whole id scores: above any fuzzy match.
+const ID_SCORE: f64 = 1e6;
 /// Most rows the Files scope lists.
 const FILE_ROWS: usize = 80;
 
@@ -371,6 +374,8 @@ enum Action {
 	CreateSpace,
 	/// Focus pane `id` (switching to its tab).
 	Pane(u64),
+	/// Show tab `id`, whose id the query is.
+	Tab(u64),
 	/// Reopen closed tab `id` ([`crate::session::Session::reopen_closed_tab`]).
 	Reopen(u64),
 	/// Run the Hosts scope's pick on host `id`.
@@ -1732,7 +1737,11 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 			out.extend(host_items(app));
 			return out;
 		},
-		Scope::Panes => return every_pane_item(app, false),
+		Scope::Panes => {
+			let mut out = every_pane_item(app, false);
+			id_items(app, query, &mut out);
+			return out;
+		},
 		Scope::Running => return every_pane_item(app, true),
 		Scope::Hosts => return host_items(app),
 		Scope::Files => return file_items(app, query),
@@ -1772,6 +1781,7 @@ fn items(app: &Tern, query: &str) -> Vec<Item> {
 		}
 	}
 	pane_items(app, s.space, &s.numbered_tabs(), &Cow::Borrowed("Panes"), false, &mut out);
+	id_items(app, query, &mut out);
 	out.extend(space_items(app, query, false));
 	// The tabs closed lately, newest first: ↵ brings one back where it was.
 	for closed in s.closed_tabs() {
@@ -1850,6 +1860,55 @@ fn pane_items(
 	}
 }
 
+/// Adds the panes and tabs whose id `query` is, in every session and parked
+/// ones included, that `out` doesn't list yet ([`Place::named`]).
+fn id_items(app: &Tern, query: &str, out: &mut Vec<Item>) {
+	let s = &app.session;
+	for place in Place::named(s, query) {
+		let action = Action::from(place);
+		if out.iter().any(|item| item.action == action) {
+			continue;
+		}
+		let space = place.space(s).and_then(|id| s.space_of(id));
+		let session = space.map_or_default(|space| space_label(s, space));
+		// The Panes scope's groups are the sessions.
+		let (group, sub) = if app.palette.scope == Scope::Panes {
+			(Cow::Owned(session), String::new())
+		} else {
+			(Cow::Borrowed("Panes"), session)
+		};
+		out.push(Item {
+			action,
+			group,
+			icon: match place {
+				Place::Pane(_) => Icon::Terminal.any(),
+				Place::Tab(_) => Icon::TabsH.any(),
+			},
+			label: place.title(s),
+			sub,
+			keys: Vec::new(),
+			danger: false,
+		});
+	}
+}
+
+impl From<Place> for Action {
+	fn from(place: Place) -> Self {
+		match place {
+			Place::Pane(id) => Self::Pane(id),
+			Place::Tab(id) => Self::Tab(id),
+		}
+	}
+}
+
+/// Session `space`'s name, with its host's for a remote one.
+fn space_label(s: &crate::session::Session, space: &crate::session::Space) -> String {
+	match s.remote_host_of(space.id) {
+		Some(host) => format!("{} · {}", space.name, host.name),
+		None => space.name.clone(),
+	}
+}
+
 /// Whether pane `p` is running: a command or an agent works there
 /// ([`crate::session::Pane::busy`]), or its program waits on you.
 fn running(p: &crate::session::Pane) -> bool {
@@ -1866,11 +1925,8 @@ fn every_pane_item(app: &Tern, only_running: bool) -> Vec<Item> {
 	let numbered = s.numbered_tabs();
 	let mut out = Vec::new();
 	for space in spaces {
-		let group = match s.remote_host_of(space.id) {
-			Some(host) => format!("{} · {}", space.name, host.name),
-			None => space.name.clone(),
-		};
-		pane_items(app, space.id, &numbered, &Cow::Owned(group), only_running, &mut out);
+		let group = Cow::Owned(space_label(s, space));
+		pane_items(app, space.id, &numbered, &group, only_running, &mut out);
 	}
 	out
 }
@@ -2278,6 +2334,9 @@ fn relist(app: &mut Tern) {
 
 /// Produces pre-ranked rows, including query-dependent file and git results.
 fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
+	let by_id: Vec<Action> = Place::named(&app.session, query)
+		.map(Action::from)
+		.collect();
 	let mut hits: Vec<(Item, Vec<usize>, f64, usize)> = items(app, query)
 		.into_iter()
 		.enumerate()
@@ -2286,6 +2345,10 @@ fn ranked(app: &Tern, query: &str) -> Vec<(Item, Vec<usize>, f64, usize)> {
 			// listed, never highlighted.
 			if matches!(item.action, Action::CreateSpace | Action::OpenUrl(_)) {
 				return Some((item, Vec::new(), 0.0, i));
+			}
+			// The query is this pane's or tab's id: the exact match leads.
+			if by_id.contains(&item.action) {
+				return Some((item, Vec::new(), ID_SCORE, i));
 			}
 			// File rows were matched on their paths already (the label is
 			// the file name, the query may name directories and a line).
@@ -2465,9 +2528,12 @@ impl Found {
 		}
 	}
 
-	/// Whether it goes to a pane or a session.
+	/// Whether it goes to a pane, a tab or a session.
 	pub const fn is_place(&self) -> bool {
-		matches!(self.action, Action::Pane(_) | Action::Space(_) | Action::CreateSpace)
+		matches!(
+			self.action,
+			Action::Pane(_) | Action::Tab(_) | Action::Space(_) | Action::CreateSpace
+		)
 	}
 
 	/// Whether it is a git row (the focused repository's).
@@ -2920,10 +2986,8 @@ fn choose_action(app: &mut Tern, action: Action, how: Option<Where>) {
 			app.session.new_space(Some(query));
 			app.render();
 		},
-		Action::Pane(id) => {
-			app.session.focus(id);
-			app.render();
-		},
+		Action::Pane(id) => Place::Pane(id).go(app),
+		Action::Tab(id) => Place::Tab(id).go(app),
 		Action::Reopen(id) => {
 			app.session.reopen_closed_tab(Some(id));
 			app.render();
@@ -3791,6 +3855,35 @@ mod tests {
 		super::run_found(&mut app, pick, "publish");
 		assert_eq!(app.session.space, away, "switched to the pane's session");
 		assert_eq!(app.session.focus_id(), Some(there), "focused the pane");
+	}
+
+	/// A whole id finds its pane or tab once, whatever session it is in and
+	/// whether or not a tab holds it; part of one finds nothing.
+	#[test]
+	fn an_id_finds_its_pane_or_tab_in_every_session() {
+		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+		app.session.continue_ids_at((44_165 << 32) | 1);
+		let home = app.session.space;
+		app.session.new_space(Some("deploys".to_owned()));
+		let there = app.session.focus_id().expect("the new session's pane");
+		let tab = app.session.tab().expect("its tab").id;
+		app.session.split(crate::layout::Axis::Row);
+		let parked = app.session.focus_id().expect("the split's pane");
+		assert!(app.session.park_pane(parked));
+		app.session.switch_space(home);
+		super::open(&mut app);
+		for scope in [Scope::All, Scope::Panes] {
+			for (id, action) in
+				[(there, Action::Pane(there)), (tab, Action::Tab(tab)), (parked, Action::Pane(parked))]
+			{
+				let id = id.to_string();
+				let rows = super::find(&mut app, scope, &id);
+				let rows: Vec<_> = rows.iter().map(|f| f.action).collect();
+				assert_eq!(rows, [action], "{scope:?}: {id}");
+				let part = super::find(&mut app, scope, &id[..id.len() - 1]);
+				assert!(part.iter().all(|f| !f.is_place()), "{scope:?}: part of {id}");
+			}
+		}
 	}
 
 	/// ↵ on a session without tabs switches there and stays, though closing

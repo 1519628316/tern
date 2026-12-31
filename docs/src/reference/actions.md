@@ -66,6 +66,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | `show_previous_tab` | Show previous tab | ⌃⇧Tab | Ctrl+Shift+Tab | |
 | `tidy_tab_title` | Tidy tab title | | | Rename tab… offers the same name under its field |
 | `copy_pane_id` | Copy pane ID | | | The focused pane's id in its daemon (`$TERN_PANE`), for `tern capture`, `tern process` and `tern wait` on its host, a remote one included |
+| `copy_tab_id` | Copy tab ID | | | The active tab's id in its daemon, as `tern ls` lists it. The tab's right-click menu copies that tab's without opening it |
 | `copy_working_directory` | Copy working directory | | | Copies the focused pane's full path on its host. Also available in the shell pane menu and by clicking the directory in the current Native prompt |
 | `copy_session_link` | Copy link to chat | ⌥⇧⌘C | Ctrl+Alt+Shift+C | The focused omp chat's (from the palette, the tab's omp chat); the `tern://omp` link brings Tern forward on it, or resumes its session once its block closed |
 | `focus_tabs` | Focus tab list | | | |

@@ -86,6 +86,13 @@ A file path needs a folder (`src/main.rs`, `./notes.txt`), a line
 bare name. In the command you are typing, a click moves the cursor instead,
 and a double-click always selects the path.
 
+The ID of an open pane or tab (`$TERN_PANE`, or as `tern ls` lists it) is a
+link too: it goes to that pane or tab, in whichever session of the window it
+is. It works in a pane on the same host, a remote one included. Programs can
+also print `tern://pane/ID` and `tern://tab/ID`, with `?host=NAME` for an ID
+of another connected host. The few small IDs (`7`) a new session daemon
+starts with are links only in that form.
+
 Programs can also print links whose text hides the address (OSC 8):
 Settings › Terminal › Security › Program links sets whether they open, ask
 first, or are ignored.

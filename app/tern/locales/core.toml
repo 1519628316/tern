@@ -7977,6 +7977,9 @@ vi = "Sao chép liên kết đến cuộc trò chuyện"
 zh-Hans = "复制聊天链接"
 zh-Hant = "複製聊天連結"
 
+[core.commands.copy_tab_id]
+en = "Copy tab ID"
+
 [core.commands.copy_working_directory]
 en = "Copy working directory"
 vi = "Sao chép thư mục làm việc"
@@ -40249,6 +40252,9 @@ ur = "وقت دکھانے کا انداز۔"
 vi = "Cách hiển thị thời gian."
 zh-Hans = "设置时间的显示格式。"
 zh-Hant = "設定時間的顯示格式。"
+
+[core.command_feedback.copied_tab_id]
+en = "Copied tab ID"
 
 [core.command_feedback.copied_working_directory]
 en = "Copied working directory"

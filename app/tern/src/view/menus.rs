@@ -1349,9 +1349,9 @@ fn copy_item(label: &str, text: String) -> MenuItem {
 /// that runs a command on the active tab selects the tab first.
 ///
 /// Rename (which offers the tidy title), Copy link to chat for a tab running
-/// an omp chat, color label, resource limits and Send to cloud, then new,
-/// Move ([`tab_moves`]), session lock and close. Toggle control `invoker`
-/// (the phone's title) opens and closes it.
+/// an omp chat, Copy tab ID, color label, resource limits and Send to cloud,
+/// then new, Move ([`tab_moves`]), session lock and close. Toggle control
+/// `invoker` (the phone's title) opens and closes it.
 pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f32, y: f32) {
 	if invoker.is_some_and(|i| untoggle(app, i)) {
 		return;
@@ -1379,6 +1379,7 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	if super::session_link::tab_shows(app, id) {
 		items.push(item(Command::CopySessionLink));
 	}
+	let id_at = items.len();
 	items.extend([
 		MenuItem::row(stencil_i18n::tr!("core.menus.color"), swatches).lead(Icon::Palette),
 		MenuItem::separator(),
@@ -1423,6 +1424,12 @@ pub fn tab_menu(app: &mut Tern, invoker: Option<NodeId>, tab: Option<u64>, x: f3
 	// The horizontal strip has no session heading to right-click. Target
 	// this tab's session without switching tabs to change its lock.
 	items.insert(lock_at, session_lock(app, space));
+	// Copying this tab's id needs no switch either.
+	let mut copy = item(Command::CopyTabId);
+	copy.on_click = Some(Rc::new(move |doc: &mut Document| {
+		super::defer(doc, move |app| super::commands::copy_tab_id(app, id));
+	}));
+	items.insert(id_at, copy);
 	let menu = open(app, x, y, invoker, items);
 	at_pointer(app, menu, invoker);
 	draft(app, menu, id);

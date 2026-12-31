@@ -15,14 +15,17 @@
 //! [`fit`]), and goes when the pointer leaves the pane.
 //! ⌘-click opens a file in a file block at the line and column (⌘⌥: in a
 //! split beside), a directory in the Files pane. URLs are the grid's own.
+//! The id of a pane or tab this window holds on the pane's host links the
+//! same way, titled with its name; a click goes there ([`super::jump`]).
 //!
 //! Under [`LinkClick::Click`] the pointer alone does the same, as it does
 //! for the grid's URLs: a drag selects instead, ⇧ and programs tracking the
 //! mouse keep their clicks. It differs from a URL where paths stand in
 //! ordinary text: only an [`explicit`] or quoted path links (a word can name
-//! a file by chance), none does in the command being typed (a click places
-//! the caret there), and the click opens once a double click's time has
-//! passed since its release, so that a double click still selects the path.
+//! a file by chance; an id can't), none does in the command being typed (a
+//! click places the caret there), and the click opens once a double click's
+//! time has passed since its release, so that a double click still selects
+//! the path.
 //!
 //! Paths resolve against the pane's directory (OSC 7) and `~` on the
 //! pane's host: a remote host's pane links that host's files, asking its
@@ -40,8 +43,9 @@
 //! as one line (at most [`MAX_ROWS`] of them), so a path wrapped across
 //! rows links whole and is underlined on each row it covers.
 //!
-//! The phone has no ⌘: there every path that exists and every URL in the
-//! visible rows of a pane's grid is marked with a dotted accent underline
+//! The phone has no ⌘: there every path that exists, every pane or tab id
+//! and every URL in the visible rows of a pane's grid is marked with a
+//! dotted accent underline
 //! ([`fit`], after each frame's layout; a pane's rows are read again only
 //! when its screen, scroll or directory changed, and its paths are asked
 //! about once, through the same [`crate::pathlink::Exists`]). A finger on a
@@ -73,6 +77,7 @@ use stencil_window::{Extension, Lent};
 use super::{
 	Tern,
 	file::{self, FileRef, Open, Where},
+	jump::{self, Place},
 	phone,
 	services::Capability,
 };
@@ -179,17 +184,31 @@ pub struct TermLinks {
 struct PendingOpen {
 	/// Clicked without the link modifier: a key, typed text or another press
 	/// takes it back ([`install`]), as does its pane losing the focus.
-	plain:    bool,
+	plain:  bool,
 	/// When it may open: at once with the link modifier, else once no second
 	/// press can make the click a double click (infinite until the release).
-	from:     f64,
-	until:    f64,
+	from:    f64,
+	until:   f64,
 	/// Three fingers are swiping: it opens only if that is `Canceled` in time.
-	swiping:  bool,
-	pane:     u64,
+	swiping: bool,
+	pane:    u64,
+	goal:    Goal,
+	beside:  bool,
+}
+
+/// What a click waits to open.
+enum Goal {
+	/// A pane or tab, whose id was clicked.
+	Place(Place),
+	/// A path, once it is known to exist.
+	Path(Candidates),
+}
+
+/// The path a click was on and, while that one may be missing, the shorter
+/// one inside it.
+struct Candidates {
 	path:     Destination,
 	fallback: Option<Destination>,
-	beside:   bool,
 }
 
 struct Destination {
@@ -198,7 +217,8 @@ struct Destination {
 	col:  Option<u32>,
 }
 
-/// A link the phone marks: a path that exists or a URL ([`held`]).
+/// A link the phone marks: a path that exists, a URL ([`held`]) or a pane's
+/// or tab's id.
 #[derive(Clone, Debug)]
 pub enum Link {
 	/// A path, resolved for its pane.
@@ -219,6 +239,9 @@ pub enum Link {
 		/// An OSC 8 hyperlink, whose text need not show where it goes.
 		hyperlink: bool,
 	},
+	/// What may be a pane's or tab's id on the pane's host ([`jump::ids`]);
+	/// shown while this window holds it.
+	Id(u64),
 }
 
 /// A link in a pane's visible rows.
@@ -289,6 +312,9 @@ struct Target {
 	token: Option<usize>,
 	/// Looked for without the link modifier: only [`explicit`] tokens count.
 	plain: bool,
+	/// The pane or tab whose id it is; `None`: a path, which the fields
+	/// below describe.
+	place: Option<Place>,
 	/// The machine it is on (its pane's host).
 	host:  HostId,
 	/// Where it points.
@@ -478,7 +504,22 @@ pub fn answer(app: &mut Tern, ticket: u64, kind: Option<EntryKind>) -> bool {
 	true
 }
 
-impl PendingOpen {
+impl Goal {
+	/// Whether it is what `target` shows.
+	fn is(&self, target: &Target) -> bool {
+		match self {
+			Self::Place(place) => target.place == Some(*place),
+			Self::Path(Candidates { path, .. }) => {
+				target.place.is_none()
+					&& target.host == path.file.host
+					&& target.path == path.file.path
+					&& (target.line, target.col) == (path.line, path.col)
+			},
+		}
+	}
+}
+
+impl Candidates {
 	/// The pointer may have moved since the click. Only use the token
 	/// captured at press time, and only after a negative answer.
 	fn resolve(&mut self, exists: &pathlink::Exists) -> Option<Kind> {
@@ -550,20 +591,26 @@ impl<D: 'static> Extension<D> for Interrupts {
 /// underline follows.
 fn answered(app: &mut Tern) {
 	let now = app.ui.now;
-	if let Some(mut open) = app.links.armed.take()
+	if let Some(open) = app.links.armed.take()
 		&& !app.links.confirming
 		&& now <= open.until
 		&& app.session.pane(open.pane).is_some()
 		&& !(open.plain && now >= open.from && app.session.focus_id() != Some(open.pane))
 	{
-		if now >= open.from
-			&& !open.swiping
-			&& let Some(kind) = open.resolve(&app.links.exists)
-		{
-			let Destination { file, line, col } = open.path;
-			open_path(app, open.pane, file, (line, col), kind, open.beside);
-		} else {
+		if now < open.from || open.swiping {
 			app.links.armed = Some(open);
+		} else {
+			match open.goal {
+				Goal::Place(place) => place.go(app),
+				Goal::Path(mut paths) => {
+					if let Some(kind) = paths.resolve(&app.links.exists) {
+						let Destination { file, line, col } = paths.path;
+						open_path(app, open.pane, file, (line, col), kind, open.beside);
+					} else {
+						app.links.armed = Some(PendingOpen { goal: Goal::Path(paths), ..open });
+					}
+				},
+			}
 		}
 	}
 	if phone::on(app) {
@@ -575,8 +622,8 @@ fn answered(app: &mut Tern) {
 	update(app);
 }
 
-/// A press on pane `over.pane`'s body, on a path that exists: opens it with
-/// the link modifier, else leaves that to its [`release`].
+/// A press on pane `over.pane`'s body, on a path that exists or an id: opens
+/// it with the link modifier, else leaves that to its [`release`].
 fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, clicks: u32) {
 	let held = link_mod(mods);
 	let confirming = std::mem::take(&mut app.links.confirming);
@@ -586,13 +633,9 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 	aim(app, over, held);
 	if confirming {
 		let t = &app.links.target;
-		app.links.armed.take_if(|open| {
-			t.pane != Some(open.pane)
-				|| t.host != open.path.file.host
-				|| t.path != open.path.file.path
-				|| (t.line, t.col) != (open.path.line, open.path.col)
-				|| mods.alt != open.beside
-		});
+		app.links
+			.armed
+			.take_if(|open| t.pane != Some(open.pane) || !open.goal.is(t) || mods.alt != open.beside);
 		return;
 	}
 	let links = &app.links;
@@ -600,27 +643,24 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 	if t.pane != Some(over.pane) {
 		return;
 	}
-	let file = FileRef { host: t.host, path: t.path.clone() };
-	let (line, col) = (t.line, t.col);
-	app.links.armed = None;
-	if held && let Some(kind) = app.links.exists.get(file.host, &file.path) {
-		open_path(app, over.pane, file, (line, col), kind, mods.alt);
-		return;
-	}
-	// Both requests share the click deadline. Ask in parallel, but
-	// never let a faster token answer override the wider path.
-	let fallback = app.links.target.token.and_then(|i| {
-		let row = app.ui.state::<Row>(over.body)?;
-		let cwd = &app.session.pane(over.pane)?.dir.path;
-		let home = host_home(file.host, &mut app.links.home);
-		token_destination(row, i, !held, file.host, cwd, home, &mut app.links.written)
-	});
-	if let Some(token) = &fallback {
-		let file = &token.file;
-		app.links
-			.exists
-			.ask(file.host, &file.path, |_| app.files.stat(file));
-	}
+	let goal = if let Some(place) = t.place {
+		app.links.armed = None;
+		if held {
+			place.go(app);
+			return;
+		}
+		Goal::Place(place)
+	} else {
+		let file = FileRef { host: t.host, path: t.path.clone() };
+		let (line, col) = (t.line, t.col);
+		app.links.armed = None;
+		if held && let Some(kind) = app.links.exists.get(file.host, &file.path) {
+			open_path(app, over.pane, file, (line, col), kind, mods.alt);
+			return;
+		}
+		let fallback = ask_token(app, over, file.host, held);
+		Goal::Path(Candidates { path: Destination { file, line, col }, fallback })
+	};
 	let from = if held { app.ui.now } else { f64::INFINITY };
 	app.links.armed = Some(PendingOpen {
 		plain: !held,
@@ -628,10 +668,26 @@ fn press(app: &mut Tern, over: Over, button: PointerButton, mods: Modifiers, cli
 		until: from + ARM_MS,
 		swiping: false,
 		pane: over.pane,
-		path: Destination { file, line, col },
-		fallback,
+		goal,
 		beside: mods.alt,
 	});
+}
+
+/// The shorter path under the pointer while a wider one is being checked,
+/// asked about too.
+fn ask_token(app: &mut Tern, over: Over, host: HostId, held: bool) -> Option<Destination> {
+	// Both requests share the click deadline. Ask in parallel, but
+	// never let a faster token answer override the wider path.
+	let i = app.links.target.token?;
+	let row = app.ui.state::<Row>(over.body)?;
+	let cwd = &app.session.pane(over.pane)?.dir.path;
+	let home = host_home(host, &mut app.links.home);
+	let token = token_destination(row, i, !held, host, cwd, home, &mut app.links.written)?;
+	let file = &token.file;
+	app.links
+		.exists
+		.ask(file.host, &file.path, |_| app.files.stat(file));
+	Some(token)
 }
 
 /// The press ended (`kept`: as a click may): one on a path without the link
@@ -691,16 +747,8 @@ pub(super) fn open_output_path(
 		Destination { file: FileRef { host, path }, line, col }
 	};
 	let from = app.ui.now;
-	let open = PendingOpen {
-		plain: !mods.primary,
-		from,
-		until: from + ARM_MS,
-		swiping: false,
-		pane,
-		path: resolve(paths.first),
-		fallback: paths.fallback.map(resolve),
-		beside: mods.alt,
-	};
+	let path = resolve(paths.first);
+	let fallback = paths.fallback.map(resolve);
 	#[cfg(native)]
 	if !app.links.exists.started() {
 		app.links
@@ -708,12 +756,21 @@ pub(super) fn open_output_path(
 			.start(app.session.waker_for(Capability::Termlinks));
 	}
 	app.links.exists.forget_missing();
-	for destination in std::iter::once(&open.path).chain(open.fallback.as_ref()) {
+	for destination in std::iter::once(&path).chain(fallback.as_ref()) {
 		let file = &destination.file;
 		app.links
 			.exists
 			.ask(host, &file.path, |_| app.files.stat(file));
 	}
+	let open = PendingOpen {
+		plain: !mods.primary,
+		from,
+		until: from + ARM_MS,
+		swiping: false,
+		pane,
+		goal: Goal::Path(Candidates { path, fallback }),
+		beside: mods.alt,
+	};
 	if open.plain {
 		arm_after_click(app, owner, open);
 	} else {
@@ -792,8 +849,8 @@ fn update(app: &mut Tern) {
 	}
 	let Tern { stage, links, ui, session, files, .. } = app;
 	let t = &links.target;
-	match links.exists.get(t.host, &t.path) {
-		Some(Kind::File | Kind::Dir) => {
+	match (t.place, links.exists.get(t.host, &t.path)) {
+		(Some(_), _) | (None, Some(Kind::File | Kind::Dir)) => {
 			let Some(handle) = stage.grid_handle(over.pane) else {
 				return;
 			};
@@ -812,7 +869,11 @@ fn update(app: &mut Tern) {
 			underline(ui, over.body, true);
 			let title = &mut links.title;
 			title.clear();
-			let _ = write!(title, "{}", t.path.display());
+			if let Some(place) = t.place {
+				title.push_str(&place.title(session));
+			} else {
+				let _ = write!(title, "{}", t.path.display());
+			}
 			if let Some(line) = t.line {
 				let _ = write!(title, ":{line}");
 				if let Some(col) = t.col {
@@ -821,13 +882,12 @@ fn update(app: &mut Tern) {
 			}
 			ui.patch_attr(over.body, "title", title.as_str());
 		},
-		kind => {
+		(None, kind) => {
 			if kind.is_none() {
 				#[cfg(native)]
 				if !links.exists.started() {
 					links.exists.start(session.waker_for(Capability::Termlinks));
 				}
-				let _ = session;
 				let host = t.host;
 				links
 					.exists
@@ -843,8 +903,8 @@ fn update(app: &mut Tern) {
 	}
 }
 
-/// The path under the pointer, into the target. The parser's scratch is
-/// cached on this body, not the last visual location.
+/// The path or id under the pointer, into the target. The parser's scratch
+/// is cached on this body, not the last visual location.
 fn find(app: &mut Tern, over: Over) -> Option<()> {
 	let Tern { ui, stage, session, links, .. } = app;
 	let handle = stage.grid_handle(over.pane)?;
@@ -878,18 +938,28 @@ fn find(app: &mut Tern, over: Over) -> Option<()> {
 	});
 	let text = ui.state::<Row>(over.body)?;
 	let i = text.index(u32::from(row - first) * u32::from(width) + u32::from(col))?;
-	let home = host_home(host, &mut links.home);
 	let t = &mut links.target;
 	t.plain = plain;
-	let link = t.locate(text, i, host, &pane.dir.path, home, &mut links.written, &links.exists)?;
+	let id = jump::id_at(&text.chars, i)
+		.and_then(|(span, id)| Some((span, Place::live(session, host, id)?)));
+	let span = if let Some((span, place)) = id {
+		t.place = Some(place);
+		(t.line, t.col, t.token) = (None, None, None);
+		span
+	} else {
+		let home = host_home(host, &mut links.home);
+		t.place = None;
+		let link =
+			t.locate(text, i, host, &pane.dir.path, home, &mut links.written, &links.exists)?;
+		(t.line, t.col) = (link.line, link.col);
+		link.span
+	};
 	t.pane = Some(over.pane);
 	t.row = first;
 	t.width = width;
-	t.start = text.cells[link.span.start];
-	t.end = text.cells[link.span.end];
+	t.start = text.cells[span.start];
+	t.end = text.cells[span.end];
 	t.host = host;
-	t.line = link.line;
-	t.col = link.col;
 	Some(())
 }
 
@@ -1021,7 +1091,7 @@ fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 pub fn pending(app: &Tern) -> bool {
 	let links = &app.links;
 	let t = &links.target;
-	(t.pane.is_some() && links.exists.get(t.host, &t.path).is_none())
+	(t.pane.is_some() && t.place.is_none() && links.exists.get(t.host, &t.path).is_none())
 		|| links
 			.armed
 			.as_ref()
@@ -1033,8 +1103,9 @@ pub fn pending(app: &Tern) -> bool {
 		})
 }
 
-/// The link under the pointer for the `state` JSON: its pane, path,
-/// position, what it names and whether it is underlined.
+/// The link under the pointer for the `state` JSON: its pane, path (or the
+/// session id of the pane or tab it names), position, what it names and
+/// whether it is underlined.
 pub fn state(app: &Tern) -> Value {
 	let links = &app.links;
 	let t = &links.target;
@@ -1042,17 +1113,26 @@ pub fn state(app: &Tern) -> Value {
 		return Value::Null;
 	};
 	let width = u32::from(t.width).max(1);
+	let (path, id, kind) = match t.place {
+		Some(Place::Pane(id)) => (None, Some(id), Some(String::from("pane"))),
+		Some(Place::Tab(id)) => (None, Some(id), Some(String::from("tab"))),
+		None => {
+			let kind = links.exists.get(t.host, &t.path);
+			(Some(t.path.to_string_lossy()), None, kind.map(|k| format!("{k:?}").to_lowercase()))
+		},
+	};
 	json!({
 		"pane": pane,
 		"row": u32::from(t.row) + t.start / width,
 		"from": t.start % width,
 		"cols": t.end - t.start,
 		"rows": (t.end.max(t.start + 1) - 1) / width - t.start / width + 1,
-		"path": t.path.to_string_lossy(),
+		"path": path,
+		"id": id,
 		"line": t.line,
 		"col": t.col,
 		"host": t.host,
-		"kind": links.exists.get(t.host, &t.path).map(|k| format!("{k:?}").to_lowercase()),
+		"kind": kind,
 		"underlined": links.over.is_some_and(|o| app.ui.contains(o.body) && app.ui.has_class(o.body, "link")),
 	})
 }
@@ -1090,25 +1170,34 @@ impl PaneMarks {
 		}
 	}
 
-	/// Places an underline under every mark whose path exists and every
-	/// URL, a segment per row it covers; notes whether a path is still
-	/// being checked.
-	fn place(&mut self, ui: &mut Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
+	/// Places an underline under every mark whose path exists, every id that
+	/// is `live` and every URL, a segment per row it covers; notes whether a
+	/// path is still being checked.
+	fn place(
+		&mut self,
+		ui: &mut Document,
+		grid: &Grid,
+		exists: &pathlink::Exists,
+		live: impl Fn(u64) -> bool,
+		offset: usize,
+	) {
 		self.segs.clear();
 		self.waiting = false;
 		for (k, mark) in self.marks.iter().enumerate() {
 			if !mark.eligible(&self.marks, exists) {
 				continue;
 			}
-			if let Link::Path { file, .. } = &mark.link {
-				match exists.get(file.host, &file.path) {
+			match &mark.link {
+				Link::Path { file, .. } => match exists.get(file.host, &file.path) {
 					Some(Kind::File | Kind::Dir) => {},
 					Some(Kind::Missing) => continue,
 					None => {
 						self.waiting = true;
 						continue;
 					},
-				}
+				},
+				Link::Id(id) if !live(*id) => continue,
+				Link::Id(_) | Link::Url { .. } => {},
 			}
 			let width = u32::from(mark.width.max(1));
 			let mut at = mark.start;
@@ -1234,7 +1323,8 @@ pub fn fit(app: &mut Tern) {
 			}
 		}
 		if !m.marks.is_empty() || parsed {
-			handle.with_grid(ui, |grid, ui| m.place(ui, grid, &links.exists, offset));
+			let live = |id| Place::live(session, host, id).is_some();
+			handle.with_grid(ui, |grid, ui| m.place(ui, grid, &links.exists, live, offset));
 			segments(ui, layer, b, &m);
 		}
 		ui.set_state(layer, m);
@@ -1300,8 +1390,9 @@ impl Mark {
 }
 
 /// Reads `screen`'s visible rows into `out`: each URL, and each
-/// path (resolved against `cwd` and `home` on `host`; none without `cwd`)
-/// that is [`explicit`] or quoted. At most [`MAX_MARKS`].
+/// path (resolved against `cwd` and `home` on `host`) that is [`explicit`]
+/// or quoted and each number that may be an id (neither without `cwd`). At
+/// most [`MAX_MARKS`].
 fn scan(
 	out: &mut Vec<Mark>,
 	line: &mut Row,
@@ -1319,6 +1410,9 @@ fn scan(
 	// no original token use only the slots left after scanning.
 	let mut limit = MAX_MARKS;
 	let mut extra = Vec::new();
+	// Most long numbers are timestamps and the like: what may be ids gets
+	// only the slots every path left.
+	let mut ids = Vec::new();
 	while r < rows && out.len() < limit {
 		let mut last = r;
 		while last + 1 < rows && last - r + 1 < MAX_ROWS && screen.wrapped(last) {
@@ -1401,6 +1495,16 @@ fn scan(
 			mark(found.span.start, found.span.end, link)
 		};
 		let paths = out.len();
+		ids.extend(
+			jump::ids(chars)
+				.map(|(span, id)| mark(span.start, span.end, Link::Id(id)))
+				.filter(|id| {
+					out[urls..]
+						.iter()
+						.all(|url| url.end <= id.start || id.end <= url.start)
+				})
+				.take(MAX_MARKS - ids.len()),
+		);
 		let mut i = 0;
 		while i < chars.len() && out.len() < limit {
 			if breaks(chars[i]) {
@@ -1457,6 +1561,7 @@ fn scan(
 		r = last + 1;
 	}
 	out.extend(extra.into_iter().take(limit - out.len()));
+	out.extend(ids.into_iter().take(limit - out.len()));
 }
 
 /// A finger landed at (`x`, `y`) on pane `pane`'s body: the mark under it
@@ -1508,8 +1613,8 @@ fn tap(app: &mut Tern, pane: u64, x: f32, y: f32) {
 	open_link(app, pane, &link);
 }
 
-/// Opens `link`, marked in pane `pane`: a path as ⌘-click does, a URL as
-/// the grid does (an OSC 8 one after [`super::ask::hyperlink`]).
+/// Opens `link`, marked in pane `pane`: a path or an id as ⌘-click does, a
+/// URL as the grid does (an OSC 8 one after [`super::ask::hyperlink`]).
 pub(super) fn open_link(app: &mut Tern, pane: u64, link: &Link) {
 	match link {
 		Link::Path { file, line, col, .. } => {
@@ -1520,6 +1625,11 @@ pub(super) fn open_link(app: &mut Tern, pane: u64, link: &Link) {
 			super::open_hyperlink(app, pane, url, Modifiers::default())
 		},
 		Link::Url { url, hyperlink: false } => super::open_url(app, pane, url, Modifiers::default()),
+		Link::Id(id) => {
+			if let Some(place) = Place::live(&app.session, hosts::host_of(pane), *id) {
+				place.go(app);
+			}
+		},
 	}
 }
 
@@ -1529,27 +1639,32 @@ pub(super) fn kind(app: &Tern, file: &FileRef) -> Option<Kind> {
 }
 
 /// The middle of the first underline of the first link the phone marks in
-/// pane `id` whose path (as written) or URL holds `text` (scenarios hold
-/// it).
+/// pane `id` whose path (as written), URL or id holds `text` (scenarios
+/// hold it).
 pub fn mark_point(app: &Tern, id: u64, text: &str) -> Option<Vec2> {
 	let m = app.ui.state::<PaneMarks>(layer_of(app, id)?)?;
 	m.segs.iter().find_map(|&(k, r)| {
 		let found = match &m.marks[k].link {
 			Link::Path { written, .. } => written.contains(text),
 			Link::Url { url, .. } => url.contains(text),
+			Link::Id(id) => id.to_string().contains(text),
 		};
 		found.then_some(r.center())
 	})
 }
 
-/// Whether the phone marks a link at viewport point (`x`, `y`) of the grid
-/// rooted at `grid`, as [`held`] finds it: read while a long press is
-/// dispatched, before the grid selects the word there.
+/// Whether the phone marks a link it can preview at viewport point (`x`,
+/// `y`) of the grid rooted at `grid`, as [`held`] finds it: read while a
+/// long press is dispatched, before the grid selects the word there (as it
+/// does an id, to copy it).
 pub(super) fn marked_at(doc: &Document, grid: NodeId, x: f32, y: f32) -> bool {
 	doc.closest(grid, ".tn-pane")
 		.and_then(|pane| marks_layer(doc, pane))
 		.and_then(|layer| doc.state::<PaneMarks>(layer))
-		.is_some_and(|m| m.at(x, y).is_some())
+		.is_some_and(|m| {
+			m.at(x, y)
+				.is_some_and(|k| !matches!(m.marks[k].link, Link::Id(_)))
+		})
 }
 
 /// The link the phone marks under viewport point (`x`, `y`) of pane `id`,
@@ -1578,7 +1693,7 @@ mod tests {
 			.into_iter()
 			.filter_map(|m| match m.link {
 				Link::Url { url, .. } => Some((m.start, m.end, url)),
-				Link::Path { .. } => None,
+				Link::Path { .. } | Link::Id(_) => None,
 			})
 			.collect()
 	}
@@ -1615,13 +1730,7 @@ mod tests {
 				.unwrap()
 		};
 		let wide = locate(&mut target, &exists);
-		let mut click = PendingOpen {
-			plain:    false,
-			from:     0.0,
-			until:    1.0,
-			swiping:  false,
-			pane:     1,
-			beside:   false,
+		let mut click = Candidates {
 			path:     Destination {
 				file: FileRef { host, path: target.path.clone() },
 				line: wide.line,
@@ -1722,6 +1831,34 @@ mod tests {
 			})
 			.collect();
 		assert_eq!(visible, [(span.start as u32, span.end as u32, Some(3), Some(2))]);
+	}
+
+	/// The phone marks a number that may be an id once, not again inside a
+	/// URL, and such numbers never take a path's place.
+	#[test]
+	fn ids_are_marked_after_every_url_and_path() {
+		let marks = |text: &str, rows: u16| {
+			let mut screen = Screen::new(80, rows);
+			screen.feed(text.as_bytes());
+			let cwd = Path::new("/project");
+			let mut out = Vec::new();
+			scan(&mut out, &mut Row::default(), &mut String::new(), &screen, 3, Some(cwd), cwd);
+			out
+		};
+		let found: Vec<_> = marks("(189682935660565) https://x.dev/?p=189682935660546", 1)
+			.into_iter()
+			.filter_map(|m| match m.link {
+				Link::Id(id) => Some((m.start, m.end, id)),
+				_ => None,
+			})
+			.collect();
+		assert_eq!(found, [(1, 16, 189_682_935_660_565)]);
+
+		let line = |i| format!("189682935660565 189682935660546 ./file{i}.txt");
+		let text: Vec<String> = (0..MAX_MARKS).map(line).collect();
+		let out = marks(&text.join("\r\n"), MAX_MARKS as u16);
+		assert_eq!(out.len(), MAX_MARKS);
+		assert!(out.iter().all(|m| matches!(m.link, Link::Path { .. })));
 	}
 
 	#[test]

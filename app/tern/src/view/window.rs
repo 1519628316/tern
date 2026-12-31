@@ -2356,7 +2356,7 @@ impl HasSystem for Tern {
 				return;
 			},
 			// A registered link: a "Connect from mobile" code pairs, a link to
-			// an omp session comes back to it, one to a host's window
+			// an omp session, a pane or a tab goes to it, one to a host's window
 			// (`tern remote attach`) shows it. Plugins get the next chance.
 			SystemEvent::OpenUrl(url) => {
 				#[cfg(native)]

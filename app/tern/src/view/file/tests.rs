@@ -2642,13 +2642,16 @@ fn window_on_a_host(dir: &Path) -> (Tern, u64) {
 		.spawn(move || crate::daemon::serve(&path))
 		.expect("spawn");
 	let deadline = Instant::now() + Duration::from_secs(5);
-	let (client, welcome) = loop {
+	// The first connection to a new daemon gets ids from 1; any later one's,
+	// as this window's, are past 2^32.
+	let _first = loop {
 		match Client::connect_to(&socket) {
 			Ok(attached) => break attached,
 			Err(error) => assert!(Instant::now() < deadline, "no daemon: {error}"),
 		}
 		thread::sleep(Duration::from_millis(5));
 	};
+	let (client, welcome) = Client::connect_to(&socket).expect("a second connection");
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, dir.to_path_buf(), true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
@@ -2873,6 +2876,93 @@ fn block_of(app: &Tern, file: &Path) -> Option<u64> {
 	panes
 		.find(|p| p.file().is_some_and(|f| f.file.path == file))
 		.map(|p| p.id)
+}
+
+/// The id a remote host's daemon gave a pane or tab leads there from the
+/// host's own output, whichever session it is in, and from the palette.
+#[cfg(all(desktop, unix))]
+#[test]
+fn a_remote_panes_or_tabs_id_leads_to_it() {
+	use crate::{
+		session::hosts::native,
+		view::{
+			jump::Place,
+			palette::{self, Scope},
+		},
+	};
+
+	const LINK: Modifiers = Modifiers { primary: true, ..NONE };
+	let dir = tempfile::tempdir().expect("tmp");
+	let dir = dir.path().canonicalize().expect("canonical");
+	let (mut app, pane) = window_on_a_host(&dir);
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	let first = app.session.tab().expect("a tab").id;
+	app.session.new_space(Some(String::from("away")));
+	let there = app.session.focus_id().expect("the new session's pane");
+	let tab = app.session.tab().expect("its tab").id;
+	assert_eq!(crate::session::hosts::host_of(there), crate::session::hosts::host_of(pane));
+
+	app.session.focus(pane);
+	app.stage.reclaim_terms(&mut app.session);
+	let mut screen = stencil_term::Screen::new(200, 24);
+	let ids = format!("({}) {}\r\n(4294967295999)", native(there), native(tab));
+	screen.feed(ids.as_bytes());
+	app.session.pane_mut(pane).expect("the pane").term = Some(stencil_term::Terminal::remote(
+		screen,
+		crate::session::tests::Played,
+		&stencil_term::Inbox::new(),
+	));
+	let digits = native(there).to_string().len() as u16;
+	for (row, col, goes) in [
+		(0, 1, Some(Place::Pane(there))),
+		(0, digits, Some(Place::Pane(there))),
+		(0, digits + 4, Some(Place::Tab(tab))),
+		// The bracket, and an id nothing has.
+		(0, 0, None),
+		(1, 3, None),
+	] {
+		app.session.focus(pane);
+		app.render();
+		stencil_window::Doc::tick(&mut app, 16.0);
+		stencil_window::update(&mut app, 16.0);
+		let cell = app
+			.stage
+			.grid(&app.ui, pane)
+			.and_then(|grid| grid.cell_rect(&app.ui, row, col, 1))
+			.expect("the cell");
+		let at = cell.center();
+		send(&mut app, moved(at, LINK));
+		let link = crate::view::termlinks::state(&app);
+		let shown = goes.map(|place| match place {
+			Place::Pane(id) => ("pane", id),
+			Place::Tab(id) => ("tab", id),
+		});
+		if let Some((kind, id)) = shown {
+			assert_eq!((&link["kind"], &link["id"]), (&kind.into(), &id.into()));
+		}
+		assert_eq!(link["underlined"] == true, goes.is_some(), "row {row}, column {col}");
+		assert_eq!(app.session.focus_id(), Some(pane), "pointing goes nowhere");
+		send(&mut app, down(at, 1, LINK));
+		send(&mut app, up(at, LINK));
+		let focus = if goes.is_some() { there } else { pane };
+		assert_eq!(app.session.focus_id(), Some(focus), "row {row}, column {col}");
+	}
+
+	// A link without a host counts on the host of the pane that printed it.
+	app.session.focus(there);
+	crate::view::open_url(&mut app, pane, &format!("tern://tab/{}", native(first)), NONE);
+	assert_eq!(app.session.focus_id(), Some(pane));
+
+	for scope in [Scope::All, Scope::Panes] {
+		for id in [there, tab] {
+			app.session.focus(pane);
+			let query = native(id).to_string();
+			let found = palette::find(&mut app, scope, &query);
+			palette::run_found(&mut app, &found[0], &query);
+			assert_eq!(app.session.focus_id(), Some(there), "{scope:?}: {query}");
+		}
+	}
+	assert!(palette::find(&mut app, Scope::Panes, "4294967295999").is_empty());
 }
 
 /// A ⌘-click on a path a remote host has not answered about yet opens nothing
