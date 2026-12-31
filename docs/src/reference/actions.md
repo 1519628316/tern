@@ -484,12 +484,12 @@ Where focus is in a browser block, its page or its address field (Alt+← and Al
 | browser.forward | Forward to the next page | ⌘] | Alt+→ |
 | browser.reload | Reload the page | ⌘R | Ctrl+R, F5 |
 | browser.find | Find on the page | | Ctrl+F |
-| browser.new_tab | A new tab, in a block with tabs | ⌘T | Ctrl+T |
+| browser.new_tab | Open a new tab in this browser block | ⌘T | Ctrl+T |
 | browser.close_tab | Close the tab shown, in a block with tabs | ⌘W | Ctrl+W |
 | browser.next_tab | Show the next tab, in a block with tabs | ⌃Tab | Ctrl+Tab |
 | browser.previous_tab | Show the previous tab, in a block with tabs | ⌃⇧Tab | Ctrl+Shift+Tab |
 
-The tab keys are Chrome's and act only once the block has tabs (its toolbar's + opens the second); in a block with one page they keep what else they do: a new Tern tab, closing the block, the previous Tern tab.
+⌘T (Ctrl+T) opens a browser tab even when the block shows just one page. Close and switch shortcuts act on browser tabs only when there are two or more.
 
 Find on a page (`find`, ⌘F; PCs Ctrl+F too) uses the browser engine's own find: it searches as you type, ↵ (⌘G) goes to the next match down the page, ⇧↵ (⇧⌘G) to the previous one, wrapping, and Esc closes the bar and clears the marks. The count shows what the engine reports: the current match and the total on Windows, the total on Linux, only "No matches" on macOS and iOS.
 

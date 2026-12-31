@@ -878,9 +878,8 @@ pub fn focus_field(app: &mut Tern) {
 /// Back or forward through its page's history (⌘[ ⌘], PCs Alt+← Alt+→:
 /// `browser.back`, `browser.forward`), reload (⌘R, PCs Ctrl+R and F5:
 /// `browser.reload`), find on the page (PCs Ctrl+F: `browser.find`, the
-/// window's find bar), and in a block with tabs Chrome's tab keys: a new tab
-/// (⌘T, PCs Ctrl+T), close the shown one (⌘W, PCs Ctrl+W), the next or
-/// previous one (⌃Tab ⌃⇧Tab).
+/// window's find bar), or open a new tab (⌘T, PCs Ctrl+T). With multiple
+/// tabs, close the shown one (⌘W, PCs Ctrl+W) or switch tabs (⌃Tab ⌃⇧Tab).
 pub fn run(app: &mut Tern, key: BrowserKey) {
 	let Some(id) = app.session.focus_id() else {
 		return;
@@ -922,8 +921,7 @@ pub fn run(app: &mut Tern, key: BrowserKey) {
 	}
 }
 
-/// Whether the focused block is a browser block with tabs, where Chrome's
-/// tab keys act on them ([`BrowserKey::on_tabs`]).
+/// Whether the focused browser block has more than one tab.
 pub fn tabbed(app: &Tern) -> bool {
 	app.session
 		.focused()

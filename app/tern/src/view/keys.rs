@@ -46,7 +46,7 @@
 //! | ⌘K | palette |
 //! | ⌘ ⌘ (⌘ tapped twice) | ask Carly; again while she has the keys: close her |
 //! | ⇧⌘P | the palette's commands alone (its Commands scope; `>` in the palette lists them too, ⌫ on the empty query goes to Files) |
-//! | ⌘T | new tab (in the focused pane's directory; a shell or an agent, per Preferences › General) |
+//! | ⌘T | new browser tab in a focused browser block (PCs: Ctrl+T); otherwise a new Tern tab in the focused pane's directory (a shell or an agent, per Settings › General) |
 //! | ⇧⌘T / ⇧⌘A | new shell block / agent block (a split of the focused pane) |
 //! | ⇧⌘B | new browser block (a split of the focused pane, its address field focused); ⌥⌘-click on a link opens it in one |
 //! | ⌘L | a browser block's address field (↵ loads an address or searches, Esc restores) |
@@ -1032,13 +1032,12 @@ fn applies_at(
 		// Git keys need focus in a git block or the Changes or Refs tab, which
 		// `git` ([`in_git`]) already read.
 		Action::Git(key) => git && git::applies(app, *key),
-		// In the browser block itself, not the Files pane beside it; its
-		// tab keys only once it has tabs.
+		// In the browser block itself, not the Files pane beside it.
 		Action::Browser(key) => {
 			browser
 				&& !git
 				&& !super::files::has_focus(app)
-				&& (!key.on_tabs() || super::browser::tabbed(app))
+				&& (!key.requires_multiple_tabs() || super::browser::tabbed(app))
 		},
 		Action::FindStep(_) => file.is_none() && find::is_open(app),
 		Action::Send(_) => grid,
@@ -2966,14 +2965,16 @@ mod tests {
 		}
 	}
 
-	/// A browser block takes Chrome's tab keys once it has tabs; before,
-	/// ⌘T / ⌘W (PCs Ctrl+T / Ctrl+Shift+W) stay a new Tern tab and closing
-	/// the block, and ⌃⇧Tab the previous Tern tab.
+	/// New tab works even before the browser's tab strip appears. Only
+	/// closing and switching tabs depend on there being more than one.
 	#[test]
-	fn browser_tab_keys_take_over_only_in_a_block_with_tabs() {
-		use stencil_kit::browser::TabEdit;
-
-		use crate::view::keymap::BrowserKey;
+	fn browser_new_tab_opens_the_second_tab_and_the_third() {
+		fn tabs(app: &Tern) -> &stencil_kit::browser::Tabs {
+			app.session
+				.focused()
+				.and_then(crate::session::Pane::tabs)
+				.expect("focused browser block")
+		}
 
 		let dir = tempfile::tempdir().expect("tmp");
 		let settings =
@@ -2983,50 +2984,43 @@ mod tests {
 			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
 		app.ui.set_viewport(1280.0, 800.0, 1.0);
 		apply(&mut app);
-		let web = app
-			.session
-			.new_browser("https://a.example/", crate::session::file::Where::Beside);
-		app.render();
 		let held = |shift: bool, ctrl: bool, meta: bool| {
 			Held { shift, ctrl, meta, ..Held::default() }.modifiers(keyboard.keymap())
 		};
 		// ⌘ on Apple keyboards, Ctrl on PCs.
 		let shortcut = held(false, keyboard.is_pc(), !keyboard.is_pc());
-		let new_tab = KeyPress::new(Key::Char('t'), shortcut);
-		let close = KeyPress::new(Key::Char('w'), shortcut);
+		let new_tab = letter('t', shortcut);
+		let close = letter('w', shortcut);
 		let previous = KeyPress::new(Key::Tab, held(true, true, false));
 		let next = KeyPress::new(Key::Tab, held(false, true, false));
+		if !keyboard.is_pc() {
+			assert_eq!(resolve(&app, &new_tab), Some(Resolved::Run(Action::Run(Command::NewTab))));
+		}
+
+		let web = app
+			.session
+			.new_browser("https://a.example/", crate::session::file::Where::Beside);
+		app.render();
+		assert_eq!(tabs(&app).len(), 1);
 		assert_eq!(
 			resolve(&app, &previous),
 			Some(Resolved::Run(Action::Run(Command::ShowPreviousTab)))
 		);
 		if !keyboard.is_pc() {
-			assert_eq!(resolve(&app, &new_tab), Some(Resolved::Run(Action::Run(Command::NewTab))));
 			assert_eq!(resolve(&app, &close), Some(Resolved::Run(Action::Run(Command::ClosePane))));
 		}
 
-		crate::view::browser::edit_tabs(&mut app, web, TabEdit::New);
-		let tabs = |app: &Tern| {
-			app.session
-				.pane(web)
-				.and_then(crate::session::Pane::tabs)
-				.cloned()
-				.expect("tabs")
-		};
-		for (press, key) in [
-			(&new_tab, BrowserKey::NewTab),
-			(&close, BrowserKey::CloseTab),
-			(&next, BrowserKey::NextTab),
-			(&previous, BrowserKey::PrevTab),
-		] {
-			assert_eq!(resolve(&app, press), Some(Resolved::Run(Action::Browser(key))), "{key:?}");
+		for count in [2, 3] {
+			type_key(&mut app, &new_tab);
+			assert_eq!(app.session.focus_id(), Some(web));
+			assert_eq!(tabs(&app).len(), count);
+			assert_eq!(tabs(&app).shown_index(), count - 1);
 		}
-		run(&mut app, Action::Browser(BrowserKey::NewTab));
-		assert_eq!(tabs(&app).len(), 3);
-		run(&mut app, Action::Browser(BrowserKey::NextTab));
+		type_key(&mut app, &next);
 		assert_eq!(tabs(&app).shown_index(), 0, "the next after the last is the first");
-		run(&mut app, Action::Browser(BrowserKey::PrevTab));
-		run(&mut app, Action::Browser(BrowserKey::CloseTab));
+		type_key(&mut app, &previous);
+		assert_eq!(tabs(&app).shown_index(), 2);
+		type_key(&mut app, &close);
 		assert_eq!(tabs(&app).len(), 2);
 		assert_eq!(app.session.focus_id(), Some(web), "the block stays");
 	}

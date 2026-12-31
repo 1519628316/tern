@@ -146,6 +146,7 @@ versions (`src/changelog.rs`).
 
 - On Android, the first start after an update is faster
 - Picking a font in Settings lists every family you have instead of the first 40, and says you can type a name to filter
+- With one browser page focused, ⌘T now opens a browser tab instead of a Tern tab on Mac; Ctrl+T opens a browser tab on Windows and Linux
 
 ### Fixed
 

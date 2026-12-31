@@ -7,6 +7,7 @@ and closes like any other.
 ## Browser blocks
 
 **New browser block…** ⇧⌘B (Ctrl+Shift+B) opens a web page in a block.
+With the browser focused, ⌘T (Ctrl+T) opens a new tab in the same block.
 **Focus address field** ⌘L (Ctrl+Shift+L) types an address; ⌘[ ⌘] (Alt+←
 Alt+→) go back and forward, and ⌘R (Ctrl+R, F5) reloads the page.
 **Inspect page** ⌥⌘I (F12) opens the page's
