@@ -49,9 +49,7 @@ use crate::gpu::{
 /// past it Metal makes a new one wait for one to complete, which never
 /// comes if the waiting thread holds the uncommitted ones. The backend
 /// refuses a command buffer past it instead ([`Shared::command_buffer`]).
-/// 256 is 4× Apple's default (64) and far above concurrent in-flight frames
-/// while trimming Metal command queue reservation.
-const MAX_COMMAND_BUFFERS: usize = 256;
+const MAX_COMMAND_BUFFERS: usize = 4096;
 
 /// Most bytes of readback staging a device keeps for the next readback.
 const READBACK_KEEP: usize = 16 << 20;
