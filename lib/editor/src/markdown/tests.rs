@@ -413,6 +413,37 @@ fn the_mode_toggle_anchor_round_trips_to_the_pixel() {
 }
 
 #[test]
+fn a_jump_ends_where_its_line_centers_between_two_pixels() {
+	let text = corpus(8 << 10);
+	let at = text.find("Paragraph 46 ").expect("a paragraph");
+	let mut app = app(&text);
+	let root = app.md().root();
+	app.ui
+		.set_style(app.host, "position:absolute;inset:0;display:flex;flex-direction:column");
+	let mut now = 16.0;
+	let mut caret = |app: &mut App| {
+		frame(app, now);
+		now += 16.0;
+		app.caret().expect("a caret")
+	};
+	// A pixel of height moves the center by half of one: at one of these two,
+	// the line centers over a quarter pixel away from any whole one.
+	for h in [800.0, 801.0] {
+		app.ui.set_viewport(1280.0, h, 1.0);
+		goto(&mut app, at);
+		caret(&mut app);
+		let line = caret(&mut app);
+		let off = line.y + line.h / 2.0 - h / 2.0;
+		assert!(off.abs() <= 0.5, "{h} px tall: {off} px off the center");
+		// A scroll after the jump is the user's.
+		let top = app.ui.node(root).scroll.y;
+		app.ui.set_scroll(root, 0.0, top - 200.0);
+		let moved = caret(&mut app).y - line.y;
+		assert_eq!(moved, 200.0, "{h} px tall: the jump takes the scroll back");
+	}
+}
+
+#[test]
 fn scrolling_away_and_back_finds_the_same_text() {
 	let text = corpus(40 << 10);
 	let mut app = app(&text);

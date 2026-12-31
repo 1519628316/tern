@@ -189,6 +189,7 @@ versions (`src/changelog.rs`).
 - Some glTF, FBX and COLLADA files could crash the model preview
 - Opening an Excel `.xls` file could exhaust memory when sheets shared data or repeated long strings
 - SVG previews could use too much memory when CSS variables repeatedly combined other variables
+- Rendered Markdown could shake by a pixel and refuse to scroll after opening at a change or jumping to a line
 
 #### omp & agent chats
 

@@ -956,9 +956,11 @@ impl MarkdownEditor {
 			return;
 		};
 		for _ in 0..4 {
-			// Measured on the layout the last scroll produced.
+			// Measured on the layout the last scroll produced, from the offset
+			// it draws at (whole device pixels): corrections to the unrounded
+			// one would step around a place between two pixels forever.
 			self.editor.view().flush(ui);
-			let scroll = ui.node(self.root).scroll;
+			let scroll = ui.node(self.root).painted_scroll(ui.scale);
 			if let Some(rect) = self.editor.coords_at_pos(ui, pos, 1) {
 				let view = self.viewport(ui);
 				let dy = rect.y - view.y - y.unwrap_or((view.h - rect.h) / 2.0);
@@ -970,7 +972,7 @@ impl MarkdownEditor {
 				let doc = &self.editor.state().doc;
 				view_input::reveal(self.editor.view(), ui, doc, pos);
 			}
-			if ui.node(self.root).scroll == scroll {
+			if ui.node(self.root).painted_scroll(ui.scale) == scroll {
 				return;
 			}
 		}
