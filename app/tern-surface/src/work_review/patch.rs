@@ -141,7 +141,8 @@ pub(super) struct PatchPane {
 	/// Side by side or unified: what the header's toggle picked, else the
 	/// user's Edits setting ([`crate::Env::split_diffs`]) where side by side
 	/// fits as the review opens. It then stays, so a resize never moves the
-	/// reader. `None` until the first fit.
+	/// reader. A phone, which has no toggle, always shows it unified. `None`
+	/// until the first fit.
 	split:               Option<bool>,
 }
 
@@ -375,6 +376,14 @@ impl PatchPane {
 		let page = cx.ui.client_size(self.viewport).h;
 		if self.parts.is_empty() || page <= 0.0 {
 			return false;
+		}
+		// A phone hides the toggle: halves of its width hold no line.
+		if cx.env.phone && self.split != Some(false) {
+			if self.split.is_some() {
+				self.follow = Follow::Due;
+			}
+			self.split = Some(false);
+			self.show_layout(cx.ui);
 		}
 		let y = if matches!(self.follow, Follow::Due) {
 			self.top(cx.ui, self.current)
