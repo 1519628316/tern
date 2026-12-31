@@ -596,7 +596,6 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+alt+shift+space", Action::Run(Command::FindPane)),
 	("apple:ctrl+alt+cmd+r", Action::Run(Command::ShowRunning)),
 	("pc:ctrl+alt+shift+d", Action::Run(Command::ShowRunning)),
-	("pc:ctrl+shift+h", Action::Git(GitKey::FileHistory)),
 	("pc:ctrl+shift+h", Action::Run(Command::OpenScrollback)),
 	("apple:ctrl+cmd+h", Action::Run(Command::SwitchHost)),
 	("pc:ctrl+shift+j", Action::Run(Command::SwitchHost)),
@@ -632,8 +631,6 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("pc:ctrl+shift+enter", Action::Run(Command::SplitRight)),
 	("cmd+d", Action::Code(CodeChord::AddNext)),
 	("cmd+d", Action::Markdown(MarkdownChord::Duplicate)),
-	("apple:cmd+d", Action::Git(GitKey::ExternalDiff)),
-	("pc:ctrl+d", Action::Git(GitKey::ExternalDiff)),
 	("cmd+d", Action::Run(Command::SplitRight)),
 	("pc:ctrl+shift+o", Action::Run(Command::SplitDown)),
 	("apple:shift+cmd+d", Action::Run(Command::SplitDown)),
@@ -900,7 +897,6 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	// chord there): Ctrl+Alt+Shift+F searches the project.
 	("apple:shift+cmd+f", Action::Run(Command::SearchProject)),
 	("pc:ctrl+alt+shift+f", Action::Run(Command::SearchProject)),
-	("apple:shift+cmd+h", Action::Git(GitKey::FileHistory)),
 	("apple:shift+cmd+h", Action::Run(Command::ReplaceInProject)),
 	("pc:ctrl+alt+shift+h", Action::Run(Command::ReplaceInProject)),
 	("alt+shift+f", Action::Run(Command::FormatDocument)),
@@ -988,6 +984,7 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("shift+j", Action::Git(GitKey::FirstParent)),
 	("shift+up", Action::Git(GitKey::FirstChild)),
 	("shift+k", Action::Git(GitKey::FirstChild)),
+	("alt+h", Action::Git(GitKey::FileHistory)),
 	("h", Action::Git(GitKey::JumpHead)),
 	("shift+h", Action::Git(GitKey::JumpUpstream)),
 	("apple:cmd+home", Action::Git(GitKey::FirstCommit)),
@@ -2695,7 +2692,6 @@ mod tests {
 			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
-			Action::Git(GitKey::ExternalDiff),
 			Action::Run(Command::SplitRight),
 		]);
 		// Code views select lines; elsewhere ⌘L focuses the location field
@@ -3081,8 +3077,7 @@ mod tests {
 			Some(&Binding::Many(vec![
 				"canvas.duplicate".to_owned(),
 				"editor.add_next_occurrence".to_owned(),
-				"markdown.duplicate_block".to_owned(),
-				"git.external_diff".to_owned(),
+				"markdown.duplicate_block".to_owned()
 			]))
 		);
 		// Recording takes the keys over and says from what.
@@ -3744,7 +3739,6 @@ mod tests {
 			Action::Canvas(CanvasChord::Run(stencil_canvas::editor::Command::Duplicate)),
 			Action::Code(CodeChord::AddNext),
 			Action::Markdown(MarkdownChord::Duplicate),
-			Action::Git(GitKey::ExternalDiff),
 		]);
 		assert_eq!(settings.keybinds.get("cmd+d>d"), Some(&one("split_right")));
 		assert!(

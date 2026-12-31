@@ -363,7 +363,7 @@ fn step(app: &mut Tern, origin: &Origin, delta: isize) {
 	}
 }
 
-/// ⌘⇧H / Ctrl+Shift+H: opens File History for the active or focused file
+/// ⌥H / Alt+H: opens File History for the active or focused file
 /// (toggling back to Diff if already in History mode for that file).
 fn open_file_history(app: &mut Tern, origin: &Origin) {
 	let open_mode = app
