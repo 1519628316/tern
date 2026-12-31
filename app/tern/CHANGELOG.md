@@ -16,6 +16,16 @@ versions (`src/changelog.rs`).
 ### Added
 
 - Settings › Appearance › Background shows thumbnails beside filenames and a larger preview before you apply an image.
+- **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
+
+### Changed
+
+- On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
+
+### Fixed
+
+- Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes
+- Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
 
 ## 1.0.8
 
