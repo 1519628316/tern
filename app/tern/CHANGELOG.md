@@ -184,6 +184,7 @@ versions (`src/changelog.rs`).
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
 - A malformed TIFF image could crash Tern by running it out of memory
 - Opening CBOR and MessagePack files with large or deeply nested map keys could freeze Tern
+- A git diff of an image replaced by a symlink no longer shows the file the link leads to, which could be outside the repository
 
 #### omp & agent chats
 
