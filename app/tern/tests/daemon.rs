@@ -1751,9 +1751,13 @@ fn mirrors_closing_together_end_their_window() {
 
 #[test]
 fn process_names_the_job_in_front_of_the_shell() {
-	// Keep the user's zshrc (e.g. coreutils gnubin shims whose proc_name
-	// is `gsleep`) out of PATH.
-	let d = daemon_with("process", &[("SHELL", "/bin/sh")]);
+	// Keep the user's shell startup files (e.g. coreutils gnubin shims whose
+	// proc_name is `gsleep`) out of PATH.
+	let home = tempfile::tempdir().expect("home");
+	let d = daemon_with("process", &[
+		("SHELL", "/bin/sh"),
+		("HOME", home.path().to_str().expect("a UTF-8 path")),
+	]);
 	let (script, welcome) = connect_cli(&d.socket);
 	let id = welcome.ids + 1;
 	// An interactive shell gives each job the terminal.
