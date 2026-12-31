@@ -830,7 +830,8 @@ fn install(prefix: &Path, file: &File) -> io::Result<bool> {
 
 /// Upgrades an existing launchd plist without discarding local settings.
 /// The system service must also move if its executable isn't the root-only one
-/// anymore.
+/// anymore; on Linux the user's own unit also moves when it names another
+/// program.
 #[cfg(unix)]
 fn refresh(file: &mut File, service: &Service<'_>) -> io::Result<bool> {
 	let old = match fs::read_to_string(&file.path) {
@@ -1248,7 +1249,9 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			"{}",
 			stencil_i18n::tr!("daemon.remote_install.restart_running_service_change_apply",)
 		);
-		if let Some(account) = &account {
+		if cfg!(target_os = "macos")
+			&& let Some(account) = &account
+		{
 			let (job, _) = match launchd_service(Some(account.uid)) {
 				Ok(state) => state,
 				Err(error) => return fail(&format!("launchctl print: {error}")),
@@ -1258,6 +1261,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 			stencil_trace::outln!(
 				"  sudo launchctl bootout system/{LAUNCHD_LABEL}; sudo launchctl bootstrap system \
 				 /{LAUNCHD_PLIST_PATH}"
+			);
+		} else if account.is_some() {
+			stencil_trace::outln!(
+				"  systemctl --user daemon-reload && systemctl --user restart {SYSTEMD_UNIT}"
 			);
 		} else {
 			stencil_trace::outln!(

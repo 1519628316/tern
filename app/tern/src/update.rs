@@ -657,7 +657,7 @@ fn matching_at(base: &str, target: &str, version: &str) -> Result<Offer, String>
 pub struct Install {
 	/// The folder holding the replaced entries.
 	dir:    PathBuf,
-	/// The executable, as launched (the path the installed build takes).
+	/// The executable, resolved (the path the installed build takes).
 	exe:    PathBuf,
 	/// macOS: the bundle's name in `dir` (`tern.app`).
 	bundle: Option<String>,
@@ -710,7 +710,7 @@ impl Install {
 		// Tern's own command line (`~/.local/bin/tern`) and other launchers'
 		// links: resolve them so macOS finds the app bundle around the
 		// executable, not the folder the link is in.
-		let exe = exe.canonicalize().map_err(|e| {
+		let exe = dunce::canonicalize(exe).map_err(|e| {
 			stencil_i18n::tr!(
 				"core.update.tern_can_t_find_itself_e",
 				e = stencil_i18n::Arg::display(&e)

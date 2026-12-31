@@ -490,15 +490,23 @@ fn tail(root: &Path, session: &str, offset: &mut u64, steps: &mut Vec<Step>) -> 
 			return Ok(false);
 		}
 		if !line.ends_with(b"\n") {
+			// A final line still being written keeps the cursor before it until
+			// its newline arrives.
+			let unfinished: io::Result<bool> = if *offset == start {
+				Err(io::ErrorKind::UnexpectedEof.into())
+			} else {
+				Ok(true)
+			};
+			if n < 8 << 20 {
+				return unfinished;
+			}
 			// Longer than a batch: skip it whole rather than wait on it forever.
-			// A final line still being written keeps the cursor before its
-			// newline until it arrives.
 			let mut skipped = n as u64;
 			loop {
 				line.clear();
 				let m = reader.by_ref().take(8 << 20).read_until(b'\n', &mut line)?;
 				if m == 0 {
-					return Ok(*offset > start);
+					return unfinished;
 				}
 				skipped += m as u64;
 				if line.ends_with(b"\n") {

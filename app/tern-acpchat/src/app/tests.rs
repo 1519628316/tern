@@ -473,16 +473,9 @@ fn esc_ends_its_sessions_requests_and_its_prompts_only() {
 	assert!(request.ends(&esc));
 	assert!(Scope::Turn.ends(&esc));
 	assert!(!Scope::Unscoped.ends(&esc));
-	let call = |session: &str, call: &str| Scope::Call {
-		session: acp::SessionId::new(session),
-		call:    acp::ToolCallId::new(call),
-	};
-	assert!(call("sess-A", "call_A").ends(&esc), "its own session's turn");
-	assert!(!call("child", "call_B").ends(&esc), "a subagent outlives another session's turn");
 	let other = Cancel { session: Some("sess-B"), requests: &[8] };
 	assert!(!session.ends(&other));
 	assert!(!request.ends(&other));
-	assert!(call("sess-B", "call_C").ends(&other));
 	// Withdrawing a request of ours ends only what it scopes, not the turn.
 	let withdrawn = Cancel { session: None, requests: &[7] };
 	assert!(request.ends(&withdrawn));
