@@ -130,6 +130,7 @@ versions (`src/changelog.rs`).
 - Some PDFs could crash on open when a table or image row was shorter than the file claimed
 - On Linux, the code editor could crash while composing text with an input method on Wayland
 - Terminal programs could skip text when changing its formatting across lines or change text outside the scrolling area
+- An SVG image with a mask extending beyond the drawing range could crash Tern
 
 #### omp & agent chats
 
