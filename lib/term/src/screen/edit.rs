@@ -48,6 +48,7 @@ impl Screen {
 
 	/// CUP/HVP/VPA: 1-based and relative to the scroll region in origin mode.
 	pub(super) fn cursor_position(&mut self, line: usize, column: usize) {
+		self.shell.finished_lens = None;
 		let in_margins = self.in_margins();
 		let mut line = line.max(1) - 1;
 		let column = column.max(1) - 1;
@@ -616,6 +617,7 @@ impl Screen {
 	/// homes the cursor and clears origin mode, reverse video and the
 	/// charsets, keeping the pen and shape.
 	pub(super) fn restore_cursor(&mut self) {
+		self.shell.finished_lens = None;
 		let Some(saved) = self.vt.saved[self.alt_screen() as usize] else {
 			self.cursor_position(1, 1);
 			self.modes.origin = false;

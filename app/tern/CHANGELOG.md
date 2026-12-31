@@ -63,6 +63,7 @@ versions (`src/changelog.rs`).
 - Task boards could slow down when card text contained many unmatched brackets or backticks
 - Pasting a long query into Manual search could freeze Tern; searches over 16 distinct words or 4096 bytes now return no results
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
+- Native command output could disappear when a shell plugin such as Oh My Zsh’s `timer` printed the elapsed time above the prompt
 - A malformed TIFF image could crash Tern by running it out of memory
 - Emails with a stray slash inside a link or image tag never finished opening
 - A program in the terminal offering a drag with a malformed preview picture could crash Tern by running it out of memory
