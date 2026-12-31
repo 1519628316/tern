@@ -51,8 +51,10 @@ Runs in progress and pending checks refresh on their own.
 GitHub blocks talk to GitHub through the [GitHub CLI](https://cli.github.com)
 on the computer running the Tern window, for panes on remote hosts too.
 Install it and sign in there with `gh auth login` (a block that finds it
-signed out offers to). Phones and browser tabs open GitHub pages in the
-browser.
+signed out offers to). On Windows without it, Tern uses the `gh` of your
+default WSL distribution, and for pull request badges and **Check out** the
+one in the checkout's own distribution. Phones and browser tabs open GitHub
+pages in the browser.
 
 ## Moving around
 

@@ -630,12 +630,17 @@ macro_rules! wsl_gh_script {
 /// `~/.local/bin`, Homebrew, Nix) without corrupting stdout/stderr or consuming
 /// stdin. Restores the original descriptors, checks for `gh` (exiting 127 if
 /// absent), sets non-interactive `gh` variables without relying on `WSLENV`,
-/// and passes `args` verbatim via `"$@"`.
+/// and passes `args` verbatim via `"$@"`. Its first output line is
+/// [`WSL_GH_MARK`], which [`wsl_gh_output`] takes off again.
 #[cfg(any(all(desktop, windows), test))]
 const WSL_GH_SCRIPT: &str = wsl_gh_script!(
-	"command -v gh >/dev/null 2>&1 || exit 127; export GH_PROMPT_DISABLED=1 \
+	"command -v gh >/dev/null 2>&1 || exit 127; echo tern-gh; export GH_PROMPT_DISABLED=1 \
 	 GH_NO_UPDATE_NOTIFIER=1 NO_COLOR=1; exec gh \"$@\""
 );
+
+/// The line [`WSL_GH_SCRIPT`] prints right before it runs `gh`.
+#[cfg(any(all(desktop, windows), test))]
+const WSL_GH_MARK: &[u8] = b"tern-gh\n";
 
 /// Interactive variant of [`WSL_GH_SCRIPT`] for terminal tabs (`gh auth login`,
 /// `gh pr checkout`) that prompt the user on a PTY.
@@ -696,6 +701,19 @@ fn wsl_gh_missing(why: &str) -> bool {
 		.is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
+/// What `gh` itself wrote in `out`, a [`wsl_gh_command`]'s output; `None`
+/// when it never ran. A startup file ending in `exec fish` drops the command
+/// and still exits 0, which must not read as a comment or merge that went
+/// through.
+#[cfg(any(all(desktop, windows), test))]
+pub(crate) fn wsl_gh_output(mut out: Vec<u8>) -> Option<Vec<u8>> {
+	if !out.starts_with(WSL_GH_MARK) {
+		return None;
+	}
+	out.drain(..WSL_GH_MARK.len());
+	Some(out)
+}
+
 /// Runs `gh args` (input on its standard input): its output.
 ///
 /// On Windows, falls back to `gh` inside the default WSL distribution when
@@ -731,14 +749,16 @@ fn gh(args: &[&str], input: Option<&[u8]>, limit: usize) -> Result<Vec<u8>, Fail
 			Some(distro) => {
 				let mut command = wsl_gh_command(distro, "/tmp", args);
 				console::windowless(&mut command);
-				bounded::output(command, input, deadline, limit).map_err(|e| match e {
+				let out = bounded::output(command, input, deadline, limit).map_err(|e| match e {
 					Bounded::NotFound => Fail::NoGh,
 					Bounded::Failed(why) if wsl_gh_missing(&why) => Fail::NoGh,
 					Bounded::Failed(why) => {
 						tracing::debug!(%why, "wsl gh failed");
 						Fail::of(why)
 					},
-				})
+				})?;
+				wsl_gh_output(out)
+					.ok_or_else(|| Fail::Gh("the WSL login shell did not run gh".to_owned()))
 			},
 			None => Err(Fail::NoGh),
 		},
@@ -1519,6 +1539,7 @@ mod tests {
 		assert!(!wsl_gh_missing("exit code: 1: \"exit code: 127\""));
 		assert!(!wsl_gh_missing("exit status: 1"));
 		assert!(!wsl_gh_missing(""));
+		assert_eq!(wsl_gh_output(Vec::new()), None, "a shell that exits 0 without running gh");
 
 		#[cfg(unix)]
 		{
@@ -1580,6 +1601,7 @@ mod tests {
 			.expect("write sh .profile");
 			let out = run("sh", "/bin/sh", &sh_home, WSL_GH_SCRIPT, &["api", "a 'b' \"c\" $HOME"])
 				.expect("sh stub gh succeeds");
+			let out = wsl_gh_output(out).expect("gh ran");
 			assert_eq!(String::from_utf8_lossy(&out), "1|1|1||2|a 'b' \"c\" $HOME\nbody\n");
 
 			// Interactive variant leaves prompt/color env vars unset.
@@ -1613,6 +1635,7 @@ mod tests {
 				let out =
 					run("bash", "/bin/bash", &bash_home, WSL_GH_SCRIPT, &["api", "a 'b' \"c\" $HOME"])
 						.expect("bash stub gh succeeds");
+				let out = wsl_gh_output(out).expect("gh ran");
 				assert_eq!(String::from_utf8_lossy(&out), "1|1|1||2|a 'b' \"c\" $HOME\nbody\n");
 			}
 
@@ -1636,6 +1659,7 @@ mod tests {
 				.expect("write config.fish");
 				let out = run("fish", fish, &fish_home, WSL_GH_SCRIPT, &["api", "a 'b' \"c\" $HOME"])
 					.expect("fish stub gh succeeds");
+				let out = wsl_gh_output(out).expect("gh ran");
 				assert_eq!(String::from_utf8_lossy(&out), "1|1|1||2|a 'b' \"c\" $HOME\nbody\n");
 			}
 

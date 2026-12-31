@@ -209,7 +209,11 @@ fn ask(dir: &std::path::Path) -> Option<Pull> {
 			Some((distro, linux_dir)) => {
 				let mut command = crate::github::query::wsl_gh_command(distro, &linux_dir, &args);
 				console::windowless(&mut command);
-				bounded::output(command, None, deadline, LIMIT)
+				bounded::output(command, None, deadline, LIMIT).and_then(|out| {
+					crate::github::query::wsl_gh_output(out).ok_or_else(|| {
+						Bounded::Failed("the WSL login shell did not run gh".to_owned())
+					})
+				})
 			},
 			None => Err(Bounded::NotFound),
 		},

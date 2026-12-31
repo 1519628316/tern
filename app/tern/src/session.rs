@@ -2022,7 +2022,7 @@ impl Session {
 				}
 				// A shell block's first prompt shows at once and takes what is
 				// typed before the shell is up.
-				if pane.agent.command.is_none() {
+				if pane.agent.command.is_none() && pane.direct.is_none() {
 					if let Some(bar) = expected {
 						term.screen_mut().expect_shell_bar(bar);
 					}

@@ -190,9 +190,11 @@ stopped with everything it started once it has answered. What it prints
 outside the marks is ignored. On Windows there is no capture: programs
 start from the user's environment as the registry has it.
 
-Tern sets `TERN_ENV_CAPTURE=1` for that shell and for no other, and leaves
-it out of what it captured. Skip in it what only a prompt wants, such as
-starting an SSH agent that asks for a PIN:
+Tern sets `TERN_ENV_CAPTURE=1` for that shell, and on Windows for the WSL
+login shell it starts to run `gh` ([GitHub blocks](../guide/git.md)), and for
+no other. It leaves it out of what it captured and of what `gh` sees. Skip in
+it what only a prompt wants, such as starting an SSH agent that asks for a
+PIN:
 
 ```sh
 # ~/.bashrc or ~/.zshrc
