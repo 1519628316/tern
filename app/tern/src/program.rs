@@ -373,13 +373,15 @@ impl Program {
 
 	/// The program a terminal's foreground process runs: the process by its
 	/// own name (a script goes by its file's) or the one it gave itself, else
-	/// the script its runtime runs (`node …/bin/gemini`). Unlike
-	/// [`Program::of_process`] no other argument counts: `grep -r x claude`
-	/// is no agent.
+	/// the script its runtime or shell runs (`node …/bin/gemini`; macOS names
+	/// a `#!/bin/sh` script's process after the shell, `/bin/sh …/claude`).
+	/// Unlike [`Program::of_process`] no other argument counts: `grep -r x
+	/// claude` is no agent, nor is the text of a shell's `-c`.
 	pub fn of_front(name: &str, argv: &[String]) -> Self {
 		let of = |word: &str| Self::named(&base(word).to_lowercase());
 		let known = |p: &Self| *p != Self::Other;
-		let runtime = |p: &Self| matches!(p, Self::Node | Self::Bun | Self::Deno | Self::Python);
+		let runtime =
+			|p: &Self| matches!(p, Self::Node | Self::Bun | Self::Deno | Self::Python | Self::Shell);
 		let own =
 			[Some(name), argv.first().map(String::as_str)].map(|word| word.map_or(Self::Other, of));
 		if let Some(own) = own.into_iter().find(|p| known(p) && !runtime(p)) {
@@ -388,6 +390,17 @@ impl Program {
 		let Some(own) = own.into_iter().find(runtime) else {
 			return Self::Other;
 		};
+		let runs_text =
+			|arg: &String| arg.starts_with('-') && !arg.starts_with("--") && arg.contains('c');
+		if own == Self::Shell
+			&& argv
+				.iter()
+				.skip(1)
+				.take_while(|arg| arg.starts_with('-'))
+				.any(runs_text)
+		{
+			return own;
+		}
 		argv
 			.iter()
 			.skip(1)
@@ -987,6 +1000,11 @@ mod tests {
 			Program::Gemini
 		);
 		assert_eq!(front("python3", &["python3", "-m", "aider"]), Program::Agent);
+		assert_eq!(
+			front("bash", &["/bin/sh", "/home/me/bin/claude", "--resume"]),
+			Program::Claude,
+			"macOS names a script's process after its shell"
+		);
 		assert_eq!(front("node", &["claude"]), Program::Claude, "a runtime under the agent's name");
 		assert_eq!(
 			front("node", &["/home/me/.local/bin/cursor-agent", "/opt/x/index.js"]),
@@ -995,6 +1013,8 @@ mod tests {
 		for (name, argv) in [
 			("work", &["/bin/bash", "/home/me/bin/work", "claude"][..]),
 			("bash", &["-bash"]),
+			("bash", &["bash", "-lc", "claude"]),
+			("bash", &["/bin/sh", "/home/me/bin/work", "claude"]),
 			("vim", &["vim", "CLAUDE.md"]),
 			("grep", &["grep", "-r", "x", "claude"]),
 			("node", &["node", "server.js", "claude"]),
