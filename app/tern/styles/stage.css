@@ -550,8 +550,9 @@
 	.tn-pane.waking > .tn-body > .tv {
 		filter: drain(0.7);
 	}
-	/* three dots, in the middle once a wake has taken a moment (250ms): the card fades in then, and out at once as the
-   circle opens; each dot bobs up in turn, a sine's rhythm, while the pane wakes */
+	/* three dots, in the middle once a wake has taken a moment (250ms): the card fades in then, is gone the moment the
+   program is back and fades out as a failed wake's circle closes; each dot bobs up in turn, a sine's rhythm, while the
+   pane wakes */
 	.tn-resume {
 		position: absolute;
 		inset: 0;
@@ -561,9 +562,11 @@
 		pointer-events: none;
 		opacity: 0;
 		visibility: hidden;
-		transition:
-			opacity 0.12s var(--ease),
-			visibility 0s linear 0.12s;
+		.tn-pane.asleep & {
+			transition:
+				opacity 0.12s var(--ease),
+				visibility 0s linear 0.12s;
+		}
 		.tn-pane.waking & {
 			opacity: 1;
 			visibility: visible;
