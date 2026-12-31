@@ -81,9 +81,7 @@ pub(super) fn install(doc: &mut Document, root: NodeId, id: u64) {
 			HeadAction::Hunk(delta) => hunk(app, id, delta),
 			HeadAction::OpenSearch => super::open_search(app, id),
 			HeadAction::StartEdit => editor::start_inline(app, id),
-			HeadAction::SaveInline => {
-				editor::save(app, id, false);
-			},
+			HeadAction::SaveInline => editor::save(app, id, false),
 			HeadAction::StageFile | HeadAction::ExternalEditor | HeadAction::ExternalDiff => {
 				let (Some(origin), Some(o)) = (Origin::block(app, id), open(app, id)) else {
 					return;
@@ -274,7 +272,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 	};
 	let ws_title = tr!("git.diff_head.whitespace_value_b", value = ws.label());
 	let formatting = ws == Whitespace::IgnoreFormatting;
-	let unfolded = super::unfolded(app, id);
+	// The full-file layout's button says it for every file.
+	let unfolded = super::unfolded(app, id).filter(|_| split || !full_ctx);
 	let context_label = tr!("git.palette.toggle_all_unchanged_lines");
 	let here_ext = cfg!(desktop) && menus::here(&origin);
 	let blame_offered = kind.is_none()
@@ -510,7 +509,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 								title={tr!("git.diff_head.inline_full_file")}
 								aria-label={tr!("git.diff_head.inline_full_file")}
 								on:click={HeadAction::SetLayout(false, true)}>
-								<i:unfold/>
+								<i:align-justify/>
 							</button>
 							<button class="icon-btn kd-lay-s" class:on={split}
 								aria-pressed={if split { "true" } else { "false" }}

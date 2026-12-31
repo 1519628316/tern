@@ -42,7 +42,7 @@ use std::{
 
 use stencil_diff::layout::{self, Expand, Layout, Region, Side, Vis};
 use stencil_git::{
-	diff::{FindMatcher, expand_tabs},
+	diff::FindMatcher,
 	model::{
 		DiffDoc, FileDoc, Hunk, Line, ModeChange, Oid, Rev, Scope, is_outside_sparse_cone, short,
 	},
@@ -163,43 +163,37 @@ struct Cursor {
 #[derive(Default)]
 pub struct Body {
 	/// The loaded revision or provisional stream.
-	source:        Option<Show>,
+	source:       Option<Show>,
 	/// Its rows.
-	rows:          Rows,
+	rows:         Rows,
 	/// Measured width when wrapping code or comment text.
-	width:         Option<u32>,
+	width:        Option<u32>,
 	/// Whether the scroller met [`SPLIT_BLAME_MIN_WIDTH`] on the last sync or
 	/// refit, so width crossings update the header's blame chip.
-	split_wide:    Option<bool>,
+	split_wide:   Option<bool>,
 	/// Independent revisions let plugin updates anchor the view without changing
 	/// the behavior of Tern's own comments.
-	annotations:   AnnotationRevisions,
+	annotations:  AnnotationRevisions,
 	/// The notes under the lines ([`Vis::Note`] rows), by note index.
-	notes:         Vec<NoteRow>,
+	notes:        Vec<NoteRow>,
 	/// A gutter drag: its anchor diff row and the row last reached.
-	drag:          Option<(usize, usize)>,
+	drag:         Option<(usize, usize)>,
 	/// For which file unchanged lines are revealed around the hunks.
-	fold:          Fold,
+	fold:         Fold,
 	/// The line cursor (a review's).
-	cursor:        Option<Cursor>,
+	cursor:       Option<Cursor>,
 	/// Where the cursor lands once this file's diff shows.
-	land:          Option<(Owner, Land)>,
+	land:         Option<(Owner, Land)>,
 	/// Last synced `diff::full_context` state (Inline full-file diff mode).
-	full_context:  bool,
+	full_context: bool,
 	/// Last synced `diff::syntax_highlight` state.
-	syntax_hl:     bool,
-	/// Body revision for which `load_whole_file` was asked for Inline full-file
-	/// diff mode.
-	whole_asked:   Option<u64>,
-	/// Body revision for which `open.whole` was already checked for Inline
-	/// full-file diff mode.
-	whole_checked: Option<u64>,
+	syntax_hl:    bool,
 	/// Cached compiled find-in-diff matcher keyed by `(query, case, word,
 	/// regex)` so scroll frames never recompile `regex::Regex`.
-	matcher:       Option<CachedFindMatcher>,
+	matcher:      Option<CachedFindMatcher>,
 	/// Last synced banner state `(mode_change, outside_sparse)`, or `None`
 	/// before the first patch.
-	last_banners:  Option<(Option<ModeChange>, bool)>,
+	last_banners: Option<(Option<ModeChange>, bool)>,
 }
 
 /// Cached compiled find-in-diff matcher keyed by its search options.
@@ -649,57 +643,22 @@ const fn streaming(open: &Open) -> Show {
 	}
 }
 
-/// Converts decoded rope text to diff-display [`Lines`] (tab-expanded, line
-/// breaks stripped), matching [`stencil_git::diff::align`].
-fn rope_display_lines(rope: &stencil_textbuf::Rope) -> Lines {
-	let total_len = rope.len();
-	if total_len == 0 {
-		return Lines::default();
-	}
-	let mut lines = Vec::with_capacity(rope.len_lines());
-	for (start, line) in rope.lines_at(0) {
-		if start == total_len {
-			break;
-		}
-		lines.push(expand_tabs(&line).into_owned());
-	}
-	Lines::from(lines)
-}
-
 /// Block `id`'s open diff's whole sides (old, new) and the unchanged regions
-/// they give `doc`: from streamed sides once finished, or from `open.whole`
-/// (`Job::WholeSides`) when the fast working-tree diff path skipped streaming.
+/// they give `doc`: once they finished streaming for it and read as its
+/// lines do.
 fn whole_sides(app: &Tern, id: u64, doc: &DiffDoc) -> Option<([Lines; 2], Vec<Region>)> {
-	let open = super::open(app, id)?;
-	let [old, new] = if let Some(s) = open.sides.as_ref()
-		&& s.doc
-		&& s.progress.done()
-		&& !s.progress.binary
-		&& !s.progress.too_large
-	{
-		[s.old.clone(), s.new.clone()]
-	} else if let Some(Ok(file)) = open.whole.as_ref()
-		&& !file.binary
-		&& file.path == doc.request.path
-	{
-		let old_rope = if doc.request.scope == Scope::Unstaged && doc.old_label == "HEAD" {
-			file.bases.head.as_ref()
-		} else {
-			file.bases.index.as_ref().or(file.bases.head.as_ref())
-		};
-		let old = old_rope.map_or_else(Lines::default, rope_display_lines);
-		let new = rope_display_lines(&file.text);
-		[old, new]
-	} else {
+	let s = super::open(app, id)?.sides.as_ref()?;
+	let p = s.progress;
+	if !s.doc || !p.done() || p.binary || p.too_large {
 		return None;
-	};
-	if !model::agrees(doc, |i| old.get(i), |i| new.get(i)) {
+	}
+	if !model::agrees(doc, |i| s.old.get(i), |i| s.new.get(i)) {
 		tracing::debug!(path = %doc.request.path, "diff sides differ from the diff: no context to expand");
 		return None;
 	}
 	let len = |lines: &Lines| u32::try_from(lines.len()).unwrap_or(u32::MAX);
-	let regions = model::regions(doc, len(&old), len(&new));
-	Some(([old, new], regions))
+	let regions = model::regions(doc, len(&s.old), len(&s.new));
+	Some(([s.old.clone(), s.new.clone()], regions))
 }
 
 /// Whether block `id`'s body last showed decided content: not the loading
@@ -775,13 +734,8 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let width = (wrap || annotations.any()).then(|| wrap_width(app.ui.client_size(n.scroll)));
 	let size = font(app);
 	let pick = picks(open, phone);
-	let whole_ready = full_ctx
-		&& b.rows.sides.is_none()
-		&& b.whole_checked != Some(b.rows.revision)
-		&& open.whole.is_some();
 	let rebuilt = content_changed
 		|| changed_file
-		|| whole_ready
 		|| b.fold.changed
 		|| b.rows.split != split_rows
 		|| b.rows.blame != blame_rows
@@ -800,22 +754,6 @@ pub fn sync(app: &mut Tern, id: u64) {
 	}
 	if rebuilt {
 		rebuild(app, id, &show, content_changed, width, annotations);
-	}
-	if full_ctx {
-		let ask_whole = surface(app, id).and_then(|d| {
-			let b = &d.body;
-			(b.rows.sides.is_none() && b.whole_asked != Some(b.rows.revision))
-				.then_some(b.rows.revision)
-		});
-		if let Some(rev) = ask_whole
-			&& super::open(app, id)
-				.is_some_and(|o| o.whole.is_none() && o.sides.as_ref().is_none_or(|s| !s.doc))
-		{
-			git::with_repo(app, id, |repo, _| repo.load_whole_file());
-			if let Some(d) = surface_mut(app, id) {
-				d.body.whole_asked = Some(rev);
-			}
-		}
 	}
 	if let Show::Stream(_) = show {
 		grow(app, id);
@@ -1265,13 +1203,10 @@ fn rebuild(
 	let split_rows = matches!(show, Show::Diff(_)) && diff::splits(app);
 	let full_ctx = matches!(show, Show::Diff(_)) && !split_rows && diff::full_context(app);
 	let syntax_hl = diff::syntax_highlight(app);
-	let need_sides = content_changed
-		|| (full_ctx && surface(app, id).is_some_and(|d| d.body.rows.sides.is_none()));
 	let context = match show {
-		Show::Diff(doc) if need_sides => whole_sides(app, id, doc),
+		Show::Diff(doc) if content_changed => whole_sides(app, id, doc),
 		_ => None,
 	};
-	let had_whole = super::open(app, id).is_some_and(|o| o.whole.is_some());
 	if content_changed
 		&& surface(app, id).is_some_and(|d| matches!(d.body.source, Some(Show::Assets(_))))
 	{
@@ -1347,8 +1282,6 @@ fn rebuild(
 	b.fold.changed = false;
 	if content_changed {
 		b.rows.revision += 1;
-		b.whole_asked = None;
-		b.whole_checked = None;
 		b.source = Some(show.clone());
 		b.rows.doc = match show {
 			Show::Diff(doc) => Some(Arc::clone(doc)),
@@ -1377,17 +1310,9 @@ fn rebuild(
 				.unwrap_or_default();
 			b.rows.stream = Some(lines.clone());
 		}
-	} else if let Some((sides, regions)) = context {
-		b.rows.sides = Some(sides);
-		b.rows.regions = regions;
-	}
-	if need_sides && had_whole {
-		b.whole_checked = Some(b.rows.revision);
 	}
 	if full_ctx {
-		if !b.rows.regions.is_empty() {
-			b.rows.reveal.all(&b.rows.regions);
-		}
+		b.rows.reveal.all(&b.rows.regions);
 	} else if full_ctx_changed {
 		b.rows.reveal.clear();
 	}
@@ -2610,8 +2535,13 @@ pub fn expand_context(app: &mut Tern, id: u64) {
 }
 
 /// ⇧Z: reveals every unchanged line of block `id`'s diff, or folds them all
-/// away again once none is hidden.
+/// away again once none is hidden (leaving the full-file layout, which shows
+/// them in every file).
 pub fn toggle_all_context(app: &mut Tern, id: u64) {
+	if diff::full_context(app) && !diff::splits(app) {
+		diff::set_layout_mode(app, false, false);
+		return;
+	}
 	let changed = surface_mut(app, id).is_some_and(|d| {
 		let b = &mut d.body;
 		if b.rows.regions.is_empty() {
