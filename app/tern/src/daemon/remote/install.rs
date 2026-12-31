@@ -1039,9 +1039,9 @@ fn proxy_env() -> Vec<(String, String)> {
 /// Environment variables recorded in the installed Unix service file.
 ///
 /// Includes [`proxy_env`] plus `WSL_DISTRO_NAME` on Linux when set, since
-/// systemd services start from a clean environment and WSL shell integration
-/// reads the distro name. `WSL_INTEROP` is intentionally omitted because it
-/// names a per-session socket.
+/// systemd services start from a clean environment and programs in WSL read
+/// the distro name. `WSL_INTEROP` is intentionally omitted because it names a
+/// per-session socket.
 #[cfg(unix)]
 fn service_env() -> Vec<(String, String)> {
 	let mut env = proxy_env();

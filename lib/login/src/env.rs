@@ -1386,7 +1386,7 @@ mod tests {
 		assert!(is_kept("LANG", &[]));
 		assert!(is_kept("XAUTHORITY", &[]), "X clients need the display's cookie");
 		assert!(is_kept("HYPRLAND_INSTANCE_SIGNATURE", &[]), "hyprctl needs its instance");
-		assert!(is_kept("WSL_DISTRO_NAME", &[]), "WSL shell integration reads the distro name");
+		assert!(is_kept("WSL_DISTRO_NAME", &[]), "programs in WSL read the distro name");
 		assert!(is_kept("WSL_INTEROP", &[]), "WSL interop tools read the interop socket");
 		assert!(is_kept("WSLENV", &[]));
 		assert!(is_kept("WSL2_GUI_APPS_ENABLED", &[]));
