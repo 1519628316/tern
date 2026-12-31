@@ -4590,6 +4590,9 @@ vi = "Dán"
 zh-Hans = "粘贴"
 zh-Hant = "貼上"
 
+[prefs.pages.copy_or_paste]
+en = "Copy or paste"
+
 [prefs.pages.context_menu]
 en = "Context menu"
 ar = "قائمة السياق"

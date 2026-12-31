@@ -229,6 +229,10 @@ fn right_click_defaults_to_paste_and_round_trips_context_menu() {
 	assert_eq!(changes, serde_json::json!({"right_click": "context_menu"}));
 	assert_eq!(Settings::parse(changes.to_string().as_bytes()), menu);
 	assert_eq!(Settings::parse(br#"{"right_click":"paste"}"#).right_click, RightClick::Paste);
+	assert_eq!(
+		Settings::parse(br#"{"right_click":"copy_or_paste"}"#).right_click,
+		RightClick::CopyOrPaste
+	);
 }
 
 #[test]

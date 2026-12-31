@@ -107,7 +107,7 @@ pub(super) fn tag(doc: &mut Document, prefs: prefs::Prefs) {
 		#[cfg(target_os = "windows")]
 		(
 			stencil_i18n::tr!("prefs.pages.right_click"),
-			"right click secondary mouse clipboard paste context menu popup terminal",
+			"right click secondary mouse clipboard copy paste context menu popup terminal",
 		),
 	];
 	let table = table.map(|(label, words)| (stencil_i18n::search_key(&label), words));

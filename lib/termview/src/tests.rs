@@ -1248,6 +1248,117 @@ fn windows_right_click_menu_mode_opens_menu_without_pasting_or_reporting() {
 }
 
 #[test]
+fn windows_right_click_copy_or_paste_mode_copies_and_clears_a_selection() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed(b"hello https://example.com   ");
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	let root = handle.root();
+	doc.set_style(root, "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options {
+			keyboard: Keyboard::Windows,
+			right_click: RightClick::CopyOrPaste,
+			..Options::default()
+		});
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	doc.update(0.0);
+	let actions = Rc::new(RefCell::new(Vec::new()));
+	let out = actions.clone();
+	doc.on_action::<TermAction>(root, move |_, action| {
+		out.borrow_mut().push(action.clone());
+		true
+	});
+
+	let mut cell = |row, col| {
+		handle
+			.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, row, col, 1).unwrap().center())
+			.unwrap()
+	};
+	let blank = cell(2, 2);
+	let link = cell(0, 8);
+	let right_click = |doc: &mut Document, at: Vec2, shift: bool| {
+		let mut ev = Event::new(EventKind::PointerDown, root);
+		ev.button = PointerButton::Secondary;
+		ev.mods.shift = shift;
+		ev.x = at.x;
+		ev.y = at.y;
+		pointerdown(doc, root, &mut ev);
+		doc.drain_work();
+	};
+	let select = || term.borrow_mut().screen_mut().select_word_range((0, 1));
+	let selected = || term.borrow().screen().has_selection();
+
+	// The first click copies the selection and clears it, the next pastes.
+	select();
+	right_click(&mut doc, blank, false);
+	assert_eq!(doc.copied(), Some("hello"));
+	assert!(!selected());
+	assert!(actions.borrow().is_empty(), "a copying click must not paste or open the menu");
+	right_click(&mut doc, blank, false);
+	assert_eq!(&*actions.borrow(), &[TermAction::RequestPaste]);
+
+	// So does text selected outside the cells, as in a surface block: the
+	// document's selection, which a press on the cells drops.
+	actions.borrow_mut().clear();
+	let note = doc.create(Tag::P);
+	doc.append(body, note);
+	doc.append_text(note, "surface");
+	doc.update(0.0);
+	let r = doc.rect(note).raw();
+	let (x, y, button) = (r.x + 4.0, r.y + r.h / 2.0, PointerButton::Primary);
+	let (pointer, mods) = (stencil_ui::Pointer::MOUSE, Modifiers::default());
+	doc.handle_input(stencil_ui::InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
+	doc.handle_input(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+	assert_eq!(stencil_ui::input::selection_text(&doc), "surface");
+	right_click(&mut doc, blank, false);
+	assert_eq!(doc.copied(), Some("surface"));
+	assert_eq!(stencil_ui::input::selection_text(&doc), "");
+	assert!(actions.borrow().is_empty(), "nor may this copying click paste");
+
+	// A link without a selection still opens the menu.
+	actions.borrow_mut().clear();
+	right_click(&mut doc, link, false);
+	assert!(matches!(&actions.borrow()[..], [TermAction::Menu(menu)] if menu.link.is_some()));
+
+	// Over a program tracking the mouse, Tern's own selection still copies
+	// without the program seeing the click.
+	actions.borrow_mut().clear();
+	term
+		.borrow_mut()
+		.screen_mut()
+		.feed(b"\x1b[?1000h\x1b[?1006h");
+	sent.lock().clear();
+	select();
+	right_click(&mut doc, blank, false);
+	assert!(!selected());
+	assert!(actions.borrow().is_empty());
+	assert!(sent.lock().is_empty(), "a copying click must not reach the program");
+	// Without one the click is the program's, which may hold a selection of
+	// its own: pasting would type over it.
+	right_click(&mut doc, blank, false);
+	assert!(actions.borrow().is_empty(), "a click the program takes must not paste");
+	assert_eq!(sent.lock().as_slice(), b"\x1b[<2;3;3M");
+
+	// Shift+right-click opens the menu and keeps the selection.
+	actions.borrow_mut().clear();
+	select();
+	right_click(&mut doc, blank, true);
+	assert!(matches!(&actions.borrow()[..], [TermAction::Menu(menu)] if menu.selected));
+	assert!(selected());
+}
+
+#[test]
 fn windows_right_click_paste_mode_opens_menu_on_selection_or_url_without_pasting() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();

@@ -32,6 +32,10 @@ versions (`src/changelog.rs`).
 
 - Columns can sit side by side on a computer and stack on a phone showing the same block, with a `basis` such as `"60ch"` in a wrapping row
 
+#### Windows
+
+- **Copy or paste** for right-click: copies and clears a selection, else pastes; programs that use the mouse get the click (Settings › General › Selection)
+
 ### Changed
 
 - **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)

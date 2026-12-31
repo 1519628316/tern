@@ -808,6 +808,10 @@ pub enum RightClick {
 	/// menu.
 	#[default]
 	Paste,
+	/// Copies the selection and clears it, even while a program tracks the
+	/// mouse. Without a selection, reports the click to a program tracking the
+	/// mouse, else as [`RightClick::Paste`].
+	CopyOrPaste,
 	/// Opens the context menu ([`TermAction::Menu`]), even while a program
 	/// tracks the mouse.
 	Menu,
