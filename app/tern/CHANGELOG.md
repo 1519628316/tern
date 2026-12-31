@@ -990,6 +990,16 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Opening Tern from the Dock or Finder could fail with a `-600` error after a screen-sharing session kept running in the background
+- On phones, dragging a plugin's page while typing in it put the keyboard away instead of only scrolling; a tap off the field still does
+- Samsung phones could stay at 60 Hz on 120 Hz displays, and Android phones with PowerVR graphics could flash blank areas as the keyboard opened or closed
+- On phones, file controls, the text selection menu, the message bar and long menus could be cut off or have items out of reach
+- Closing a tab with a running program from the phone sidebar could leave the confirmation off screen, with its buttons out of reach
+- Touching a scrollbar could bring up the keyboard, tapping near a rename field could close it, and Add host could erase text still being composed
+- Tern could use extra memory while idle by loading pictures from unopened tabs, and take several seconds to resume a remote session when you returned
+- Android silently dropped multiline pastes that needed confirmation, and warning buttons on phones were hard to read in light mode
+- Swiping after selecting terminal text cleared the selection instead of scrolling, and tapping a picker row twice quickly could apply the choice three times
+- Restart shell could end a program without asking or warn wrongly about scrollback, and Run again or Carly's Run in could type into a running program
+- Agent notifications could arrive nearly a minute late or linger after the agent moved on, and iPhone and iPad could repeat alerts already shown in the app
 
 ## 1.0.4
 
