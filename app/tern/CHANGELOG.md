@@ -127,6 +127,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Right-clicking below the Files tree now creates and pastes items at the root instead of in the last selected folder
+### Changed
+
+- Newly opened windows use less video memory at many sizes, until they are enlarged
 
 ## 1.0.8
 
