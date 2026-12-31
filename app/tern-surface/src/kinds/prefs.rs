@@ -1169,9 +1169,7 @@ fn choice(ui: &mut UiDoc, slot: NodeId, c: Props<'_>, editing: Option<&Value>, l
 	);
 }
 
-/// The values a stepper steps through: the numeric keys of `labels`
-/// (sorted) when given, else `min..=max` by `step` (when both bounds are
-/// there and the range is small); empty when free.
+/// The numeric keys of `labels`, sorted; empty for arithmetic steps.
 fn steps(c: Props<'_>) -> Vec<f64> {
 	if let Some(labels) = c.obj("labels") {
 		let mut v: Vec<f64> = labels
@@ -1204,7 +1202,13 @@ fn step_value(
 			steps.iter().rev().copied().find(|&s| s < value)
 		};
 	}
-	let next = (value + dir * step).clamp(min.unwrap_or(f64::MIN), max.unwrap_or(f64::MAX));
+	let min = min.unwrap_or(f64::MIN);
+	let max = max.unwrap_or(f64::MAX);
+	// Contradictory limits leave neither button a valid destination.
+	if min > max {
+		return None;
+	}
+	let next = (value + dir * step).clamp(min, max);
 	((next - value).abs() > f64::EPSILON).then_some(next)
 }
 

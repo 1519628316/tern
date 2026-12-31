@@ -149,6 +149,7 @@ versions (`src/changelog.rs`).
 - Empty or non-English headings in `dig` or `helm status` output could crash Tern
 - Searching a program's settings could crash Tern or miss highlights on labels with characters such as İ or K
 - The Timewarrior prompt could crash on an incomplete interval starting with a non-ASCII character
+- Opening a program’s settings could crash Tern if a number’s minimum was higher than its maximum
 
 #### omp & agent chats
 

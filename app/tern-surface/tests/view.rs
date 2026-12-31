@@ -21165,6 +21165,34 @@ fn a_picker_preview_follows_the_child_marked_focused_over_the_omp_role() {
 }
 
 #[test]
+fn prefs_number_disables_both_steps_until_the_limits_are_valid() {
+	let sections = |min: i32, max: i32| {
+		json!([{"id": "s", "page": "a", "rows": [{
+			"id": "size", "label": "Size",
+			"control": {"k": "number", "value": 5, "unit": "px", "step": 2, "min": min, "max": max},
+		}]}])
+	};
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}],
+		"sections": sections(10, 0),
+	}})]);
+	assert_eq!(only_text(&pane, ".pf-step .v"), "5 px");
+	assert_eq!(all(&pane, ".pf-step button[disabled]").len(), 2);
+
+	pane.frame(json!([["set", "pf", {"sections": sections(5, 6)}]]));
+	pane.sync();
+	let [increase] = all(&pane, ".pf-step button[data-act=step]")[..] else {
+		panic!("only the increase button can step");
+	};
+	pane.click(increase);
+	pane.sync();
+	assert_eq!(pane.events(), [
+		json!({"ev": "change", "sf": "s1", "id": "pf", "item": "size", "value": 6.0})
+	]);
+}
+
+#[test]
 fn prefs_switch_rows_mark_the_query_as_it_is_typed() {
 	let sections = |on: bool| {
 		json!([{"id": "s", "page": "a", "rows": [{
