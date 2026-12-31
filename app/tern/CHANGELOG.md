@@ -132,6 +132,7 @@ versions (`src/changelog.rs`).
 - Terminal programs could skip text when changing its formatting across lines or change text outside the scrolling area
 - An SVG image with a mask extending beyond the drawing range could crash Tern
 - PDFs with reversed Lab color ranges could crash Tern when a page appeared
+- JPEG previews with 3:1 chroma subsampling could show misplaced colors or crash Tern
 
 #### omp & agent chats
 
