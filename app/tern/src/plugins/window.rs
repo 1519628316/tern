@@ -2565,6 +2565,13 @@ fn git_table(lua: &Lua, git: &GitInput) -> mlua::Result<Table> {
 	Ok(t)
 }
 
+/// Runs built-in `command` as a handler's `cx:command` does: past the
+/// plugins' overrides of it.
+#[cfg(desktop)]
+pub fn run_builtin(app: &mut Tern, command: crate::view::commands::Command) {
+	with(app, true, |_, app| command.run(app));
+}
+
 /// Runs the plugins' overrides of built-in command `id` (top of
 /// `Command::run`), in plugin order until one returns true: then the
 /// built-in is skipped (true).
