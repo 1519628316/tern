@@ -199,6 +199,52 @@ fn restart_is_one_replacement_even_if_the_mirror_missed_the_wake() {
 
 #[cfg(desktop)]
 #[test]
+fn restart_leaves_a_pane_as_kept_after_exit_as_it_was() {
+	use crate::daemon::{
+		client,
+		identity::Identity,
+		wire::{Reply, Request, VERSION},
+	};
+
+	let (client, sent) = client::recording(VERSION, None);
+	let mut session = Session::new(crate::settings::Settings::default(), std::env::temp_dir(), true);
+	session.attach(client.clone(), Welcome {
+		ids:      1,
+		layout:   None,
+		identity: Identity::local(),
+		conn:     1,
+		build:    None,
+		version:  VERSION,
+		plugins:  None,
+		window:   Some(String::new()),
+	});
+	session.set_wake(stencil_thread::Wake::Noop);
+	let id = session.focus_id().unwrap();
+	// `tern keep-open` turns it on, then off: each restart asks for what the
+	// pane had.
+	for kept in [true, false] {
+		client.hear(Reply::KeepOpen { pane: native(id), on: kept });
+		sent.lock().clear();
+		session.restart(id);
+		let asked = sent.lock().iter().find_map(|r| match r {
+			Request::RestartPane { spawn, .. } => Some(spawn.keep_open),
+			_ => None,
+		});
+		assert_eq!(asked, Some(kept));
+	}
+	// Only a restart does: the same pane started as a new one is not kept.
+	client.hear(Reply::KeepOpen { pane: native(id), on: true });
+	sent.lock().clear();
+	session.start(id);
+	let asked = sent.lock().iter().find_map(|r| match r {
+		Request::Spawn(spawn) => Some(spawn.keep_open),
+		_ => None,
+	});
+	assert_eq!(asked, Some(false));
+}
+
+#[cfg(desktop)]
+#[test]
 fn sleeping_paste_keeps_image_only_clipboard_data() {
 	use stencil_term::Link;
 	let (client, sent) = crate::daemon::client::recording(crate::daemon::wire::VERSION, None);

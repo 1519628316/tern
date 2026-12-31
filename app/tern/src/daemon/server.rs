@@ -2684,8 +2684,12 @@ impl Daemon {
 				self.spend(from);
 				self.spawn(from, &spawn, false, 0);
 			},
-			Request::RestartPane { id, spawn } => {
+			Request::RestartPane { id, mut spawn } => {
 				self.spend(from);
+				// The window may not have heard the pane's last `SetKeepOpen`.
+				if let Some(p) = self.panes.get(&spawn.pane) {
+					spawn.keep_open = p.keep_open;
+				}
 				self.spawn(from, &spawn, true, id);
 			},
 			Request::Input { pane, .. }

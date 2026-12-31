@@ -219,6 +219,10 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 
+### Fixed
+
+- A pane kept open with `tern keep-open` closed after its next exit once you restarted it with Enter
+
 ## 1.0.7
 
 ### Changed
