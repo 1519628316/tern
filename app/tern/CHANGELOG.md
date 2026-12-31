@@ -608,6 +608,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - In Files, symbols on folders such as `apps` and `images` overlapped the folder outline
+- Settings › Carly › Voice can hide the voice transcript card without hiding the orb or changing the conversation in the Carly block
 
 ## 1.0.4
 
