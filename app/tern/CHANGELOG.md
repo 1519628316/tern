@@ -1093,6 +1093,9 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Tab names, session names and the title bar washed out on see-through windows over a bright desktop, or a dark one in light themes
+#### Windows
+
+- **Autoscroll**: click the mouse wheel in a chat, scrollback, file or diff and move the mouse to scroll, or hold it while moving
 
 ## 1.0.6
 

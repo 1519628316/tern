@@ -72,6 +72,11 @@ pub struct HostCaps {
 	/// dragging one moves that end while the host's loupe
 	/// ([`HostRequest::Loupe`]) magnifies it. None by default.
 	pub selection_handles: SelectionHandles,
+	/// Whether a middle press on something that scrolls makes it follow the
+	/// pointer ([`Document::start_middle_scroll`]), as Windows apps and
+	/// browsers do. Off by default: elsewhere the button pastes the primary
+	/// selection or does nothing.
+	pub middle_scroll:     bool,
 	/// The host's current keyboard layout by its platform id (macOS's input
 	/// source id, `com.apple.keylayout.US`), refreshed by the window runtime
 	/// before each key press; key handling that depends on the layout reads

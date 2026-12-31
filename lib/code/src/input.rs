@@ -2143,7 +2143,7 @@ fn press(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) -> bool {
 				Then::LspClick(at, link_target)
 			} else if ev.button == PointerButton::Auxiliary {
 				// The middle button: a drag makes a column box; a click leaves
-				// the caret here and pastes the primary selection at release.
+				// the caret here and scrolls or pastes at release.
 				let mode = DragMode::Box(row, col);
 				let drag = Drag::new(
 					mode,
@@ -2529,8 +2529,10 @@ fn autoscroll(ui: &mut stencil_ui::Document, root: NodeId) {
 /// Release of the drag's button: a held selection never dragged clicks
 /// where it was pressed; dragged text drops where the drop caret shows,
 /// moved, or copied with ⌥ (PC: Ctrl), as one undo step; a middle click
-/// pastes the primary selection at its caret (the host reads it); a word,
-/// line or everything pick is kept for ⇧-click.
+/// starts the host's middle-button scroll
+/// ([`stencil_ui::Document::start_middle_scroll`]), else pastes the primary
+/// selection at its caret (the host reads it); a word, line or everything
+/// pick is kept for ⇧-click.
 fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 	host::run(ui, root, |ui, view, doc, out| {
 		if ui.direct(ev.pointer)
@@ -2576,7 +2578,9 @@ fn pointerup(ui: &mut stencil_ui::Document, root: NodeId, ev: &Event) {
 			DragMode::Move(None) => Did::Nothing,
 			DragMode::Box(..) if drag.button == PointerButton::Auxiliary && !drag.far => {
 				view.set_caret(ui, doc, drag.origin.head);
-				if !doc.read_only() {
+				let own =
+					[view.max_x(doc) > 0.0, view.layout != Layout::Inline && view.max_offset() > 0.0];
+				if !ui.start_middle_scroll(root, own) && !doc.read_only() {
 					ui.paste_primary();
 				}
 				Did::Moved

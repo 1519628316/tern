@@ -75,6 +75,11 @@ value is `"tern"`. Snapshots are stored in Tern's local cache. Capturing
 another snapshot removes cached snapshots older than 30 days that are
 no longer open in the current session. Use Save As to keep a permanent copy.
 
+On Windows, click the mouse wheel in scrollback, a chat, a file or a diff,
+then move the mouse to scroll: faster the farther you move. Any button or
+Esc stops it. Holding the wheel while you move scrolls until you let go.
+Programs that use the mouse still get the click.
+
 ## Links
 
 Links in terminal output open with a click, or with ⌘-click (Ctrl-click)

@@ -8234,3 +8234,189 @@ fn an_unfocused_input_ends_in_an_ellipsis_and_a_focused_one_scrolls() {
 	app.ui.update(64.0);
 	assert!(!shown_line(&app, input).0, "clip: no ellipsis");
 }
+
+/// A scroller app on a host with middle-button scrolling, scrolled to 300,
+/// and the scroller, an item in it and the time.
+fn middle_app() -> (App, NodeId, NodeId, f64) {
+	let (mut app, s, items) = scroller_app("");
+	app.ui.host.caps.middle_scroll = true;
+	app.ui.set_scroll(s, 0.0, 300.0);
+	(app, s, items[3], 0.0)
+}
+
+fn middle_down(y: f32) -> InputEvent {
+	button_down(y, PointerButton::Auxiliary)
+}
+
+fn button_down(y: f32, button: PointerButton) -> InputEvent {
+	InputEvent::PointerDown {
+		x: 50.0,
+		y,
+		button,
+		clicks: 1,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+fn middle_up(y: f32) -> InputEvent {
+	InputEvent::PointerUp {
+		x: 50.0,
+		y,
+		button: PointerButton::Auxiliary,
+		pointer: Pointer::MOUSE,
+		mods: Modifiers::default(),
+	}
+}
+
+fn mouse_to(y: f32) -> InputEvent {
+	InputEvent::PointerMove { x: 50.0, y, pointer: Pointer::MOUSE, mods: Modifiers::default() }
+}
+
+/// Plays `n` 16 ms frames from `t`; how far `s` scrolled in them.
+fn play(app: &mut App, s: NodeId, t: &mut f64, n: usize) -> f32 {
+	let from = scroll_top(app, s);
+	for _ in 0..n {
+		*t += 16.0;
+		app.ui.update(*t);
+		app.ui.run_callbacks();
+	}
+	scroll_top(app, s) - from
+}
+
+#[test]
+fn a_middle_click_scrolls_toward_the_pointer_until_the_next_press() {
+	let (mut app, s, item, mut t) = middle_app();
+	log(&mut app, item, EventKind::PointerDown, "down");
+	log(&mut app, item, EventKind::PointerMove, "move");
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::AllScroll);
+	send(&mut app, mouse_to(60.0), Some(item));
+	// Past the fade of the scrollbar the pointer flashed.
+	assert_eq!(play(&mut app, s, &mut t, 100), 0.0, "rests near the origin");
+	assert!(!app.ui.update(t + 16.0), "and asks for no frames there");
+	t += 16.0;
+
+	send(&mut app, mouse_to(110.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::SResize);
+	let near = play(&mut app, s, &mut t, 20);
+	send(&mut app, mouse_to(170.0), Some(item));
+	let far = play(&mut app, s, &mut t, 20);
+	assert!(near > 0.0 && far > 2.0 * near, "faster farther out: {near}, {far}");
+	send(&mut app, mouse_to(-70.0), Some(item));
+	assert_eq!(app.ui.input.cursor(), Cursor::NResize);
+	assert!(play(&mut app, s, &mut t, 10) < 0.0, "back above the origin");
+
+	app.log.clear();
+	assert!(send(&mut app, button_down(-70.0, PointerButton::Primary), Some(item)));
+	assert!(app.log.is_empty(), "the press only ends it: {:?}", app.log);
+	assert_eq!(app.ui.input.cursor(), Cursor::Default);
+	assert_eq!(play(&mut app, s, &mut t, 10), 0.0);
+	send(&mut app, mouse_to(60.0), Some(item));
+	assert_eq!(app.log, ["move"], "the pointer is the content's again");
+}
+
+#[test]
+fn a_middle_button_held_while_scrolling_ends_with_its_release() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, mouse_to(150.0), Some(item));
+	assert!(play(&mut app, s, &mut t, 10) > 0.0);
+	// Back at the origin, it was still a drag.
+	send(&mut app, mouse_to(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	send(&mut app, mouse_to(150.0), Some(item));
+	assert_eq!(play(&mut app, s, &mut t, 10), 0.0);
+}
+
+#[test]
+fn a_rest_at_the_origin_does_not_make_up_for_its_time() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	send(&mut app, mouse_to(110.0), Some(item));
+	let moving = play(&mut app, s, &mut t, 10);
+	send(&mut app, mouse_to(50.0), Some(item));
+	t += 5000.0;
+	send(&mut app, mouse_to(110.0), Some(item));
+	let resumed = play(&mut app, s, &mut t, 10);
+	assert!(resumed > 0.0 && resumed <= moving + 1.0, "{resumed} after {moving}");
+}
+
+#[test]
+fn keys_the_wheel_and_a_blurred_window_end_a_middle_scroll_and_only_escape_is_taken() {
+	let key = |key| InputEvent::KeyDown {
+		key,
+		mods: Modifiers::default(),
+		repeat: false,
+		physical: Physical::default(),
+	};
+	let cases = [
+		(key(Key::Escape), 0),
+		(key(Key::Char('a')), 1),
+		(wheel(10.0, ScrollPhase::None, ScrollPhase::None), 1),
+		(InputEvent::WindowFocus(false), 0),
+	];
+	for (event, seen) in cases {
+		let (mut app, s, item, mut t) = middle_app();
+		let body = app.ui.body();
+		send(&mut app, middle_down(50.0), Some(item));
+		send(&mut app, middle_up(50.0), Some(item));
+		send(&mut app, mouse_to(110.0), Some(item));
+		assert!(play(&mut app, s, &mut t, 5) > 0.0);
+		log(&mut app, body, EventKind::KeyDown, "event");
+		log_with(&mut app, body, EventKind::Wheel, "event", |e| {
+			assert!(e.momentum == ScrollPhase::Ended || e.momentum == ScrollPhase::None);
+			format!("{:?}", e.momentum)
+		});
+		let what = format!("{event:?}");
+		let taken = send(&mut app, event, Some(item));
+		assert!(!app.ui.middle_scrolling(), "{what}");
+		let others = app
+			.log
+			.borrow()
+			.iter()
+			.filter(|l| *l != "event Ended")
+			.count();
+		assert_eq!(others, seen, "{what}: {:?}", app.log);
+		assert!(taken || !what.contains("Escape"), "Escape is taken");
+	}
+}
+
+#[test]
+fn a_middle_press_scrolls_only_where_the_host_the_content_and_its_handlers_allow() {
+	// The host has no such gesture.
+	let (mut app, _, item, _) = middle_app();
+	app.ui.host.caps.middle_scroll = false;
+	send(&mut app, middle_down(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	// Nothing around the press scrolls.
+	let (mut app, ..) = middle_app();
+	let body = app.ui.body();
+	send(&mut app, middle_down(50.0), Some(body));
+	assert!(!app.ui.middle_scrolling());
+	// A handler takes the press (a tab closing).
+	let (mut app, _, item, _) = middle_app();
+	app.ui
+		.on(item, EventKind::PointerDown, |_: &mut Document, ev: &mut Event| ev.prevent());
+	send(&mut app, middle_down(50.0), Some(item));
+	assert!(!app.ui.middle_scrolling());
+	// The primary button never starts it.
+	let (mut app, _, item, _) = middle_app();
+	send(&mut app, button_down(50.0, PointerButton::Primary), Some(item));
+	assert!(!app.ui.middle_scrolling());
+}
+
+#[test]
+fn a_middle_scroll_ends_when_its_element_leaves_the_document() {
+	let (mut app, s, item, mut t) = middle_app();
+	send(&mut app, middle_down(50.0), Some(item));
+	send(&mut app, middle_up(50.0), Some(item));
+	send(&mut app, mouse_to(110.0), Some(item));
+	play(&mut app, s, &mut t, 5);
+	app.ui.remove(item);
+	play(&mut app, s, &mut t, 2);
+	assert!(!app.ui.middle_scrolling());
+}

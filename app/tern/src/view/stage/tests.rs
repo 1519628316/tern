@@ -20,6 +20,7 @@ use crate::{
 };
 
 mod folds;
+mod middle;
 mod select;
 
 /// Two panes first sampled on different frames share a wake. A driver

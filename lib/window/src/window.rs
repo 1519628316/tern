@@ -2490,6 +2490,9 @@ impl<D: Doc> PlatformApp for DocWindow<D> {
 			// UITextInteraction draws and drives the focused field's caret,
 			// selection, handles and loupe.
 			text_interaction:  cfg!(target_os = "ios"),
+			// Windows apps and browsers scroll toward the pointer after a
+			// middle click.
+			middle_scroll:     cfg!(target_os = "windows"),
 			keyboard_layout:   keyboard_layout(),
 			// Touch selections elsewhere get the document's handles, in the
 			// platform's look.

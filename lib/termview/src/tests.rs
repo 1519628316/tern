@@ -4506,3 +4506,83 @@ fn a_pinned_command_has_a_tooltip_only_while_its_line_leaves_some_out() {
 		assert_eq!(tip, want, "{command}");
 	}
 }
+
+/// A middle press scrolls the scrollback where the host has the gesture; a
+/// program tracking the mouse gets the button instead, and one that starts
+/// tracking it during a scroll ends that without being sent its travel.
+#[test]
+fn a_middle_press_scrolls_the_scrollback_unless_the_program_takes_the_mouse() {
+	use stencil_ui::{HostRequest, InputEvent, Pointer};
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let inbox = stencil_term::Inbox::new();
+	let mut screen = stencil_term::Screen::new(80, 24);
+	for i in 0..200 {
+		screen.feed(format!("line {i}\r\n").as_bytes());
+	}
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	doc.set_style(handle.root(), "width:800px;height:600px");
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
+	});
+	let mut now = 0.0;
+	doc.update(now);
+	handle.with_grid(&mut doc, |grid, doc| grid.draw(doc, &mut term.borrow_mut()));
+	doc.update(now);
+	let mut play = |doc: &mut Document| {
+		for _ in 0..30 {
+			now += 16.0;
+			doc.update(now);
+			doc.run_callbacks();
+		}
+	};
+	let (pointer, mods, button) = (Pointer::MOUSE, Modifiers::default(), PointerButton::Auxiliary);
+	let press = InputEvent::PointerDown { x: 200.0, y: 300.0, button, clicks: 1, pointer, mods };
+	let release = InputEvent::PointerUp { x: 200.0, y: 300.0, button, pointer, mods };
+	let up = InputEvent::PointerMove { x: 200.0, y: 150.0, pointer, mods };
+	let scrolled = || term.borrow().screen().display_offset();
+	let mut requests = Vec::new();
+
+	// Without the gesture the press asks for the primary selection.
+	doc.handle_input(press.clone());
+	doc.handle_input(release.clone());
+	doc.drain_host_requests(&mut requests);
+	assert!(requests.contains(&HostRequest::PastePrimary));
+	assert!(!doc.middle_scrolling());
+
+	let mut config = *doc.host_config();
+	config.caps.middle_scroll = true;
+	doc.set_host_config(config);
+	requests.clear();
+	doc.handle_input(press.clone());
+	doc.handle_input(release.clone());
+	doc.handle_input(up.clone());
+	play(&mut doc);
+	assert!(scrolled() > 0, "back into the scrollback");
+	doc.drain_host_requests(&mut requests);
+	assert!(!requests.contains(&HostRequest::PastePrimary));
+	assert!(sent.lock().is_empty());
+
+	// The program turns on mouse tracking meanwhile.
+	term
+		.borrow_mut()
+		.screen_mut()
+		.feed(b"\x1b[?1000h\x1b[?1006h");
+	play(&mut doc);
+	assert!(!doc.middle_scrolling());
+	assert!(sent.lock().is_empty(), "no wheel reports: {:?}", sent.lock());
+
+	// Its own middle click.
+	doc.handle_input(press);
+	doc.handle_input(release);
+	assert!(!doc.middle_scrolling());
+	let reports = String::from_utf8(sent.lock().clone()).unwrap();
+	assert!(reports.starts_with("\x1b[<1;") && reports.ends_with('m'), "{reports:?}");
+}
