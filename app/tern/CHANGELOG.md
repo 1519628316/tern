@@ -117,7 +117,6 @@ versions (`src/changelog.rs`).
 - On Android, your keyboard can correct, suggest and swipe words in agent prompts in terminals, such as Claude Code's (Settings › Keyboard › Your keyboard's autocorrect in agent prompts)
 - The key row can stay out of chats, where **+** then has New line and Escape, or hide everywhere (Settings › Keyboard › Key row › Show key row)
 - New (+) lists the blocks your computer's plugins offer, under Plugins
-- Android foldables can show split panes on the unfolded inner screen with Settings › Appearance › Desktop layout, without changing system DPI
 - Swipe sideways on an omp question to go to the next or previous one; a swipe never answers or submits
 - In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
 

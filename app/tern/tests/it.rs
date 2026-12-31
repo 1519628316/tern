@@ -39,7 +39,6 @@ mod files_open_folder;
 mod files_quicklook;
 mod files_width;
 mod find_button;
-mod foldable_layout;
 mod git_changes;
 mod git_review_cursor;
 mod host_toggles;
