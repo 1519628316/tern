@@ -42,6 +42,53 @@ versions (`src/changelog.rs`).
 - Emails with a stray slash inside a link or image tag never finished opening
 - A program in the terminal offering a drag with a malformed preview picture could crash Tern by running it out of memory
 - Commands whose lens was off in Settings › Lenses, such as `git diff`, printed everything at once instead of opening your pager
+- Opening MP4 or QuickTime files with deeply nested audio metadata could crash Tern
+- Moving blocks with attached decorations during a view update could freeze the window
+- The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
+- Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
+- Typing in a find box moved its buttons as the clear button appeared
+- Find in selection keeps the text it searches highlighted, and opening Replace no longer narrows it to the current match
+- Find in scrollback showed match case, whole word, regular expression and in-selection buttons that did nothing
+- On macOS, process lists showed the ovnfs that Tern installs as a bare version number; it goes by its name after its next update and `ovnfs restart`
+- Showing something for the first time since launch, such as the first code block of a chat, could stall the window when a lot was open
+- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
+- A plugin stylesheet with a `:has()` rule that looks past several siblings (`:has(~ .a ~ .b)`) could freeze the window when a long list was open
+- Refreshing tab icons could freeze the window while a remote pane was processing output
+- Moving the pointer over a terminal could freeze the window while it loaded a cached image
+- A window could freeze for seconds when very many animated labels or indicators showed in one place
+- Plugin or program stylesheets with hundreds of `:has()` rules could freeze the window when a long list changed at once
+- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
+- Showing a tab, pane or menu got slower with every animated label or indicator hidden elsewhere, and could freeze the window
+- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
+- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
+- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
+- On Linux and Android, showing a character few of your fonts have could freeze the window while Tern read every installed font
+- On Linux and Android, Tern could freeze while the graphics card was stuck or far behind on earlier frames
+- On Linux and Windows, a screenshot taken with `tern ctl shot` could freeze the window for seconds with a slow graphics driver or none
+- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine or a slow disk
+- On Linux, moving the pointer over something new could freeze the window while a slow disk loaded the cursor theme
+- A window could freeze for seconds while the graphics driver was slow to free memory it no longer needed
+- Closing or switching away from a video or audio file could freeze the window
+- A plugin reading its saved values while the disk was slow to answer could freeze the window
+- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+- Opening a file could freeze the window while the disk was slow to answer
+- The window could freeze while reconnecting to a remote host with Git author pictures waiting to display
+- Plugins reloading, after an edit, an install or `tern plugin reload`, could freeze the window while the disk was slow to answer
+- Reveal in Finder and Reveal in File Explorer could freeze the window while the file manager was slow to answer
+- Settings › Agents could freeze the window while a settings save was in progress
+- Previewing or opening a code file could freeze the window on Linux while the system started a syntax parser
+- Opening or restarting a pane without a session daemon could freeze the window while plugins started
+- Opening a link to a file on a disk or network share that was slow to answer could freeze the window
+- `tern remote setup` and `tern remote doctor --host` now use the running Linux user service’s key file, and login refusals point to the right logs
+- Space now opens and closes Quick Look for the selected file in a Files block
+- In Vim Insert mode, Ctrl+C now copies selected text like the editor’s Copy menu item; with no selection it still exits Insert mode
+- `tern shot` and `tern plugin test` no longer warn about malformed open requests when a connection closes without sending one
+- File blocks' Back and Forward buttons show their shortcuts, and going back with the keys no longer leaves Forward grayed out
+- Forward in Files blocks and the disassembler's menu is a chevron like Back, not a curved arrow
+- The language menu of a Markdown code block lists languages from your own and plugins' syntaxes, keeps its highlighted row readable, no longer runs past the bottom of the window, and no longer closes as it opens
+- DevTools panel tabs have one underline and Sources file tabs have none; Elements menu shortcuts align on the right, with a symbol for Backspace
+- File block menu items no longer flash back into view after you choose an action
+- Undoing edits back to the saved text no longer leaves the unsaved dot or asks you to save when closing the file
 
 #### Git & Review changes
 
