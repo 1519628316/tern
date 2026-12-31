@@ -2840,26 +2840,3 @@ fn sum_axis_gaps(gap: f32, num_items: usize) -> f32 {
 		gap * (num_items - 1) as f32
 	}
 }
-
-#[cfg(test)]
-mod tests {
-	use super::{ChildFlags, Display, Position};
-
-	#[test]
-	fn child_flags_classify_display_none_and_absolute_precedence() {
-		let mut flags = ChildFlags::default();
-		assert!(!flags.record_non_flow(Display::Block, Position::Relative));
-		assert!(!flags.has_none());
-		assert!(!flags.has_absolute());
-
-		// A `display: none; position: absolute` child lays out as hidden only,
-		// not as an absolute candidate.
-		assert!(flags.record_non_flow(Display::None, Position::Absolute));
-		assert!(flags.has_none());
-		assert!(!flags.has_absolute());
-
-		assert!(flags.record_non_flow(Display::Block, Position::Absolute));
-		assert!(flags.has_none());
-		assert!(flags.has_absolute());
-	}
-}

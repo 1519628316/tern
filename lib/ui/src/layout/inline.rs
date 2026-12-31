@@ -2,7 +2,7 @@
 //! content, item building (text runs, inline-element edge spacers, atomic
 //! boxes), measurement as layout leaves, atomic placement and fragment rects.
 
-use std::{ops::Range, rc::Rc, sync::LazyLock};
+use std::{ops::Range, rc::Rc};
 
 use smallvec::SmallVec;
 use stencil_layout::{
@@ -30,15 +30,6 @@ const MAX_RESULTS: usize = 4;
 /// (zero wide), not a definite width.
 fn intrinsic(key: Option<u32>) -> bool {
 	key.is_none_or(|bits| f32::from_bits(bits) == 0.0)
-}
-
-/// Normalizes `-0.0` to `+0.0` before turning a width constraint into cache key
-/// bits so `-0.0` and `0.0` map to the same entry.
-const fn width_key(limit: Option<f32>) -> Option<u32> {
-	match limit {
-		Some(w) => Some(if w == 0.0 { 0.0_f32 } else { w }.to_bits()),
-		None => None,
-	}
 }
 
 /// An inline element's span range and box edges inside an IFC.
@@ -207,58 +198,19 @@ enum WidthDemand {
 	Variable,
 }
 
-/// Style groups of an anonymous box's holder whose properties feed directly
-/// into [`AnonBox::build`] (`text_style`, `paragraph_style`, `text_span_style`,
-/// `text_box_trim`, `set_direction`), excluding `overflow-x` (which shares its
-/// group with `background-color` and is checked via [`clips`]) and the
-/// `text-overflow` group (which shares its group with `text-decoration-*` and
-/// is checked by individual properties only when that group departs).
-static HOLDER_TEXT_GROUPS: LazyLock<u64> = LazyLock::new(|| {
-	style::group_mask(P::FontFamily)
-		| style::group_mask(P::FontVariantCaps)
-		| style::group_mask(P::TextAlign)
-		| style::group_mask(P::WritingMode)
-});
-
-/// Group holding `text-overflow`, `-stencil-ellipsis-at`, `line-clamp`,
-/// `text-box-trim`, `baseline-shift` and `unicode-bidi` alongside paint-only
-/// `text-decoration-*` properties.
-static HOLDER_TEXT_EXTRA_GROUP: LazyLock<u64> =
-	LazyLock::new(|| style::group_mask(P::TextOverflow));
-
 impl AnonBox {
 	/// A new anonymous box over `children` of `holder`.
 	pub(super) fn new(holder: NodeId, children: Vec<NodeId>, flex_item: bool) -> Self {
 		Self { holder, children, flex_item, ..Self::default() }
 	}
 
-	/// Whether the items and paragraph settings were built from a holder style
-	/// equivalent to `holder` in every property affecting inline layout and
-	/// text shaping. Paint-only changes (`color`, `background-color`,
-	/// `text-decoration-color`, …) leave the built box valid.
+	/// Whether the items were built from `holder`, the holder's computed
+	/// style: else they style its text after an older one.
 	pub(super) fn built_from(&self, holder: &Rc<ComputedStyle>) -> bool {
-		let Some(s) = self.holder_style.as_ref() else {
-			return false;
-		};
-		if Rc::ptr_eq(s, holder) {
-			return true;
-		}
-		if s.departs(holder, *HOLDER_TEXT_GROUPS) || clips(s) != clips(holder) {
-			return false;
-		}
-		if s.departs(holder, *HOLDER_TEXT_EXTRA_GROUP) {
-			return [
-				P::TextOverflow,
-				P::StencilEllipsisAt,
-				P::LineClamp,
-				P::TextBoxTrim,
-				P::BaselineShift,
-				P::UnicodeBidi,
-			]
-			.into_iter()
-			.all(|p| s.get(p) == holder.get(p));
-		}
-		true
+		self
+			.holder_style
+			.as_ref()
+			.is_some_and(|s| Rc::ptr_eq(s, holder))
 	}
 
 	/// Whether atomic inline boxes or floats are among the content.
@@ -272,7 +224,6 @@ impl AnonBox {
 		self.stale();
 		self.shaped = None;
 		self.results.clear();
-		self.align_shift = 0.0;
 	}
 
 	/// Records whether the box holds its holder's first and last formatted
@@ -600,7 +551,7 @@ impl AnonBox {
 		self.results.clear();
 		self
 			.results
-			.push((width_key(layout_limit), Rc::clone(&paragraph)));
+			.push((layout_limit.map(f32::to_bits), Rc::clone(&paragraph)));
 		if (normal_multi_width && paragraph.min_content != paragraph.max_content)
 			|| (wraps && limit.is_some_and(|w| paragraph.width > w))
 			|| next_shift != self.align_shift
@@ -613,7 +564,6 @@ impl AnonBox {
 				.copied()
 				.eq(line_segments(&paragraph, 0))
 		{
-			self.cache.clear();
 			return None;
 		}
 		self.paragraph = Some(Rc::clone(&paragraph));
@@ -653,7 +603,7 @@ impl AnonBox {
 	/// when that is the same paragraph (or an unshifted single-line layout for
 	/// `Align::Center` / `Align::Right`, [`Self::same_at`]).
 	fn paragraph_at(&mut self, fonts: &mut text::FontSystem, limit: Option<f32>) -> (usize, f32) {
-		let key = width_key(limit);
+		let key = limit.map(f32::to_bits);
 		for (i, (k, p)) in self.results.iter().enumerate() {
 			if *k == key {
 				return (i, 0.0);
@@ -1315,7 +1265,7 @@ pub(super) fn measure(
 	};
 	let p = around
 		.as_ref()
-		.map_or_else(|| a.results[index].1.as_ref(), |(paragraph, ..)| paragraph);
+		.map_or(a.results[index].1.as_ref(), |(paragraph, ..)| paragraph);
 	let mut overflow = Rect { left: 0.0, right: p.width, top: 0.0, bottom: p.height };
 	let floats_bottom = if let Some((_, placed, bottom)) = &around {
 		for &(i, at) in placed {
@@ -1534,68 +1484,12 @@ fn index(i: usize) -> u32 {
 pub(super) fn index_fragments(ifc: &mut InlineLayout) {
 	let InlineLayout { paragraph, spans, elements, segments, lines, placements: out, .. } = ifc;
 	out.clear();
-	segments.clear();
-	lines.clear();
-	// Plain single-span paragraphs (a label's `[holder, text]` or a lone
-	// `[node]` with no inline elements) need neither per-segment table
-	// lookups nor sorting/deduplication.
-	if elements.is_empty() {
-		match *spans.as_slice() {
-			[node] => {
-				let mut line_range = NO_LINES;
-				for line in 0..paragraph.lines.len() {
-					lines.push(index(segments.len()));
-					for segment in line_segments(paragraph, line) {
-						if segment.span == 0 {
-							line_range.start = line_range.start.min(index(line));
-							line_range.end = index(line + 1);
-						}
-						segments.push(segment);
-					}
-				}
-				lines.push(index(segments.len()));
-				out.push(Placement { node, spans: 0..1, lines: line_range, element: NO_ELEMENT });
-				return;
-			},
-			[n0, n1] if n0 != n1 => {
-				let mut l0 = NO_LINES;
-				let mut l1 = NO_LINES;
-				for line in 0..paragraph.lines.len() {
-					lines.push(index(segments.len()));
-					for segment in line_segments(paragraph, line) {
-						match segment.span {
-							0 => {
-								l0.start = l0.start.min(index(line));
-								l0.end = index(line + 1);
-							},
-							1 => {
-								l1.start = l1.start.min(index(line));
-								l1.end = index(line + 1);
-							},
-							_ => {},
-						}
-						segments.push(segment);
-					}
-				}
-				lines.push(index(segments.len()));
-				let p0 = Placement { node: n0, spans: 0..1, lines: l0, element: NO_ELEMENT };
-				let p1 = Placement { node: n1, spans: 1..2, lines: l1, element: NO_ELEMENT };
-				if n0 < n1 {
-					out.push(p0);
-					out.push(p1);
-				} else {
-					out.push(p1);
-					out.push(p0);
-				}
-				return;
-			},
-			_ => {},
-		}
-	}
 	for (i, &node) in spans.iter().enumerate() {
 		let i = i as u32;
 		out.push(Placement { node, spans: i..i + 1, lines: NO_LINES, element: NO_ELEMENT });
 	}
+	segments.clear();
+	lines.clear();
 	for line in 0..paragraph.lines.len() {
 		lines.push(index(segments.len()));
 		for segment in line_segments(paragraph, line) {
@@ -1616,20 +1510,18 @@ pub(super) fn index_fragments(ifc: &mut InlineLayout) {
 			.fold(NO_LINES, |a, b| unite(&a, &b.lines));
 		out.push(Placement { node: e.node, spans: e.spans.clone(), lines, element: i as u32 });
 	}
-	if !out.array_windows().all(|[a, b]| a.node < b.node) {
-		// An element's entry goes before the spans of its own edges, and wins.
-		out.sort_by_key(|p| (p.node, p.element == NO_ELEMENT));
-		out.dedup_by(|p, kept| {
-			if p.node != kept.node {
-				return false;
-			}
-			if kept.element == NO_ELEMENT {
-				kept.spans = unite(&kept.spans, &p.spans);
-				kept.lines = unite(&kept.lines, &p.lines);
-			}
-			true
-		});
-	}
+	// An element's entry goes before the spans of its own edges, and wins.
+	out.sort_by_key(|p| (p.node, p.element == NO_ELEMENT));
+	out.dedup_by(|p, kept| {
+		if p.node != kept.node {
+			return false;
+		}
+		if kept.element == NO_ELEMENT {
+			kept.spans = unite(&kept.spans, &p.spans);
+			kept.lines = unite(&kept.lines, &p.lines);
+		}
+		true
+	});
 }
 
 /// Implements [`InlineLayout::span_rects`].
@@ -1741,40 +1633,5 @@ mod tests {
 		assert!(differs(1, boxed(24.0, BoxAlign::Top, 2)), "a box placed another way");
 		assert!(differs(1, text("", 2)), "text where a box was");
 		assert!(!same_but_boxes(&shaped, &rebuilt[..2]), "an item less");
-	}
-
-	#[test]
-	fn index_fragments_plain_single_span_fast_path_preserves_order_and_rects() {
-		let mut doc = crate::Document::new();
-		let holder = doc.create(crate::Tag::Div);
-		let label = doc.append_text(holder, "hello");
-		doc.append(doc.body(), holder);
-		doc.flush();
-
-		let ifc = doc
-			.node(holder)
-			.layout
-			.inline
-			.as_ref()
-			.expect("inline layout");
-		assert_eq!(ifc.spans, [holder, label]);
-		assert!(ifc.elements.is_empty());
-		assert!(ifc.placements.array_windows().all(|[a, b]| a.node < b.node));
-		let rect = ifc.span_rects(label).next().expect("label fragment");
-		assert!(rect.w > 0.0 && rect.h > 0.0);
-
-		// Re-indexing with reversed `[label, holder]` order still produces
-		// sorted placements and identical fragment lookup.
-		let mut reversed = ifc.clone();
-		reversed.spans.reverse();
-		super::index_fragments(&mut reversed);
-		assert!(
-			reversed
-				.placements
-				.array_windows()
-				.all(|[a, b]| a.node < b.node)
-		);
-		assert!(reversed.contains(holder));
-		assert!(reversed.contains(label));
 	}
 }
