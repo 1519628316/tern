@@ -248,6 +248,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Windows could freeze as a pane went to sleep, closed or failed to start, or as an image arrived in a chat
+### Fixed
+
+- A language server could stay unavailable for the first project opened while the login shell was still starting
 
 ## 1.0.8
 

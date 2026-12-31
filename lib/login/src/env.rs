@@ -269,7 +269,7 @@ fn is_kept(key: &str, kept: &[&str]) -> bool {
 const FIRST_CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// How long the login shell gets to report its `PATH` when asked again in
-/// the background ([`direct`]), which nothing waits for.
+/// the background ([`direct`]).
 #[cfg(unix)]
 const RETRY_CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -615,6 +615,29 @@ pub fn warm() {
 	}
 }
 
+/// The current background capture. Dropping its sender wakes all waiters.
+#[cfg(unix)]
+static RETRY: parking_lot::Mutex<Option<flume::Receiver<()>>> = parking_lot::Mutex::new(None);
+
+/// After a failed lookup, wait for the current capture or cancellation.
+/// Retry only if a login shell has supplied a different search path.
+#[cfg(unix)]
+pub fn wait_for_path(path: &std::ffi::OsStr, stop: &flume::Receiver<()>) -> bool {
+	let ready = RETRY.lock().clone();
+	if let Some(ready) = ready {
+		flume::Selector::new()
+			.recv(&ready, |_| ())
+			.recv(stop, |_| ())
+			.wait();
+	}
+	!stop.is_disconnected()
+		&& CAPTURED.get().is_some_and(|vars| {
+			with_own_bin(vars)
+				.iter()
+				.any(|(k, v)| k == "PATH" && path != std::ffi::OsStr::new(v))
+		})
+}
+
 /// The environment of a program other than an interactive login shell.
 ///
 /// It is a login shell's ([`LOGIN`]) with the `PATH` and XDG base
@@ -630,8 +653,6 @@ pub fn warm() {
 fn direct() -> &'static [(String, String)] {
 	/// Set once the first ask has been made, which the asks during it wait for.
 	static FIRST: OnceLock<()> = OnceLock::new();
-	/// Whether the login shell is being asked again in the background.
-	static RETRYING: AtomicBool = AtomicBool::new(false);
 
 	/// Asks the login shell for its environment, keeping its answer.
 	fn capture(timeout: Duration) {
@@ -644,17 +665,20 @@ fn direct() -> &'static [(String, String)] {
 	if let Some(env) = CAPTURED.get() {
 		return env;
 	}
-	if !RETRYING.swap(true, Ordering::AcqRel) {
-		let retry = Builder::new("login-path-retry", Qos::Background).spawn(|| {
+	let mut retry = RETRY.lock();
+	if retry.as_ref().is_none_or(flume::Receiver::is_disconnected) && CAPTURED.get().is_none() {
+		let (done, ready) = flume::bounded(0);
+		*retry = Some(ready);
+		let worker = Builder::new("login-path-retry", Qos::Background).spawn(move || {
 			capture(RETRY_CAPTURE_TIMEOUT);
-			RETRYING.store(false, Ordering::Release);
+			drop(done);
 		});
-		if let Err(error) = retry {
+		if let Err(error) = worker {
 			tracing::warn!(error = %error, "cannot start login environment retry");
-			RETRYING.store(false, Ordering::Release);
 		}
 	}
-	fallback()
+	drop(retry);
+	CAPTURED.get().map_or_else(fallback, Vec::as_slice)
 }
 
 /// What a program other than an interactive login shell gets until the login
@@ -1126,6 +1150,29 @@ fn set(env: &mut Vec<(String, String)>, key: &str, value: String) {
 #[cfg(all(test, unix))]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn closing_the_last_document_cancels_a_pending_path_wait() {
+		let (capture, ready) = flume::bounded(0);
+		let previous = RETRY.lock().replace(ready);
+		let (alive, stop) = flume::bounded(0);
+		let (done, result) = flume::bounded(1);
+		let waiter = Builder::new("wait-for-login", Qos::Utility)
+			.spawn(move || done.send(wait_for_path("".as_ref(), &stop)).unwrap())
+			.unwrap();
+		// Cancel only once the production wait has subscribed to the capture.
+		let deadline = Instant::now() + Duration::from_secs(5);
+		while capture.receiver_count() == 1 {
+			assert!(Instant::now() < deadline, "login wait never started");
+			std::thread::yield_now();
+		}
+		drop(alive);
+		let canceled = result.recv_deadline(deadline);
+		*RETRY.lock() = previous;
+		drop(capture);
+		waiter.join().unwrap();
+		assert_eq!(canceled, Ok(false));
+	}
 
 	#[test]
 	fn a_bundled_helpers_programs_run_the_apps_command_line() {
