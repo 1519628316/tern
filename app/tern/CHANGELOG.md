@@ -229,6 +229,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The Load average widget confused load per logical CPU with CPU usage and could report saturation while CPUs were idle
+- Persian, Arabic and Hebrew showed letters in reverse order in terminals; each row now reads in the right order, and copying it still gives the text as printed
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it

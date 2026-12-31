@@ -164,6 +164,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod a11y;
+mod bidi;
 mod blocks;
 mod boxdraw;
 mod branch;
@@ -242,7 +243,7 @@ pub use self::{
 use self::{
 	compose::Composition,
 	keys::{Press, page_scrollback, press, term_mods},
-	look::{cell_text, in_word},
+	look::cell_text,
 	paint::{Face, Frame, Row, Source},
 	pointer::{pointerdown, pointermove, pointerup},
 	segments::{Layout, Pos, Span},
@@ -793,6 +794,9 @@ pub struct Options {
 	/// What a plain right-click over cells does on Windows
 	/// ([`Keyboard::Windows`]).
 	pub right_click:    RightClick,
+	/// Whether rows show right-to-left text in reading order
+	/// ([`BidiMode`]).
+	pub bidi:           BidiMode,
 	/// Each shell command and its output read as one block, a line dividing
 	/// it from the next and a toolbar on it under the pointer (see
 	/// `commands.rs`; off by default).
@@ -832,6 +836,20 @@ pub enum Scrollbar {
 	Never,
 }
 
+/// Whether rows show right-to-left text in reading order
+/// ([`Options::bidi`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BidiMode {
+	/// Main-screen rows reorder; alternate-screen programs keep their drawn
+	/// order.
+	#[default]
+	Auto,
+	/// Every row reorders.
+	Always,
+	/// No row reorders.
+	Off,
+}
+
 /// The mouse pointer over a grid's cells ([`Options::pointer`]), kitty's
 /// `default_pointer_shape`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -861,6 +879,7 @@ impl Default for Options {
 			pointer:        Pointer::Text,
 			scrollbar:      Scrollbar::Auto,
 			right_click:    RightClick::Paste,
+			bidi:           BidiMode::Auto,
 			command_blocks: false,
 		}
 	}
@@ -1955,6 +1974,12 @@ impl Grid {
 		if options.bold_is_bright != self.options.bold_is_bright {
 			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
 				cells.frame.bold_bright = options.bold_is_bright;
+				cells.frame.invalidate();
+			});
+			self.repaint(ui);
+		}
+		if options.bidi != self.options.bidi {
+			ui.update_painted::<Cells, _>(self.drawn.rows_el, |cells| {
 				cells.frame.invalidate();
 			});
 			self.repaint(ui);

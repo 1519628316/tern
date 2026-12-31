@@ -847,6 +847,22 @@ pub fn terminal(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMode
 		|s| s.sidebar_swipes,
 		|s, v| s.sidebar_swipes = v,
 	);
+
+	segmented(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.terminal_bidi"),
+		&stencil_i18n::tr!("prefs.pages.when_terminals_reorder_right_to_left_text_automatic"),
+		&[
+			(settings::TerminalBidi::Auto, &stencil_i18n::tr!("prefs.pages.automatic")),
+			(settings::TerminalBidi::Always, &stencil_i18n::tr!("prefs.pages.always")),
+			(settings::TerminalBidi::Off, &stencil_i18n::tr!("prefs.pages.off")),
+		],
+		|s| s.terminal_bidi,
+		|s, v| s.terminal_bidi = v,
+	);
 	// Only macOS and Linux trackpads report three fingers moving.
 	if cfg!(any(target_os = "macos", target_os = "linux")) {
 		switch(

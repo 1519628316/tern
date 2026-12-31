@@ -36,7 +36,7 @@ use stencil_kit::{
 use stencil_math::Vec2;
 use stencil_os::user::Env;
 use stencil_term::{Config, Lenses, TermProgram, Theme, URL_PREFIXES};
-use stencil_termview::{Keyboard, Options, Pointer, RightClick, Scrollbar};
+use stencil_termview::{BidiMode, Keyboard, Options, Pointer, RightClick, Scrollbar};
 use stencil_ui::text::{Family, FontSystem, LineHeight, TextStyle};
 use stencil_window::grammar::Grammar;
 
@@ -383,6 +383,7 @@ pub const GRID: Options = Options {
 	pointer:        Pointer::Text,
 	scrollbar:      Scrollbar::Auto,
 	right_click:    RightClick::Paste,
+	bidi:           BidiMode::Auto,
 	command_blocks: false,
 };
 

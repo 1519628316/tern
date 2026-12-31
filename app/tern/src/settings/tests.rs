@@ -381,6 +381,7 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 		reduce_motion: ReduceMotion::On,
 		pointer_shape: PointerShape::Arrow,
 		scrollbar: Scrollbar::Always,
+		terminal_bidi: crate::settings::TerminalBidi::Always,
 		..Settings::default()
 	};
 	let changes = settings.changes().expect("json");
@@ -396,6 +397,7 @@ fn round_trips_defaults_missing_keys_and_clamps_the_font() {
 	assert!(saved.contains(r#""reduce_motion": "on""#), "{saved}");
 	assert!(saved.contains(r#""pointer_shape": "arrow""#), "{saved}");
 	assert!(saved.contains(r#""scrollbar": "always""#), "{saved}");
+	assert!(saved.contains(r#""terminal_bidi": "always""#), "{saved}");
 	assert_eq!(settings.prompt(), None);
 	assert_eq!(settings.render_options().msaa, 4);
 	std::fs::write(

@@ -690,6 +690,7 @@ impl GridStyle {
 				pointer: settings.pointer_shape.pointer(),
 				scrollbar: settings.scrollbar.scrollbar(),
 				right_click: settings.right_click.right_click(),
+				bidi: settings.terminal_bidi.bidi(),
 				command_blocks: settings.command_blocks,
 				..profile::GRID
 			},

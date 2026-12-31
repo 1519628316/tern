@@ -1320,6 +1320,26 @@ impl Screen {
 		})
 	}
 
+	/// Whether each column of range row `row` holds a sized multicell cell
+	/// that stays in its columns; empty when none does.
+	#[must_use]
+	pub fn fixed_columns_at_range(&self, row: i64) -> Vec<bool> {
+		if !self.scroll.blocks || (self.alt_screen() && row < 0) {
+			return Vec::new();
+		}
+		let Some(line) = self.line_at_range(row) else {
+			return Vec::new();
+		};
+		if !line.cells().iter().any(|c| c.multicell().is_some()) {
+			return Vec::new();
+		}
+		line
+			.cells()
+			.iter()
+			.map(|c| c.multicell().is_some())
+			.collect()
+	}
+
 	/// Absolute line number of range row `row` (0 is the live grid's top row,
 	/// negative values index scrollback).
 	#[must_use]

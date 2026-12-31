@@ -69,7 +69,7 @@ impl Grid {
 		if !self.view.layout.segmented() && !self.view.pixels {
 			let (vis, into_y) = split(dy, m.h, screen.rows());
 			let range = i64::from(vis) - i64::try_from(screen.display_offset()).unwrap_or(0);
-			return Some(((range, col), Vec2::new(into_x, into_y)));
+			return Some(((range, self.logical_col(ui, range, col)), Vec2::new(into_x, into_y)));
 		}
 		// Through the layout: a point on a block selects up to its anchor
 		// row's start or end, one in the gap above a row (a prompt bar) from
@@ -80,10 +80,36 @@ impl Grid {
 			_ if into < 0.0 => 0,
 			Some(b) if into < b.h * 0.5 => 0,
 			Some(_) => screen.cols().saturating_sub(1),
-			None => col,
+			None => self.logical_col(ui, row, col),
 		};
 		let into_y = (super::px(into) / m.h).clamp(0.0, 1.0);
 		Some(((row, col), Vec2::new(into_x, into_y)))
+	}
+
+	/// The visible cell under viewport point (`x`, `y`), rejecting points
+	/// outside the grid's cells (bars, blocks and gaps between them).
+	pub fn cell_hit(&self, ui: &Document, term: &Terminal, x: f32, y: f32) -> Option<(u16, u16)> {
+		let m = self.sizing.metrics?;
+		let screen = term.screen();
+		let (cols, rows) = (screen.cols(), screen.rows());
+		if cols == 0 || rows == 0 {
+			return None;
+		}
+		let origin = ui.rect_now(self.drawn.rows_el).raw();
+		let zoom = self.zoom(ui);
+		let (dx, dy) = ((x - origin.x) / zoom, (y - origin.y) / zoom);
+		if !(0.0..f32::from(cols) * m.w).contains(&dx) || !(0.0..f32::from(rows) * m.h).contains(&dy)
+		{
+			return None;
+		}
+		let ((range, col), _) = self.range_at(ui, term, x, y)?;
+		let visible = range + i64::try_from(screen.display_offset()).unwrap_or(0);
+		if !(0..i64::from(rows)).contains(&visible) {
+			return None;
+		}
+		let row = u16::try_from(visible).ok()?;
+		let rect = self.cell_rect(ui, row, 0, 1)?;
+		(rect.y <= y && y < rect.y + rect.h).then_some((row, col))
 	}
 
 	/// The visible (row, column) under viewport point (`x`, `y`), clamped
