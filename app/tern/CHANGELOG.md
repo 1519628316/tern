@@ -141,6 +141,8 @@ versions (`src/changelog.rs`).
 - Newly opened windows use less video memory at many sizes, until they are enlarged
 ### Fixed
 
+- PDFs with an unexpectedly large embedded JPEG could run out of memory before the image appeared
+
 #### omp & agent chats
 
 - `/model Gemini Neon (High)` did nothing in an Antigravity chat that had switched to another model or thinking level
