@@ -645,8 +645,14 @@ impl Session {
 				AlertChange::RefreshStatus(id, alert, detail) => {
 					self.inbox.refresh_status(id, alert, detail);
 				},
-				AlertChange::ResolveStatusWait(id) => self.resolve_status_wait(id),
+				AlertChange::ResolveStatusWait(id) => {
+					self.resolve_wait(id, crate::inbox::Kind::StatusWait);
+				},
 			}
+		}
+		#[cfg(native)]
+		{
+			changed |= self.poll_passwords(focus, &held);
 		}
 		self.exits.save();
 		if clipboard.is_some() {

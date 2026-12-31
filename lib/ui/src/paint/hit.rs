@@ -15,7 +15,7 @@ use stencil_math::Vec2;
 use super::{
 	convert, geometry,
 	look::Look,
-	order::{Extent, Item, NO_CLIP, Plan, RasterSpec, Span},
+	order::{Extent, Item, NO_CLIP, Plan, Span},
 	plan,
 };
 use crate::{
@@ -142,25 +142,6 @@ pub fn hit_test(doc: &Document, x: f32, y: f32) -> Option<NodeId> {
 pub fn hits(doc: &Document, x: f32, y: f32) -> Hits {
 	let _span = tracing::trace_span!("hit_test").entered();
 	hit_in(doc, &plan(doc), x, y)
-}
-
-/// The topmost element `wanted` accepts of those that draw something at
-/// viewport point `(x, y)`: a background, a backdrop filter, painted content,
-/// an image or text (the element holding it).
-///
-/// Unlike a hit test it finds what lets the pointer through too, and no
-/// transparent box. An element fading in or out draws until its opacity is 0.
-pub fn topmost_drawn(
-	doc: &Document,
-	x: f32,
-	y: f32,
-	wanted: impl Fn(NodeId) -> bool,
-) -> Option<NodeId> {
-	let plan = plan(doc);
-	with_scratch(|scratch| {
-		Probe::new(doc, &plan, x, y, scratch)
-			.walk(|probe, node, geo| probe.drawn(node, geo).filter(|&n| wanted(n)))
-	})
 }
 
 /// The pointer target under a passive edge strip. Modal restrictions are the
@@ -557,17 +538,9 @@ impl<'a> Probe<'a> {
 		super::svg::fragment_clip_hit(self.doc, node, id, border, point) != Some(false)
 	}
 
-	/// What the point hits.
+	/// Looks at the boxes topmost first, passing over every clipped layer and
+	/// every run the point cannot hit a box of ([`Probe::reaches`]).
 	fn run(mut self) -> Hits {
-		self
-			.walk(Self::test)
-			.unwrap_or(Hits { pointer: None, wheel: self.wheel })
-	}
-
-	/// Has `test` look at the boxes (each with its geometry) topmost first
-	/// until it finds something, passing over every clipped layer and every run
-	/// the point cannot hit a box of ([`Probe::reaches`]).
-	fn walk<R>(&mut self, test: impl Fn(&mut Self, NodeId, u32) -> Option<R>) -> Option<R> {
 		let plan = self.plan;
 		collect_visits(plan, 0, plan.items.len(), &mut self.scratch.pending);
 		while let Some(visit) = self.scratch.pending.pop() {
@@ -656,55 +629,21 @@ impl<'a> Probe<'a> {
 						}
 						continue;
 					}
-					if let Some(found) = test(self, node, geo) {
-						return Some(found);
+					if let Some(hits) = self.test(node, geo) {
+						return hits;
 					}
 				},
 				Visit::Own(at) => {
 					let Item::Box { node, geo, .. } = plan.items[at] else {
 						continue;
 					};
-					if let Some(found) = test(self, node, geo) {
-						return Some(found);
+					if let Some(hits) = self.test(node, geo) {
+						return hits;
 					}
 				},
 			}
 		}
-		None
-	}
-
-	/// The element box `node` at geometry `geo` draws something of at the
-	/// point: itself, or the one holding the text there.
-	fn drawn(&mut self, node: NodeId, geo: u32) -> Option<NodeId> {
-		let (doc, plan) = (self.doc, self.plan);
-		let geo = plan.geos[geo as usize];
-		let p = self.local(geo.space)?;
-		if !self.clipped_in(geo.clip) {
-			return None;
-		}
-		let n = doc.node(node);
-		if n.layout.inline.is_some() || !n.layout.anonymous.is_empty() {
-			let scroll = n.painted_scroll(doc.scale);
-			let (bx, by) = (geo.origin[0] - scroll[0], geo.origin[1] - scroll[1]);
-			if let Some(holder) =
-				super::text::hit_span(doc, node, bx, by, p).and_then(|text| doc.parent(text))
-				&& RasterSpec::shows(doc, holder)
-			{
-				return Some(holder);
-			}
-		}
-		let look = Look::of_node(n);
-		let draws = look.background()
-			|| n.painted.is_some()
-			|| matches!(n.tag(), Some(crate::Tag::Img | crate::Tag::Svg))
-			|| convert::has_filters(&n.style.computed, Property::BackdropFilter);
-		let g = geo.border.geometry(doc, node);
-		// A gradient ring's mask cuts its content box out.
-		(draws
-			&& !(look.gradient_ring() && g.content_box().contains(p))
-			&& geometry::contains_rounded(&g.border, &g.radii, p.x, p.y)
-			&& RasterSpec::shows(doc, node))
-		.then_some(node)
+		Hits { pointer: None, wheel: self.wheel }
 	}
 
 	/// Whether the point may hit box item `at` (at geometry `geo`) or a box
@@ -1069,7 +1008,7 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-	use super::{Hits, Plan, client_rect, hit_in, hit_test, hits, topmost_drawn};
+	use super::{Hits, Plan, client_rect, hit_in, hit_test, hits};
 	use crate::{
 		Document, NodeId, Tag,
 		css::{Keyword as K, Property as P, Transform},
@@ -1560,52 +1499,6 @@ mod tests {
 		assert_eq!(hits(&doc, 20.0, 20.0), Hits::both(Some(stroke)));
 		assert_eq!(hits(&doc, 60.0, 20.0), Hits::both(Some(under)));
 		assert_eq!(hits(&doc, 100.0, 20.0), Hits { pointer: Some(under), wheel: Some(wheel) });
-	}
-
-	#[test]
-	fn what_is_drawn_on_top_is_found_whether_or_not_it_takes_the_pointer() {
-		let mut doc = Document::new();
-		let _ = doc.add_sheet(
-			"t.css",
-			"body{margin:0}
-			div{position:absolute;top:0;width:40px;height:40px}
-			.under{width:320px;background:white}
-			.over{pointer-events:none}
-			.fill{left:0;background:red}
-			.glass{left:40px;backdrop-filter:blur(4px)}
-			.fading{left:80px;background:red;opacity:.01}
-			.clear{left:120px}
-			.gone{left:160px;background:red;opacity:0}
-			.hidden{left:200px;background:red;visibility:hidden}
-			.round{left:240px;background:red;border-radius:20px}
-			.ring{left:280px;box-sizing:border-box;padding:2px;
-				background:linear-gradient(red,blue);
-				mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);
-				mask-composite:exclude}",
-		);
-		let body = doc.body();
-		let under = doc.create(Tag::Div);
-		doc.add_class(under, "under");
-		doc.append(body, under);
-		let classes = ["fill", "glass", "fading", "clear", "gone", "hidden", "round", "ring"];
-		let over = classes.map(|class| {
-			let node = doc.create(Tag::Div);
-			doc.add_class(node, "over");
-			doc.add_class(node, class);
-			doc.append(body, node);
-			node
-		});
-		doc.update(0.0);
-		let top = |x: f32, y: f32| topmost_drawn(&doc, x, y, |_| true);
-		for (i, (class, node)) in classes.into_iter().zip(over).enumerate() {
-			let x = i as f32 * 40.0 + 20.0;
-			let draws = !matches!(class, "clear" | "gone" | "hidden" | "ring");
-			assert_eq!(top(x, 20.0), Some(if draws { node } else { under }), "{class}");
-			assert_eq!(hit(&doc, x, 20.0), Some(under), "{class} takes no pointer");
-		}
-		assert_eq!(top(241.0, 1.0), Some(under), "outside the round corner");
-		assert_eq!(top(281.0, 20.0), Some(over[7]), "on the ring");
-		assert_eq!(topmost_drawn(&doc, 20.0, 20.0, |n| n != over[0]), Some(under));
 	}
 
 	/// Layered stacking contexts with overflow clipping, `clip-path`,

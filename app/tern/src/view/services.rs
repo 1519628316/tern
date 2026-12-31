@@ -85,8 +85,6 @@ pub(crate) enum Capability {
 	Workplane,
 	#[cfg(desktop)]
 	Prefs,
-	#[cfg(desktop)]
-	Passwords,
 	#[cfg(wasm)]
 	Fonts,
 	#[cfg(wasm)]
@@ -464,8 +462,6 @@ pub(super) fn session(app: &mut Tern) {
 		}
 	});
 	after_views(app, stage, &[Session], session_news);
-	#[cfg(desktop)]
-	app.subscribe_tracked(window, &[Capability::Passwords], super::password::sync);
 	#[cfg(native)]
 	{
 		crate::caps::window::install(app);
@@ -540,10 +536,6 @@ fn session_news(app: &mut Tern) {
 		app.render_heard();
 	} else if polled == Polled::Screens {
 		app.wakes.screens_stale = true;
-		// The views catch up in the next frame, and a window out of sight may
-		// get none.
-		#[cfg(desktop)]
-		super::password::sync(app);
 	} else {
 		// A password prompt transition alone need not cause either render.
 		super::secure::sync(app);

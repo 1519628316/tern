@@ -178,15 +178,15 @@ notifications; see [Remote Hosts and Phones](remote.md#phones-and-tablets).
 instead while you are in Tern, for the same agents, unless you are already
 in their pane.
 
-**Password needed** there (off by default) posts a system notification when a
-shell command, such as an install that reaches `sudo`, has run for at least
-five seconds and has waited two seconds for a password while Tern is in the
-background. Tern goes by the terminal hiding what is typed, which it never
-reads, and by a prompt that ends in a colon. It needs [shell
-integration](terminal.md) and stays quiet for muted tabs and for hosts you
-quieted with their bell in Settings › Hosts. A prompt inside an SSH or tmux
-session, or in a window of its own, goes unnoticed, and so does any in a pane
-that runs on Windows.
+**Password needed** there (on by default) has a command that stops to ask
+for a password, such as an install that reaches `sudo`, call for you the way
+a waiting agent does: a card at the top right, a mark on its tab and, while
+you are elsewhere, a system notification. It does so once the prompt has
+rested for two seconds without you in its pane. Tern goes by the terminal
+hiding what is typed, which it never reads, and by a prompt that ends in a
+colon. Muted tabs stay quiet. A prompt inside an SSH or tmux session goes
+unnoticed, and so does any in a pane that runs on Windows. A phone hears of
+one while Tern is open there; it is not pushed to a closed app.
 
 On macOS, turn on Settings › Agents › Notifications › Dock badge to count
 panes with unread requests for input, finished turns or failed turns across

@@ -325,24 +325,21 @@ fn a_prompt_in_a_block_is_the_one_the_program_rests_at() {
 	let (mut s, _) = lensed(20, 6, 100);
 	s.set_surface_clock(1000);
 	s.feed(run("ls").as_bytes());
-	assert!(s.capturing().is_some());
+	assert!(block(&s).is_some());
 	s.feed(b"==> Installing\r\n");
 	assert!(!s.after_prompt());
 	s.set_surface_clock(1300);
 	s.feed(b"[sudo] password for me: ");
 	assert!(s.after_prompt());
-	assert_eq!(s.captured_line().as_deref(), Some("[sudo] password for me:"), "its rows joined");
-	// The next one reads the same, and the view the tick holds back has only
-	// the first.
+	// The next one reads the same.
 	let printed = s.printed();
 	s.feed(b"\r\n[sudo] password for me: ");
 	assert!(s.after_prompt());
 	assert_ne!(s.printed(), printed);
-	assert_eq!(s.captured_line(), None);
 	// Going back to the grid, it is still that prompt.
 	let printed = s.printed();
 	s.feed(b"\x1b[6n");
-	assert!(s.capturing().is_none() && block(&s).is_none());
+	assert!(block(&s).is_none());
 	assert!(s.after_prompt());
 	assert_eq!(s.printed(), printed);
 }

@@ -46,17 +46,13 @@
 
 use stencil_i18n::tr;
 use stencil_term::{Document, Kind, Node, surface::Derived};
-use stencil_ui::{
-	Document as UiDocument, EventKind, NodeId, NodeKind, Tag, TextPos,
-	css::{Keyword, Property},
-	gfx,
-};
+use stencil_ui::{Document as UiDocument, EventKind, NodeId, Tag};
 use tern_icons::Icon;
 
 use crate::{
 	clock::{self, Format},
 	icons,
-	kinds::{chips, term},
+	kinds::chips,
 	props::Props,
 	view::{self, Cx, LocalKey, Mounted, Pass, State, local_key},
 };
@@ -228,74 +224,6 @@ pub(crate) fn shown_native<'n>(
 ) -> Option<&'n str> {
 	let (_, native) = parts(doc, node);
 	native.filter(|_| !shows_raw(st, &local_key(node), native, native_output))
-}
-
-/// Where block `node` draws the end of its running command's output: the
-/// element it is in and the viewport rect of its cell.
-///
-/// In raw output that is the cell the program's cursor is on. In the native
-/// view it is the last character of `line`, the line the program is at, while
-/// that is the last text the view shows: many a lens leaves such a line out,
-/// and one above other text is an older one.
-pub(crate) fn output_end(
-	st: &State,
-	ui: &UiDocument,
-	doc: &Document,
-	node: &Node,
-	native_output: bool,
-	line: Option<&str>,
-) -> Option<(NodeId, gfx::Rect)> {
-	let (raw, native) = parts(doc, node);
-	if shows_raw(st, &local_key(node), native, native_output) {
-		return term::cursor(ui, st.nodes.get(raw?)?);
-	}
-	// What of the line is still to be found, from its end back, and the text
-	// node and byte it ends at.
-	let mut rest = line.filter(|line| !line.is_empty())?;
-	let mut end = None;
-	let mut stack = vec![st.nodes.get(native?)?.el];
-	while let Some(el) = stack.pop() {
-		let drawn = ui.node(el);
-		if drawn.pseudo.is_some() {
-			continue;
-		}
-		let NodeKind::Text(text) = &drawn.kind else {
-			if drawn.style().computed.is(Property::Display, Keyword::None) {
-				continue;
-			}
-			// A virtual list scrolled away from its end has other rows.
-			if ui.mounted_items(el).end < ui.items_len(el) {
-				return None;
-			}
-			if ui.has_class(el, "tv-mini") {
-				// The program's own output after a build's (`cargo run`).
-				let id = ui
-					.inclusive_ancestors(el)
-					.find_map(|n| ui.attr(n, "data-id")?.text())?;
-				let last = doc.get(&id)?.text().lines().next_back()?;
-				return term::cursor(ui, st.nodes.get(&*id)?)
-					.filter(|_| end.is_none() && last.trim() == rest);
-			}
-			stack.extend(ui.children(el));
-			continue;
-		};
-		let text: &str = text;
-		let text = if end.is_none() { text.trim_end() } else { text };
-		if text.is_empty() {
-			continue;
-		}
-		let (last, to) = *end.get_or_insert((el, text.len()));
-		if text.trim_start() != rest {
-			rest = rest.strip_suffix(text)?;
-			continue;
-		}
-		let from = to - line?.chars().next_back()?.len_utf8();
-		let cell = *ui
-			.text_rects(TextPos::new(ui, last, from), TextPos::new(ui, last, to))
-			.last()?;
-		return Some((ui.parent(last)?, cell));
-	}
-	None
 }
 
 /// Mounts the toolbar, body and foot, and hooks the toolbar's buttons.

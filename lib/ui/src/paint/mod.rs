@@ -93,7 +93,7 @@ pub use self::{
 	background::stops as gradient_stops,
 	convert::radii,
 	geometry::{to_parent, to_viewport},
-	hit::{Hits, hits, topmost_drawn},
+	hit::{Hits, hits},
 	masks::MaskCache,
 	url_image::{ImageLimits, UrlLoader, UrlResource, decode_image_url},
 };

@@ -101,9 +101,11 @@ impl<'a> Source<'a> {
 				let blocked = in_state(State::Blocked);
 				blocked.is_some_and(Records::reported) || {
 					// A program that reports no status waits by its
-					// notification. Progress (OSC 9;4) that only paused asks
-					// nothing of you.
-					notice = unseen(Kind::Waiting).map(|e| e.detail.as_str());
+					// notification, or as it asks for a password. Progress (OSC
+					// 9;4) that only paused asks nothing of you.
+					notice = unseen(Kind::Waiting)
+						.or_else(|| unseen(Kind::PasswordWait))
+						.map(|e| e.detail.as_str());
 					notice.is_some() || blocked.is_none()
 				}
 			},

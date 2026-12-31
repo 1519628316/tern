@@ -1116,13 +1116,6 @@ impl Session {
 		self.settings.quiet_hosts.iter().any(|q| q == address)
 	}
 
-	/// Whether pane `pane` runs on a remote host whose notices are quieted.
-	pub fn pane_host_quiet(&self, pane: u64) -> bool {
-		self
-			.host(host_of(pane))
-			.is_some_and(|h| !h.is_local() && self.host_quiet(h.address()))
-	}
-
 	/// Quiets remote host `address`'s notices (`quiet`) or lets them show
 	/// again, and saves the settings.
 	pub fn set_host_quiet(&mut self, address: &str, quiet: bool) {

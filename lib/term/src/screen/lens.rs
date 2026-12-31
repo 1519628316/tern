@@ -55,9 +55,6 @@ pub(super) struct Capture {
 	dirty:   bool,
 	/// The surface clock at the last view.
 	viewed:  Option<u64>,
-	/// The lens had a view when last asked: the block's native view is its
-	/// own, not one the host put in ([`Screen::set_lens_view`]).
-	shown:   bool,
 	/// What the anchor row replaced; `None` for a capture resumed from a
 	/// snapshot or shadowing a `ConPTY` screen whose grid rows remain intact.
 	undo:    Option<Anchored>,
@@ -95,7 +92,6 @@ impl Capture {
 			printed: false,
 			dirty: false,
 			viewed: None,
-			shown: false,
 			undo,
 			shadow,
 		}
@@ -511,52 +507,6 @@ impl Screen {
 		}
 	}
 
-	/// The block the running command's output is diverted into; `None` while
-	/// it goes to the grid.
-	#[must_use]
-	pub fn capturing(&self) -> Option<SurfaceId> {
-		self
-			.shell
-			.lens
-			.as_deref()
-			.filter(|cap| !cap.shadow)
-			.map(|cap| cap.key)
-	}
-
-	/// The line the running command is at in the block its output is diverted
-	/// into ([`Screen::capturing`]), up to its cursor and trimmed.
-	///
-	/// `None` while the block's native view is not of all the output, so a line
-	/// that reads the same there may be an older one: a view the tick holds
-	/// back ([`LENS_TICK`]), or one the host puts in when it has it.
-	#[must_use]
-	pub fn captured_line(&self) -> Option<String> {
-		let cap = self
-			.shell
-			.lens
-			.as_deref()
-			.filter(|cap| !cap.shadow && cap.shown && !cap.dirty)?;
-		let (grid, cursor) = (&cap.scratch.grid, &cap.scratch.cursor);
-		let first = (0..cursor.row)
-			.rev()
-			.take_while(|&row| grid[row].wrapped)
-			.last()
-			.unwrap_or(cursor.row);
-		let mut text = String::new();
-		for (row, line) in (first..).zip(grid.range(first..=cursor.row)) {
-			let cols = line.cells().len();
-			let end = if row == cursor.row {
-				cols.min(cursor.col + usize::from(cursor.wrap_pending))
-			} else {
-				cols
-			};
-			for col in 0..end {
-				line.push_text(col, &mut text);
-			}
-		}
-		Some(text.trim().to_owned())
-	}
-
 	/// Updates a `ConPTY` shadow capture's covered row count after output
 	/// reached the main grid, aborting if the command entered the alternate
 	/// screen, erased its anchor or moved the cursor above its anchor.
@@ -752,14 +702,11 @@ impl Screen {
 				cap.viewed = Some(now);
 				let tail = cap.tail();
 				cap.lens.tail(tail);
-				if cap.lens.dirty() {
-					let view = cap.lens.view();
-					cap.shown = view.is_some();
-					if view.is_some()
-						&& let Some(surface) = self.tsp.surfaces.get(cap.key)
-					{
-						native_ops(&surface.doc, view, &mut ops);
-					}
+				if cap.lens.dirty()
+					&& let Some(view) = cap.lens.view()
+					&& let Some(surface) = self.tsp.surfaces.get(cap.key)
+				{
+					native_ops(&surface.doc, Some(view), &mut ops);
 				}
 			}
 		}

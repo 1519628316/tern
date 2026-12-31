@@ -1,10 +1,10 @@
 //! The Agents page: Default (what agent blocks run, where they open),
 //! Notifications (which agent events post a system notification while Tern
-//! is in the background, on a desktop whether an agent waiting on you comes
-//! to the middle of the window and whether a shell command asking for a
-//! password posts one, and on a phone whether they reach it while Tern is
-//! closed and whether the Lock Screen shows what the agents do), Hibernation
-//! (when idle panes' programs sleep to free memory and how they wake);
+//! is in the background, whether a command asking for a password calls for
+//! you too, on a desktop whether an agent waiting on you comes to the middle
+//! of the window, and on a phone whether they reach it while Tern is closed
+//! and whether the Lock Screen shows what the agents do), Hibernation (when
+//! idle panes' programs sleep to free memory and how they wake);
 //! on desktop also ACP chats (typed agent CLIs open as ACP chats, Claude's
 //! thinking), a group per built-in agent (its CLI and adapter, whether it
 //! opens as one and uses its own file and terminal tools), Custom agents
@@ -630,9 +630,9 @@ fn waking(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel, sec
 /// Notifications: which agent events post a system notification while Tern
 /// is not the active app ([`crate::view::notices`]), and outside the phone
 /// shell whether macOS shows a Dock badge, whether they play a sound while
-/// Tern is active, whether an agent waiting on you comes to the middle of
-/// the window ([`crate::view::summon`]) and whether a shell command asking
-/// for a password posts one ([`crate::view::password`]).
+/// Tern is active, and whether an agent waiting on you comes to the middle
+/// of the window ([`crate::view::summon`]). Between them, whether a command
+/// asking for a password waits on you as an agent does.
 fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	let sec = section(doc, prefs, &stencil_i18n::tr!("prefs.agents.notifications"));
 	switch(
@@ -667,6 +667,18 @@ fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMod
 		|s| s.agents.notify_turn_finished,
 		|s, v| s.agents.notify_turn_finished = v,
 	);
+	if cfg!(native) {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.agents.password"),
+			&stencil_i18n::tr!("prefs.agents.password_detail"),
+			|s| s.agents.notify_password,
+			|s, v| s.agents.notify_password = v,
+		);
+	}
 	if cfg!(target_os = "macos") && !model.phone {
 		switch(
 			doc,
@@ -690,18 +702,6 @@ fn notifications(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsMod
 			&stencil_i18n::tr!("prefs.agents.sound_in_front_detail"),
 			|s| s.agents.sound_in_front,
 			|s, v| s.agents.sound_in_front = v,
-		);
-	}
-	if cfg!(desktop) && !model.phone {
-		switch(
-			doc,
-			prefs,
-			model,
-			sec,
-			&stencil_i18n::tr!("prefs.agents.password"),
-			&stencil_i18n::tr!("prefs.agents.password_detail"),
-			|s| s.agents.notify_password,
-			|s, v| s.agents.notify_password = v,
 		);
 	}
 	#[cfg(native)]

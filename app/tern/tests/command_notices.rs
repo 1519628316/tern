@@ -1,12 +1,12 @@
-//! A shell command posts a system notification while it waits for a password,
-//! when the user asked for it and is elsewhere.
+//! A shell command calls for you while it waits for a password and you are
+//! elsewhere: by a system notification, taken back once it is answered.
 #![cfg(unix)]
 
 use std::{fs, os::unix::fs::PermissionsExt as _, path::Path, thread, time::Duration};
 
 use serde_json::Value;
 use stencil_harness::{Session, Viewport};
-use tern::{settings::agents::AgentSettings, view::Tern};
+use tern::view::Tern;
 
 /// A window in the background whose pane runs a script in a shell's place,
 /// which goes on as the test makes the files it waits for.
@@ -16,7 +16,7 @@ struct Away<'a> {
 }
 
 impl<'a> Away<'a> {
-	fn open(name: &str, dir: &'a Path, script: &str, agents: AgentSettings) -> Self {
+	fn open(name: &str, dir: &'a Path, script: &str) -> Self {
 		let shell = dir.join("shell");
 		let until =
 			format!("until_file() {{ until [ -e '{}'/$1 ]; do sleep 0.02; done; }}", dir.display());
@@ -39,7 +39,6 @@ impl<'a> Away<'a> {
 			.to_str()
 			.expect("test path")
 			.clone_into(&mut settings.shell);
-		settings.agents = agents;
 		let mut window = Self { session, dir };
 		window.run("ready");
 		window.run("tab new");
@@ -82,14 +81,13 @@ impl<'a> Away<'a> {
 			.is_some_and(|pane| pane.commands.running.is_some())
 	}
 
-	/// The titles and bodies of the notifications shown.
+	/// What the notifications shown say.
 	fn shown(&mut self) -> Vec<String> {
 		let system = self.run("system").expect("an answer");
 		let posted = system["notifications"].as_array().expect("a list");
-		let text = |n: &Value, key: &str| n[key].as_str().expect("text").to_owned();
 		posted
 			.iter()
-			.map(|n| format!("{}: {}", text(n, "title"), text(n, "body")))
+			.map(|n| n["body"].as_str().expect("text").to_owned())
 			.collect()
 	}
 }
@@ -104,8 +102,7 @@ until_file answer
 stty echo
 printf '\r\ninstalled\r\n'";
 	let dir = tempfile::tempdir().expect("a folder");
-	let agents = AgentSettings { notify_password: true, ..AgentSettings::default() };
-	let mut window = Away::open("password-notices", dir.path(), INSTALL, agents);
+	let mut window = Away::open("password-notices", dir.path(), INSTALL);
 	window.run("wait 6000");
 	assert!(window.shown().is_empty(), "it works");
 	window.go("ask");
@@ -113,7 +110,7 @@ printf '\r\ninstalled\r\n'";
 		window.run("wait 100");
 		!window.shown().is_empty()
 	});
-	assert_eq!(window.shown(), ["install: Waiting for a password"]);
+	assert_eq!(window.shown(), ["Waiting for a password"]);
 	window.go("answer");
 	window.until("it was answered", |window| window.shown().is_empty());
 }

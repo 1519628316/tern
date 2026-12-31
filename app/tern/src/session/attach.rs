@@ -1514,7 +1514,7 @@ impl Session {
 	/// Adopts host `host`'s attached daemon: ids from its block, the
 	/// identity it reported, and its saved structure (else a fresh default
 	/// session there).
-	pub(crate) fn attach_host(&mut self, host: HostId, client: Client, welcome: Welcome) {
+	pub(super) fn attach_host(&mut self, host: HostId, client: Client, welcome: Welcome) {
 		self.join_host(host, client, welcome, false, None);
 	}
 
@@ -4485,8 +4485,8 @@ impl Session {
 
 	/// Whether pane `id`'s program waits for a password; `None` while that is
 	/// unknown: the link to its daemon dropped, which has yet to say so again.
-	#[cfg(desktop)]
-	pub fn password_input(&self, id: u64) -> Option<bool> {
+	#[cfg(native)]
+	pub(super) fn password_input(&self, id: u64) -> Option<bool> {
 		let Some(pane) = self.pane(id).filter(|p| p.exited.is_none()) else {
 			return Some(false);
 		};

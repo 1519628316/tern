@@ -1,12 +1,11 @@
 //! System notifications for what calls for you while Tern is in the
 //! background.
 //!
-//! A program in a pane starting to wait on you (an agent blocked or asking;
-//! Settings › Agents › Notifications › Needs attention,
-//! `agents.notify_needs_attention`, on by default) and, when asked for, one
+//! A program in a pane starting to wait on you (an agent blocked or asking, a
+//! command that stopped to ask for a password; Settings › Agents ›
+//! Notifications › Needs attention, `agents.notify_needs_attention`, on by
+//! default) and, when asked for, one
 //! saying its turn ended (Turn finished, `agents.notify_turn_finished`).
-//! A shell command that waits for a password posts apart from the inbox
-//! (`super::password`).
 //!
 //! They follow the needs-attention inbox ([`crate::inbox`]): an entry
 //! recorded while none of Tern's windows is the key window posts one through
@@ -82,7 +81,7 @@ use super::{
 };
 use crate::{
 	attention::{self, Answer, Prompt},
-	inbox::{Entry, notice_body, without_icons},
+	inbox::{Entry, Kind, notice_body, without_icons},
 	session::{
 		Alert, Session,
 		hosts::{Host, HostId, HostState, host_of},
@@ -116,10 +115,6 @@ impl Pushes {
 
 /// What a pane's notification id starts with (`pane:12`).
 const PREFIX: &str = "pane:";
-/// What the id of one about a pane's password prompt starts with
-/// (`password:12`, `super::password`): apart from the pane's other one, whose
-/// inbox entry has its own life.
-pub(super) const PASSWORD_PREFIX: &str = "password:";
 /// What a plugin's notification id starts with (`plugin:<plugin>:<id>`).
 #[cfg(native)]
 const PLUGIN_PREFIX: &str = "plugin:";
@@ -400,8 +395,12 @@ fn due(
 	pushed: &[(HostId, Pushes)],
 	posted: &mut HashMap<u64, Posted>,
 ) -> Vec<Notification> {
-	let pushes = |pane: u64| {
-		let host = host_of(pane);
+	let pushes = |e: &Entry| {
+		// A host pushes what its programs say, not that one asks for a password.
+		if e.kind() == Kind::PasswordWait {
+			return Pushes::default();
+		}
+		let host = host_of(e.pane);
 		pushed
 			.iter()
 			.find(|(of, _)| *of == host)
@@ -411,7 +410,7 @@ fn due(
 		.entries()
 		.iter()
 		.rev()
-		.filter(|e| e.seq >= from && posts_here(e.alert, active, &s.settings.agents, pushes(e.pane)))
+		.filter(|e| e.seq >= from && posts_here(e.alert, active, &s.settings.agents, pushes(e)))
 		.filter_map(|e| Some((e, notification(s, e)?)))
 		.filter_map(|(e, n)| {
 			let repeat = posted
@@ -440,7 +439,7 @@ fn news(s: &Session, from: u64, heard: &mut HashMap<u64, String>) -> bool {
 		let Some(row) = Row::of(s, e) else {
 			continue;
 		};
-		let body = notice_body(row.alert, &row.label, &row.detail);
+		let body = body(e, &row);
 		if heard.get(&e.first) != Some(&body) {
 			heard.insert(e.first, body);
 			news = true;
@@ -547,11 +546,26 @@ pub fn take_raise(app: &mut Tern) -> bool {
 	std::mem::take(&mut app.notices.raise)
 }
 
+/// What a notification says of entry `e`, shown as `row`: of a password
+/// prompt its line alone, which says already that it waits.
+fn body(e: &Entry, row: &Row) -> String {
+	if e.kind() == Kind::PasswordWait {
+		row.detail.clone()
+	} else {
+		notice_body(row.alert, &row.label, &row.detail)
+	}
+}
+
 /// The notification for entry `e`; `None` once its pane is gone.
 fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 	let row = Row::of(s, e)?;
-	let body = notice_body(row.alert, &row.label, &row.detail);
-	let session = session_name(s, row.pane);
+	let body = body(e, &row);
+	let session = s
+		.pane_tab(row.pane)
+		.map(|t| t.space)
+		.filter(|&space| space != s.space)
+		.and_then(|space| s.space_of(space))
+		.map(|sp| without_icons(sp.name.clone()));
 	let actions = approval(s, row.pane).map_or_default(|a| a.actions());
 	Some(Notification {
 		id: id(row.pane),
@@ -562,15 +576,6 @@ fn notification(s: &Session, e: &Entry) -> Option<Notification> {
 		channel: Some(channel(row.alert)),
 		..Notification::default()
 	})
-}
-
-/// The name of pane `pane`'s session, when it is not the one in front.
-pub(super) fn session_name(s: &Session, pane: u64) -> Option<String> {
-	s.pane_tab(pane)
-		.map(|t| t.space)
-		.filter(|&space| space != s.space)
-		.and_then(|space| s.space_of(space))
-		.map(|sp| without_icons(sp.name.clone()))
 }
 
 impl Answer {
@@ -649,10 +654,7 @@ fn id(pane: u64) -> String {
 
 /// The pane notification `id` is about.
 fn pane_of(id: &str) -> Option<u64> {
-	id.strip_prefix(PREFIX)
-		.or_else(|| id.strip_prefix(PASSWORD_PREFIX))?
-		.parse()
-		.ok()
+	id.strip_prefix(PREFIX)?.parse().ok()
 }
 
 #[cfg(test)]

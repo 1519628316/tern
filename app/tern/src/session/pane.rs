@@ -1338,6 +1338,9 @@ pub struct PaneSignals {
 	/// Its program said so itself (OSC 7501) when it last failed out of
 	/// sight, not its progress alone (OSC 9;4): what lets its tab say it.
 	pub said_failed:    bool,
+	/// The password prompt its program rests at ([`password`]).
+	#[cfg(native)]
+	pub(super) password: Option<password::Prompt>,
 	/// The status records the poll last read for the tab's line
 	/// ([`Records::revision`]), while [`Settings::tab_activity`] shows it.
 	pub(super) records: u64,
@@ -1519,6 +1522,8 @@ impl Pane {
 				since:        None,
 				progress:     None,
 				said_failed:  false,
+				#[cfg(native)]
+				password:     None,
 				records:      0,
 				line:         0,
 				status:       AttentionState::Idle,
@@ -1645,6 +1650,19 @@ impl Pane {
 	/// mid-work. The view gives it the edge glow (stage.css `.tn-glow`).
 	pub fn carly_working(&self) -> bool {
 		self.agent.carly_turn && self.agent.prompt.is_none() && self.working()
+	}
+
+	/// Whether its program stopped to ask for a password that nobody saw it
+	/// ask for or answered yet (`agents.notify_password`).
+	pub const fn awaits_password(&self) -> bool {
+		#[cfg(native)]
+		{
+			matches!(self.signals.password, Some(prompt) if prompt.waits())
+		}
+		#[cfg(wasm)]
+		{
+			false
+		}
 	}
 
 	/// Whether it is an agent, however it started: an agent block (it runs

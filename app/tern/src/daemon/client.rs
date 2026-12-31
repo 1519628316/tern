@@ -1907,7 +1907,7 @@ impl Client {
 	/// Whether pane `pane`'s program waits for a password; `None` while its
 	/// mirror is not in sync or the daemon has yet to say so on this
 	/// connection.
-	#[cfg(desktop)]
+	#[cfg(native)]
 	pub fn password_input(&self, pane: u64) -> Option<bool> {
 		let panes = self.shared.panes.lock();
 		if panes.pull.in_sync(pane) {
@@ -1986,31 +1986,6 @@ impl Client {
 		} else {
 			self.shared.end_pending("the connection dropped");
 		}
-	}
-
-	/// Drops the link to the daemon, which it goes on trying to reach
-	/// (window tests).
-	#[cfg(all(test, desktop))]
-	pub(crate) fn drop_link(&self) {
-		self.shared.end_pending("the connection dropped");
-		self
-			.shared
-			.push(Update::Link(LinkState::Reconnecting { attempt: 1, error: String::new() }));
-	}
-
-	/// Reaches the daemon again after [`Self::drop_link`] (window tests).
-	#[cfg(all(test, desktop))]
-	pub(crate) fn restore_link(&self) {
-		self.shared.welcomed(2, wire::VERSION, None);
-		self.shared.reconnected();
-		self.shared.push(Update::Link(LinkState::Connected));
-	}
-
-	/// Gives the link up (window tests).
-	#[cfg(all(test, desktop))]
-	pub(crate) fn lose_link(&self) {
-		self.shared.end_pending("the connection dropped");
-		self.shared.push(Update::Lost);
 	}
 
 	/// Closes this window for good, not as the app quits: unless another

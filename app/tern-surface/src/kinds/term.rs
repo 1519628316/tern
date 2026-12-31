@@ -39,7 +39,6 @@ use stencil_termview::mini::Mini;
 use stencil_ui::{
 	Document, EventKind, NodeId, Tag,
 	css::{Length, Property as P},
-	gfx,
 };
 use tern_icons::Icon;
 
@@ -493,13 +492,6 @@ pub fn fit(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 		panel.fit(cx.ui, opened, zoom, cx.env.tab_width, t.fed.as_bytes());
 	}
 	t.fold = fold;
-}
-
-/// The mini terminal of drawn `ansi` or `rows` block `m`, and the viewport
-/// rect of the cell its output left the cursor on ([`Mini::cursor_rect`]).
-pub fn cursor(ui: &Document, m: &Mounted) -> Option<(NodeId, gfx::Rect)> {
-	let mini = &m.get::<Term>()?.panel.as_ref()?.mini;
-	Some((mini.root(), mini.cursor_rect(ui)?))
 }
 
 /// Paints the output window after all sibling blocks applied their geometry.

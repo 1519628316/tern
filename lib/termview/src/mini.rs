@@ -37,7 +37,7 @@ use std::{cell::RefCell, num::NonZeroU8, rc::Rc};
 use stencil_math::Size;
 use stencil_term::{CellUrl, Config, Run, Screen, SelectionMode};
 use stencil_ui::{
-	Document, InlineStyle, NodeId, PaintedText, PxRect, Tag,
+	Document, InlineStyle, NodeId, PaintedText, Tag,
 	css::{Length, Property as P},
 	gfx,
 };
@@ -416,24 +416,6 @@ impl Mini {
 		} else {
 			Some(OutputPaths { first: path(token?), fallback: None })
 		}
-	}
-
-	/// The last layout's viewport rectangle of the cell the output left the
-	/// cursor on; `None` while the painted window ([`Mini::show`]) lacks its
-	/// line or the latest output.
-	pub fn cursor_rect(&self, doc: &Document) -> Option<gfx::Rect> {
-		let inner = self.inner.borrow();
-		let m = inner.metrics()?;
-		let (row, col) = inner.screen.cursor_cell_range();
-		let line = inner.screen.history_len() + usize::try_from(row).ok()?;
-		let (first, count) = inner.window;
-		let at = line
-			.checked_sub(first)
-			.filter(|&at| at < count && !inner.stale)?;
-		#[expect(clippy::cast_precision_loss, reason = "line counts far below 2^24")]
-		let top = at as f32 * m.h;
-		let rect = PxRect::new(gfx::Rect::new(f32::from(col) * m.w, top, m.w, m.h));
-		Some(doc.map_box_rect(inner.rows_el, rect).raw())
 	}
 }
 

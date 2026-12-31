@@ -102,6 +102,4 @@ pub fn sync(app: &mut Tern) {
 		}
 		ui.toggle_class(root, "secure", badge && focus == Some(id));
 	}
-	#[cfg(desktop)]
-	super::password::sync(app);
 }

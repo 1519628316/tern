@@ -97,10 +97,6 @@ struct Registry {
 	keys:       BTreeSet<String>,
 	/// The open windows' slots and wakes.
 	open:       Vec<(u64, stencil_thread::Wake)>,
-	/// What has each open window look at its password prompts again
-	/// ([`super::password`]), as Tern became the active app or no longer is.
-	#[cfg(desktop)]
-	prompts:    Vec<(u64, stencil_thread::Wake)>,
 	/// Each window's nonzero count of panes with unread agent activity.
 	#[cfg(any(target_os = "macos", test))]
 	unread:     BTreeMap<u64, usize>,
@@ -330,11 +326,8 @@ impl Drop for Slot {
 				let mut r = registry.borrow_mut();
 				let held = r.holder() == Some(id);
 				r.closed(id);
-				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
 				if r.focused == Some(id) {
 					r.focused = None;
-					#[cfg(desktop)]
-					takeover.extend(r.prompts.iter().map(|(_, wake)| wake.clone()));
 				}
 				if r.main == Some(id) {
 					r.main = None;
@@ -342,6 +335,7 @@ impl Drop for Slot {
 				if r.quick.window == QuickWindow::Open(id) {
 					r.quick.window = QuickWindow::Closed;
 				}
+				let mut takeover: Vec<stencil_thread::Wake> = Vec::new();
 				#[cfg(any(target_os = "macos", test))]
 				if r.unread.remove(&id).is_some() && r.badged != 0 {
 					takeover.extend(r.open.first().map(|(_, wake)| wake.clone()));
@@ -434,8 +428,6 @@ impl Registry {
 	/// free again unless another open window shows it.
 	fn closed(&mut self, slot: u64) {
 		self.open.retain(|(open, _)| *open != slot);
-		#[cfg(desktop)]
-		self.prompts.retain(|(open, _)| *open != slot);
 		self.titles.remove(&slot);
 		self.opened_for.remove(&slot);
 		if let Some(key) = self.open_keys.remove(&slot)
@@ -515,8 +507,6 @@ impl Registry {
 pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 	let key = app.session.window_key().to_owned();
 	let quick = app.is_quick();
-	#[cfg(desktop)]
-	let prompts = app.service_wake(super::services::Capability::Passwords);
 	let id = REGISTRY.with_borrow_mut(|r| {
 		r.keys.insert(key.clone());
 		r.next += 1;
@@ -534,8 +524,6 @@ pub fn attach(app: &mut Tern, wake: stencil_thread::Wake) {
 			.extend(arrived.into_iter().map(|handoff| (id, handoff)));
 		r.open_keys.insert(id, key);
 		r.open.push((id, wake));
-		#[cfg(desktop)]
-		r.prompts.push((id, prompts));
 		if quick {
 			r.quick.window = QuickWindow::Open(id);
 		}
@@ -655,8 +643,11 @@ fn dock_badge(app: &Tern) -> Option<usize> {
 	let mut panes = smallvec::SmallVec::<[u64; 8]>::new();
 	if enabled {
 		panes.extend(app.session.inbox.entries().iter().filter_map(|entry| {
-			matches!(entry.kind(), Kind::StatusWait | Kind::Finished | Kind::Failed)
-				.then_some(entry.pane)
+			matches!(
+				entry.kind(),
+				Kind::StatusWait | Kind::PasswordWait | Kind::Finished | Kind::Failed
+			)
+			.then_some(entry.pane)
 		}));
 		panes.sort_unstable();
 		panes.dedup();
@@ -804,14 +795,10 @@ pub fn wake_all() {
 /// Window `app` gained or lost focus (the global hotkey hides Tern while
 /// one of its windows has it; a pane the quick terminal hands over opens
 /// in the other window focused last).
-///
-/// The other windows' password prompts go by whether any has it.
 pub fn focus(app: &mut Tern, focused: bool) {
 	let Some(id) = slot_of(app) else {
 		return;
 	};
-	#[cfg(desktop)]
-	let was = REGISTRY.with_borrow(|r| r.focused.is_some());
 	REGISTRY.with_borrow_mut(|r| {
 		if focused {
 			r.focused = Some(id);
@@ -822,17 +809,6 @@ pub fn focus(app: &mut Tern, focused: bool) {
 			r.focused = None;
 		}
 	});
-	#[cfg(desktop)]
-	if app.session.settings.agents.notify_password {
-		let others: Vec<stencil_thread::Wake> = REGISTRY.with_borrow(|r| {
-			let changed = r.focused.is_some() != was;
-			let others = r.prompts.iter().filter(|(slot, _)| changed && *slot != id);
-			others.map(|(_, wake)| wake.clone()).collect()
-		});
-		for wake in others {
-			wake.wake();
-		}
-	}
 }
 
 /// Global shortcut `accelerator` was pressed: false for a shortcut window
@@ -1725,7 +1701,7 @@ mod tests {
 		assert_eq!(dock_badge(&app), None, "off by default");
 		app.session.settings.agents.dock_badge = true;
 		assert_eq!(dock_badge(&app), Some(2), "each unread pane counts once");
-		app.session.resolve_status_wait(first);
+		app.session.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), None, "the first pane still has an unread turn");
 		let finished = app
 			.session
@@ -1742,7 +1718,7 @@ mod tests {
 		assert_eq!(dock_badge(&app), Some(0), "reading clears the last unread turn");
 		app.session.record_status_wait(first, None);
 		assert_eq!(dock_badge(&app), Some(1));
-		app.session.resolve_status_wait(first);
+		app.session.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), Some(0), "resolving the only request clears the badge");
 	}
 

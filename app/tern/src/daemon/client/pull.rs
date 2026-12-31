@@ -589,7 +589,7 @@ impl Pull {
 
 	/// Whether the daemon listed the panes it runs on this connection, and
 	/// pane `pane` is none of them.
-	#[cfg(desktop)]
+	#[cfg(native)]
 	pub(super) fn lacks(&self, pane: u64) -> bool {
 		self.on && self.listed && !self.panes.contains(&pane)
 	}
