@@ -125,7 +125,8 @@ uses both on U.S. layouts and neither on others.
 **Right Option as Control**, in the same section, makes right Option act as
 Control: right Option+C interrupts a program, and right Option+A moves to
 the start of the shell's line. It overrides **Option as Alt** for that key;
-left Option is unchanged. Off by default.
+left Option is unchanged. Keys typed into a web page keep the usual Option
+behavior. Off by default.
 
 ⌘← and ⌘→ move to the start and end of the line, and ⌘⌫ deletes to the
 start, as in Terminal, in shells and other programs that read those keys.

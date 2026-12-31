@@ -750,7 +750,7 @@ define_class!(
 				precise,
 				phase: scroll_phase(event.phase()),
 				momentum: scroll_phase(event.momentumPhase()),
-				mods: modifiers(event.modifierFlags()),
+				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, scroll);
 		}
@@ -2045,7 +2045,7 @@ impl StencilView {
 			pos: self.drag_pos(info),
 			kinds,
 			allowed: drag::ops(mask),
-			mods: modifiers(NSEvent::modifierFlags_class()),
+			mods: self.modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
@@ -2065,7 +2065,7 @@ impl StencilView {
 		self.dispatch(Event::DragOver {
 			pos:     self.drag_pos(info),
 			allowed: drag::ops(mask),
-			mods:    modifiers(NSEvent::modifierFlags_class()),
+			mods:    self.modifiers(NSEvent::modifierFlags_class()),
 		});
 		target.reply()
 	}
@@ -2135,7 +2135,7 @@ impl StencilView {
 				pos: DVec2 { x: p.x, y: p.y }.as_vec2(),
 				button,
 				pointer: Pointer { pressure: 0.0, ..source.pointer },
-				mods: modifiers(NSEvent::modifierFlags_class()),
+				mods: self.modifiers(NSEvent::modifierFlags_class()),
 			});
 		}
 		self.dispatch(Event::DragEnded(drag::performed(operation)));
@@ -2438,6 +2438,17 @@ impl StencilView {
 	/// key-down the menu bar gets next.
 	pub(crate) fn hold_key(&self) {
 		self.ivars().key_held.set(self.menus_next());
+	}
+
+	/// The modifiers of `flags`, right Option taken for Control where it acts
+	/// as one, so a click or a scroll agrees with the keys.
+	fn modifiers(&self, flags: NSEventModifierFlags) -> Modifiers {
+		let iv = self.ivars();
+		modifiers(input::right_option_flags(
+			flags,
+			iv.right_option_as_control.get(),
+			iv.pc_keys.get(),
+		))
 	}
 
 	/// A converted native event only when this key uses right Option.
@@ -2976,7 +2987,7 @@ impl StencilView {
 	fn pointer_button(&self, event: &NSEvent, button: PointerButton, down: bool) {
 		let pos = self.event_pos(event);
 		let mut pointer = input::pointer(event);
-		let mods = modifiers(event.modifierFlags());
+		let mods = self.modifiers(event.modifierFlags());
 		let translated = if down {
 			let activate = self.ivars().click_activates_window.get();
 			if !activate {
@@ -3001,7 +3012,7 @@ impl StencilView {
 			let delta = Event::PointerDelta {
 				dx:   event.deltaX(),
 				dy:   event.deltaY(),
-				mods: modifiers(event.modifierFlags()),
+				mods: self.modifiers(event.modifierFlags()),
 			};
 			self.dispatch_ns(event, delta);
 			return;
@@ -3015,7 +3026,7 @@ impl StencilView {
 			pos:     self.event_pos(event),
 			pressed: NSEvent::pressedMouseButtons() & 0b111 != 0,
 			pointer: input::pointer(event),
-			mods:    modifiers(event.modifierFlags()),
+			mods:    self.modifiers(event.modifierFlags()),
 		};
 		self.dispatch_ns(event, moved);
 	}

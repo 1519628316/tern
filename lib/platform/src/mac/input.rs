@@ -261,7 +261,7 @@ pub const fn modifier_key_down(code: u16, flags: NSEventModifierFlags) -> bool {
 
 /// Effective flags with only the right Option key moved to the Control
 /// role. Physical Control/Command and left Option keep all their bits.
-fn right_option_flags(
+pub fn right_option_flags(
 	flags: NSEventModifierFlags,
 	on: bool,
 	pc_keys: bool,
@@ -318,6 +318,8 @@ pub fn modifier_event(event: &NSEvent, on: bool, pc_keys: bool) -> Event {
 /// Converts a key before both application dispatch and AppKit text input.
 /// Unrelated keys borrow their original event, with no allocation. Right
 /// Option's release is converted too, including when left Option stays held.
+/// `None` leaves the event as it came: nothing to convert, or AppKit would
+/// not build the new one.
 pub fn right_option_event(event: &NSEvent, on: bool, pc_keys: bool) -> Option<Retained<NSEvent>> {
 	if !on {
 		return None;
@@ -335,32 +337,29 @@ pub fn right_option_event(event: &NSEvent, on: bool, pc_keys: bool) -> Option<Re
 		// AppKit re-translates the physical key using the actual layout,
 		// without touching its dead-key state. Reusing the Option event's
 		// strings would leak accents and other Option characters.
-		let chars = event
-			.charactersByApplyingModifiers(flags)
-			.expect("a native key event has keyboard layout data");
+		let translated = |flags| {
+			event
+				.charactersByApplyingModifiers(flags)
+				.unwrap_or_else(|| NSString::from_str(""))
+		};
+		let chars = translated(flags);
 		let bare_flags = flags
 			& !(NSEventModifierFlags::Control
 				| NSEventModifierFlags::Command
 				| NSEventModifierFlags::Option);
-		let bare = event
-			.charactersByApplyingModifiers(bare_flags)
-			.expect("a native key event has keyboard layout data");
-		(chars, bare)
+		(chars, translated(bare_flags))
 	};
-	Some(
-		NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-			kind,
-			event.locationInWindow(),
-			flags,
-			event.timestamp(),
-			event.windowNumber(),
-			None,
-			&chars,
-			&bare,
-			!modifier && event.isARepeat(),
-			right_option_code(event.keyCode(), modifier, pc_keys),
-		)
-		.expect("AppKit can recreate a native key event"),
+	NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+		kind,
+		event.locationInWindow(),
+		flags,
+		event.timestamp(),
+		event.windowNumber(),
+		None,
+		&chars,
+		&bare,
+		!modifier && event.isARepeat(),
+		right_option_code(event.keyCode(), modifier, pc_keys),
 	)
 }
 
