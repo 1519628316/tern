@@ -366,21 +366,16 @@ pub fn utf16_len(text: &str) -> usize {
 	text.chars().map(char::len_utf16).sum()
 }
 
-/// How many characters at the end of `typed`, the text `insertText:` last
-/// committed with the caret after it, an `insertText:` replacing
-/// `replacement` (UTF-16, `NOT_FOUND` for none) takes back: the
-/// press-and-hold accent menu replaces the letter typed as the key went
-/// down. None for a range that does not end at the caret.
-pub fn typed_replaced(typed: &str, replacement: NSRange) -> usize {
+/// The suffix of the last commit covered by the UTF-16 replacement range.
+/// Only a range ending at the caret refers to that commit.
+pub fn typed_replaced(typed: &str, replacement: NSRange) -> &str {
 	if replacement.location == super::view::NOT_FOUND
 		|| replacement.length == 0
 		|| replacement.location.checked_add(replacement.length) != Some(utf16_len(typed))
 	{
-		return 0;
+		return "";
 	}
-	typed[utf16_to_byte(typed, replacement.location)..]
-		.chars()
-		.count()
+	&typed[utf16_to_byte(typed, replacement.location)..]
 }
 
 #[cfg(test)]
@@ -472,17 +467,24 @@ mod tests {
 	}
 
 	#[test]
+	fn replacement_preserves_the_exact_suffix() {
+		assert_eq!(typed_replaced("👍🏽", NSRange::new(2, 2)), "🏽");
+		assert_eq!(typed_replaced("🇧🇨", NSRange::new(2, 2)), "🇨");
+		assert_eq!(typed_replaced("🇧🇨", NSRange::new(0, 4)).chars().count(), 2);
+	}
+
+	#[test]
 	fn accent_menu_replaces_the_letter_before_the_caret() {
 		use super::super::view::NOT_FOUND;
 		// Holding `e` types it, then picking `é` replaces it.
-		assert_eq!(typed_replaced("e", NSRange::new(0, 1)), 1);
-		assert_eq!(typed_replaced("😀", NSRange::new(0, 2)), 1);
-		assert_eq!(typed_replaced("ab", NSRange::new(1, 1)), 1);
+		assert_eq!(typed_replaced("e", NSRange::new(0, 1)), "e");
+		assert_eq!(typed_replaced("😀", NSRange::new(0, 2)), "😀");
+		assert_eq!(typed_replaced("ab", NSRange::new(1, 1)), "b");
 		// Plain typing, an empty range, or one not ending at the caret
 		// replace nothing.
-		assert_eq!(typed_replaced("e", NSRange::new(NOT_FOUND, 0)), 0);
-		assert_eq!(typed_replaced("e", NSRange::new(0, 0)), 0);
-		assert_eq!(typed_replaced("ab", NSRange::new(0, 1)), 0);
-		assert_eq!(typed_replaced("", NSRange::new(0, 1)), 0);
+		assert_eq!(typed_replaced("e", NSRange::new(NOT_FOUND, 0)), "");
+		assert_eq!(typed_replaced("e", NSRange::new(0, 0)), "");
+		assert_eq!(typed_replaced("ab", NSRange::new(0, 1)), "");
+		assert_eq!(typed_replaced("", NSRange::new(0, 1)), "");
 	}
 }

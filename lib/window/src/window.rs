@@ -832,6 +832,7 @@ const fn interactive(event: &Event) -> bool {
 			| Event::Key { .. }
 			| Event::KeyUnclaimed
 			| Event::Text(_)
+			| Event::ReplaceText { .. }
 			| Event::Preedit { .. }
 			| Event::Command(_)
 			| Event::DragEnter { .. }
@@ -856,6 +857,7 @@ const fn echoed(event: &Event) -> bool {
 			| Event::Key { down: true, .. }
 			| Event::KeyUnclaimed
 			| Event::Text(_)
+			| Event::ReplaceText { .. }
 			| Event::Preedit { .. }
 			| Event::Command(_)
 			| Event::SelectText { .. }

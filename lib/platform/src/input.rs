@@ -247,6 +247,14 @@ pub enum Event {
 	},
 	/// Committed text (typing or IME commit) for the focused text field.
 	Text(String),
+	/// Replace a committed suffix immediately before the caret. Return
+	/// false for clients that take Backspace keys and ordinary text.
+	ReplaceText {
+		/// Expected text before the caret.
+		suffix: String,
+		/// New committed text.
+		text:   String,
+	},
 	/// IME composition (marked) text; empty `text` ends the composition.
 	/// `cursor` is the IME's selected range as UTF-8 byte offsets into `text`.
 	Preedit {

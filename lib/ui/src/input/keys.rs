@@ -165,6 +165,27 @@ pub(super) fn text(doc: &mut Document, text: String, paste: bool) -> bool {
 	true
 }
 
+/// The last commit can start inside a grapheme in the field. Match its
+/// suffix at the actual caret, independent of grapheme boundaries.
+pub(super) fn replace_text(doc: &mut Document, suffix: &str, replacement: String) -> bool {
+	let Some(node) = focus::focused_field(doc) else {
+		return false;
+	};
+	let input = doc.node(node).input.field();
+	// A terminal forwards each commit to the PTY and clears its field.
+	// Only the program on the other end can erase that text.
+	if input.value.is_empty() {
+		return false;
+	}
+	let end = input.caret;
+	if input.anchor == end && input.value[..end].ends_with(suffix) {
+		field::replace(doc, node, end - suffix.len(), end, &replacement);
+	} else if !replacement.is_empty() {
+		return text(doc, replacement, false);
+	}
+	true
+}
+
 /// IME marked text for the focused edit context or field.
 pub(super) fn preedit(doc: &mut Document, preedit: Preedit) -> bool {
 	if let Some(node) = focus::edit_context(doc) {

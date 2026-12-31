@@ -1586,6 +1586,23 @@ fn the_window_activating_click_leaves_a_fields_caret() {
 }
 
 #[test]
+fn replacement_matches_the_committed_suffix_across_grapheme_boundaries() {
+	for (first, last, suffix, expected) in
+		[("🇦", "🇧🇨", "🇨", "🇦🇧X"), ("a", "👍🏽", "👍🏽", "aX"), ("a", "e\u{301}", "\u{301}", "aeX")]
+	{
+		let (mut app, input) = field_app();
+		send(&mut app, InputEvent::Text(first.into()), None);
+		send(&mut app, InputEvent::Text(last.into()), None);
+		let edit = InputEvent::ReplaceText { suffix: suffix.into(), text: "X".into() };
+		assert!(send(&mut app, edit, None));
+		assert_eq!(app.ui.input_value(input), expected);
+		assert_eq!(caret(&app, input), (expected.len(), expected.len()));
+		command(&mut app, EditCommand::Undo);
+		assert_eq!(app.ui.input_value(input), format!("{first}{last}"));
+	}
+}
+
+#[test]
 fn field_typing_word_motion_and_grapheme_deletion() {
 	let (mut app, input) = field_app();
 	assert!(send(&mut app, InputEvent::Text("hello world".into()), None));

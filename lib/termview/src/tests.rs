@@ -942,13 +942,7 @@ fn extended_function_keys_reach_the_program() {
 	assert!(sent.lock().ends_with(b"\x1b[57376;9u"));
 }
 
-/// A Hangul input method ends its composition on ⌃A, then passes the key on
-/// as `moveToBeginningOfParagraph:`: the program gets the syllable, then ^A.
-/// A ⌃ chord it keeps (a Japanese input method's ⌃K to katakana) sends
-/// nothing.
-#[test]
-fn a_control_chord_ending_a_composition_reaches_the_program_after_it() {
-	use stencil_ui::{EditCommand, InputEvent, Physical};
+fn apple_terminal() -> (Document, Arc<Mutex<Vec<u8>>>) {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
@@ -963,6 +957,27 @@ fn a_control_chord_ending_a_composition_reaches_the_program_after_it() {
 	});
 	let input = handle.get(&doc).unwrap().input();
 	doc.focus(input);
+	(doc, sent)
+}
+
+#[test]
+fn terminal_leaves_replacement_of_forwarded_text_to_backspace_keys() {
+	use stencil_ui::InputEvent;
+	let (mut doc, sent) = apple_terminal();
+	doc.handle_input(InputEvent::Text("🇧🇨".into()));
+	let edit = InputEvent::ReplaceText { suffix: "🇧🇨".into(), text: "X".into() };
+	assert!(!doc.handle_input(edit));
+	assert_eq!(sent.lock().as_slice(), "🇧🇨".as_bytes());
+}
+
+/// A Hangul input method ends its composition on ⌃A, then passes the key on
+/// as `moveToBeginningOfParagraph:`: the program gets the syllable, then ^A.
+/// A ⌃ chord it keeps (a Japanese input method's ⌃K to katakana) sends
+/// nothing.
+#[test]
+fn a_control_chord_ending_a_composition_reaches_the_program_after_it() {
+	use stencil_ui::{EditCommand, InputEvent, Physical};
+	let (mut doc, sent) = apple_terminal();
 	let ctrl = Modifiers { secondary: true, ..Modifiers::default() };
 	let down =
 		|key| InputEvent::KeyDown { key, mods: ctrl, repeat: false, physical: Physical::default() };

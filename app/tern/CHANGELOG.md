@@ -274,6 +274,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Opening certain SVG or XML files could cause a large memory spike
+### Fixed
+
+#### macOS
+
+- Replacing an emoji or an accented letter in a text field could delete text before it
 
 ## 1.0.8
 
