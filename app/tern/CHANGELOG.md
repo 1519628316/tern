@@ -233,6 +233,8 @@ versions (`src/changelog.rs`).
 
 - Dragging a parent folder by its name in a compact Files row moved the folder inside it instead
 ### Fixed
+- The window could freeze while Carly waited for her heartbeat checklist to load
+- The window could freeze while Carly saved scheduled task history on a slow disk
 
 - Text before the first titled Markdown tab, column or card could be missing from a copy
 ### Fixed

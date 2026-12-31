@@ -82,7 +82,7 @@ pub struct State {
 
 #[cfg(native)]
 enum FileLease {
-	Held { _lock: Lease },
+	Held { lock: Lease },
 	Retry { at: Instant, owner: bool },
 	Checking(flume::Receiver<std::io::Result<Option<Lease>>>),
 }
@@ -169,7 +169,7 @@ fn file_lease(app: &mut Tern) -> bool {
 			if let Some(schedule) = app.carly.tasks.store.borrow_mut().as_mut() {
 				schedule.recheck(app.service_wake(super::Capability::Carly));
 			}
-			(FileLease::Held { _lock: lock }, true)
+			(FileLease::Held { lock }, true)
 		},
 		Ok(None) => (FileLease::Retry { at: now + RECHECK, owner: false }, false),
 		Err(error) => {
@@ -240,9 +240,7 @@ pub struct TaskEdit {
 	pub check:  Option<String>,
 }
 
-/// Display the last valid snapshot while checking for edits. Actual mutations
-/// still read both stores synchronously before writing, including allocating
-/// ids for a Lua caller, and supersede any older check.
+/// Display the cached snapshot while checking for edits and saving changes.
 fn store(app: &Tern) -> RefMut<'_, Schedule> {
 	let tasks = &app.carly.tasks;
 	let mut slot = tasks.store.borrow_mut();
@@ -267,6 +265,11 @@ fn store(app: &Tern) -> RefMut<'_, Schedule> {
 	}
 	#[cfg(native)]
 	if let Some(store) = slot.as_mut() {
+		let lease = match &tasks.lease {
+			Some((key, FileLease::Held { lock })) if key == app.session.window_key() => Some(lock),
+			_ => None,
+		};
+		store.background_writes(lease, || app.service_wake(super::Capability::Carly));
 		if store.finish_recheck() {
 			tasks.checked.set(Some(Instant::now()));
 		} else if !store.checking()
@@ -1388,6 +1391,64 @@ mod tests {
 			window: app.session.window_key().to_owned(),
 			by:     By::User,
 			paused: false,
+		}
+	}
+
+	#[cfg(all(native, unix))]
+	#[test]
+	fn skipped_heartbeats_do_not_wait_for_schedule_io() {
+		use std::{ffi::CString, fs, io::Write as _, os::unix::ffi::OsStrExt as _};
+
+		let mut app = app();
+		let dir = tempfile::tempdir().unwrap();
+		let runs = dir.path().join("runs.json");
+		let id = TaskId(0);
+		let interval = SignedDuration::from_mins(5);
+		let mut schedule = Schedule::load(Path::new(""), &runs);
+		schedule.set_heartbeat(Some(interval));
+		*app.carly.tasks.store.get_mut() = Some(schedule);
+
+		let name = CString::new(runs.as_os_str().as_bytes()).unwrap();
+		// SAFETY: `name` is a NUL-terminated path and lives through the call.
+		assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+		let (returned, release) = flume::bounded::<()>(1);
+		let path = runs.clone();
+		let disk = stencil_thread::Builder::new("slow-carly-schedule", stencil_thread::Qos::User)
+			.spawn(move || {
+				let in_time = release.recv_timeout(Duration::from_secs(3)).is_ok();
+				let fifo = path.with_extension("fifo");
+				fs::rename(&path, &fifo).unwrap();
+				fs::write(&path, b"{}").unwrap();
+				// Release a reader already in open(), without waiting for one.
+				fs::OpenOptions::new()
+					.read(true)
+					.write(true)
+					.open(fifo)
+					.unwrap()
+					.write_all(b"{}")
+					.unwrap();
+				in_time
+			})
+			.unwrap();
+
+		super::super::apply(&mut app, tern_carly::Event::Skipped(id));
+		finished(&mut app, id, "Second outcome", None);
+		let _ = returned.send(());
+		assert!(disk.join().unwrap(), "the window waited for Carly's run history");
+
+		let deadline = Instant::now() + Duration::from_secs(3);
+		loop {
+			let schedule = store(&app);
+			let persisted = Schedule::load(Path::new(""), &runs);
+			if let [last, first] = persisted.runs(id) {
+				assert_eq!(first.outcome, Outcome::Skipped);
+				assert_eq!(last.outcome, Outcome::Said);
+				assert_eq!(schedule.runs(id), [last.clone(), first.clone()]);
+				assert_eq!(schedule.next_run(id), Some(last.at + interval));
+				break;
+			}
+			assert!(Instant::now() < deadline, "Carly's run history was not saved");
+			std::thread::sleep(Duration::from_millis(5));
 		}
 	}
 
