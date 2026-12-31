@@ -23,14 +23,14 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 use stencil_encoding::hex;
 use tokio::{
-	sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast::error::RecvError, watch},
+	sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast::error::RecvError, oneshot, watch},
 	task::{AbortHandle, JoinSet},
 	time::{Instant, sleep, sleep_until, timeout_at},
 };
 
 use super::{
 	discover,
-	mux::{Mux, UdpHandle},
+	mux::{Mux, SidecarGuard, UdpHandle},
 	portmap::{self, LeasePolicy, Mapping, Protocol},
 	probe::{self, ProbeInbox, PunchDemux, Target, attempt_tag},
 	seal::{self, EphemeralKey, KnockKey, SealError},
@@ -40,8 +40,10 @@ use super::{
 	},
 };
 use crate::{
-	NodeId,
-	direct::{Candidates, Direct, MAX_CANDIDATES, Permits},
+	Conn, NodeId,
+	direct::{
+		BackgroundGuess, Candidates, Direct, GuessedPath, GuessedSidecar, MAX_CANDIDATES, Permits,
+	},
 	relay::{
 		IncomingSignal, RelayError, RelayLink, Relaying, SignalReject, SignalRejectKind,
 		proto::MAX_SIGNAL,
@@ -83,8 +85,16 @@ const MIN_RENEW: Duration = Duration::from_secs(30);
 const PERMIT_FOR: Duration = Duration::from_secs(30);
 /// How long a port-guess socket keeps carrying a quiet peer.
 const SIDECAR_IDLE: Duration = Duration::from_secs(90);
-/// How long a host works on one attempt.
-const HOST_LIFETIME: Duration = Duration::from_secs(12);
+/// How long a client runs port guessing once started, including in the
+/// background after a relayed fallback wins.
+///
+/// Over 64,512 ports at 300 probes/s, 10 s gives >99.99% hit probability
+/// with 256 hard-side sockets and ~95% with a phone's 64 sockets while
+/// bounding socket and slot occupancy.
+const GUESS_LIFETIME: Duration = Duration::from_secs(10);
+/// How long a host works on one attempt: covers `tier2_delay`,
+/// [`GUESS_LIFETIME`], relay signaling RTT and settle/linger.
+const HOST_LIFETIME: Duration = Duration::from_secs(13);
 /// How long a client waits for the host's answer.
 const SIGNAL_WAIT: Duration = Duration::from_secs(2);
 /// When an unanswered knock goes again.
@@ -145,6 +155,22 @@ pub struct Punched {
 	pub method:   Method,
 	/// When the relay link came up, if it was down when the dial began.
 	pub relay_up: Option<std::time::Instant>,
+	/// Port guessing still running when the relay won; handed off by
+	/// [`Punched::into_conn`] or aborted on drop.
+	guess:        Option<BackgroundGuess>,
+}
+
+impl Punched {
+	/// Wraps the connection in [`Conn`], watching a relayed one through
+	/// `direct` and handing off any background port-guessing attempt.
+	pub fn into_conn(self, direct: &Direct) -> Conn {
+		let conn = Conn::from(self.conn);
+		if self.method == Method::Relay {
+			direct.dialed_with_guess(&conn, self.guess)
+		} else {
+			conn
+		}
+	}
 }
 
 /// A noq endpoint on `socket`, with its relay link, direct paths and
@@ -404,6 +430,22 @@ impl Puncher {
 		self.shared.map_wake.notify_one();
 	}
 
+	/// How many port-guess attempts currently hold a concurrency slot.
+	#[cfg(any(test, feature = "testing"))]
+	pub fn active_port_guesses(&self) -> usize {
+		self
+			.shared
+			.config
+			.max_concurrent_port_guess
+			.saturating_sub(self.shared.guess_slots.available_permits())
+	}
+
+	/// How many port-guess sidecar sockets are currently attached.
+	#[cfg(any(test, feature = "testing"))]
+	pub fn active_sidecars(&self) -> usize {
+		self.shared.udp.sidecar_count()
+	}
+
 	/// Stops discovery, router mapping and answering knocks.
 	pub fn stop(&self) {
 		self.tasks.abort();
@@ -630,6 +672,47 @@ struct Won {
 	local:  SocketAddr,
 	/// The peer's end of its path.
 	peer:   SocketAddr,
+}
+
+/// The path proved by port-guess probing before QUIC uses it.
+enum ProbedGuess {
+	/// Hard end: the winning socket and the easy peer's address.
+	Hard { socket: tokio::net::UdpSocket, peer: SocketAddr },
+	/// Easy end: the hard peer's winning address.
+	Easy { peer: SocketAddr },
+}
+
+/// Runs the port-guessing probe exchange for `role` until `deadline`.
+async fn probe_role(
+	udp: &UdpHandle,
+	sockets: u16,
+	role: Guess,
+	tag: &[u8],
+	inbox: &ProbeInbox,
+	deadline: Instant,
+) -> Result<ProbedGuess, String> {
+	match role {
+		Guess::Hard { target } => {
+			let (socket, peer) = probe::port_guess_hard(target, tag, sockets, deadline)
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(ProbedGuess::Hard { socket, peer })
+		},
+		Guess::Easy { target } => {
+			let peer = probe::port_guess_easy_shared(udp, inbox, target, None, deadline)
+				.await
+				.map_err(|error| error.to_string())?;
+			Ok(ProbedGuess::Easy { peer })
+		},
+	}
+}
+
+/// Awaits `bg_guess` when present; cancel-safe across `select!`.
+async fn next_bg_guess(guess: &mut Option<BackgroundGuess>) -> Result<GuessedPath, String> {
+	match guess.as_mut() {
+		Some(guess) => guess.next().await,
+		None => std::future::pending().await,
+	}
 }
 
 /// Why one tier did not connect.
@@ -1182,23 +1265,34 @@ impl Shared {
 	}
 
 	/// Runs this host's part of an attempt until `deadline`: port guessing
-	/// starts after `guess_after` unless punching already made a path.
+	/// starts after `guess_after` unless punching already made a path, and
+	/// whichever finishes a path stops the other and releases its slot.
 	async fn respond(&self, run: Run, deadline: Instant, guess_after: Duration) {
 		let Run { punching, guessing } = run;
-		let (punched, mut won) = watch::channel(false);
+		let (done_tx, mut punch_done) = watch::channel(false);
+		let mut guess_done = done_tx.subscribe();
 		let punch = async {
-			if let Some(Punching { targets, inbox }) = punching
-				&& let Ok(peer) = probe::punch_shared(&self.udp, inbox, targets, deadline).await
-			{
-				self.udp.permit(peer, PERMIT_FOR);
-				punched.send_replace(true);
+			if let Some(Punching { targets, inbox }) = punching {
+				tokio::select! {
+					res = probe::punch_shared(&self.udp, inbox, targets, deadline) => {
+						if let Ok(peer) = res {
+							self.udp.permit(peer, PERMIT_FOR);
+							done_tx.send_replace(true);
+						}
+					},
+					_ = punch_done.wait_for(|done| *done) => {},
+				}
 			}
 		};
 		let guess = async {
-			if let Some(guessing) = &guessing {
+			if let Some(guessing) = guessing {
 				tokio::select! {
-					() = self.guess_as_host(guessing, deadline, guess_after) => {},
-					_ = won.wait_for(|done| *done) => {},
+					ok = self.guess_as_host(&guessing, deadline, guess_after) => {
+						if ok {
+							done_tx.send_replace(true);
+						}
+					},
+					_ = guess_done.wait_for(|done| *done) => {},
 				}
 			}
 		};
@@ -1207,8 +1301,8 @@ impl Shared {
 
 	/// This host's side of port guessing, after `after`: the winning hard
 	/// socket carries the client from then on, a guessed easy path is
-	/// permitted.
-	async fn guess_as_host(&self, guessing: &Guessing, deadline: Instant, after: Duration) {
+	/// permitted. Returns whether a path was proved.
+	async fn guess_as_host(&self, guessing: &Guessing, deadline: Instant, after: Duration) -> bool {
 		sleep(after).await;
 		match guessing.role {
 			Guess::Hard { target } => {
@@ -1217,7 +1311,9 @@ impl Shared {
 					probe::port_guess_hard(target, &guessing.tag, sockets, deadline).await
 				{
 					self.udp.attach_sidecar(socket, peer, SIDECAR_IDLE);
+					return true;
 				}
+				false
 			},
 			Guess::Easy { target } => {
 				if let Ok(peer) =
@@ -1225,7 +1321,9 @@ impl Shared {
 						.await
 				{
 					self.udp.permit(peer, PERMIT_FOR);
+					return true;
 				}
+				false
 			},
 		}
 	}
@@ -1299,7 +1397,9 @@ impl Dial {
 	}
 
 	/// Races the tiers; the first connection wins and the rest are
-	/// cancelled.
+	/// cancelled, except an in-flight port guess when the relay wins first,
+	/// which keeps running in the background until [`GUESS_LIFETIME`] and
+	/// moves the live relayed connection via [`Direct`].
 	///
 	/// Direct dials and punching start at once, port guessing after
 	/// [`PunchConfig::tier2_delay`], the relay after
@@ -1323,14 +1423,48 @@ impl Dial {
 			race.spawn(async move { dial.punch(&targets, punch_inbox).await });
 			direct += 1;
 		}
-		if let Some(guessing) = guessing {
-			let dial = self.clone();
-			race.spawn(async move {
-				sleep(dial.shared.config.tier2_delay).await;
-				dial.guessed(&guessing).await
+		let mut bg_guess = guessing.map(|guessing| {
+			let after = self.shared.config.tier2_delay;
+			let guess_deadline = if self.shared.config.allow_relay_fallback {
+				Instant::now() + after + GUESS_LIFETIME
+			} else {
+				self.deadline
+			};
+			let udp = self.shared.udp.clone();
+			let sockets = self.shared.config.port_guess_sockets;
+			let (tx, rx) = oneshot::channel();
+			let task = tokio::spawn(async move {
+				if !after.is_zero() {
+					sleep(after).await;
+				}
+				let probed = probe_role(
+					&udp,
+					sockets,
+					guessing.role,
+					&guessing.tag,
+					&guessing.inbox,
+					guess_deadline,
+				)
+				.await;
+				// Release the guess slot and inbox before any settle wait.
+				drop(guessing);
+				let result = match probed {
+					Ok(ProbedGuess::Easy { peer }) => {
+						sleep(GUESS_SETTLE).await;
+						Ok(GuessedPath { peer, sidecar: None })
+					},
+					Ok(ProbedGuess::Hard { socket, peer }) => Ok(GuessedPath {
+						peer,
+						sidecar: Some(GuessedSidecar::Socket { udp, socket, idle: SIDECAR_IDLE }),
+					}),
+					Err(reason) => Err(reason),
+				};
+				let _ = tx.send(result);
 			});
 			direct += 1;
-		}
+			BackgroundGuess::running(rx, task.abort_handle())
+		});
+		let mut guessed_ready: Option<(SocketAddr, Option<SidecarGuard>)> = None;
 		let tier3 = Instant::now() + self.shared.config.tier3_delay;
 		let mut relaying = !self.shared.config.allow_relay_fallback;
 		let mut reasons = Vec::new();
@@ -1340,20 +1474,67 @@ impl Dial {
 				relaying = true;
 				self.spawn_relay(&mut race);
 			}
+			if race.is_empty() && bg_guess.is_none() {
+				break;
+			}
 			tokio::select! {
 				() = sleep_until(tier3), if !relaying => {
 					relaying = true;
 					self.spawn_relay(&mut race);
 				},
-				joined = race.join_next() => match joined {
-					None => break,
-					Some(Ok(Ok(won))) => return Ok(self.punched(won)),
-					Some(Ok(Err(Lost::Direct(method, reason)))) => {
+				() = sleep_until(self.deadline), if bg_guess.is_some() && refused.is_some() => {
+					bg_guess = None;
+					direct -= 1;
+					reasons.push((Method::PortGuess, String::from("timed out")));
+				},
+				found = next_bg_guess(&mut bg_guess), if bg_guess.is_some() => {
+					bg_guess = None;
+					match found {
+						Ok(found) => {
+							let peer = found.peer;
+							let guard = found.attach_guarded();
+							guessed_ready = Some((peer, guard));
+							let dial = self.clone();
+							race.spawn(async move { dial.direct(peer, Method::PortGuess).await });
+						},
+						Err(reason) => {
+							direct -= 1;
+							reasons.push((Method::PortGuess, reason));
+						},
+					}
+				},
+				Some(joined) = race.join_next(), if !race.is_empty() => match joined {
+					Ok(Ok(won)) => {
+						let guess = if won.method == Method::Relay {
+							if let Some(bg) = bg_guess.take() {
+								Some(bg)
+							} else {
+								guessed_ready.take().map(|(peer, guard)| {
+									BackgroundGuess::ready(GuessedPath {
+										peer,
+										sidecar: guard.map(GuessedSidecar::Attached),
+									})
+								})
+							}
+						} else {
+							if won.method == Method::PortGuess
+								&& let Some((_, Some(guard))) = guessed_ready.take()
+							{
+								guard.tie_to(&won.conn);
+							}
+							None
+						};
+						return Ok(self.punched_with(won, guess));
+					},
+					Ok(Err(Lost::Direct(method, reason))) => {
+						if method == Method::PortGuess {
+							guessed_ready = None;
+						}
 						direct -= 1;
 						reasons.push((method, reason));
 					},
-					Some(Ok(Err(Lost::Relay(error)))) => refused = Some(error),
-					Some(Err(error)) => std::panic::resume_unwind(error.into_panic()),
+					Ok(Err(Lost::Relay(error))) => refused = Some(error),
+					Err(error) => std::panic::resume_unwind(error.into_panic()),
 				},
 			}
 		}
@@ -1386,7 +1567,12 @@ impl Dial {
 
 	/// `won` as the dial's result.
 	fn punched(&self, won: Won) -> Punched {
-		Punched { conn: won.conn, method: won.method, relay_up: self.relay_up }
+		self.punched_with(won, None)
+	}
+
+	/// `won` as the dial's result, carrying any background port guess.
+	fn punched_with(&self, won: Won, guess: Option<BackgroundGuess>) -> Punched {
+		Punched { conn: won.conn, method: won.method, relay_up: self.relay_up, guess }
 	}
 
 	/// The handshake through the relay, raced against its refusal.
@@ -1439,13 +1625,19 @@ impl Dial {
 	/// from its winning socket, the easy end from the shared one.
 	async fn guessed(&self, guessing: &Guessing) -> Result<Won, Lost> {
 		let method = Method::PortGuess;
-		match guessing.role {
-			Guess::Hard { target } => {
-				let sockets = self.shared.config.port_guess_sockets;
-				let (socket, peer) =
-					probe::port_guess_hard(target, &guessing.tag, sockets, self.deadline)
-						.await
-						.map_err(lost(method))?;
+		let sockets = self.shared.config.port_guess_sockets;
+		let probed = probe_role(
+			&self.shared.udp,
+			sockets,
+			guessing.role,
+			&guessing.tag,
+			&guessing.inbox,
+			self.deadline,
+		)
+		.await
+		.map_err(|reason| Lost::Direct(method, reason))?;
+		match probed {
+			ProbedGuess::Hard { socket, peer } => {
 				let local = socket.local_addr().map_err(lost(method))?;
 				let socket = socket.into_std().map_err(lost(method))?;
 				let config = self.shared.endpoint_config.clone();
@@ -1465,12 +1657,7 @@ impl Dial {
 					.map_err(lost(method))?;
 				Ok(Won { conn, method, local, peer })
 			},
-			Guess::Easy { target } => {
-				let udp = &self.shared.udp;
-				let peer =
-					probe::port_guess_easy_shared(udp, &guessing.inbox, target, None, self.deadline)
-						.await
-						.map_err(lost(method))?;
+			ProbedGuess::Easy { peer } => {
 				sleep(GUESS_SETTLE).await;
 				self.direct(peer, method).await
 			},

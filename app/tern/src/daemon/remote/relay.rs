@@ -260,20 +260,19 @@ pub(super) async fn connect(
 				PunchError::Timeout(d) => DialError::Relay(RelayError::Timeout(d)),
 				PunchError::Seal(_) | PunchError::Exhausted(_) => DialError::Relay(RelayError::Timeout(timeout)),
 			})?;
-			let conn = if punched.method == Method::Relay {
-				let conn = direct.dialed(&Conn::from(punched.conn));
+			let method = punched.method;
+			let relay_up = punched.relay_up;
+			let conn = punched.into_conn(&direct);
+			if method == Method::Relay {
 				follow(id, &conn, memo);
-				conn
 			} else {
-				let conn = Conn::from(punched.conn);
 				let addr = conn.active().addr;
-				tracing::info!(host = %id, method = %punched.method, addr = ?addr, "remote connection punched directly");
+				tracing::info!(host = %id, method = %method, addr = ?addr, "remote connection punched directly");
 				if let Some(addr) = addr {
 					addresses::remember_in_background(&memo, id, addr);
 				}
-				conn
-			};
-			Ok((conn, punched.relay_up))
+			}
+			Ok((conn, relay_up))
 		})
 		.await
 		.unwrap_or(Err(DialError::Stopped))
