@@ -9,6 +9,7 @@ use stencil_acp::{
 	RpcError, acp,
 	ext::{self, legacy},
 };
+use stencil_os::path::enterable_dir;
 
 use super::{
 	App, CLAUDE, Ui,
@@ -545,7 +546,8 @@ impl App {
 	/// (`session.move`): the open session reopens there, the chat following
 	/// it once it opens ([`Self::reopen_in`]); a new one opens there when the
 	/// agent can't reopen it, the chat following it the same way. Not while
-	/// a turn runs or a session opens.
+	/// a turn runs or a session opens, nor to a folder that can't be entered:
+	/// the pane's new tabs would start there.
 	pub(super) fn move_session(&mut self, ui: &mut Ui, cwd: PathBuf) {
 		if cwd == self.launch.cwd {
 			return;
@@ -563,6 +565,16 @@ impl App {
 				Tone::Warning,
 				stencil_i18n::tr!("app_session.wait_for_the_session_to_open_before_moving")
 					.into_owned(),
+			);
+			return;
+		}
+		if !enterable_dir(&cwd) {
+			self.transcript.notice(
+				Tone::Warning,
+				stencil_i18n::tr!(
+					"app_session.can_t_open_the_folder",
+					path = stencil_i18n::Arg::display(&cwd.display())
+				),
 			);
 			return;
 		}

@@ -1714,6 +1714,7 @@ fn sessions_kept_without_blocks_survive_an_idle_stop_and_a_cold_restore() {
 #[cfg(unix)]
 #[test]
 fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
+	use std::os::unix::fs::PermissionsExt as _;
 	let dir = tempfile::tempdir().expect("tmp");
 	let folder = dir.path().join("checkout");
 	let session = dir.path().join("chat.jsonl");
@@ -1789,7 +1790,69 @@ fn a_chat_whose_folder_is_missing_waits_for_it_instead_of_resuming_elsewhere() {
 	assert_eq!(launch(&daemon)["no_agent"], true);
 	assert_eq!(pane.cwd, folder);
 	assert!(pane.args.iter().any(|arg| arg.contains("--resume")), "{:?}", pane.args);
-	assert_ne!(daemon.state().expect("a state").panes, [saved]);
+	assert_ne!(daemon.state().expect("a state").panes, [saved.clone()]);
+	// One that is there but may not be entered is waited for the same way.
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any folder.
+	}
+	let lock = |mode| {
+		std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).expect("chmod");
+	};
+	lock(0o000);
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut next = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	assert!(next.restore_pane(saved, String::new()), "a login shell in its place");
+	next.resume_awaiting();
+	assert!(next.saves.awaiting.contains_key(&7), "still waiting");
+	lock(0o700);
+	next.resume_awaiting();
+	assert!(next.saves.awaiting.is_empty());
+	assert_eq!(next.panes[&7].cwd, folder);
+}
+
+/// A pane keeps where its program really started, so tabs opened from it do
+/// not go back to a folder that may not be entered.
+#[cfg(unix)]
+#[test]
+fn a_pane_in_a_folder_that_cannot_be_entered_starts_at_home() {
+	use std::os::unix::fs::PermissionsExt as _;
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any folder.
+	}
+	let dir = tempfile::tempdir().expect("tmp");
+	let locked = dir.path().join("locked");
+	std::fs::create_dir(&locked).expect("a folder");
+	std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), Store::new(None), notes);
+	let _window = join(&mut daemon, 1);
+	daemon.note(Note::Request(1, Request::Hello {
+		version:  wire::VERSION,
+		identity: None,
+		kind:     ClientKind::Window,
+		window:   String::new(),
+		fresh:    false,
+		every:    false,
+		native:   false,
+	}));
+	daemon.note(Note::Request(
+		1,
+		Request::Spawn(Spawn {
+			pane:      5,
+			cwd:       locked.to_string_lossy().into_owned(),
+			program:   String::from("/bin/cat"),
+			args:      Vec::new(),
+			cols:      80,
+			rows:      24,
+			theme:     None,
+			keep_open: false,
+			prompt:    None,
+			plugin:    None,
+			limits:    None,
+			reopens:   None,
+		}),
+	));
+	assert_eq!(daemon.panes.get(&5).expect("it runs").cwd, crate::session::home_dir());
 }
 
 /// A program whose OSC 7577 record names a folder that is not there runs

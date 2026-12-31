@@ -220,6 +220,8 @@ versions (`src/changelog.rs`).
 - Reopening, forking or rewinding an Antigravity chat could reset its model and thinking level
 ### Fixed
 
+- A new tab from a pane in a folder you may not enter, such as `/root`, starts at home instead of failing with "Could not start the shell"
+
 #### omp & agent chats
 
 - With `TERN_CONFIG_DIR` set, installed agent adapters and chat prompt history now live in that folder too
@@ -359,6 +361,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
+- Picking a folder you may not enter for an agent chat shows a warning instead of moving the chat there
 - omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
 - Waking a hibernated chat could fail on the first try with "Retained shell is no longer at its prompt", then start in a new shell
 - Opening Settings › Agents or searching settings could freeze the window while the system looked up microphones and speakers

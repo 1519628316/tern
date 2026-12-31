@@ -2332,6 +2332,7 @@ fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens(
 		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
 	let here = chat.app.launch.cwd.clone();
 	let (there, elsewhere) = (here.join("there"), here.join("elsewhere"));
+	std::fs::create_dir(&there).expect("the folder");
 	chat.submit("hello", Delivery::Interrupt);
 	chat.answer(Some("hello"), Ok(json!({"stopReason": "end_turn"})));
 	chat.pick_folder(&there);
@@ -2350,6 +2351,30 @@ fn the_folder_chip_reopens_the_session_there_and_the_chat_follows_once_it_opens(
 	chat.reply(load, Ok(json!({})));
 	assert_eq!(chat.app.launch.cwd, there);
 	assert_eq!(chat.wire(3)[2]["params"]["cwd"], json!(there));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_to_a_folder_that_cannot_be_entered_warns_and_stays() {
+	use std::os::unix::fs::PermissionsExt as _;
+
+	if stencil_os::user::is_elevated() {
+		return; // Root enters any folder.
+	}
+	let mut chat =
+		Chat::with(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}));
+	let here = chat.app.launch.cwd.clone();
+	let locked = here.join("locked");
+	std::fs::create_dir(&locked).expect("the folder");
+	std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+	chat.pick_folder(&locked);
+	assert_eq!(chat.app.launch.cwd, here);
+	assert!(!chat.app.opening_session(), "nothing is asked of the agent");
+	let warned = chat.app.transcript.items().iter().any(|item| {
+		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. }
+			if text.contains(&*locked.to_string_lossy()))
+	});
+	assert!(warned);
 }
 
 #[test]
@@ -2495,6 +2520,7 @@ fn a_new_session_stands_in_for_one_the_agent_cant_reopen_once_it_opens() {
 	let mut chat = Chat::with(json!({"protocolVersion": 1}));
 	let here = chat.app.launch.cwd.clone();
 	let there = here.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	chat.pick_folder(&there);
 	let sent = chat.wire(1);
 	assert_eq!(sent[0]["method"], "session/new");
@@ -2652,6 +2678,7 @@ fn a_refused_session_load_keeps_the_quota_snapshot_until_the_connection_ends() {
 	assert_eq!(chat.sent(2), ["session/new", "quota/status"]);
 	chat.reply(|p| matches!(p, Pending::QuotaStatus), Ok(quota_snapshot(41, 12)));
 	let there = chat.app.launch.cwd.join("there");
+	std::fs::create_dir(&there).expect("the folder");
 	chat.pick_folder(&there);
 	assert_eq!(chat.wire(3)[2]["method"], "session/load");
 

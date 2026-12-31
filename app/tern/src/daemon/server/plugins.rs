@@ -35,7 +35,7 @@ use tern_plugins::host::{
 use super::Note;
 use super::{Daemon, Identity, PluginLaunch, Reply, Spawn, state::Opening};
 #[cfg(hosts)]
-use super::{Pane, attention::Attention, expand_home};
+use super::{Pane, attention::Attention, enterable_dir, expand_home};
 use crate::settings::Settings;
 #[cfg(hosts)]
 use crate::{plugins, profile, session::shell_events::HandleTracker};
@@ -358,7 +358,7 @@ impl Daemon {
 				return Err(no_block(&launch.kind));
 			};
 			let cwd = Some(expand_home(&spawn.cwd))
-				.filter(|dir| dir.is_dir())
+				.filter(|dir| enterable_dir(dir))
 				.unwrap_or_else(crate::session::home_dir);
 			let block = BlockLaunch {
 				kind:  launch.kind.clone(),
@@ -474,7 +474,7 @@ impl Daemon {
 			*args = spec.args;
 			*env = spec.env;
 			if let Some(dir) = spec.cwd.map(|dir| expand_home(&dir))
-				&& dir.is_dir()
+				&& enterable_dir(&dir)
 			{
 				*cwd = dir;
 			}
