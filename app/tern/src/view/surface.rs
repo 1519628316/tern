@@ -161,9 +161,6 @@ struct Mounted {
 	/// subagent), so [`leaves_agent`] skips locking `term.screen()` on the
 	/// main session.
 	has_ancestors:   bool,
-	/// Next document-clock deadline returned by [`View::tick`] for this view
-	/// (timers, typing pace, rail holds, transitions); `None` when idle.
-	next_tick:       Option<f64>,
 }
 
 /// A pane's surface views (see the module docs).
@@ -1259,7 +1256,6 @@ impl Views {
 					marked: None,
 					ancestors_epoch: None,
 					has_ancestors: false,
-					next_tick: None,
 				};
 				// Thumbnails already showing the pane (a level open while
 				// the program opens a surface) copy it too: a screen one
@@ -1288,16 +1284,9 @@ impl Views {
 				m.view.switch_chat(ui, surface);
 			}
 			// A stage draw and its clock can share the same application of
-			// the document, and an idle view stays memoized across frames even
-			// as `ui.now` advances. Clock-driven syncs (typing pace, rail holds,
-			// offline draft resends) key only on the discrete ticks where a
-			// deadline is due.
+			// the document. Each block retains its own revision: a changed
+			// sibling does not rebuild the environment for an idle view.
 			let host = m.view.main_region();
-			// Typing steps accept frames up to 1 ms early (`EARLY_MS` in
-			// `tern_surface`), so wake the sync memo within the same tolerance.
-			let clock_due = m.next_tick.is_some_and(|due| ui.now + 1.0 >= due);
-			let clock = (clock_due || (m.view.unsent() && !offline))
-				.then_some((cx.stage_tick, ui.now.to_bits()));
 			let pending = wake_draft.is_some() || cx.stage_tick.is_none() || m.view.sync_pending();
 			let mut apply = |ui: &mut Document, _: NodeId| {
 				let env =
@@ -1319,8 +1308,8 @@ impl Views {
 			let applied = ui.memo::<View, _>(
 				host,
 				(
-					clock,
-					offline,
+					cx.stage_tick,
+					ui.now,
 					cx.inputs(pane.id),
 					(pane.focused, held, pane.place.is_some(), pane.run_code, pane.attach),
 					cell,
@@ -1350,9 +1339,6 @@ impl Views {
 			let under = stand_in.is_some_and(|s| s.inline == key);
 			if under != m.under {
 				m.under = under;
-				if under {
-					m.next_tick = None;
-				}
 				// The keys in its cards would stay on a strip no longer shown.
 				carry |= under && m.view.tray_focused(ui);
 				m.view.set_hidden(ui, under);
@@ -1964,12 +1950,8 @@ impl Views {
 		let mut next: Option<f64> = None;
 		// A view hidden under a stand-in shows no motion till it returns.
 		for m in self.mounted.iter_mut().filter(|m| !m.under) {
-			let due = m.view.tick(ui, now);
-			m.next_tick = due;
-			if let Some(due) = due {
-				next = Some(next.map_or(due, |n: f64| n.min(due)));
-			}
-			for (_, view) in &mut m.copies {
+			let views = std::iter::once(&mut m.view).chain(m.copies.iter_mut().map(|(_, v)| v));
+			for view in views {
 				if let Some(due) = view.tick(ui, now) {
 					next = Some(next.map_or(due, |n: f64| n.min(due)));
 				}
