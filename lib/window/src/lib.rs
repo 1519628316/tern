@@ -1007,6 +1007,7 @@ impl HostSync {
 	/// on macOS whether text editing keys mean what they do on a PC
 	/// ([`HostPrefs::pc_keys`](stencil_ui::HostPrefs::pc_keys)), whether the
 	/// focused text input takes the input method ([`Document::set_ime`]),
+	/// on macOS whether held keys repeat in it ([`Document::set_key_repeat`]),
 	/// its caret (with the focused field's text and glyphs for a host that
 	/// reads fields), then carries out its [`HostRequest`]s. On iOS the text
 	/// input goes again as the window comes back into focus (the app may have
