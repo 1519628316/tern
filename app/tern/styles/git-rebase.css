@@ -115,24 +115,6 @@
 		}
 	}
 
-	.kr-shimmer {
-		width: 24px;
-		height: 6px;
-		flex: none;
-		border-radius: 999px;
-		background: linear-gradient(90deg, var(--l2), var(--l3), var(--l2));
-		background-size: 200% 100%;
-		animation: krShimmer 1.6s linear infinite;
-	}
-	@keyframes krShimmer {
-		from {
-			background-position: 100% 0;
-		}
-		to {
-			background-position: -100% 0;
-		}
-	}
-
 	/* ---------- body & rows */
 	.kr-body {
 		position: relative;
@@ -150,14 +132,40 @@
 		display: flex;
 		flex-direction: column;
 	}
-	.kr-loading {
+	/* placeholder rows, laid out as .kr-row */
+	.kr-sk {
 		display: flex;
 		align-items: center;
-		justify-content: center;
-		gap: 8px;
-		padding: 48px 16px;
-		font: 13px var(--sans);
-		color: var(--t3);
+		height: 32px;
+		padding: 0 12px 0 10px;
+		animation: krPulse 1.6s ease-in-out infinite;
+	}
+	@keyframes krPulse {
+		50% {
+			opacity: 0.4;
+		}
+	}
+	.kr-sk-op {
+		flex: none;
+		width: 90px;
+		height: 24px;
+		border-radius: var(--ctl-r-sm);
+		background: var(--fill-2);
+	}
+	.kr-sk-av {
+		flex: none;
+		width: 24px;
+		height: 24px;
+		margin-left: 20px;
+		border-radius: 50%;
+		background: var(--fill-3);
+	}
+	.kr-sk-msg {
+		flex: none;
+		height: 9px;
+		margin-left: 46px;
+		border-radius: 3px;
+		background: var(--fill-3);
 	}
 
 	.kr-row {

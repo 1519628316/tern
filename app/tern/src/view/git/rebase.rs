@@ -6,6 +6,8 @@
 //! the list renders newest-at-top, auto-selects the oldest commit on open, and
 //! keeps the right-hand Commit Detail inspector synced with the selected row.
 
+use std::time::Duration;
+
 use stencil_git::{
 	model::short,
 	ops::Op,
@@ -25,6 +27,9 @@ use tern_icons::Icon;
 
 use super::{Origin, avatar::AuthorAvatar, menus};
 use crate::view::Tern;
+
+/// Placeholder rows while the plan's commits load.
+const SKELETON_ROWS: usize = 6;
 
 /// Pointer drag-and-drop state for reordering rebase rows.
 #[derive(Clone, Debug)]
@@ -347,9 +352,14 @@ pub fn sync(app: &mut Tern, id: u64) {
 					});
 				}}>
 				if session.loading {
-					<div class="kr-loading">
-						<span class="kr-shimmer"/>
-						<span>{tr!("git.rebase.loading_commits")}</span>
+					<div class="kr-loading" role="status" aria-label={tr!("git.rebase.loading_commits")}>
+						for i in 0..SKELETON_ROWS, key = i {
+							<div class="kr-sk" style:animation-delay={Duration::from_millis(i as u64 * 70)}>
+								<span class="kr-sk-op"/>
+								<span class="kr-sk-av"/>
+								<span class="kr-sk-msg" style:width={(i * 53 % 160) + 160}/>
+							</div>
+						}
 					</div>
 				} else {
 					<div ref={&mut list_node} class="kr-list" role="listbox">
