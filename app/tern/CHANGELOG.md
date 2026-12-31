@@ -488,6 +488,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On narrow screens, the draft comment box could stay off-screen when the keyboard opened
+### Fixed
+
+#### Windows
+
+- Receiving files with timestamps before 1970 no longer crashes Tern
 
 ## 1.0.6
 
