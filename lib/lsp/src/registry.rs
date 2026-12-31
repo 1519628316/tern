@@ -232,7 +232,9 @@ pub const BUILTIN_SERVERS: &[ServerSpec] = &[
 		binary:       "elixir-ls",
 		args:         &[],
 		languages:    &["elixir"],
-		wide_markers: &[],
+		// An umbrella keeps its one lock file above its apps and dependencies,
+		// which would each get a server of their own from their `mix.exs`.
+		wide_markers: &["mix.lock"],
 		root_markers: &["mix.exs", ".git"],
 	},
 ];
@@ -792,6 +794,33 @@ mod tests {
 			server_group(&in_solution, "csharp", &custom),
 			Some(("custom:csharp".to_owned(), base.path().join("repo/dotnet")))
 		);
+	}
+
+	#[cfg(native)]
+	#[test]
+	fn elixir_umbrella_shares_one_workspace() {
+		let base = tempfile::tempdir().unwrap();
+		let touch = |file: &str| {
+			let file = base.path().join(file);
+			std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+			std::fs::write(&file, "").unwrap();
+			file
+		};
+		touch("repo/.git/HEAD");
+		touch("repo/umbrella/mix.exs");
+		touch("repo/umbrella/mix.lock");
+		touch("repo/umbrella/apps/web/mix.exs");
+		touch("repo/umbrella/deps/plug/mix.exs");
+		touch("repo/solo/mix.exs");
+		let app = touch("repo/umbrella/apps/web/lib/web.ex");
+		let dep = touch("repo/umbrella/deps/plug/lib/plug.ex");
+		let solo = touch("repo/solo/lib/solo.ex");
+
+		let cfg = LspConfig { enabled: true, ..LspConfig::default() };
+		let root = |file: &Path| server_group(file, "elixir", &cfg).unwrap().1;
+		assert_eq!(root(&app), base.path().join("repo/umbrella"));
+		assert_eq!(root(&dep), base.path().join("repo/umbrella"));
+		assert_eq!(root(&solo), base.path().join("repo/solo"));
 	}
 
 	#[cfg(native)]
