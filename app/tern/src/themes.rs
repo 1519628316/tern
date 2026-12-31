@@ -174,17 +174,6 @@ pub struct Chrome {
 	pub live:           Rgb8,
 }
 
-/// A see-through window's page and the text on it, made to read over any
-/// desktop ([`Variant::glass_page`]).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct GlassPage {
-	/// The page's alpha (`--tn-page-a`).
-	pub alpha: f32,
-	/// `--tn-page-t1` … `--tn-page-t4`: the text tiers of what sits on the
-	/// page (the tab bar, the tab column, the widget bar).
-	pub inks:  [Rgb8; 4],
-}
-
 /// One look of a theme in the catalog: the theme for one appearance.
 ///
 /// omp names each look apart (`dark-nord`, `light-nord`); Tern shows them
@@ -1575,10 +1564,15 @@ const TEXT_CONTRAST: f64 = 4.5;
 /// The least contrast of the faint tier: disabled text and placeholders.
 const FAINT_CONTRAST: f64 = 2.3;
 
-/// How much nearer the desktop a see-through page may land than computed:
-/// the page, the canvas and the window server's blend each round to 8 bits
-/// (about two levels together).
-const BLEND_SLACK: f32 = 0.015;
+/// The brightest a desktop gets behind a dark see-through page: a white
+/// window through macOS's dark material. Pure white would leave no room to
+/// rank the text over it.
+const BRIGHT_DESKTOP: Rgb8 = Rgb8::new(167, 167, 167);
+
+/// The least contrast each text tier ([`Variant::glass_inks`]) keeps on a
+/// see-through page over the desktop that hides it best: falling, so the
+/// tiers stay apart where the text has little room left.
+const GLASS_CONTRAST: [f64; 4] = [TEXT_CONTRAST, 3.7, 3.1, 2.5];
 
 /// The most chroma a chrome text tier keeps (Oklch): gruvbox's warm grays
 /// pass, a saturated purple turns into a tinted gray.
@@ -1952,52 +1946,73 @@ impl Variant {
 		self.background.to_oklch().0[0] < 0.6
 	}
 
-	/// The page of a see-through window whose Opacity asks for `alpha`, over
-	/// the worst desktop for this look: white behind a dark one, black
-	/// behind a light one.
-	///
-	/// The text gives first: each tier moves toward white (black) only as far
-	/// as it must to keep the contrast it has on the opaque page. The page
-	/// turns more opaque than asked only where not even white (black) text
-	/// would read.
-	pub fn glass_page(&self, alpha: f32) -> GlassPage {
-		let c = &self.chrome;
+	/// What text sits on in a see-through window whose page has `alpha`: the
+	/// page and the open tab's card (`--sel-bg`), over the desktop that hides
+	/// the text best, a bright one behind a dark look and black behind a
+	/// light one.
+	fn glass_grounds(&self, alpha: f32) -> [Rgb8; 2] {
 		let dark = self.is_dark();
-		// The desktop that hides text best has the text's own extreme.
-		let extreme = if dark { Rgb8::WHITE } else { Rgb8::BLACK };
-		// What text sits on: the page and the open tab's card (`--sel-bg`).
-		let grounds = |alpha: f32| {
-			// The window clears to the page's color and the document paints
-			// its canvas over that: the desktop shows through both.
-			let desktop = (1.0 - alpha) * (1.0 - alpha);
-			let page = over(extreme, over(extreme, c.bg[1], desktop), BLEND_SLACK);
-			let card = if dark {
-				over(c.ink, page, 0.1)
-			} else {
-				Rgb8::WHITE
+		let desktop = if dark { BRIGHT_DESKTOP } else { Rgb8::BLACK };
+		// The window clears to the page's color and the document paints its
+		// canvas over that: the desktop shows through both.
+		let page = over(desktop, self.chrome.bg[1], (1.0 - alpha) * (1.0 - alpha));
+		let card = over(Rgb8::WHITE, page, if dark { 0.1 } else { 1.0 });
+		[page, card]
+	}
+
+	/// The color text moves toward to stand out more on this look.
+	fn extreme(&self) -> Rgb8 {
+		if self.is_dark() { Rgb8::WHITE } else { Rgb8::BLACK }
+	}
+
+	/// The clearest page alpha of a see-through window at which text still
+	/// reads: below it not even white (black) would.
+	pub fn glass_floor(&self) -> f32 {
+		(0..100u8)
+			.map(|percent| f32::from(percent) / 100.0)
+			.find(|&alpha| {
+				self
+					.glass_grounds(alpha)
+					.into_iter()
+					.all(|on| self.extreme().contrast(on) >= TEXT_CONTRAST)
+			})
+			.unwrap_or(1.0)
+	}
+
+	/// The text tiers (`--tn-page-t1` … `--tn-page-t4`) of what sits on a
+	/// see-through window's page of `alpha` (the tab bar, the tab column, the
+	/// widget bar). `home` is the page's alpha in the default look.
+	///
+	/// A page as opaque as `home` or more has the theme's own inks. On a
+	/// clearer one each tier moves toward white (black) only as far as it must
+	/// to keep its [`GLASS_CONTRAST`], or what it had at `home` where that was
+	/// less.
+	pub fn glass_inks(&self, alpha: f32, home: f32) -> [Rgb8; 4] {
+		let [t2, t3, t4] = self.chrome.tones;
+		let own = [self.chrome.ink, t2, t3, t4];
+		if alpha >= home {
+			return own;
+		}
+		let (on, at_home) = (self.glass_grounds(alpha), self.glass_grounds(home));
+		std::array::from_fn(|tier| {
+			let ink = own[tier];
+			// Only the open tab's title, the first tier, sits on its card.
+			let grounds = if tier == 0 { 2 } else { 1 };
+			let least = |ink: Rgb8, on: &[Rgb8; 2]| {
+				on[..grounds]
+					.iter()
+					.map(|&on| ink.contrast(on))
+					.fold(f64::MAX, f64::min)
 			};
-			[page, card]
-		};
-		let reads =
-			|ink: Rgb8, on: [Rgb8; 2], min: f64| on.into_iter().all(|on| ink.contrast(on) >= min);
-		let alpha = (0..=100u8)
-			.map(|percent| alpha.max(f32::from(percent) / 100.0))
-			.find(|&alpha| reads(extreme, grounds(alpha), TEXT_CONTRAST))
-			.unwrap_or(1.0);
-		let on = grounds(alpha);
-		let [t2, t3, t4] = c.tones;
-		let inks =
-			[(c.ink, TEXT_CONTRAST), (t2, TEXT_CONTRAST), (t3, TEXT_CONTRAST), (t4, FAINT_CONTRAST)]
-				.map(|(ink, min)| {
-					if reads(ink, on, min) {
-						return ink;
-					}
-					(1..24u8)
-						.map(|step| mix(ink, extreme, f64::from(step) / 24.0))
-						.find(|&ink| reads(ink, on, min))
-						.unwrap_or(extreme)
-				});
-		GlassPage { alpha, inks }
+			let min = least(ink, &at_home).min(GLASS_CONTRAST[tier]);
+			if least(ink, &on) >= min {
+				return ink;
+			}
+			(1..24u8)
+				.map(|step| mix(ink, self.extreme(), f64::from(step) / 24.0))
+				.find(|&ink| least(ink, &on) >= min)
+				.unwrap_or_else(|| self.extreme())
+		})
 	}
 
 	/// The custom properties that apply this variant on the root element:
@@ -2508,26 +2523,42 @@ mod tests {
 		assert_eq!(chosen(&themes, false), "mine");
 	}
 
-	/// The page gives way to the text only where it must: an Opacity that
-	/// already hides the desktop keeps the page and the theme's own inks,
-	/// and a clear one stays as clear as white (black) text allows.
+	/// The default look and anything more opaque wear the theme's own inks;
+	/// a clearer page relights only the tiers that would wash out, and never
+	/// so far that two tiers the theme ranks turn alike.
 	#[test]
-	fn a_glass_page_is_no_more_opaque_than_its_text_needs() {
+	fn a_clear_page_relights_its_text_and_keeps_the_tiers_apart() {
 		for t in &Themes::builtin() {
 			let (label, v) = (&t.name, &t.variant);
-			assert_eq!(v.glass_page(0.9).alpha, 0.9, "{label}");
+			let home = if v.is_dark() { 0.38 } else { 0.62 };
 			let Chrome { ink, tones: [t2, t3, t4], .. } = v.chrome;
-			let solid = v.glass_page(1.0);
-			assert_eq!((solid.alpha, solid.inks[0]), (1.0, ink), "{label}");
+			let own = [ink, t2, t3, t4];
+			for alpha in [home, 0.8, 1.0] {
+				assert_eq!(v.glass_inks(alpha, home), own, "{label} at {alpha}");
+			}
 
-			let clear = v.glass_page(0.0);
-			assert!((0.2..0.5).contains(&clear.alpha), "{label}: {}", clear.alpha);
-			let page = v.chrome.bg[1];
-			for (own, relit) in [ink, t2, t3, t4].into_iter().zip(clear.inks) {
-				assert!(
-					relit.contrast(page) >= own.contrast(page),
-					"{label}: {own:?} weakened to {relit:?}"
-				);
+			let floor = v.glass_floor();
+			assert!((0.2..home).contains(&floor), "{label}: {floor}");
+			let solid = v.chrome.bg[1];
+			let [page_home, _] = v.glass_grounds(home);
+			for step in 0..8u8 {
+				let alpha = (home - floor).mul_add(f32::from(step) / 8.0, floor);
+				let inks = v.glass_inks(alpha, home);
+				let [page, _] = v.glass_grounds(alpha);
+				for (tier, (own, relit)) in own.into_iter().zip(inks).enumerate() {
+					let min = own.contrast(page_home).min(GLASS_CONTRAST[tier]);
+					let got = relit.contrast(page);
+					assert!(got >= min, "{label} tier {tier} at {alpha}: {got:.2} of {min:.2}");
+				}
+				for tier in 1..4 {
+					if own[tier - 1].contrast(solid) > own[tier].contrast(solid) * 1.15 {
+						let (above, below) = (inks[tier - 1], inks[tier]);
+						assert!(
+							above.contrast(page) > below.contrast(page) * 1.05,
+							"{label} at {alpha}: tier {tier} {below:?} is as strong as {above:?}"
+						);
+					}
+				}
 			}
 		}
 	}

@@ -284,8 +284,9 @@
 			--topbar-bg: transparent;
 			--bg-3: rgb(from var(--tv-bg) r g b/var(--tn-panel-a));
 			/* what sits on the page itself has only the page between its text and the desktop: its inks
-     are the theme's, stronger where a bright (dark) desktop would wash them out (src/themes.rs
-     glass_page). A bar on its own glass or ink (float, dock) sets its own inside */
+     are the theme's, stronger where a page clearer than the default's would let a bright (dark)
+     desktop wash them out (src/themes.rs glass_inks). A bar on its own glass or ink (float, dock)
+     sets its own inside */
 			#tabbar,
 			#sidebar,
 			#widgetbar {

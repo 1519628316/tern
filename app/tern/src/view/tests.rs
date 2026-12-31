@@ -1642,11 +1642,12 @@ fn clicks_forward_remote_localhost_links_only_with_the_setting_on() {
 	assert_eq!(click(&mut app, host, "http://localhost:5/", false), Went::Block);
 }
 
-/// A see-through window over the desktop that hides its text best: white
-/// behind a dark theme, black behind a light one.
+/// The tab column of a see-through window over a desktop that hides its text:
+/// a white window through macOS's material behind a dark theme, black behind
+/// a light one. From the default opacity up its text is the theme's own.
 #[cfg(native)]
 #[test]
-fn side_tabs_read_over_any_desktop_at_every_opacity() {
+fn side_tabs_read_over_a_desktop_at_every_opacity() {
 	use stencil_ui::{
 		Preferences,
 		color::{Rgb8, Rgba8},
@@ -1683,7 +1684,7 @@ fn side_tabs_read_over_any_desktop_at_every_opacity() {
 	app.render();
 
 	let mut now = 0.0;
-	for (appearance, desktop) in [(ThemePref::Dark, 255), (ThemePref::Light, 0)] {
+	for (appearance, desktop) in [(ThemePref::Dark, 167), (ThemePref::Light, 0)] {
 		app.session.set_appearance(appearance);
 		app.apply_theme(false);
 		for increase_contrast in [false, true] {
@@ -1697,10 +1698,18 @@ fn side_tabs_read_over_any_desktop_at_every_opacity() {
 					now += 500.0;
 					app.ui.update(now);
 				}
+				if opacity >= 60 && !increase_contrast {
+					let bar = app.ui.query("#sidebar").unwrap().expect("the tab column");
+					let ink = app.ui.node(bar).style().computed.color(Property::Color);
+					let own = app.tint.expect("a theme").chrome.ink;
+					assert_eq!(ink.to_rgba8(), own.opaque(), "{appearance:?} at {opacity} %");
+				}
 				let clear = app.ui.canvas_color();
 				app.ui.scene(&gpu, &mut renderer);
 				let (scene, glyphs) = app.ui.last_frame();
 				let frame = renderer.render_to_image(&gpu, scene, glyphs, SIZE.0, SIZE.1, 1.0, clear);
+				// Quiet tabs read as marks do; more contrast makes all of it text.
+				let min = if increase_contrast { 4.4 } else { 3.0 };
 
 				let mut labels = app.ui.query_all("#sidebar .lbl").unwrap();
 				labels.retain(|&label| app.ui.rect(label).raw().w > 0.0);
@@ -1712,7 +1721,7 @@ fn side_tabs_read_over_any_desktop_at_every_opacity() {
 					let ink = app.ui.node(label).style().computed.color(Property::Color);
 					let contrast = ink.to_rgba8().rgb().contrast(ground);
 					assert!(
-						contrast >= 4.5,
+						contrast >= min,
 						"{appearance:?} at {opacity} %, more contrast {increase_contrast}: \
 						 {contrast:.2}:1 ({ink:?} on {ground:?})"
 					);

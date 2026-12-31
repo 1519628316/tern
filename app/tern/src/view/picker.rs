@@ -102,7 +102,8 @@ use crate::{
 	layout::Axis,
 	pathlink,
 	session::{display_path, file::FileRef, hosts::HostId},
-	settings::{Density, Layout, Material},
+	settings::{DEFAULT_OPACITY, Density, Layout, Material},
+	themes::Variant,
 };
 
 /// Most rows listed for a query.
@@ -553,8 +554,9 @@ pub(super) fn sync_colors(app: &mut Tern) {
 /// paints its opaque surfaces over the window's material),
 /// `dense-compact`/`dense-islands` (`styles/style.css`), the glass's alpha
 /// for the opacity (`--tn-panel-a`/`--tn-page-a`, `styles/themes.css`), the
-/// page's raised, and the text on it relit (`--tn-page-t1` … `--tn-page-t4`),
-/// to read over any desktop ([`Variant::glass_page`](crate::themes::Variant::glass_page)),
+/// inks of the text on the page (`--tn-page-t1` … `--tn-page-t4`: the theme's
+/// own from the default opacity up, stronger on a clearer page,
+/// [`Variant::glass_inks`]),
 /// floating glass's frost, 0–1 (`--glass-frost`), and the pane cards' gaps
 /// (`--tn-pane-gap`/`--tn-edge-gap`, `styles/layouts.css`).
 /// The window's backdrop follows through `Doc::backdrop` (`view::window`).
@@ -581,19 +583,19 @@ pub fn sync_style(app: &mut Tern) {
 	ui.toggle_class(html, "mat-solid", material == Material::Solid);
 	ui.toggle_class(html, "dense-islands", islands);
 	ui.toggle_class(html, "dense-compact", !islands);
-	let (panel, mut page) = glass_alpha(alpha.0, alpha.1);
+	let floor = app.tint.as_ref().map_or(0.0, Variant::glass_floor);
+	let (panel, page) = glass_alpha(alpha.0, alpha.1, floor);
 	if let Some(look) = &app.tint {
-		let glass = look.glass_page(page);
-		page = glass.alpha;
+		let (_, home) = glass_alpha(DEFAULT_OPACITY, alpha.1, floor);
 		let mut style = ui.style(html);
-		for (name, ink) in PAGE_INKS.into_iter().zip(glass.inks) {
+		for (name, ink) in PAGE_INKS.into_iter().zip(look.glass_inks(page, home)) {
 			style.var(name, Rgba::from(ink.opaque()));
 		}
 	}
 	ui.toggle_class(html, "pane-a", pane.is_some());
 	ui.style(html)
 		.var("--tn-panel-a", panel)
-		.var("--tn-pane-a", pane.map_or(panel, |o| glass_alpha(o, alpha.1).0))
+		.var("--tn-pane-a", pane.map_or(panel, |o| glass_alpha(o, alpha.1, floor).0))
 		.var("--tn-page-a", page)
 		.var("--glass-frost", frost)
 		.var("--tn-pane-gap", Length::Px(f32::from(gaps.pane)))
@@ -607,17 +609,27 @@ const PAGE_INKS: [&str; 4] = ["--tn-page-t1", "--tn-page-t2", "--tn-page-t3", "-
 /// The glass's panel and page alpha for `opacity` (%) in the dark or light
 /// appearance. Dark takes the opacity as is (black at .6); light
 /// paper lifts it halfway to opaque (.6 → .8), since the desktop washes it
-/// out sooner. The page's transparency follows the panel's, stretched by the
-/// default look's ratio (a .38 page under a .6 dark panel, .62 under .8
-/// light), so 100 % is opaque everywhere.
-fn glass_alpha(opacity: u8, dark: bool) -> (f32, f32) {
-	let o = f32::from(opacity.min(100)) / 100.0;
-	let (panel, stretch) = if dark {
-		(o, 0.62 / 0.4)
+/// out sooner. The default look has a .38 page under a .6 dark panel, .62
+/// under .8 light. From there up the page's transparency shrinks with the
+/// panel's, so 100 % is opaque everywhere; from there down the page thins to
+/// `floor` at 0 %, the clearest its text allows
+/// ([`Variant::glass_floor`]).
+fn glass_alpha(opacity: u8, dark: bool, floor: f32) -> (f32, f32) {
+	let opacity = opacity.min(100);
+	let o = f32::from(opacity) / 100.0;
+	let (panel, home) = if dark {
+		(o, 0.38)
 	} else {
-		(1.0 - (1.0 - o) / 2.0, 0.38 / 0.2)
+		(1.0 - (1.0 - o) / 2.0, 0.62)
 	};
-	(panel, (1.0 - (1.0 - panel) * stretch).max(0.0))
+	let default = f32::from(DEFAULT_OPACITY) / 100.0;
+	let page = if opacity < DEFAULT_OPACITY {
+		let floor = floor.min(home);
+		(home - floor).mul_add(o / default, floor)
+	} else {
+		1.0 - (1.0 - home) * (1.0 - o) / (1.0 - default)
+	};
+	(panel, page)
 }
 
 /// Marks this window's surface as opaque (no desktop translucency): takes
@@ -3069,10 +3081,11 @@ mod tests {
 
 	/// Rounded to the three decimals the CSS gets.
 	fn at(opacity: u8, dark: bool) -> (String, String) {
-		let (panel, page) = glass_alpha(opacity, dark);
+		let (panel, page) = glass_alpha(opacity, dark, 0.25);
 		(format!("{panel:.3}"), format!("{page:.3}"))
 	}
 
+	/// Every step of the slider changes the page, down to its floor.
 	#[test]
 	fn default_keeps_the_look_and_full_opacity_is_opaque() {
 		let s = |a: &str, b: &str| (a.to_owned(), b.to_owned());
@@ -3080,9 +3093,15 @@ mod tests {
 		assert_eq!(at(60, false), s("0.800", "0.620"));
 		assert_eq!(at(100, true), s("1.000", "1.000"));
 		assert_eq!(at(100, false), s("1.000", "1.000"));
-		assert_eq!(at(0, true), s("0.000", "0.000"));
-		assert_eq!(at(0, false), s("0.500", "0.050"));
+		assert_eq!(at(0, true), s("0.000", "0.250"));
+		assert_eq!(at(0, false), s("0.500", "0.250"));
 		assert_eq!(at(250, true), at(100, true));
+		for dark in [true, false] {
+			for opacity in 0..100 {
+				let page = |opacity| glass_alpha(opacity, dark, 0.25).1;
+				assert!(page(opacity) < page(opacity + 1), "{opacity} %, dark {dark}");
+			}
+		}
 	}
 
 	/// Switch host window… on a phone attached to a host's window 2 lists
