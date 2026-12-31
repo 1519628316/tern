@@ -944,6 +944,8 @@ trait PushHost {
 	fn set_touch_slop(&mut self, slop: f64);
 	#[cfg(target_os = "macos")]
 	fn set_pc_keys(&mut self, pc_keys: bool);
+	#[cfg(target_os = "macos")]
+	fn set_key_repeat(&mut self, on: bool);
 	fn set_ime(&mut self, enabled: bool);
 	fn set_text_input(&mut self, input: Option<&platform::TextInput>);
 	fn handle_request(&mut self, request: HostRequest);
@@ -966,6 +968,11 @@ impl PushHost for Host {
 	#[cfg(target_os = "macos")]
 	fn set_pc_keys(&mut self, pc_keys: bool) {
 		Self::set_pc_keys(self, pc_keys);
+	}
+
+	#[cfg(target_os = "macos")]
+	fn set_key_repeat(&mut self, on: bool) {
+		Self::set_key_repeat(self, on);
 	}
 
 	fn set_ime(&mut self, enabled: bool) {
@@ -1497,6 +1504,9 @@ mod frame_tests {
 
 			#[cfg(target_os = "macos")]
 			fn set_pc_keys(&mut self, _: bool) {}
+
+			#[cfg(target_os = "macos")]
+			fn set_key_repeat(&mut self, _: bool) {}
 
 			fn set_ime(&mut self, enabled: bool) {
 				self.events.push(PushEvent::Ime(enabled));

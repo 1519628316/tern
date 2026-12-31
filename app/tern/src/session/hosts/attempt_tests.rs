@@ -167,7 +167,9 @@ fn a_discarded_machine_is_forgotten_only_by_the_attempt_that_still_counts() {
 	let mut settings = Settings::default();
 	settings.cloud.provider = Provider::SelfHosted;
 	settings.cloud.self_hosted.api_url.clone_from(&api);
-	settings.save_now().expect("settings");
+	settings
+		.save_now(crate::settings::Preferences::from(&Settings::default()))
+		.expect("settings");
 	std::fs::write(dir.path().join("hosts"), "me@cloud\n").expect("a hosts file");
 	Store::load()
 		.expect("a store")
