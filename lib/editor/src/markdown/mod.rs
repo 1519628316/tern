@@ -1083,10 +1083,11 @@ impl MarkdownEditor {
 			.collect()
 	}
 
-	/// Frees the uploaded images (the host calls it before dropping the
-	/// view).
+	/// Releases uploaded images and controls mounted beside the editor before
+	/// the host drops the view.
 	pub fn release(&mut self, ui: &mut stencil_ui::Document) {
 		self.kit.release(ui);
+		ui.remove(self.find_host);
 		if let Some(keys) = self.keys.take() {
 			ui.remove(keys);
 		}

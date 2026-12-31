@@ -163,6 +163,7 @@ versions (`src/changelog.rs`).
 - Opening a program’s settings could crash Tern if a number’s minimum was higher than its maximum
 - Extracting text from a PDF could use excessive memory when a font mapped many characters to long strings
 - Linux: turning the mouse wheel over a browser block scrolls smoothly instead of jumping
+- The Find box closes when you switch from a floating Markdown editor to another file in the Files sidebar
 
 #### omp & agent chats
 
