@@ -1106,9 +1106,10 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				)
 			}
 		},
-		Form::Confirm { title, body, action, danger, .. } => Spec {
+		Form::Confirm { title, body, action, danger, op } => Spec {
 			danger: *danger,
 			body: Some(body.clone()),
+			note: no_undo(app, op).then(no_undo_note),
 			..base(if *danger { Icon::Warn } else { Icon::Info }, title, String::new(), action)
 		},
 		Form::AiStage => {
@@ -2698,10 +2699,17 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 			})
 		},
 		Form::BranchCleanup => {
-			if app.git.dialog.cleanup_selected.is_empty() {
+			// Only what the list still offers: a branch picked before may have
+			// been checked out or committed to since.
+			let branches: Vec<String> = repo
+				.map_or_default(|r| cleanup_candidates(&r.snap))
+				.into_iter()
+				.map(|c| c.name)
+				.filter(|name| app.git.dialog.cleanup_selected.contains(name))
+				.collect();
+			if branches.is_empty() {
 				return Err(blank(tr!("git.dialog.select_at_least_one_branch")));
 			}
-			let branches = app.git.dialog.cleanup_selected.iter().cloned().collect();
 			Ok(Submit::Op(Op::DeleteBranches(branches)))
 		},
 		Form::AddSubmodule => {

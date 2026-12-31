@@ -960,14 +960,18 @@ fn reset_submenu(origin: &Origin, branch: &str, to: &str, is_head: bool) -> Menu
 			ResetMode::Mixed => (tr!("git.menus.reset_keep_working_copy"), "mixed"),
 			ResetMode::Hard => (tr!("git.menus.reset_discard_all"), "hard"),
 		};
-		let (o, to) = (origin.clone(), to.to_owned());
+		let (o, to, branch) = (origin.clone(), to.to_owned(), branch.to_owned());
 		let entry = MenuItem::new(label).sub(note).on_click(move |doc| {
-			let (o, to) = (o.clone(), to.clone());
+			let (o, to, branch) = (o.clone(), to.clone(), branch.clone());
 			crate::view::defer(doc, move |app| {
 				let op = Op::Reset { to, mode };
 				if mode == ResetMode::Hard {
 					super::dialog::open(app, &o, Form::Confirm {
-						title: tr!("git.menus.reset_hard").into_owned(),
+						title: tr!(
+							"git.menus.reset_hard_title",
+							branch = &branch,
+							commit = stencil_git::model::short(&to)
+						),
 						body: String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
 						action: tr!("git.menus.reset_hard_2").into_owned(),
 						danger: true,
@@ -2698,7 +2702,7 @@ pub fn file_in_scope(
 			if in_conflict_op {
 				items.push(item(&tr!("git.menus.mark_as_conflicted"), Icon::Warn, {
 					let (o, p) = (origin.clone(), p.clone());
-					move |app| run(app, &o, Op::MarkConflicted(vec![p.clone()]))
+					move |app| confirm_mark_conflicted(app, &o, vec![p.clone()])
 				}));
 			}
 		},
@@ -2716,10 +2720,7 @@ pub fn file_in_scope(
 				};
 				let (o, commit, p) = (origin.clone(), commit_oid.clone(), p.clone());
 				items.push(item(&label, icon, move |app| {
-					run(app, &o, Op::RestoreFilesFromCommit {
-						commit: commit.clone(),
-						paths:  vec![p.clone()],
-					});
+					restore_files(app, &o, &commit, vec![p.clone()]);
 				}));
 			}
 		},
@@ -2907,6 +2908,43 @@ pub fn file_in_scope(
 	open_at(app, x, y, items);
 }
 
+/// Restores `paths` from `commit`, asking first when that writes over
+/// uncommitted changes.
+fn restore_files(app: &mut Tern, origin: &Origin, commit: &str, paths: Vec<String>) {
+	let edited: Vec<String> = app.session.repos.get(&origin.root).map_or_default(|r| {
+		r.snap
+			.working
+			.files
+			.iter()
+			.filter(|f| paths.contains(&f.path))
+			.map(|f| f.path.clone())
+			.collect()
+	});
+	let op = Op::RestoreFilesFromCommit { commit: commit.to_owned(), paths };
+	if edited.is_empty() {
+		run(app, origin, op);
+		return;
+	}
+	super::dialog::open(app, origin, Form::Confirm {
+		title: tr!("git.menus.replace_changes_title", value = names_line(&edited)),
+		body: tr!("git.menus.replace_changes_body", commit = stencil_git::model::short(commit)),
+		action: tr!("git.menus.replace").into_owned(),
+		danger: true,
+		op,
+	});
+}
+
+/// Asks before the conflict in `paths` takes the place of its resolution.
+fn confirm_mark_conflicted(app: &mut Tern, origin: &Origin, paths: Vec<String>) {
+	super::dialog::open(app, origin, Form::Confirm {
+		title:  tr!("git.menus.mark_conflicted_title", value = names_line(&paths)),
+		body:   tr!("git.menus.mark_conflicted_body").into_owned(),
+		action: tr!("git.menus.mark_as_conflicted").into_owned(),
+		danger: true,
+		op:     Op::MarkConflicted(paths),
+	});
+}
+
 /// Adds the plugins' items at `spot` to a menu about `input`, after Tern's
 /// own.
 fn plugin_items(
@@ -3087,7 +3125,7 @@ pub fn files(
 			if in_conflict_op {
 				items.push(item(&tr!("git.menus.mark_count_conflicted", count = count), Icon::Warn, {
 					let (o, p) = (origin.clone(), paths.clone());
-					move |app| run(app, &o, Op::MarkConflicted(p.clone()))
+					move |app| confirm_mark_conflicted(app, &o, p.clone())
 				}));
 			}
 		},
@@ -3104,10 +3142,7 @@ pub fn files(
 				};
 				let (o, p) = (origin.clone(), paths.clone());
 				items.push(item(&label, icon, move |app| {
-					run(app, &o, Op::RestoreFilesFromCommit {
-						commit: commit_oid.clone(),
-						paths:  p.clone(),
-					});
+					restore_files(app, &o, &commit_oid, p.clone());
 				}));
 				items.push(MenuItem::separator());
 			}
@@ -3276,10 +3311,7 @@ pub fn folder(
 				};
 				let (o, commit, paths) = (origin.clone(), commit_oid.clone(), files);
 				items.push(item(&label, icon, move |app| {
-					run(app, &o, Op::RestoreFilesFromCommit {
-						commit: commit.clone(),
-						paths:  paths.clone(),
-					});
+					restore_files(app, &o, &commit, paths.clone());
 				}));
 			}
 		},

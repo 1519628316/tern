@@ -26421,51 +26421,6 @@ vi = "Tạo tag tại đây…"
 zh-Hans = "在此处创建标签…"
 zh-Hant = "在此處建立標籤…"
 
-[git.menus.reset_hard]
-en = "Reset hard?"
-ar = "هل تريد إجراء إعادة ضبط كاملة؟"
-bg = "Да се извърши ли принудително нулиране?"
-bn = "হার্ড রিসেট?"
-cs = "Provést tvrdý reset?"
-da = "Nulstil og kassér ændringer?"
-de = "Harten Reset durchführen?"
-el = "Σκληρή επαναφορά;"
-es = "¿Hacer reset hard?"
-et = "Lähtestada ja hüljata muudatused?"
-fa = "بازنشانی سخت انجام شود؟"
-fi = "Palautetaanko kovasti?"
-fil = "Mag-hard reset?"
-fr = "Forcer la réinitialisation ?"
-he = "לבצע איפוס קשיח?"
-hi = "हार्ड रीसेट करें?"
-hr = "Vrati stanje i odbaci lokalne promjene?"
-hu = "Kemény visszaállítás?"
-id = "Lakukan reset hard?"
-it = "Eseguire un reset forzato?"
-ja = "ハードリセットしますか？"
-kk = "Өзгерістерді тастап, бастапқы күйге қайтару керек пе?"
-ko = "하드 리셋할까요?"
-lt = "Atkurti būseną atmetant vietinius pakeitimus?"
-ms = "Tetapkan semula (hard)?"
-nb = "Utføre en hard tilbakestilling?"
-nl = "Harde reset uitvoeren?"
-pl = "Reset twardy?"
-pt-BR = "Fazer reset hard?"
-pt-PT = "Fazer reset hard?"
-ro = "Resetezi și renunți la modificări?"
-ru = "Выполнить жёсткий сброс?"
-si = "හාඩ් රීසෙට් කරන්නද?"
-sk = "Vykonať tvrdý reset?"
-sr = "Принудно вратити стање и одбацити измене?"
-sv = "Göra en hård återställning?"
-th = "รีเซ็ตแบบล้างการเปลี่ยนแปลงหรือไม่?"
-tr = "Sert sıfırlansın mı?"
-uk = "Виконати жорстке скидання?"
-ur = "ہارڈ ری سیٹ کریں؟"
-vi = "Reset cứng?"
-zh-Hans = "要执行硬重置吗？"
-zh-Hant = "要執行強制重設嗎？"
-
 [git.menus.reset_hard_2]
 en = "Reset hard"
 ar = "إعادة ضبط كاملة"
@@ -36365,51 +36320,6 @@ ur = "فورس پُش کریں"
 vi = "Force push"
 zh-Hans = "强制推送"
 zh-Hant = "強制推送"
-
-[git.palette.reset_hard]
-en = "Reset hard?"
-ar = "إعادة الضبط الكاملة؟"
-bg = "Да се върне ли клонът с отхвърляне на промените?"
-bn = "হার্ড রিসেট?"
-cs = "Provést tvrdý reset?"
-da = "Nulstil og kassér ændringer?"
-de = "Hart zurücksetzen?"
-el = "Σκληρή επαναφορά;"
-es = "¿Reset hard?"
-et = "Kas lähtestada ja hüljata kohalikud muudatused?"
-fa = "بازنشانی سخت انجام شود؟"
-fi = "Palautetaanko kovasti?"
-fil = "Mag-hard reset?"
-fr = "Réinitialiser en supprimant les modifications ?"
-he = "לבצע איפוס קשיח?"
-hi = "हार्ड रीसेट करें?"
-hr = "Ponovno postaviti stanje i odbaciti promjene?"
-hu = "Kemény visszaállítás?"
-id = "Reset hard?"
-it = "Eseguire il reset hard?"
-ja = "ハードリセットしますか？"
-kk = "Жергілікті өзгерістерді жойып, бастапқы күйге қайтару керек пе?"
-ko = "변경 사항을 버리고 재설정할까요?"
-lt = "Atkurti būseną atmetant visus pakeitimus?"
-ms = "Tetapkan semula (hard)?"
-nb = "Utføre en hard tilbakestilling?"
-nl = "Harde reset uitvoeren?"
-pl = "Reset twardy?"
-pt-BR = "Redefinir e descartar alterações?"
-pt-PT = "Redefinir e descartar alterações?"
-ro = "Resetezi și renunți la modificări?"
-ru = "Выполнить жёсткий сброс?"
-si = "හාඩ් රීසෙට් කරන්නද?"
-sk = "Vykonať tvrdý reset?"
-sr = "Принудно вратити стање и одбацити измене?"
-sv = "Göra en hård återställning?"
-th = "รีเซ็ตแบบล้างการเปลี่ยนแปลงหรือไม่?"
-tr = "Sert sıfırlansın mı?"
-uk = "Скинути й відкинути зміни?"
-ur = "ہارڈ ری سیٹ کریں؟"
-vi = "Reset cứng?"
-zh-Hans = "硬重置？"
-zh-Hant = "強制重設？"
 
 [git.palette.reset_hard_2]
 en = "Reset hard"
@@ -49259,6 +49169,39 @@ en = "Unstage and discard all changes in {path}/?"
 
 [git.menus.unstage_and_discard_title]
 en = "Unstage and discard changes to {value}?"
+
+[git.menus.reset_hard_title]
+en = "Reset {branch} hard to {commit}?"
+
+[git.menus.replace_changes_title]
+en = "Replace your changes to {value}?"
+
+[git.menus.replace_changes_body]
+en = "The version from {commit} takes the place of your uncommitted changes."
+
+[git.menus.replace]
+en = "Replace"
+
+[git.menus.mark_conflicted_title]
+en = "Mark {value} as conflicted again?"
+
+[git.menus.mark_conflicted_body]
+en = "The conflict takes the place of your resolution in the working tree."
+
+[git.dialog.no_undo]
+en = "This can't be undone."
+
+[git.dialog.unsaved_conflicts_title]
+en = "Discard unsaved conflict resolutions?"
+
+[git.dialog.unsaved_conflicts_body]
+en = "What you picked in {value} was not saved yet."
+
+[git.rebase.plan_stays_open]
+en = "Your rebase plan stays open"
+
+[git.rebase.cancel_discards_it]
+en = "Cancel discards it."
 
 [git.merge.take_current_ref]
 en = "Take current ({name})"

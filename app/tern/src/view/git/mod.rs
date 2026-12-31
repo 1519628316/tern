@@ -210,8 +210,9 @@ pub struct Git {
 /// Channel delivering the result of an observed git operation.
 type OpResultRx = flume::Receiver<Result<String, String>>;
 
-/// Pull-then-retry-push continuation waiting for an observed pull to finish.
-type PendingPushRetry = (Origin, OpResultRx, Op);
+/// Pull-then-retry-push continuation waiting for an observed pull to finish,
+/// with the branch it pushes.
+type PendingPushRetry = (Origin, OpResultRx, Op, Option<String>);
 
 /// Detached external merge tool process waiting to finish.
 type PendingMergeTool = (Place, String, flume::Receiver<Result<Outcome, String>>);
@@ -1959,6 +1960,12 @@ pub(in crate::view::git) fn push_and_open_link(
 	app.render();
 }
 
+/// The branch checked out in `origin`'s repository.
+fn head_branch(app: &Tern, origin: &Origin) -> Option<String> {
+	let repo = app.session.repos.get(&origin.root)?;
+	repo.snap.head.branch().map(str::to_owned)
+}
+
 /// Queues a pull-then-retry-push continuation to fire once `rx` completes with
 /// `Ok(_)`.
 pub(in crate::view::git) fn queue_push_retry(
@@ -1967,7 +1974,8 @@ pub(in crate::view::git) fn queue_push_retry(
 	rx: flume::Receiver<Result<String, String>>,
 	op: Op,
 ) {
-	app.git.pending_push_retries.push((origin, rx, op));
+	let branch = head_branch(app, &origin);
+	app.git.pending_push_retries.push((origin, rx, op, branch));
 }
 
 /// Opens PR links whose observed branch push succeeded.
@@ -1988,22 +1996,25 @@ fn poll_pr_opens(app: &mut Tern) {
 	}
 }
 
-/// Retries rejected pushes whose observed pull succeeded.
+/// Retries rejected pushes whose observed pull succeeded, unless another
+/// branch was checked out meanwhile: a push takes the one that is.
 fn poll_push_retries(app: &mut Tern) {
 	let mut ready = Vec::new();
 	app.git
 		.pending_push_retries
-		.retain(|(origin, rx, op)| match rx.try_recv() {
+		.retain(|(origin, rx, op, branch)| match rx.try_recv() {
 			Ok(Ok(_)) => {
-				ready.push((origin.clone(), op.clone()));
+				ready.push((origin.clone(), op.clone(), branch.clone()));
 				false
 			},
 			Ok(Err(_)) | Err(flume::TryRecvError::Disconnected) => false,
 			Err(flume::TryRecvError::Empty) => true,
 		});
 	if !ready.is_empty() {
-		for (origin, op) in ready {
-			run(app, &origin, op);
+		for (origin, op, branch) in ready {
+			if head_branch(app, &origin) == branch {
+				run(app, &origin, op);
+			}
 		}
 		app.render();
 	}

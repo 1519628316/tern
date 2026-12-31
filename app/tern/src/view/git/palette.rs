@@ -2269,13 +2269,26 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		},
 		Action::CherryPick(id) => git(app, Op::CherryPick(id)),
 		Action::Revert(id) => git(app, Op::Revert(id)),
-		Action::Reset(to, ResetMode::Hard) => dialog::open(app, origin, Form::Confirm {
-			title:  tr!("git.palette.reset_hard").into_owned(),
-			body:   tr!("git.palette.every_uncommitted_change_in_the_working").into_owned(),
-			action: tr!("git.palette.reset_hard_2").into_owned(),
-			danger: true,
-			op:     Op::Reset { to, mode: ResetMode::Hard },
-		}),
+		Action::Reset(to, ResetMode::Hard) => {
+			let head = app
+				.session
+				.repos
+				.get(&origin.root)
+				.and_then(|r| r.snap.head.branch())
+				.unwrap_or("HEAD")
+				.to_owned();
+			dialog::open(app, origin, Form::Confirm {
+				title:  tr!(
+					"git.menus.reset_hard_title",
+					branch = &head,
+					commit = stencil_git::model::short(&to)
+				),
+				body:   tr!("git.palette.every_uncommitted_change_in_the_working").into_owned(),
+				action: tr!("git.palette.reset_hard_2").into_owned(),
+				danger: true,
+				op:     Op::Reset { to, mode: ResetMode::Hard },
+			});
+		},
 		Action::Reset(to, mode) => git(app, Op::Reset { to, mode }),
 		Action::EditMessage => {
 			dialog::edit_message(app, origin);

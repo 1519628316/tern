@@ -537,8 +537,7 @@ fn open_push_rejected_modal(app: &mut Tern, origin: &Origin, op: Op, detail: &st
 				if let Some(state) = app.ui.state_mut::<PushRejectedModal>(body) {
 					state.0 = None;
 				}
-				super::run(app, &origin, force_op);
-				app.render();
+				confirm_force_push(app, &origin, force_op);
 			});
 		});
 	}
@@ -552,6 +551,18 @@ fn open_push_rejected_modal(app: &mut Tern, origin: &Origin, op: Op, detail: &st
 			super::REPO_PHONE,
 		]);
 	ui!(retain &mut app.ui, handle.body => <p class="dlg-text">{body_text}</p>);
+}
+
+/// Asks before `op` (a force push) runs: once a fetch, automatic ones
+/// included, has seen what others pushed, the lease no longer protects it.
+fn confirm_force_push(app: &mut Tern, origin: &Origin, op: Op) {
+	dialog::open(app, origin, dialog::Form::Confirm {
+		title: tr!("git.palette.force_push").into_owned(),
+		body: tr!("git.palette.force_push_warning").into_owned(),
+		action: tr!("git.palette.force_push_2").into_owned(),
+		danger: true,
+		op,
+	});
 }
 
 /// Enqueues an inline toolbar prompt on git block `id` (or falls back to a
@@ -878,11 +889,7 @@ fn handle_inline(app: &mut Tern, id: u64, host: NodeId, act: &InlineAction) {
 			if let Some(view) = super::view_mut(app, id) {
 				view.prompts.cancel();
 			}
-			super::run(app, &origin, force_op);
-			app.render();
-			if !is_open(app, id) {
-				super::graph::focus(app, id);
-			}
+			confirm_force_push(app, &origin, force_op);
 		},
 		InlineAction::Submit => {
 			let Some(origin) = Origin::block(app, id) else {
