@@ -53,8 +53,8 @@
 //! session's on the same host, and dragging a
 //! group's head moves the whole session among its host's: the switcher
 //! order, which restarts keep ([`super::tabdrag`]). ⌥↑↓ on a focused head
-//! moves its session too. A pane dropped on the list's empty space gets a
-//! new tab in the session it was dropped on ([`landing`]).
+//! moves its session too. Grouped by session, a pane dropped on the list's empty
+//! space gets a new tab in the session it was dropped on ([`landing`]).
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new
@@ -377,7 +377,9 @@ fn landing(doc: &Document, ev: &Event, pane: u64) -> Option<panedrag::Landing> {
 		Some(entry) => sessions(doc, list).find(|(_, group)| group.root == entry),
 		None => sessions(doc, list)
 			.filter(|&(space, group)| {
-				host_of(space) == host_of(pane) && doc.rect_now(group.root).raw().y <= ev.y
+				let at = doc.rect_now(group.root).raw();
+				// The filter hides groups without hits: they have no box.
+				host_of(space) == host_of(pane) && at.h > 0.0 && at.y <= ev.y
 			})
 			.last(),
 	}?;
