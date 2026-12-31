@@ -64,18 +64,20 @@ a strip at the window's edge and slides out while the pointer rests there;
 **Show/hide sidebar** ⌘B (Ctrl+Alt+Shift+\\) hides or shows it. This also
 works with Rail's own tab column, without switching to the grouped list. On a
 trackpad, a two-finger swipe left hides the sidebar and a swipe right
-shows it. The gesture leaves the sidebar alone if content scrolled or
-the pointer is over a horizontal scroller, Git block or carousel, even
-at the end. Turn this gesture off in **Settings › Terminal › Scrolling ›
-Two-finger sidebar swipes** without changing three-finger gestures.
+shows it. The gesture leaves the sidebar alone if content scrolled or the
+pointer is over a horizontal scroller, Git block, GitHub page, diff, code
+view or carousel, even at the end. Turn it off in Settings › Terminal ›
+Scrolling › **Two-finger sidebar swipes**; three-finger gestures stay as
+they are.
 
-**Settings › Appearance › Interface style** has **Scroll over side tabs to switch tabs**, **Number side tabs
-across sessions** and **Show agent activity in tabs**: while an agent works,
-waits on you, has failed, or has finished and you haven't looked yet, its tab
-says under its name what the agent reports (its OSC 7501 status message). When
-it reports no text, the tab says the step over its chat's composer while it
-works, as with omp, or else its state. In a split tab, the block that needs you
-most speaks for the tab. Side tabs and the Rail layout show it.
+Settings › Appearance › Interface style has **Scroll over side tabs to switch
+tabs**, **Number side tabs across sessions** and **Show agent activity in
+tabs**: while an agent works, waits on you, has failed, or has finished and
+you haven't looked yet, its tab says under its name what the agent reports
+(its OSC 7501 status message). When it reports no text, the tab says the step
+over its chat's composer while it works, as with omp, or else its state. In a
+split tab, the block that needs you most speaks for the tab. Side tabs and the
+Rail layout show it.
 
 The button at the end of the filter groups the side tabs by session, git
 remote, directory or status, as do Settings › Appearance › **Group side

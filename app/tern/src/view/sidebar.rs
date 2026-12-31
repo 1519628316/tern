@@ -26,9 +26,9 @@
 //! A two-finger trackpad swipe does the same when nothing under the
 //! pointer scrolled: fingers left hide the column, fingers right show it
 //! ([`swipe`]). The document offers that gesture only after a horizontal
-//! scroll no container took ([`SwipeKind::Scroll`]); horizontal scrollers,
-//! git blocks and carousel stages keep their edges. Three-finger swipes still
-//! cycle tabs (`super::tabswipe`).
+//! scroll no container took ([`SwipeKind::Scroll`]); horizontal scrollers
+//! and the views that pan sideways ([`KEEPS`]) keep their edges.
+//! Three-finger swipes still cycle tabs (`super::tabswipe`).
 
 use stencil_ui::{
 	Document, Event, EventKind, NodeId, PointerButton, ScrollPhase, SwipeDirection, SwipeKind,
@@ -150,7 +150,7 @@ pub fn mount(app: &mut Tern) {
 struct SwipeGate {
 	/// A tab column and no blocking overlay (see [`swipe_free`]).
 	free:    bool,
-	/// The column is showing (`tabs_autohide` off).
+	/// The column is showing ([`hidden`]).
 	shown:   bool,
 	/// A swipe is under way.
 	claimed: bool,
@@ -195,6 +195,11 @@ pub(super) fn sync_swipe_gate(app: &mut Tern) {
 		.set_state(body, SwipeGate { free, shown, claimed, hide: prev.hide });
 }
 
+/// Views that pan sideways without a scroller of their own, or claim the
+/// swipe while they can move: git blocks, carousels, chat diffs, code views
+/// and GitHub pages. A swipe over one is never the sidebar's.
+const KEEPS: [&str; 5] = ["gb", "sf-carousel", "sf-diff", "ed-code", "gh"];
+
 /// The window's two-finger swipe listener: left hides the column, right
 /// shows it. A git block that already claimed the swipe (`prevent`) keeps
 /// it. The document's [`stencil_ui::SwipeTuning`] decides, commits and
@@ -221,7 +226,7 @@ fn swipe(doc: &mut Document, ev: &mut Event) {
 			|| doc.modal_root().is_some()
 			|| doc.scroll_latched()
 			|| doc.inclusive_ancestors(ev.target).any(|n| {
-				doc.user_scrollable(n)[0] || doc.has_class(n, "gb") || doc.has_class(n, "sf-carousel")
+				doc.user_scrollable(n)[0] || KEEPS.iter().any(|class| doc.has_class(n, class))
 			}) {
 			return;
 		}
