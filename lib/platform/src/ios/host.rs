@@ -306,6 +306,12 @@ impl Host {
 		self.controller.set_background(color);
 	}
 
+	/// Whether the software keyboard is up over the window, which ends above
+	/// it.
+	pub fn keyboard_up(&self) -> bool {
+		self.controller.keyboard_up()
+	}
+
 	/// Lets the view run under the home indicator, down to the screen's foot
 	/// while the keyboard is down (`false`, the default: it stops above).
 	/// Running under it, the app keeps what a finger needs out of the

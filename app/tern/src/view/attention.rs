@@ -17,12 +17,14 @@
 //!     says so.
 //!   - Carly’s schedule follows the notifications, with a shortcut to each
 //!     task’s history. Watches still offer Stop, undoable.
-//!   - **Carly lives at its foot** ([`super::carly`] docks there): her pill
-//!     asks about the listed entries, or the pane you came from. A long press
-//!     on the bell or on `+` (or summoning her) opens the sheet with her field
-//!     focused. Asked, her answer is a page in the sheet (steps, reply, Stop in
-//!     her pill while she works; her shell code cards offer Run in the pane she
-//!     was asked about); Chat opens her whole conversation as a tab.
+//!   - **Carly lives at its foot** ([`super::carly`] docks there), but where
+//!     she is not offered: there the sheet has no foot and the list runs to its
+//!     end. Her pill asks about the listed entries, or the pane you came from.
+//!     A long press on the bell or on `+` (or summoning her) opens the sheet
+//!     with her field focused. Asked, her answer is a page in the sheet (steps,
+//!     reply, Stop in her pill while she works; her shell code cards offer Run
+//!     in the pane she was asked about); Chat opens her whole conversation as a
+//!     tab.
 //! - **Done in sight**: an agent finishing its turn in the pane you are looking
 //!   at gets no banner and no entry; the top bar's tab icon draws a check, one
 //!   glint runs along the bar's hairline and a success haptic plays (the
@@ -50,7 +52,7 @@ use super::{
 	deck::{self, Card, Deck},
 	inbox::{Row, look, plan_icon},
 	menus, phone,
-	phone_sheet::{self, Detent, Spec},
+	phone_sheet::{self, Height, Spec},
 	reactive::{self, Change, Phase, Reaction},
 	stage,
 	touch::{self, Haptic},
@@ -138,6 +140,8 @@ struct Sheet {
 	root:   NodeId,
 	/// The page retained beneath the detail and answer pages.
 	page:   NodeId,
+	/// No notification is listed.
+	empty:  bool,
 	/// The entry whose page shows.
 	entry:  Option<Row>,
 	/// Carly's page shows.
@@ -148,6 +152,8 @@ struct Sheet {
 	swipe:  Option<Swipe>,
 	/// The row left open on its actions, and how far.
 	opened: Option<(u64, f32)>,
+	/// Carly is docked at the foot: she was offered when the sheet opened.
+	docked: bool,
 	/// The Carly root's place before it docked here.
 	home:   Option<NodeId>,
 }
@@ -235,29 +241,41 @@ pub const fn is_open(app: &Tern) -> bool {
 
 /// Whether Carly is docked at the Attention sheet's foot.
 pub const fn holds_carly(app: &Tern) -> bool {
-	is_open(app)
+	matches!(&app.phone_ui.attention.sheet, Some(sheet) if sheet.docked)
 }
 
-/// Opens the Attention sheet (phone shell only); `ask`: with Carly's field
-/// focused, the keyboard up.
+/// Opens the Attention sheet (phone shell only).
+///
+/// `ask`: with Carly's field focused, the keyboard up. A list opens at Large,
+/// or at its own height where that is short of Medium; with no notification
+/// listed the sheet stays low ([`fill`]).
 pub fn open(app: &mut Tern, ask: bool) {
 	if !phone::on(app) {
 		return;
 	}
 	super::banners::stow(app);
-	if !is_open(app) {
+	// Open since before the window came from or went to the demo computer, it
+	// opens anew, with Carly or without.
+	if is_open(app) && holds_carly(app) == carly::offered(app) {
+		sync_sheet(app);
+	} else {
 		phone_sheet::open(
 			app,
 			Spec::new(tr!("phone.attention.needs_you"))
 				.class("at-sheet")
 				.skins(&[super::banners::SHEET, ATTENTION])
-				.at(Detent::Medium)
+				// A notification arriving over a short list must not throw it to Large.
+				.stay_low()
+				.fit_back()
 				.on_close(closed),
-			build,
+			|app, parts| {
+				build(app, parts);
+				let listed = list(app);
+				fill(app, &listed);
+			},
 		);
 		touch::haptic(app, Haptic::Light);
 	}
-	sync_sheet(app);
 	if ask {
 		carly::open(app);
 	}
@@ -287,9 +305,9 @@ pub fn hold(app: &mut Tern) {
 }
 
 /// Fills the sheet: Clear before the title, Chat and ⋯ before Done, the list,
-/// and Carly docked at the foot.
+/// and Carly, where she is offered, docked at the foot.
 fn build(app: &mut Tern, parts: phone_sheet::Parts) {
-	let offered = carly::offered(app);
+	let docked = carly::offered(app);
 	let ui = &mut app.ui;
 	ui.on_action(parts.root, |doc, action: &AttentionAction| {
 		let action = *action;
@@ -326,44 +344,51 @@ fn build(app: &mut Tern, parts: phone_sheet::Parts) {
 	ui.insert_before(parts.start, clear, first);
 	ui.insert_before(parts.end, chat, Some(parts.done));
 	ui.insert_before(parts.end, more, Some(parts.done));
-	let dock = ui!(retain ui, parts.foot => <div class="at-dock"/>);
-	ui.set_attr(chat, "hidden", !offered);
-	ui.set_attr(dock, "hidden", !offered);
-	// Carly docks at the foot; she goes back where she was once it closes.
-	let carly = carly::root(app);
-	let home = app.ui.parent(carly);
-	app.ui.append(dock, carly);
-	app.ui.add_class(carly, "at-in");
+	ui.set_attr(chat, "hidden", !docked);
+	// Carly docks at the foot; she goes back where she was once it closes. The
+	// sheet hides a foot with nothing in it.
+	let mut home = None;
+	if docked {
+		let dock = ui!(retain ui, parts.foot => <div class="at-dock"/>);
+		let carly = carly::root(app);
+		home = app.ui.parent(carly);
+		app.ui.append(dock, carly);
+		app.ui.add_class(carly, "at-in");
+	}
 	app.phone_ui.attention.sheet = Some(Sheet {
 		root: parts.root,
 		page: parts.page,
+		empty: false,
 		entry: None,
 		carly: false,
 		turns: carly::turns(app),
 		swipe: None,
 		opened: None,
+		docked,
 		home,
 	});
-	if offered {
+	if docked {
 		carly::reveal(app);
 	}
 }
 
-/// The sheet closed: Carly goes back where she was, and closes.
+/// The sheet closed: Carly, docked in it, goes back where she was, and closes.
 fn closed(app: &mut Tern) {
 	let Some(sheet) = app.phone_ui.attention.sheet.take() else {
 		return;
 	};
 	app.carly.aside = None;
-	let carly = carly::root(app);
-	app.ui.remove_class(carly, "at-in");
-	if let Some(home) = sheet.home.filter(|&h| app.ui.contains(h)) {
-		app.ui.append(home, carly);
-	} else {
-		let body = app.ui.body();
-		app.ui.append(body, carly);
+	if sheet.docked {
+		let carly = carly::root(app);
+		app.ui.remove_class(carly, "at-in");
+		if let Some(home) = sheet.home.filter(|&h| app.ui.contains(h)) {
+			app.ui.append(home, carly);
+		} else {
+			let body = app.ui.body();
+			app.ui.append(body, carly);
+		}
+		carly::close(app);
 	}
-	carly::close(app);
 	app.render();
 }
 
@@ -373,7 +398,7 @@ fn closed(app: &mut Tern) {
 pub(super) fn asked(app: &mut Tern) {
 	let turns = carly::turns(app);
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
-		let push = turns > sheet.turns && !sheet.carly;
+		let push = sheet.docked && turns > sheet.turns && !sheet.carly;
 		sheet.turns = turns;
 		if push {
 			push_carly(app);
@@ -435,7 +460,8 @@ fn list(app: &Tern) -> List {
 	List { groups, plans, spaces: spaces.len() }
 }
 
-/// Builds the list from `want`, keeping its scroll.
+/// Builds the list from `want`, keeping its scroll. Emptied, it lowers the
+/// sheet: the next notifications start a new, short list.
 fn fill(app: &mut Tern, want: &List) {
 	let Some(sheet) = app.phone_ui.attention.sheet.as_mut() else {
 		return;
@@ -450,12 +476,17 @@ fn fill(app: &mut Tern, want: &List) {
 	sheet.opened = sheet.opened.filter(|&(seq, _)| contains(seq));
 	sheet.swipe = sheet.swipe.filter(|s| contains(s.seq));
 	let total: usize = want.groups.iter().map(|(_, items)| items.len()).sum();
+	let emptied = total == 0 && !sheet.empty;
+	sheet.empty = total == 0;
+	if emptied {
+		phone_sheet::lower(app);
+	}
 	let ui = &mut app.ui;
 	if let Some(clear) = ui.get_element_by_id("tn-at-clear") {
 		ui.set_attr(clear, "disabled", total == 0);
 	}
 	ui!(retain ui, page =>
-		<div class="at-list">
+		<div class="at-list" class:bare={total == 0 && want.plans.is_empty()}>
 			if total == 0 {
 				<div class="at-empty" role="status">
 					<span class="at-empty-ic" aria-hidden="true"><i:check/></span>
@@ -507,6 +538,9 @@ fn fill(app: &mut Tern, want: &List) {
 	if phone_sheet::depth(app) == 1 {
 		phone_sheet::retitle(app, tr!("phone.attention.needs_you"), sub);
 	}
+	// With nothing listed, all of what says so shows over the dock.
+	let empty = app.ui.query_all_in(page, ".at-empty").expect("a selector");
+	phone_sheet::keep_whole(app, empty.first().copied());
 	// Carly's pill names what she'd be asked about.
 	app.carly.aside = (total > 0).then(|| aside(&want.groups));
 }
@@ -862,11 +896,13 @@ pub(super) fn set_alerts(app: &mut Tern, tab: u64, on: bool) {
 	let Some(name) = app.session.tab_by_id(tab).map(|t| app.session.tab_title(t)) else {
 		return;
 	};
+	let height = phone_sheet::height(app);
 	let taken = RefCell::new(app.session.mute_tab(tab, true));
 	app.render();
 	let undo: Undo = Rc::new(move |app| {
 		app.session.mute_tab(tab, false);
 		app.session.restore_entries(taken.take());
+		phone_sheet::restore_height(app, height);
 		super::phone_actions::sync_alerts(app);
 		app.render();
 	});
@@ -896,18 +932,22 @@ fn clear_all(app: &mut Tern) {
 	if seqs.is_empty() {
 		return;
 	}
+	let height = phone_sheet::height(app);
 	let taken = app.session.take_entries(&seqs);
 	touch::haptic(app, Haptic::Rigid);
 	app.render();
-	restore_toast(app, &tr!("phone.attention.cleared_count", count = taken.len()), taken);
+	let text = tr!("phone.attention.cleared_count", count = taken.len());
+	restore_toast(app, &text, taken, height);
 }
 
-/// An Undo toast saying `text` that brings `taken` back.
-fn restore_toast(app: &mut Tern, text: &str, taken: Vec<Entry>) {
+/// An Undo toast saying `text` that brings `taken` back, and the sheet to the
+/// `height` it had with them.
+fn restore_toast(app: &mut Tern, text: &str, taken: Vec<Entry>, height: Option<Height>) {
 	let taken = Rc::new(RefCell::new(Some(taken)));
 	phone_sheet::undo_toast(app, text, move |app| {
 		if let Some(taken) = taken.borrow_mut().take() {
 			app.session.restore_entries(taken);
+			phone_sheet::restore_height(app, height);
 		}
 		app.render();
 	});
@@ -933,7 +973,8 @@ fn open_pane(app: &mut Tern, pane: u64) {
 	stage::focus_grid(app);
 	if !taken.is_empty() {
 		let label = &*marked(&label, HiddenText::Mark);
-		restore_toast(app, &tr!("phone.attention.cleared_item", label = label), taken);
+		// The sheet it was opened from is gone.
+		restore_toast(app, &tr!("phone.attention.cleared_item", label = label), taken, None);
 	}
 }
 
@@ -947,6 +988,7 @@ fn copy(app: &mut Tern, text: String) {
 /// Stops Carly watching task `id`: it goes at once and can come back while
 /// the Undo toast shows; then it's cancelled for good.
 fn stop_watch(app: &mut Tern, id: tern_carly::schedule::TaskId) {
+	let height = phone_sheet::height(app);
 	carly::tasks::set_paused(app, id, true);
 	touch::haptic(app, Haptic::Rigid);
 	app.render();
@@ -955,6 +997,7 @@ fn stop_watch(app: &mut Tern, id: tern_carly::schedule::TaskId) {
 	phone_sheet::undo_toast(app, &tr!("phone.attention.carly_stopped_watching"), move |app| {
 		back.set(true);
 		carly::tasks::set_paused(app, id, false);
+		phone_sheet::restore_height(app, height);
 		app.render();
 	});
 	let top = phone::top_bar(app);
@@ -1281,14 +1324,14 @@ fn push_carly(app: &mut Tern) {
 	if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 		sheet.carly = true;
 	}
-	phone_sheet::push(app, tr!("phone.attention.carly"), |_, _| {});
+	// Marked before the sheet measures: her answer fills its height.
+	phone_sheet::push(app, tr!("phone.attention.carly"), |app, _| mark_page(app));
 	phone_sheet::on_leave(app, |app| {
 		if let Some(sheet) = app.phone_ui.attention.sheet.as_mut() {
 			sheet.carly = false;
 		}
 		mark_page(app);
 	});
-	mark_page(app);
 	touch::haptic(app, Haptic::Light);
 }
 

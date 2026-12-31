@@ -1046,6 +1046,20 @@ versions (`src/changelog.rs`).
 
 - **Share links and text to Tern**: send a web page or selected text from another app to an agent chat, as you can with pictures
 - **New chat in the share chooser**: start an agent with what you share waiting in its prompt
+### Changed
+
+#### iOS & Android
+
+- Needs you opens at full height when it has more than a few notifications, and stays at the height you drag it to
+
+### Fixed
+
+#### iOS & Android
+
+- Notifications in Needs you no longer cover the Ask Carly bar or open when you tap it
+- Carly's answer in Needs you no longer covers Back, Chat and Done when the sheet is half open
+- In Needs you, a long Back label could push the title and Done off the screen
+- Buttons in Needs you are easier to tap
 
 ## 1.0.6
 

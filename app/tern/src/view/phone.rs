@@ -2257,6 +2257,10 @@ pub enum Script {
 	/// iOS app does.
 	#[op("phone handles")]
 	Handles,
+	/// Has the software keyboard up (bare: on), or not, as the host would
+	/// say; `size` gives the window the room it leaves.
+	#[op("phone keyboard [{on}]")]
+	Keyboard(Option<OnOff>),
 	/// Makes the window the phone client, as the iOS app is (bare: on), or
 	/// not: at most 600 px wide, it takes the phone shell.
 	///
@@ -2299,6 +2303,10 @@ impl Script {
 				host.caps.selection_handles = stencil_ui::SelectionHandles::Lollipop;
 				host.caps.edit_menus = true;
 				app.ui.set_host_config(host);
+			},
+
+			Self::Keyboard(on) => {
+				super::phone_sheet::set_keyboard(app, on.is_none_or(OnOff::on));
 			},
 			Self::Phone(on) => app.phone_ui.bar.client = on.is_none_or(OnOff::on),
 		}

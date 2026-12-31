@@ -2176,6 +2176,7 @@ fn run_in(app: &mut Tern, fences: Vec<Fence>) {
 			Button::default()
 				// Cut first: no marker is cut in two.
 				.label(format!("Run in {}", marked(&clip(&name, 16), HiddenText::Mark)))
+				.label_slot(true)
 				.icon(Some(Icon::Play))
 				.title(stencil_i18n::tr!(
 					"files_carly.carly_mod.run_in_name",
