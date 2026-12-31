@@ -551,6 +551,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Recorded changes** ignored Settings › Appearance › Edits and always opened unified; with Split it now opens side by side where that fits
+### Fixed
+
+- Text typed in a remote plugin block as the connection dropped could disappear after reconnecting
 
 ## 1.0.6
 

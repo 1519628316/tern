@@ -616,6 +616,9 @@ struct Hubs {
 	/// The host halves of this machine's plugins (`None`: none load here).
 	#[cfg(hosts)]
 	plugins:       Option<tern_plugins::host::Runtime>,
+	/// Remote plugin input links across transport reconnects.
+	#[cfg(hosts)]
+	ui_writers:    plugins::UiWriters,
 	/// The last locale accepted from a window, also used if plugins load later.
 	#[cfg(hosts)]
 	plugin_locale: Option<stencil_i18n::Locale>,
@@ -1241,6 +1244,8 @@ impl Daemon {
 				relay: Relay::default(),
 				#[cfg(hosts)]
 				plugins: None,
+				#[cfg(hosts)]
+				ui_writers: Default::default(),
 				#[cfg(hosts)]
 				plugin_locale: None,
 				#[cfg(hosts)]
@@ -2419,6 +2424,9 @@ impl Daemon {
 					#[cfg(hosts)]
 					if let Some(rt) = &self.hubs.plugins {
 						rt.ui_disconnect(id);
+						if let Some(writer) = self.hubs.ui_writers.leave(id) {
+							rt.ui_router().forget_ui_writer(writer);
+						}
 					}
 					#[cfg(hosts)]
 					self.refresh_board_targets();
@@ -2919,7 +2927,9 @@ impl Daemon {
 			},
 			Request::PluginReload { id, plugin } => self.reload_plugins(from, id, &plugin),
 			Request::PluginLocale(locale) => self.set_plugin_locale(from, locale),
-			Request::PluginUiInput { pane, input } => self.ui_input(from, pane, input),
+			Request::PluginUiInput { pane, input, writer, sequence } => {
+				self.ui_input(from, pane, input, writer, sequence);
+			},
 			Request::PluginUiSync { pane, headless } => self.ui_sync(from, pane, headless),
 			Request::BundledView { view, packet } => self.bundled_view(from, view, &packet),
 			Request::CapCall { ticket, plugin, entry, pane, query } => {

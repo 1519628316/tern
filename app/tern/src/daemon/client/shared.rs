@@ -494,7 +494,7 @@ impl Shared {
 	}
 
 	/// The daemon's protocol level as its last welcome said.
-	pub(super) fn level(&self) -> u32 {
+	pub(in crate::daemon) fn level(&self) -> u32 {
 		self.meta.level.load(Ordering::Relaxed)
 	}
 
@@ -1451,7 +1451,7 @@ impl Shared {
 			Reply::Effects { effects } => self.push(Update::Effects(effects)),
 			Reply::Widgets { widgets } => self.push(Update::Widgets(widgets)),
 			Reply::OpenCall { call, request } => self.push(Update::OpenCall { call, request }),
-			Reply::Welcome { .. } | Reply::Identity(_) => {},
+			Reply::Welcome { .. } | Reply::Identity(_) | Reply::PluginUiAck { .. } => {},
 		}
 	}
 
