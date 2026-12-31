@@ -343,6 +343,11 @@ const HOST_KEYS: stencil_net::KeyFiles = stencil_net::KeyFiles {
 	cert_name: "tern",
 };
 
+/// Where the macOS system remote service and its login helper write their
+/// rotating logs: launchd starts system daemons without `HOME`.
+#[cfg(all(unix, desktop))]
+pub const MACOS_SYSTEM_LOG_DIR: &str = "/Library/Logs/Tern";
+
 pub use service::{Service, Upgrade};
 pub use spec::{
 	DEFAULT_PORT, EndpointId, HostSpec, ParseError, SavedHost, add_host, escape_user, forget_host,

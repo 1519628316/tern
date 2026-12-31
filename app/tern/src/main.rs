@@ -369,12 +369,26 @@ fn main() -> ExitCode {
 fn trace(command: Option<&str>) {
 	use stencil_trace::init;
 	let config = |role: &'static str| tern::trace(stencil_trace::Config::new("Tern", role));
+	let remote = |role: &'static str, subcommand: &str| {
+		let cfg = config(role);
+		#[cfg(not(target_os = "macos"))]
+		let _ = subcommand;
+		#[cfg(target_os = "macos")]
+		if uses_system_remote_log(
+			subcommand,
+			&std::env::args().skip(3).collect::<Vec<_>>(),
+			stencil_os::user::is_root(),
+		) {
+			return cfg.with_log_dir(std::path::Path::new(tern::daemon::remote::MACOS_SYSTEM_LOG_DIR));
+		}
+		cfg
+	};
 	match command {
 		Some("daemon") => init(config("tern-daemon")),
 		// The servers print their operator's lines themselves.
 		Some("remote") => match std::env::args().nth(2).as_deref() {
-			Some("serve") => init(config("tern-remote")),
-			Some("login") => init(config("tern-login")),
+			Some("serve") => init(remote("tern-remote", "serve")),
+			Some("login") => init(remote("tern-login", "login")),
 			_ => init(config("tern-remote").without_file()),
 		},
 		Some("web") => init(config("tern-web")),
@@ -403,6 +417,22 @@ fn trace(command: Option<&str>) {
 		},
 		_ => {},
 	}
+}
+
+/// Whether `tern remote <subcommand> <args…>` uses the macOS system log
+/// directory ([`tern::daemon::remote::MACOS_SYSTEM_LOG_DIR`]) instead of
+/// `$HOME/Library/Logs/Tern`: launchd starts system daemons as root without
+/// `HOME`, and `sudo` may keep the invoking user's `HOME`. Crash reports from
+/// the root service stay local under `/Library/Logs/Tern/crashes` (capped at
+/// 10), since `tern crash-report send` does not use this directory.
+#[cfg(target_os = "macos")]
+fn uses_system_remote_log(subcommand: &str, args: &[String], root: bool) -> bool {
+	root
+		&& match subcommand {
+			"serve" => !args.iter().any(|arg| arg == "--user"),
+			"login" => true,
+			_ => false,
+		}
 }
 
 /// Set by `tern.com` (`app/tern-console`, which names it and its values
@@ -543,9 +573,22 @@ fn is_command_line(command: &str) -> bool {
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
 	use super::detaches;
+	#[cfg(target_os = "macos")]
+	use super::uses_system_remote_log;
 
 	fn args(words: &[&str]) -> Vec<String> {
 		words.iter().map(|word| (*word).to_owned()).collect()
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn system_remote_commands_use_system_log_dir_only_as_root_without_user_flag() {
+		assert!(uses_system_remote_log("serve", &args(&[]), true));
+		assert!(uses_system_remote_log("serve", &args(&["--state-dir", "/etc/tern"]), true));
+		assert!(!uses_system_remote_log("serve", &args(&["--user"]), true));
+		assert!(!uses_system_remote_log("serve", &args(&[]), false));
+		assert!(uses_system_remote_log("login", &args(&["--user", "alice"]), true));
+		assert!(!uses_system_remote_log("login", &args(&["--user", "alice"]), false));
 	}
 
 	#[test]

@@ -429,6 +429,7 @@ versions (`src/changelog.rs`).
 #### macOS
 
 - Icons, SVGs and Mermaid diagrams were blank on Macs with Intel HD Graphics 530
+- Remote service logs no longer grow without limit in a second file (for an older service, run `tern remote install --user`, or `sudo tern remote install` for the system one, then the restart command it prints)
 
 #### Windows
 

@@ -50,9 +50,10 @@
 //! whole `.app`, signature intact), owned by root and writable by root
 //! alone, and points the service there; the service's self-update then
 //! updates that copy. Installing again over an older service whose unit or
-//! property list names another executable rewrites that file, and over a
-//! property list (the system's or the user's) that lacks
-//! `MaterializeDatalessFiles` adds that key, keeping the rest.
+//! property list names another executable rewrites that file, and over an
+//! older property list (the system's or the user's) adds
+//! `MaterializeDatalessFiles` (and `LimitLoadToSessionType` for a user agent)
+//! and removes Tern's old unrotated `StandardErrorPath`, keeping the rest.
 //!
 //! Existing files are left alone (a policy is never overwritten; `--allow`
 //! then only says what the kept policy lacks). With `--prefix` everything
@@ -312,22 +313,54 @@ fn split_legacy_plist_header(text: &str) -> Option<(&str, &str)> {
 		.then_some((before, body))
 }
 
-/// Upgrades Tern's older plists without replacing the installed arguments,
-/// proxy or log paths.
+/// Removes Tern's old unrotated `StandardErrorPath` entry from `dict`,
+/// leaving any custom path alone.
 #[cfg(unix)]
-fn upgrade_plist(text: &str, user: bool) -> Option<String> {
+fn strip_default_stderr(dict: &str, user_home: Option<&Path>) -> Option<String> {
+	let default_log = match user_home {
+		Some(home) => home.join("Library/Logs/tern-remote.log"),
+		None => PathBuf::from("/var/log/tern-remote.log"),
+	};
+	let expected = format!(
+		"<string>{}</string>",
+		stencil_xml::value(&default_log.to_string_lossy(), stencil_xml::Escape::Text),
+	);
+	let mut lines = dict.split_inclusive('\n').peekable();
+	let mut out = String::with_capacity(dict.len());
+	let mut stripped = false;
+	while let Some(line) = lines.next() {
+		if line.trim() == "<key>StandardErrorPath</key>"
+			&& lines.peek().is_some_and(|next| next.trim() == expected)
+		{
+			lines.next();
+			stripped = true;
+			continue;
+		}
+		out.push_str(line);
+	}
+	stripped.then_some(out)
+}
+
+/// Upgrades Tern's older plists without replacing the installed arguments,
+/// proxy or custom log paths.
+#[cfg(unix)]
+fn upgrade_plist(text: &str, user_home: Option<&Path>) -> Option<String> {
 	let end = text.rfind("</dict>")?;
 	let dataless = !text.contains("<key>MaterializeDatalessFiles</key>");
-	let background = user && !text.contains("<key>LimitLoadToSessionType</key>");
-	if !dataless && !background {
+	let background = user_home.is_some() && !text.contains("<key>LimitLoadToSessionType</key>");
+	let dict = &text[..end];
+	let without_stderr = strip_default_stderr(dict, user_home);
+	if !dataless && !background && without_stderr.is_none() {
 		return None;
 	}
+	let dict = without_stderr.as_deref().unwrap_or(dict);
 	let mut out = String::with_capacity(
-		text.len()
+		dict.len()
 			+ usize::from(dataless) * DATALESS.len()
-			+ usize::from(background) * BACKGROUND.len(),
+			+ usize::from(background) * BACKGROUND.len()
+			+ text.len()
+			- end,
 	);
-	let dict = &text[..end];
 	if let Some((before, body)) = split_legacy_plist_header(dict) {
 		out.push_str(before);
 		out.push_str(body);
@@ -571,11 +604,9 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 		out.push(File { path: Path::new("/").join(PAM_PATH), text: String::from(pam), mode: 0o644 });
 	}
 	if cfg!(target_os = "macos") {
-		let (path, log) = match service.user {
-			Some((home, _)) => (user_service_path(home), home.join("Library/Logs/tern-remote.log")),
-			None => {
-				(Path::new("/").join(LAUNCHD_PLIST_PATH), PathBuf::from("/var/log/tern-remote.log"))
-			},
+		let path = match service.user {
+			Some((home, _)) => user_service_path(home),
+			None => Path::new("/").join(LAUNCHD_PLIST_PATH),
 		};
 		let login = service.user.map(|(_, uid)| {
 			args.insert(0, String::from("--user"));
@@ -588,7 +619,7 @@ fn files(service: &Service<'_>, host: &Path) -> Vec<File> {
 				mode: 0o644,
 			}
 		});
-		out.push(File { path, text: plist(service, &args, &log), mode });
+		out.push(File { path, text: plist(service, &args), mode });
 		out.extend(login);
 	} else {
 		let (path, template) = match service.user {
@@ -617,9 +648,9 @@ fn unit(template: &str, service: &Service<'_>, args: &[String]) -> String {
 		.replace("@ENV@\n", &env)
 }
 
-/// The launchd plist for `service`, run with `args`, logging to `log`.
+/// The launchd plist for `service`, run with `args`.
 #[cfg(unix)]
-fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
+fn plist(service: &Service<'_>, args: &[String]) -> String {
 	let string =
 		|s: &str| format!("<string>{}</string>", stencil_xml::value(s, stencil_xml::Escape::Text));
 	let args = args.iter().fold(String::new(), |mut out, a| {
@@ -655,7 +686,6 @@ fn plist(service: &Service<'_>, args: &[String], log: &Path) -> String {
 		)
 		.replace("@ARGS@\n", &args)
 		.replace("@ENV@\n", &env)
-		.replace("@LOG@", &stencil_xml::value(&log.to_string_lossy(), stencil_xml::Escape::Text))
 }
 
 /// The policy to install: [`ACCESS`] and an active rule per user in
@@ -814,7 +844,7 @@ fn refresh(file: &mut File, service: &Service<'_>) -> io::Result<bool> {
 	if service.user.is_none() && stale(&old, service.exe) {
 		tracing::info!(path = %file.path.display(), exe = %service.exe.display(), "updated system service program");
 	} else if cfg!(target_os = "macos")
-		&& let Some(text) = upgrade_plist(&old, service.user.is_some())
+		&& let Some(text) = upgrade_plist(&old, service.user.map(|(home, _)| home))
 	{
 		file.mode = fs::metadata(&file.path)?.mode() & 0o7777;
 		file.text = text;
@@ -1542,10 +1572,6 @@ fn start_user(account: &Account) -> Result<(), String> {
 		}
 	};
 	if cfg!(target_os = "macos") {
-		// A home that has never had a desktop login may have no log directory
-		// yet.
-		let logs = account.home.join("Library/Logs");
-		fs::create_dir_all(&logs).map_err(|e| format!("{}: {e}", logs.display()))?;
 		let domain = format!("user/{}", account.uid);
 		let old = format!("gui/{}/{LAUNCHD_LABEL}", account.uid);
 		if succeeds("/bin/launchctl", &["print", &old]) {
@@ -2036,22 +2062,86 @@ mod tests {
 
 	#[cfg(unix)]
 	#[test]
+	fn launchd_plists_omit_unrotated_standard_error_path() {
+		let home = Path::new("/opt/alice");
+		let user = Service {
+			exe:   Path::new("/Applications/Tern.app/Contents/MacOS/tern"),
+			state: Path::new("/opt/alice/Library/Application Support/Tern"),
+			pass:  true,
+			allow: &[],
+			env:   &[],
+			user:  Some((home, 501)),
+		};
+		for service in [system(&[], &[]), user] {
+			let rendered = plist(&service, &[]);
+			assert!(!rendered.contains("<key>StandardErrorPath</key>"), "{rendered}");
+			assert!(filled(&rendered), "{rendered}");
+			let out = files(&service, Path::new("/"));
+			let unit = service_file(&out);
+			assert!(!unit.text.contains("<key>StandardErrorPath</key>"), "{}", unit.text);
+		}
+	}
+
+	#[cfg(unix)]
+	#[test]
 	fn a_property_list_from_before_gains_materialize_dataless_files_and_keeps_the_rest() {
-		let current = plist(&system(&[], &[]), &[], Path::new("/var/log/tern-remote.log"));
-		assert_eq!(upgrade_plist(&current, false), None, "a new install has the key");
+		let current = plist(&system(&[], &[]), &[]);
+		assert_eq!(upgrade_plist(&current, None), None, "a new install has the key");
 		let before = current.replace(DATALESS, "");
-		let added = upgrade_plist(&before, false).expect("an older plist lacks it");
+		let added = upgrade_plist(&before, None).expect("an older plist lacks it");
 		assert_eq!(added.matches("<key>MaterializeDatalessFiles</key>").count(), 1);
 		assert!(added.trim_end().ends_with("<true/>\n</dict>\n</plist>"), "{added}");
 		assert_eq!(runs(&added), runs(&before), "it runs the same program");
 		assert_eq!(installed_in(&added), installed_in(&before));
-		assert_eq!(upgrade_plist(&added, false), None, "a second install changes nothing");
+		assert_eq!(upgrade_plist(&added, None), None, "a second install changes nothing");
 		let off = current.replace(
 			"<key>MaterializeDatalessFiles</key>\n\t<true/>",
 			"<key>MaterializeDatalessFiles</key>\n\t<false/>",
 		);
-		assert_eq!(upgrade_plist(&off, false), None, "a choice to turn it off stays");
-		assert_eq!(upgrade_plist(UNIT, true), None, "a systemd unit is no property list");
+		assert_eq!(upgrade_plist(&off, None), None, "a choice to turn it off stays");
+		assert_eq!(
+			upgrade_plist(UNIT, Some(Path::new("/opt/alice"))),
+			None,
+			"a systemd unit is no property list"
+		);
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn upgrade_plist_removes_default_stderr_log_and_keeps_custom_path() {
+		let insert_stderr = |base: &str, indent: &str, path: &str| {
+			let escaped = stencil_xml::value(path, stencil_xml::Escape::Text);
+			base.replace(
+				"</dict>",
+				&format!(
+					"{indent}<key>StandardErrorPath</key>\n{indent}<string>{escaped}</string>\n</dict>"
+				),
+			)
+		};
+		let options = stencil_xml::ParsingOptions { allow_dtd: true, ..Default::default() };
+		let valid_xml = |text: &str| stencil_xml::Document::parse_with_options(text, options).is_ok();
+
+		let system_current = plist(&system(&[], &[]), &[]);
+		let system_old = insert_stderr(&system_current, "\t", "/var/log/tern-remote.log");
+		let system_upgraded =
+			upgrade_plist(&system_old, None).expect("default system stderr log is stripped");
+		assert_eq!(system_upgraded, system_current);
+		assert!(valid_xml(&system_upgraded));
+		assert_eq!(upgrade_plist(&system_upgraded, None), None);
+
+		let home = Path::new("/opt/a & b");
+		let user_service = Service { user: Some((home, 501)), ..system(&[], &[]) };
+		let user_current = plist(&user_service, &[String::from("--user")]);
+		let user_old =
+			insert_stderr(&user_current, "    ", "/opt/a & b/Library/Logs/tern-remote.log");
+		let user_upgraded =
+			upgrade_plist(&user_old, Some(home)).expect("default user stderr log is stripped");
+		assert_eq!(user_upgraded, user_current);
+		assert!(valid_xml(&user_upgraded));
+		assert_eq!(upgrade_plist(&user_upgraded, Some(home)), None);
+
+		let custom = insert_stderr(&user_current, "\t", "/tmp/custom-remote.log");
+		assert_eq!(upgrade_plist(&custom, Some(home)), None, "custom stderr log stays");
 	}
 
 	/// A system service for `/usr/local/bin/tern` in `/etc/tern`.
@@ -2070,7 +2160,7 @@ mod tests {
 	/// Whether `text` has no placeholder left.
 	#[cfg(unix)]
 	fn filled(text: &str) -> bool {
-		!["@TERN@", "@ARGS@", "@ENV@", "@LOG@", "@SESSION@", "@UID@", "@AGENT@"]
+		!["@TERN@", "@ARGS@", "@ENV@", "@SESSION@", "@UID@", "@AGENT@"]
 			.iter()
 			.any(|p| text.contains(p))
 	}
@@ -2218,11 +2308,11 @@ mod tests {
 			// An installed Aqua job is moved without changing its key, command or
 			// proxy.
 			let old = file.text.replace(BACKGROUND, "");
-			let upgraded = upgrade_plist(&old, true).expect("older user agent");
+			let upgraded = upgrade_plist(&old, Some(home)).expect("older user agent");
 			assert!(upgraded.contains(BACKGROUND));
 			assert_eq!(installed_in(&upgraded), installed_in(&old));
 			assert_eq!(upgraded.replace(BACKGROUND, ""), old);
-			assert_eq!(upgrade_plist(&upgraded, true), None);
+			assert_eq!(upgrade_plist(&upgraded, Some(home)), None);
 		}
 		// The systemd user unit (what Linux installs), whatever this OS.
 		let text = unit(USER_UNIT, &service, &[
@@ -2264,20 +2354,26 @@ mod tests {
      read, as over ssh, instead of failing with EDEADLK. -->";
 		let exe = "/opt/Tern builds/tern";
 		let state_dir = "/opt/Tern state & keys";
-		let service = Service {
-			exe: Path::new(exe),
-			user: Some((Path::new("/home/alice"), 501)),
-			..system(&[], &[])
-		};
+		let home = Path::new("/opt/alice");
+		let service = Service { exe: Path::new(exe), user: Some((home, 501)), ..system(&[], &[]) };
 		let args = [String::from("--user"), String::from("--state-dir"), String::from(state_dir)];
-		let current = plist(&service, &args, Path::new("/tmp/tern-remote.log"));
+		let current = plist(&service, &args);
 		let (before, header) = current
 			.split_once("<!--")
 			.expect("current template comment");
 		let (_, body) = header.split_once("-->").expect("end of template comment");
 		let legacy = format!("{before}{LEGACY_HEADER}{body}");
-		let without_keys = legacy.replace(BACKGROUND, "").replace(DATALESS, "");
-		let upgraded = upgrade_plist(&without_keys, true).expect("an older plist lacks both keys");
+		let without_keys = legacy
+			.replace(BACKGROUND, "")
+			.replace(DATALESS, "")
+			.replace(
+				"</dict>",
+				"\t<key>StandardErrorPath</key>\n\t<string>/opt/alice/Library/Logs/tern-remote.log</\
+				 string>\n</dict>",
+			);
+		let upgraded =
+			upgrade_plist(&without_keys, Some(home)).expect("an older plist lacks both keys");
+		assert!(!upgraded.contains("<key>StandardErrorPath</key>"), "{upgraded}");
 		let options = stencil_xml::ParsingOptions { allow_dtd: true, ..Default::default() };
 		let strict = |text| stencil_xml::Document::parse_with_options(text, options).is_ok();
 		assert!(!strict(&without_keys), "launchd alone tolerated the old header");
