@@ -224,6 +224,7 @@ versions (`src/changelog.rs`).
 - Code blocks in your own messages showed dark or light squares behind their top corners in the Reader chat style
 - The light around an agent working on Carly's prompt ran through green, the color for done, in some themes
 - Very long timelines in the Work Tape could crowd the ruler or freeze Tern
+- Restoring many panes after a daemon restart could leave early omp chats falling back to plain terminal output
 
 - curl output picked the wrong view or stayed plain when options were bundled (`curl -so -`) or values started with `-` (`curl -d -h`)
 ### Fixed

@@ -1927,6 +1927,171 @@ fn a_record_whose_explicit_folder_is_missing_waits_for_it() {
 	}
 }
 
+/// Saved login shell pane `pane` in `cwd`, with nothing on its screen.
+#[cfg(unix)]
+fn saved_shell(pane: u64, cwd: &str) -> PaneState {
+	let screen = stencil_term::Screen::with_config(80, 24, stencil_term::Config::default());
+	PaneState {
+		pane,
+		program: String::from("/bin/sh"),
+		args: Vec::new(),
+		omp_session_file: None,
+		acp_session: None,
+		command: None,
+		cut_off: false,
+		resume: Vec::new(),
+		saved_at_ms: None,
+		cwd: cwd.to_owned(),
+		width: 0,
+		height: 0,
+		identity: Identity::local(),
+		cols: screen.cols(),
+		rows: screen.rows(),
+		exited: None,
+		keep_open: false,
+		prompt: None,
+		screen: Bytes::from(screen.save()),
+		history: Bytes::new(),
+		plugin: None,
+		limits: None,
+		hibernated: false,
+		keep_awake: false,
+		hibernate_snapshot: None,
+		hibernate_draft: None,
+	}
+}
+
+/// Blocks until `done`, `what` in words; the deadline only ends a stuck
+/// test.
+#[cfg(unix)]
+fn block_until(what: &str, mut done: impl FnMut() -> bool) {
+	let deadline = Instant::now() + Duration::from_secs(60);
+	while !done() {
+		assert!(Instant::now() < deadline, "stuck waiting: {what}");
+		std::thread::sleep(Duration::from_millis(1));
+	}
+}
+
+/// Pane 1's program asks its terminal `hello` as it starts, as omp does. The
+/// launch of pane 3 is held until the program has its answer, which only the
+/// restore itself can give by then. A window that joins meanwhile waits for
+/// the loop.
+#[cfg(unix)]
+#[test]
+fn a_restored_program_is_answered_while_a_later_launch_is_held() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let start_dir = dir.path().join("start");
+	std::fs::create_dir(&start_dir).expect("start dir");
+	let session = dir.path().join("chat.jsonl");
+	std::fs::write(&session, "").expect("session file");
+	let reply = dir.path().join("reply");
+	let probe = dir.path().join("probe.sh");
+	std::fs::write(
+		&probe,
+		format!(
+			"stty raw -echo\nprintf \
+			 '\\033_tsp;q;{{\"q\":\"hello\",\"v\":[1],\"app\":\"probe\"}}\\033\\\\'\ndd bs=1 count=8 \
+			 2>/dev/null > '{0}.part'\nmv '{0}.part' '{0}'\n",
+			reply.display(),
+		),
+	)
+	.expect("probe script");
+	let asks = PaneState {
+		args: vec![String::from("-c"), format!("/bin/sh '{}'", probe.display())],
+		omp_session_file: Some(session.to_string_lossy().into_owned()),
+		..saved_shell(1, &dir.path().to_string_lossy())
+	};
+	let saved = State {
+		next_block: ID_BLOCK,
+		layouts:    BTreeMap::from([(
+			String::new(),
+			String::from(r#"{"panes":[{"id":1},{"id":2},{"id":3}]}"#),
+		)]),
+		theme:      stencil_term::Theme::default(),
+		surfaces:   None,
+		panes:      vec![asks, saved_shell(2, "~"), saved_shell(3, "~")],
+		showing:    HashMap::new(),
+	};
+	let (mut wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let settings =
+		Settings { start_folder: start_dir.to_string_lossy().into_owned(), ..Settings::default() };
+
+	let notes = Arc::clone(&daemon.notes);
+	let (frames, _window) = Budget::default().channel();
+	let mut joining = Some(frames);
+	let mut launched = Vec::new();
+	daemon.restore_panes(saved, &settings, &mut wakeup, |id| {
+		match id {
+			2 => {
+				// Pane 1 alone runs, and all it writes is its question.
+				block_until("pane 1's question to be read", || !notes.tx.is_empty());
+				notes.send(Note::Joined(9, joining.take().expect("one window"), None));
+			},
+			3 => block_until("pane 1's answer, pane 3 held", || reply.exists()),
+			_ => {},
+		}
+		launched.push(id);
+	});
+
+	assert_eq!(launched, [1, 2, 3]);
+	assert_eq!(std::fs::read(&reply).expect("the answer"), b"\x1b_tsp;r;");
+	assert!(daemon.clients.is_empty(), "a window joins only once every pane is back");
+	notes.send(Note::JsonHello(9));
+	assert!(daemon.wait(&mut wakeup, 0));
+	assert!(daemon.clients[&9].conn.json.is_some(), "it joined before what came after it");
+	for id in [2, 3] {
+		assert_eq!(daemon.panes[&id].cwd, start_dir, "pane {id} starts by the settings given");
+	}
+}
+
+/// The slow part of a restore (here the last pane's: read back, then put to
+/// sleep on disk) is over before the first program starts, so no running
+/// program waits for it.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn every_pane_is_read_back_before_the_first_program_starts() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let session = dir.path().join("chat.jsonl");
+	std::fs::write(&session, "").expect("session file");
+	let cwd = dir.path().to_string_lossy();
+	let hidden = PaneState {
+		args: vec![String::from("-c"), String::from("omp")],
+		omp_session_file: Some(session.to_string_lossy().into_owned()),
+		..saved_shell(2, &cwd)
+	};
+	let tab = |tab: u64, pane: u64| {
+		format!(
+			r#"{{"id":{tab},"space":1,"name":null,"root":{{"Leaf":{pane}}},"focus":{pane},"zoomed":false}}"#
+		)
+	};
+	let saved = State {
+		next_block: ID_BLOCK,
+		layouts:    BTreeMap::from([(
+			String::new(),
+			format!(
+				r#"{{"spaces":[{{"id":1,"name":"s"}}],"space":1,"tabs":[{},{}],"active":11,"panes":[{{"id":1,"cwd":"/","command":null}},{{"id":2,"cwd":"/","command":null}}]}}"#,
+				tab(11, 1),
+				tab(12, 2),
+			),
+		)]),
+		theme:      stencil_term::Theme::default(),
+		surfaces:   None,
+		panes:      vec![saved_shell(1, &cwd), hidden],
+		showing:    HashMap::new(),
+	};
+	let store = Store::new(Some(dir.path().join("daemon.state")));
+	let asleep = store.hibernate_dir().expect("a snapshot directory");
+	let (mut wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&dir.path().join("daemon.sock"), store, notes);
+	let mut at_launch = Vec::new();
+	daemon.restore_panes(saved, &Settings::default(), &mut wakeup, |id| {
+		at_launch.push((id, std::fs::read_dir(&asleep).map_or(0, Iterator::count)));
+	});
+	assert_eq!(at_launch, [(1, 1)], "pane 2's snapshot is there when pane 1 launches");
+	assert!(daemon.panes[&2].is_hibernated());
+}
+
 #[test]
 fn a_script_edit_goes_in_only_over_the_structure_it_was_made_from() {
 	let (_wakeup, notes) = channel().expect("channel");

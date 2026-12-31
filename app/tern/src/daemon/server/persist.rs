@@ -51,6 +51,27 @@ pub(super) struct Awaiting {
 	pub(super) saved: PaneState,
 }
 
+/// A saved pane read back, nothing of it running yet
+/// ([`Daemon::prepare_pane`]).
+struct Prepared {
+	/// The pane as saved.
+	saved:   PaneState,
+	/// The window key it goes back to.
+	window:  String,
+	/// How its program starts; `None` for a plugin block.
+	program: Option<PreparedProgram>,
+}
+
+/// The program of a [`Prepared`] pane.
+struct PreparedProgram {
+	/// How it starts again.
+	restart: Restart,
+	/// What its screen takes over; `None` when the saved one does not read.
+	seed:    Option<state::Seed>,
+	/// The folder its own program waits for, a login shell standing in.
+	awaits:  Option<Awaiting>,
+}
+
 /// The folder `cwd` (a restart's: empty or `~` for the start folder) names
 /// when it is not there now, or may not be entered.
 fn unavailable(cwd: &str) -> Option<PathBuf> {
@@ -378,7 +399,37 @@ impl Daemon {
 	/// again from the state it saved last, on a blank screen. The structure
 	/// marks the login shells restored so windows drop the agent commands
 	/// they named ([`mark_restored`]).
+	///
+	/// Everything slow that needs no program comes first, for every pane
+	/// ([`Self::prepare_pane`]); then the programs start one after another
+	/// ([`Self::launch_pane`]), those already running answered in between
+	/// ([`Self::answer_restored`]). So a program that asks its terminal
+	/// something as it starts (omp's TSP `hello`, which it gives up on after
+	/// a second) waits for the launch in progress at most, never for another
+	/// pane's scrollback or for the rest of the panes. A launch itself runs
+	/// on this thread and is not interrupted: one that hangs holds the
+	/// answers back until it is through.
+	pub(super) fn restore_with(&mut self, saved: State, settings: &Settings, wakeup: &mut Wakeup) {
+		self.restore_panes(saved, settings, wakeup, |_| {});
+	}
+
+	/// Like [`Self::restore_with`] with the settings on disk, answering no
+	/// program before the caller does.
+	#[cfg(test)]
 	pub(super) fn restore(&mut self, saved: State) {
+		let (mut wakeup, _) = channel().expect("channel");
+		self.restore_with(saved, &Settings::load(), &mut wakeup);
+	}
+
+	/// [`Self::restore_with`], running `before_launch` with each pane about
+	/// to be launched, before the panes already running are answered.
+	pub(super) fn restore_panes(
+		&mut self,
+		saved: State,
+		settings: &Settings,
+		wakeup: &mut Wakeup,
+		mut before_launch: impl FnMut(u64),
+	) {
 		let _span = tracing::debug_span!("daemon_restore", count = saved.panes.len()).entered();
 		tracing::info!(count = saved.panes.len(), "restoring daemon panes");
 		if let Some(dir) = self.saves.store.resume_dir() {
@@ -393,7 +444,7 @@ impl Daemon {
 			self.defaults.told = true;
 		}
 		let (mut restored, mut lost) = (Vec::new(), Vec::new());
-		let mut seeded = Vec::with_capacity(saved.panes.len());
+		let mut seeded = saved.panes.clone();
 		// Each pane goes back to the window key whose structure names it.
 		let owners: HashMap<u64, &str> = saved
 			.layouts
@@ -406,38 +457,43 @@ impl Daemon {
 		} else {
 			std::collections::HashSet::new()
 		};
+		// A safe start (#113): a pane whose restore panics is left out, the
+		// others restore. AssertUnwindSafe: a panic leaves at most that pane
+		// half started, which goes ([`Self::lose_pane`]).
+		let mut prepared = Vec::with_capacity(saved.panes.len());
 		for pane in saved.panes {
 			let id = pane.pane;
-			let kept = pane.clone();
 			let window = owners.get(&id).copied().unwrap_or_default().to_owned();
-			// A safe start (#113): a pane whose restore panics is left out,
-			// the others restore. AssertUnwindSafe: a panic leaves at most
-			// this pane half started, which goes below.
-			let restore = std::panic::AssertUnwindSafe(|| {
-				if !pane.hibernated && lazy.contains(&id) && self.restore_lazily(&pane, &window) {
-					return false;
-				}
-				self.restore_pane(pane, window)
-			});
-			match crate::unwind::isolate("daemon restore", id, restore) {
-				Some(true) => {
-					restored.push(id);
-					seeded.push(kept);
-				},
-				Some(false) => {
-					if !self.panes.contains_key(&id) {
-						self.retain_snapshot_name(kept.hibernate_snapshot.as_deref());
-					}
-					seeded.push(kept);
-				},
+			let prepare =
+				std::panic::AssertUnwindSafe(|| self.prepare_pane(pane, window, lazy.contains(&id)));
+			if let Some(pane) = crate::unwind::isolate("daemon restore", id, prepare) {
+				prepared.extend(pane);
+			} else {
+				self.lose_pane(id);
+				lost.push(id);
+			}
+		}
+		for pane in prepared {
+			let id = pane.saved.pane;
+			before_launch(id);
+			// Outside the isolation: a panic here is not pane `id`'s.
+			self.answer_restored(wakeup);
+			let launch = std::panic::AssertUnwindSafe(|| self.launch_pane(pane, Some(settings)));
+			match crate::unwind::isolate("daemon launch", id, launch) {
+				Some(true) => restored.push(id),
+				Some(false) => {},
 				None => {
-					self.retain_snapshot_name(kept.hibernate_snapshot.as_deref());
-					self.drop_pane(id);
-					self.sync_panes();
+					self.lose_pane(id);
 					lost.push(id);
 				},
 			}
 		}
+		for pane in &seeded {
+			if !self.panes.contains_key(&pane.pane) {
+				self.retain_snapshot_name(pane.hibernate_snapshot.as_deref());
+			}
+		}
+		seeded.retain(|pane| !lost.contains(&pane.pane));
 		self.saves.store.seed(seeded);
 		// A pane left out leaves the structure too: no window keeps a leaf
 		// naming it.
@@ -454,20 +510,51 @@ impl Daemon {
 		self.tell_notes();
 	}
 
-	/// Starts saved pane `pane` again in window key `window`
-	/// ([`Self::restore`]); true when it runs a login shell in place of its
-	/// program (the structure marks it restored).
-	pub(super) fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
-		if pane.plugin.is_some() {
-			self.restore_block(pane, window);
-			return false;
+	/// Drops what a panicked restore left of pane `id`.
+	fn lose_pane(&mut self, id: u64) {
+		self.drop_pane(id);
+		self.sync_panes();
+	}
+
+	/// Takes the output of the panes whose readers have said there is some,
+	/// so their programs' questions are answered while others still launch.
+	/// Only the notes waiting now: a program that never stops writing does
+	/// not hold up the launches. What the notes of others ask must find every
+	/// pane restored, so those wait for the loop, in their order
+	/// ([`Wakeup::held`]).
+	fn answer_restored(&mut self, wakeup: &mut Wakeup) {
+		for note in wakeup.rx.drain() {
+			match note {
+				Note::Pane(id) => self.pane_wrote(id),
+				note => wakeup.held.push_back(note),
+			}
 		}
-		// A pane that slept sleeps on, no program started.
+	}
+
+	/// Starts saved pane `pane` again in window key `window`
+	/// ([`Self::restore_with`]); true when it runs a login shell in place of
+	/// its program (the structure marks it restored).
+	pub(super) fn restore_pane(&mut self, pane: PaneState, window: String) -> bool {
+		self
+			.prepare_pane(pane, window, false)
+			.is_some_and(|prepared| self.launch_pane(prepared, None))
+	}
+
+	/// Does all of restoring saved pane `pane` in window key `window` that
+	/// needs no program running: puts it back asleep (one of a hidden tab,
+	/// `lazy`, too, when it can), or else reads its screen and scrollback and
+	/// plans how its program starts. `None` when it sleeps.
+	fn prepare_pane(&mut self, pane: PaneState, window: String, lazy: bool) -> Option<Prepared> {
+		if pane.plugin.is_some() {
+			return Some(Prepared { saved: pane, window, program: None });
+		}
 		if pane.hibernated {
 			if self.restore_asleep(&pane, &window) {
-				return false;
+				return None;
 			}
 			self.retain_snapshot_name(pane.hibernate_snapshot.as_deref());
+		} else if lazy && self.restore_lazily(&pane, &window) {
+			return None;
 		}
 		let seed = state::seed(
 			&pane,
@@ -499,6 +586,29 @@ impl Daemon {
 				awaits:      None,
 			};
 		}
+		// The first program that is no login shell waits for the login shell
+		// to tell its environment: here, not in the launch.
+		#[cfg(unix)]
+		{
+			let args: Vec<&str> = restart.args.iter().map(String::as_str).collect();
+			let _ = stencil_login::env::pane(&restart.program, &args);
+		}
+		Some(Prepared {
+			saved: pane,
+			window,
+			program: Some(PreparedProgram { restart, seed, awaits }),
+		})
+	}
+
+	/// Starts what `prepared` holds, with `settings` rather than those on
+	/// disk when given; true when it runs a login shell in place of its
+	/// program.
+	fn launch_pane(&mut self, prepared: Prepared, settings: Option<&Settings>) -> bool {
+		let Prepared { saved: pane, window, program } = prepared;
+		let Some(PreparedProgram { restart, seed, awaits }) = program else {
+			self.restore_block(pane, window);
+			return false;
+		};
 		let relaunched = restart.relaunched;
 		// Its program, arguments and folder are the restart's.
 		let spawn = Spawn {
@@ -517,7 +627,8 @@ impl Daemon {
 			limits:    pane.limits,
 			reopens:   None,
 		};
-		if let Err(error) = self.start_restart(spawn, restart, pane.identity, window, None) {
+		if let Err(error) = self.start_restart(spawn, restart, pane.identity, window, None, settings)
+		{
 			tracing::warn!(id = pane.pane, error = %error, "cannot restore daemon pane");
 			// A failed replacement leaves the stand-in shell running.
 			return self.panes.contains_key(&pane.pane);
@@ -656,12 +767,16 @@ impl Daemon {
 		identity: Identity,
 		window: String,
 		session_env: Option<&[(String, String)]>,
+		settings: Option<&Settings>,
 	) -> Result<(), String> {
 		let Restart { program, args, cwd, typed, resume_file, .. } = restart;
 		let spawn = Spawn { program, args, cwd, ..spawn };
-		if let Err(error) =
-			self.start_with(&spawn, identity, window, resume_file.as_deref(), session_env)
-		{
+		if let Err(error) = self.start_with(&spawn, identity, window, SpawnContext {
+			resume_file: resume_file.as_deref(),
+			extra_env: &[],
+			session_env,
+			settings,
+		}) {
 			if let Some(path) = resume_file {
 				let _ = std::fs::remove_file(path);
 			}

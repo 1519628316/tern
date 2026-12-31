@@ -426,9 +426,19 @@ impl Notes {
 struct Wakeup {
 	/// The note channel.
 	rx:   Receiver<Note>,
+	/// Notes a restore took from the channel but left for the loop
+	/// ([`Daemon::answer_restored`]): older than any in it.
+	held: VecDeque<Note>,
 	/// The wake socket's read end (non-blocking).
 	#[cfg(unix)]
 	poke: UnixStream,
+}
+
+impl Wakeup {
+	/// The oldest note waiting.
+	fn take(&mut self) -> Option<Note> {
+		self.held.pop_front().or_else(|| self.rx.try_recv().ok())
+	}
 }
 
 /// The loop's side of the note channel and the other threads'.
@@ -441,11 +451,11 @@ fn channel() -> io::Result<(Wakeup, Notes)> {
 		poke.set_nonblocking(true)?;
 		// A full wake socket already has a pending wake for the queued notes.
 		wake.set_nonblocking(true)?;
-		Ok((Wakeup { rx, poke }, Notes { tx, poke: wake }))
+		Ok((Wakeup { rx, held: VecDeque::new(), poke }, Notes { tx, poke: wake }))
 	}
 	#[cfg(windows)]
 	{
-		Ok((Wakeup { rx }, Notes { tx }))
+		Ok((Wakeup { rx, held: VecDeque::new() }, Notes { tx }))
 	}
 }
 
@@ -829,7 +839,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 		Incoming::Socket(listener) if process => transport::descriptors(&claim, listener),
 		_ => None,
 	};
-	let (wakeup, notes) = channel()?;
+	let (mut wakeup, notes) = channel()?;
 	if process {
 		#[cfg(unix)]
 		stencil_os::signal::catch(&STOP_SIGNALS)?;
@@ -906,7 +916,7 @@ fn serve_with(socket: &Path, host: Host<'_>) -> io::Result<Option<i32>> {
 				let _ = std::fs::remove_file(path);
 			}
 			match daemon.saves.store.load() {
-				Ok(Some(saved)) => daemon.restore(saved),
+				Ok(Some(saved)) => daemon.restore_with(saved, &settings, &mut wakeup),
 				Ok(None) => {},
 				Err(_) => gc_ok = false,
 			}
@@ -1588,7 +1598,7 @@ impl Daemon {
 	/// The loop: waits for the notes, applies requests, parses and tees
 	/// output, notices exits, saves the state, until it idles out, polling
 	/// fails, a stop signal arrives or `claim` is lost.
-	fn run(&mut self, wakeup: Wakeup, claim: &Claim) -> End {
+	fn run(&mut self, mut wakeup: Wakeup, claim: &Claim) -> End {
 		stencil_thread::set(stencil_thread::Qos::User);
 		let mut checked = Instant::now();
 		let mut followed = Instant::now();
@@ -1624,7 +1634,7 @@ impl Daemon {
 			} else {
 				timeout
 			};
-			if !self.wait(&wakeup, timeout) {
+			if !self.wait(&mut wakeup, timeout) {
 				return End::Failed;
 			}
 			#[cfg(unix)]
@@ -1754,7 +1764,7 @@ impl Daemon {
 	/// milliseconds), then applies every note waiting; false when polling
 	/// fails.
 	#[cfg(unix)]
-	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
 		// The stop signals' socket too ([`STOP_SIGNALS`]; -1, skipped, in a
 		// daemon that does not catch them): the loop takes them after.
 		let signals = stencil_os::signal::fd().map_or(-1, |fd| fd.as_raw_fd());
@@ -1770,7 +1780,7 @@ impl Daemon {
 		}
 		if fds[0].revents != 0 {
 			drain(&wakeup.poke);
-			while let Ok(note) = wakeup.rx.try_recv() {
+			while let Some(note) = wakeup.take() {
 				self.note(note);
 			}
 		}
@@ -1781,14 +1791,17 @@ impl Daemon {
 	/// applies it and every other waiting. False when no thread can send
 	/// any more.
 	#[cfg(windows)]
-	fn wait(&mut self, wakeup: &Wakeup, timeout: i32) -> bool {
+	fn wait(&mut self, wakeup: &mut Wakeup, timeout: i32) -> bool {
 		let timeout = Duration::from_millis(u64::try_from(timeout).unwrap_or(0));
-		match wakeup.rx.recv_timeout(timeout) {
+		let first = wakeup
+			.take()
+			.map_or_else(|| wakeup.rx.recv_timeout(timeout), Ok);
+		match first {
 			Ok(note) => self.note(note),
 			Err(RecvTimeoutError::Timeout) => return true,
 			Err(_) => return false,
 		}
-		while let Ok(note) = wakeup.rx.try_recv() {
+		while let Some(note) = wakeup.take() {
 			self.note(note);
 		}
 		true
@@ -4388,20 +4401,16 @@ impl Daemon {
 	/// When the block type is unknown here, or the pseudoterminal or the
 	/// program cannot start.
 	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), String> {
-		self.start_with(spawn, identity, window, None, None)
+		self.start_with(spawn, identity, window, SpawnContext::default())
 	}
 
-	/// Like [`Self::start`], optionally passing a private one-time
-	/// `TERN_RESUME_FILE` for a restored shell pane to execute at its first
-	/// prompt and an authoritative local graphical-session snapshot
-	/// (`session_env`).
+	/// Like [`Self::start`], with optional per-spawn overrides from `ctx`.
 	fn start_with(
 		&mut self,
 		spawn: &Spawn,
 		identity: Identity,
 		window: String,
-		resume_file: Option<&Path>,
-		session_env: Option<&[(String, String)]>,
+		ctx: SpawnContext<'_>,
 	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		if let Some(launch) = &spawn.plugin {
@@ -4411,10 +4420,14 @@ impl Daemon {
 			}
 			return self.start_block(spawn, launch, identity, window);
 		}
-		let local_session_env =
-			session_env.filter(|_| identity.acting().method == super::identity::Method::Local);
+		let local_session_env = ctx
+			.session_env
+			.filter(|_| identity.acting().method == super::identity::Method::Local);
 		let Spawned { term, program, args, cwd } =
-			self.spawn_term(spawn, &identity, &window, resume_file, &[], local_session_env)?;
+			self.spawn_term(spawn, &identity, &window, SpawnContext {
+				session_env: local_session_env,
+				..ctx
+			})?;
 		tracing::debug!(
 			id = spawn.pane,
 			program = %program,
@@ -4476,9 +4489,10 @@ impl Daemon {
 
 	/// Starts `spawn`'s program (not a plugin block) for `identity` in
 	/// window key `window` on a terminal of its own, its output waking the
-	/// loop for its pane: with the one-time `resume_file`, `extra_env`, and
-	/// optional authoritative local graphical-session snapshot (`session_env`,
-	/// ignored for non-local identities). When `session_env` is `Some`, all
+	/// loop for its pane: with the optional one-time `resume_file`,
+	/// `extra_env`, authoritative local graphical-session snapshot
+	/// (`session_env`, ignored for non-local identities), and preloaded
+	/// `settings` in `ctx`. When `session_env` is `Some`, all
 	/// desktop-session-owned keys from the daemon's base environment are
 	/// replaced by the snapshot.
 	fn spawn_term(
@@ -4486,13 +4500,18 @@ impl Daemon {
 		spawn: &Spawn,
 		identity: &Identity,
 		window: &str,
-		resume_file: Option<&Path>,
-		extra_env: &[(String, String)],
-		session_env: Option<&[(String, String)]>,
+		ctx: SpawnContext<'_>,
 	) -> Result<Spawned, String> {
-		let settings = Settings::load();
+		let loaded;
+		let settings = if let Some(settings) = ctx.settings {
+			settings
+		} else {
+			loaded = Settings::load();
+			&loaded
+		};
+		let SpawnContext { resume_file, extra_env, session_env, .. } = ctx;
 		let (mut program, mut args) = if spawn.program.is_empty() {
-			login_shell(&settings, &spawn.args)
+			login_shell(settings, &spawn.args)
 		} else {
 			(spawn.program.clone(), spawn.args.clone())
 		};
@@ -4647,6 +4666,22 @@ impl Daemon {
 		term.screen_mut().set_tmux_control(true);
 		Ok(Spawned { term, program, args, cwd })
 	}
+}
+
+/// Optional per-spawn inputs passed through [`Daemon::start_with`] and
+/// [`Daemon::spawn_term`].
+#[derive(Default)]
+pub(super) struct SpawnContext<'a> {
+	/// One-time `TERN_RESUME_FILE` for a restored shell pane to run at its
+	/// first prompt.
+	pub(super) resume_file: Option<&'a Path>,
+	/// Extra environment variables overlaid onto the child.
+	pub(super) extra_env:   &'a [(String, String)],
+	/// Authoritative local graphical-session snapshot.
+	pub(super) session_env: Option<&'a [(String, String)]>,
+	/// Preloaded host settings, avoiding repeated `settings.json` reloads
+	/// when restoring many panes at once.
+	pub(super) settings:    Option<&'a Settings>,
 }
 
 /// A program [`Daemon::spawn_term`] started: its terminal, and the program,
