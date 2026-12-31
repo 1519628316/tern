@@ -2504,7 +2504,8 @@
 	.sf-col[data-role='omp.dock.dialog'] > .sf-col[data-role='omp.overlay.ask'] {
 		> .sf-col[data-role='omp.ask.form'] {
 			gap: 8px;
-			> [data-role='omp.ask.field'] {
+			/* a field without its own title answers the heading right above it */
+			> [data-role='omp.ask.field']:has(> [data-role='omp.ask.heading']) {
 				margin-top: 12px;
 			}
 			> [data-role='omp.ask.other'] {

@@ -351,6 +351,12 @@ versions (`src/changelog.rs`).
 
 - Going back from Hosts on Android left an accent-colored line down the drawer's edge
 
+### Fixed
+
+#### omp & agent chats
+
+- Codex's questions no longer appear twice, as the heading and again above the answers
+
 ## 1.0.7
 
 ### Changed
