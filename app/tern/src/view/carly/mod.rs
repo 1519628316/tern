@@ -1657,6 +1657,8 @@ fn apply_voice(app: &mut Tern, voice: Voice) {
 				turn.done |= last;
 			}
 		},
+		// Only a window that made a call hears these, and none does yet.
+		Voice::Answer { .. } | Voice::CallEnded { .. } => {},
 		Voice::Ended(error) => {
 			app.carly.voice = VoiceView::default();
 			show_level(app, 0.0);

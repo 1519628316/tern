@@ -3470,6 +3470,13 @@ impl Client {
 		self.shared.level() >= wire::CARLY_LEVEL
 	}
 
+	/// Whether the daemon (as its last welcome said) connects its hosted
+	/// Carly's realtime voice to a window's own microphone and speaker
+	/// ([`tern_carly::remote::Request::VoiceConnect`]).
+	pub fn runs_carly_voice(&self) -> bool {
+		self.shared.level() >= wire::CARLY_VOICE_LEVEL
+	}
+
 	/// Whether the daemon (as its last welcome said) runs notebook kernels
 	/// for a window ([`Client::notebook_session`]).
 	pub fn runs_notebooks(&self) -> bool {

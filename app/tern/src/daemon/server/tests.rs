@@ -1281,6 +1281,126 @@ fn hosted_carly_parks_per_actor_and_key_and_a_swept_park_starts_over() {
 	assert_eq!(fresh(&second), Some(true));
 }
 
+/// An `omp --mode rpc` that takes every voice call and logs what it reads.
+#[cfg(all(hosts, unix))]
+const CALLED_OMP: &str = r#"
+echo '{"type":"ready"}'
+while IFS= read -r line; do
+	printf '%s\n' "$line" >> "$CARLY_FAKE_LOG"
+	id=$(printf '%s' "$line" | sed -n 's/^{"id":"\([^"]*\)".*/\1/p')
+	case $line in
+	*'"type":"live_connect"'*)
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":true,\"data\":{\"sdpAnswer\":\"v=0 answer\"}}" ;;
+	*'"type":"live_stop"'*)
+		echo '{"type":"live_end"}'
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_stop\",\"success\":true}" ;;
+	*)
+		[ -n "$id" ] && echo "{\"id\":\"$id\",\"type\":\"response\",\"success\":true}" ;;
+	esac
+done
+"#;
+
+#[test]
+#[cfg(all(hosts, unix))]
+fn a_window_that_lets_go_of_carly_ends_its_voice_call() {
+	use tern_carly::{
+		event::{Event, Voice},
+		remote::{Open, Reply as CarlyReply, Request as CarlyRequest},
+	};
+
+	use super::super::omp::OmpRequest;
+
+	let dir = tempfile::tempdir().expect("a directory");
+	let (script, log) = (dir.path().join("omp.sh"), dir.path().join("omp.log"));
+	std::fs::write(&script, CALLED_OMP).expect("the script");
+	std::fs::write(&log, "").expect("the log");
+	let (_wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
+	let logged = log.clone();
+	daemon.agents.carly_launcher = Arc::new(move || {
+		let mut omp = std::process::Command::new("sh");
+		omp.arg(&script).env("CARLY_FAKE_LOG", &logged);
+		Ok(omp)
+	});
+	daemon.agents.carly_dirs =
+		Some(CarlyDirs { workspace: dir.path().join("carly"), cache: dir.path().join("cache") });
+	let send = |daemon: &mut Daemon, from, request| {
+		let json = serde_json::to_string(&OmpRequest::Agent(request)).unwrap();
+		daemon.note(Note::Request(from, Request::Omp { id: 1, json }));
+	};
+	let open = |daemon: &mut Daemon, from| {
+		send(
+			daemon,
+			from,
+			CarlyRequest::Open(Open {
+				take:      true,
+				seen:      None,
+				model:     String::from("@smol"),
+				host:      tern_carly::prompt::Host::default(),
+				tools:     Vec::new(),
+				heartbeat: None,
+			}),
+		);
+	};
+	// Delivers what her worker queued until `rx` heard the answer to `call`;
+	// every voice event heard on the way.
+	let connect = |daemon: &mut Daemon, from, rx: &Frames, call: &str| {
+		send(daemon, from, CarlyRequest::VoiceConnect {
+			call:      call.to_owned(),
+			sdp_offer: String::from("v=0 offer"),
+			voice:     String::new(),
+		});
+		let deadline = Instant::now() + Duration::from_secs(10);
+		let mut voices = Vec::new();
+		loop {
+			for key in daemon.agents.carlys.keys().cloned().collect::<Vec<_>>() {
+				daemon.carly_events(&key);
+			}
+			for reply in carly_heard(rx) {
+				if let CarlyReply::Events { events, .. } = reply {
+					voices.extend(events.into_iter().filter_map(|event| match event {
+						Event::Voice(voice) => Some(voice),
+						_ => None,
+					}));
+				}
+			}
+			if voices
+				.iter()
+				.any(|voice| matches!(voice, Voice::Answer { .. }))
+			{
+				return voices;
+			}
+			assert!(Instant::now() < deadline, "no answer: {voices:?}");
+			std::thread::sleep(Duration::from_millis(10));
+		}
+	};
+	let stopped = |count| {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
+			let sent = std::fs::read_to_string(&log).expect("the log");
+			if sent.matches(r#""type":"live_stop""#).count() == count {
+				return;
+			}
+			assert!(Instant::now() < deadline, "stop {count} not sent: {sent}");
+			std::thread::sleep(Duration::from_millis(10));
+		}
+	};
+	let answer = |call: &str| Voice::Answer { call: call.to_owned(), sdp: "v=0 answer".into() };
+
+	let first = welcomed(&mut daemon, 1);
+	open(&mut daemon, 1);
+	assert_eq!(connect(&mut daemon, 1, &first, "first"), [answer("first")]);
+	// Another window takes her: the call ends, and only its own is heard there.
+	let second = welcomed(&mut daemon, 2);
+	open(&mut daemon, 2);
+	stopped(1);
+	assert_eq!(connect(&mut daemon, 2, &second, "second"), [answer("second")]);
+	// Her holder goes: the call ends with it, parked.
+	daemon.note(Note::Gone(2));
+	stopped(2);
+	assert_eq!(daemon.agents.parked_carlys.len(), 1);
+}
+
 /// A pid no system hands out (past every `pid_max`).
 const NO_PID: u32 = 0x3fff_fff0;
 
