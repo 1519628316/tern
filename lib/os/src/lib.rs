@@ -12,8 +12,9 @@
 //! interface addresses ([`net`]), the process's open-file limit on Unix
 //! ([`open_files`]), the process macOS holds responsible for a program's
 //! privacy permissions ([`responsibility`]), desktop [`sleep`] assertions,
-//! sshd's `StrictModes` rule for who could have written a file ([`strict`])
-//! and file system [`watch`]es.
+//! the phone or tablet the process runs on (`device`), sshd's `StrictModes`
+//! rule for who could have written a file ([`strict`]) and file system
+//! [`watch`]es.
 //!
 //! None needs a main thread or an event loop: every call runs on any thread,
 //! and watches deliver on threads of their own.
@@ -31,6 +32,8 @@ compile_error!("stencil-os supports macOS, iOS, Android, Windows, Linux and wasm
 #[cfg(native)]
 pub mod bounded;
 pub mod console;
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub mod device;
 #[cfg(unix)]
 pub mod errno;
 #[cfg(unix)]
