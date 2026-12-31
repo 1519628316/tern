@@ -626,6 +626,17 @@ pub fn reload(app: &mut Tern) {
 	}
 }
 
+/// Waits for queued task changes to reach the disk before the app quits: a
+/// lost one would bring a cancelled task back or fire a recorded run again.
+#[cfg(native)]
+pub fn quit(app: &mut Tern) {
+	if let Some(schedule) = app.carly.tasks.store.get_mut()
+		&& !schedule.settle(Duration::from_secs(5))
+	{
+		tracing::warn!("Carly's task changes were not saved in time");
+	}
+}
+
 /// Sends a hosted Carly what the window's mirror journaled.
 pub fn flush(app: &mut Tern) {
 	if !hosted(app) {
@@ -1169,8 +1180,11 @@ pub fn poll(app: &mut Tern) {
 		app.carly.tasks.waiting.clear();
 		return;
 	}
-	if store(app).checking() {
-		return;
+	{
+		let store = store(app);
+		if store.checking() || store.saving() {
+			return;
+		}
 	}
 	drain_events(app);
 	let now = stencil_time::clock::now();
@@ -1244,8 +1258,8 @@ pub fn due(app: &Tern) -> Option<Instant> {
 	}
 	let now = Instant::now();
 	let store = store(app);
-	if store.checking() {
-		// The read wakes Carly. Polling a stale, overdue cursor meanwhile
+	if store.checking() || store.saving() {
+		// The read or write wakes Carly. Polling a stale, overdue cursor meanwhile
 		// would arm another immediate timer on every frame.
 		return None;
 	}

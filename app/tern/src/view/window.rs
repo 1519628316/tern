@@ -628,6 +628,8 @@ pub(super) fn quit(app: &mut Tern, last: bool) {
 	}
 	#[cfg(native)]
 	crate::settings::flush();
+	#[cfg(native)]
+	super::carly::tasks::quit(app);
 	if !app.session.files.headless {
 		app.session.files.store.flush_due(true);
 		crate::reviews::finish();

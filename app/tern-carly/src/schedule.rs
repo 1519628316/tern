@@ -527,6 +527,8 @@ struct Writer {
 	wake:  stencil_thread::Wake,
 	lease: Option<Lease>,
 	queue: Arc<parking_lot::Mutex<Writes>>,
+	/// Told when the worker has written everything queued.
+	idle:  Arc<parking_lot::Condvar>,
 }
 
 #[cfg(native)]
@@ -633,7 +635,8 @@ impl Schedule {
 
 	/// Keeps window-side mutations of existing tasks responsive. They update
 	/// the cached state immediately and are replayed in order against disk.
-	/// Upserts still use the authoritative store and reject a busy writer.
+	/// Upserts still use the authoritative store: they wait briefly for the
+	/// writer, then return `WouldBlock`.
 	#[cfg(native)]
 	pub fn background_writes(
 		&mut self,
@@ -647,6 +650,7 @@ impl Schedule {
 			wake:  wake(),
 			lease: None,
 			queue: Arc::default(),
+			idle:  Arc::default(),
 		});
 		if !matches!((&writer.lease, lease), (Some(held), Some(lease)) if Arc::ptr_eq(&held.file, &lease.file))
 		{
@@ -722,11 +726,13 @@ impl Schedule {
 	fn write_lock(&self) -> Result<Option<fs::File>, ScheduleError> {
 		#[cfg(native)]
 		{
-			if self
-				.writer
-				.as_ref()
-				.is_some_and(|writer| writer.queue.lock().running)
-			{
+			use std::time::{Duration, Instant};
+
+			/// How long a window waits for its own writer, then for another
+			/// owner's lock.
+			const WAIT: Duration = Duration::from_secs(2);
+
+			if !self.settle(WAIT) {
 				return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
 			}
 			let path = if self.runs_path.is_empty() {
@@ -744,16 +750,27 @@ impl Schedule {
 					.truncate(false)
 					.write(true)
 					.open(path)?;
-				if self.writer.is_some() {
-					match lock.try_lock() {
-						Ok(()) => {},
-						Err(fs::TryLockError::WouldBlock) => {
-							return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
-						},
-						Err(fs::TryLockError::Error(error)) => return Err(error.into()),
+				let locked = if self.writer.is_some() {
+					let deadline = Instant::now() + WAIT;
+					loop {
+						match lock.try_lock() {
+							Ok(()) => break Ok(()),
+							Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+								std::thread::sleep(Duration::from_millis(5));
+							},
+							Err(fs::TryLockError::WouldBlock) => {
+								return Err(io::Error::from(io::ErrorKind::WouldBlock).into());
+							},
+							Err(fs::TryLockError::Error(error)) => break Err(error),
+						}
 					}
 				} else {
-					lock.lock()?;
+					lock.lock()
+				};
+				// Some filesystems have no locks: save without one there.
+				if let Err(error) = locked {
+					tracing::warn!(%error, "locking Carly schedule");
+					return Ok(None);
 				}
 				return Ok(Some(lock));
 			}
@@ -1001,6 +1018,37 @@ impl Schedule {
 		}
 	}
 
+	/// Whether queued changes are still being written, or were and the read
+	/// that follows them has not started ([`Self::finish_recheck`] starts it).
+	/// The cached store may miss other owners' changes until then.
+	pub fn saving(&self) -> bool {
+		#[cfg(native)]
+		{
+			self.writer.as_ref().is_some_and(|writer| {
+				let queue = writer.queue.lock();
+				queue.running || queue.settled
+			})
+		}
+		#[cfg(wasm)]
+		{
+			false
+		}
+	}
+
+	/// Waits up to `limit` for queued changes to be written; whether they
+	/// were.
+	#[cfg(native)]
+	pub fn settle(&self, limit: std::time::Duration) -> bool {
+		let Some(writer) = &self.writer else {
+			return true;
+		};
+		let mut queue = writer.queue.lock();
+		writer
+			.idle
+			.wait_while_for(&mut queue, |queue| queue.running, limit);
+		!queue.running
+	}
+
 	/// Installs a completed recheck, returning whether it finished. A
 	/// mutation or synchronous reload supersedes even an already queued
 	/// result; the heartbeat is always the window's current setting.
@@ -1118,8 +1166,8 @@ impl Schedule {
 	/// Inserts `TaskId::NEW` or replaces an existing task without losing its
 	/// history.
 	///
-	/// A window store returns `WouldBlock` rather than waiting on pending
-	/// writes.
+	/// A window store waits briefly for pending writes and other owners, then
+	/// returns `WouldBlock`.
 	pub fn upsert(&mut self, task: Task) -> Result<TaskId, ScheduleError> {
 		let _lock = self.write_lock()?;
 		self.refresh(true)?;
@@ -1416,6 +1464,7 @@ impl Writer {
 		let mut queue = self.queue.lock();
 		if !queue.running {
 			let shared = self.queue.clone();
+			let idle = self.idle.clone();
 			let wake = self.wake.clone();
 			let (defs, runs) = (defs.clone(), runs.clone());
 			stencil_thread::blocking::run(stencil_thread::Qos::Utility, move || {
@@ -1426,6 +1475,7 @@ impl Writer {
 						if queue.ops.is_empty() {
 							queue.running = false;
 							queue.settled = true;
+							idle.notify_all();
 							break;
 						}
 						std::mem::take(&mut queue.ops)
