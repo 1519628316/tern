@@ -29,6 +29,14 @@ versions (`src/changelog.rs`).
 
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
 
+#### omp & agent chats
+
+- The context meter in Claude Code chats fills toward the point where Claude auto-compacts, not the model's full window, once Claude's ACP adapter reports it
+
+#### macOS
+
+- Tern draws its first text sooner after launch
+
 ### Fixed
 
 - Blank screenshot tiles in agent chats when a picture's middle is empty, and dark transparent pictures vanishing on dark themes

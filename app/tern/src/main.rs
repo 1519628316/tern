@@ -337,18 +337,6 @@ fn main() -> ExitCode {
 			{
 				tern::launch_guard::start();
 			}
-			// Warm the provider-backed CoreText path Tern's bundled UI face uses.
-			#[cfg(target_os = "macos")]
-			if command
-				.as_deref()
-				.is_none_or(|cmd| !is_command_line(cmd) || matches!(cmd, "shot" | "film" | "serve"))
-				&& let Some(face) = stencil_theme_geist::GEIST
-					.fonts
-					.iter()
-					.find(|face| face.family == "Geist")
-			{
-				stencil_ui::text::prefetch_rasterization(face.data);
-			}
 			#[cfg(unix)]
 			stencil_os::open_files::raise();
 			// The window's plugins and Carly start programs on the login

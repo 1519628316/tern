@@ -46,8 +46,6 @@ use skrifa::{
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
 
-#[cfg(target_os = "macos")]
-pub use self::raster::prefetch_rasterization;
 pub use self::raster::{glyph_mask, rasterize};
 #[cfg(feature = "gfx")]
 pub use self::raster::{prepare_raster, rasterize_prepared};
