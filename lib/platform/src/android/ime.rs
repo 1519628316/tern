@@ -551,9 +551,13 @@ extern "system" fn native_insets<'local>(
 	left: jint,
 	right: jint,
 ) {
-	KEYBOARD_VISIBLE.store(keyboard, Ordering::Relaxed);
 	BACK_INSETS[0].store(left, Ordering::Relaxed);
 	BACK_INSETS[1].store(right, Ordering::Relaxed);
+	if KEYBOARD_VISIBLE.swap(keyboard, Ordering::Relaxed) != keyboard
+		&& let Some(bridge) = BRIDGE.get()
+	{
+		bridge.wake.wake();
+	}
 }
 
 /// Called only by StencilActivity.nativeKeyboardSlide on its UI thread, once

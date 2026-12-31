@@ -442,6 +442,10 @@ versions (`src/changelog.rs`).
 - In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
 - Opt in to keep remote hosts awake during active use with `remote_sleep` in the host’s `settings.json`
 
+#### iOS & Android
+
+- Android: your keyboard can correct, suggest and swipe words in the prompts of Claude Code and other agents in terminals (Settings › Keyboard › Your keyboard's autocorrect in agent prompts)
+
 ### Changed
 
 - **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)
@@ -917,6 +921,10 @@ versions (`src/changelog.rs`).
 - Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
 - Very long chats with thousands of thoughts no longer stutter with every new message
 - On the main session the agents tray highlighted the first subagent's card instead of its Main tab
+
+#### iOS & Android
+
+- Android: a key tapped on the key row while the keyboard was composing a word was lost
 
 ## 1.0.7
 
