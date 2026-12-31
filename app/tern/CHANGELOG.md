@@ -123,6 +123,9 @@ versions (`src/changelog.rs`).
 #### Git & Review changes
 
 - Files › Changes and the Git graph could miss uncommitted work when a repository had more than 16 ovnfs checkouts open
+### Fixed
+
+- Right-clicking below the Files tree now creates and pastes items at the root instead of in the last selected folder
 
 ## 1.0.8
 

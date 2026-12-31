@@ -334,12 +334,12 @@ pub enum Paste {
 
 /// The pastes Tern's own controls asked for while the clipboard is the
 /// host's to hand over ([`Tern::paste_held`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeldPaste {
 	/// What [`Tern::paste`] held.
 	pub to:    Option<Paste>,
-	/// The Files pane asked to paste into its folder.
-	pub files: bool,
+	/// The Files pane's destination when it asked to paste.
+	pub files: Option<file::FileRef>,
 }
 
 /// Shell mode context provided on the document root for retained components.
