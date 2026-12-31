@@ -779,9 +779,9 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, why:
 			"files_carly.files_ops.delete_what_permanently",
 			what = stencil_i18n::Arg::display(&what)
 		))
-		.dismiss(phone_sheet::Dismiss::Cancel)
-		.at(phone_sheet::Detent::Medium)
-		.class("fb-confirm");
+		.confirm()
+		.class("fb-confirm")
+		.skins(&[super::FILES]);
 		phone_sheet::open(app, spec, move |app: &mut Tern, parts| {
 			let ui = &mut app.ui;
 			let body = if why == Why::NoTrash {
@@ -801,7 +801,7 @@ fn confirm_delete(app: &mut Tern, host: hosts::HostId, items: Vec<PathBuf>, why:
 				}
 			}
 			let group =
-				phone_sheet::group(ui, parts.page, &stencil_i18n::tr!("files_carly.files_ops.delete"));
+				phone_sheet::group(ui, parts.foot, &stencil_i18n::tr!("files_carly.files_ops.delete"));
 			phone_sheet::Row::new(stencil_i18n::tr!(
 				"files_carly.files_ops.delete_what",
 				what = stencil_i18n::Arg::display(&what)
