@@ -999,7 +999,7 @@ impl scenario::World for World {
 					"theme": format!("{:?}", app.theme).to_lowercase(),
 					"active_tab": s.nav.active,
 					"focused": s.focus_id().map(|id| id.to_string()),
-					"settings": serde_json::to_value(&s.settings).map_err(|e| failed(e.to_string()))?,
+					"settings": crate::plugins::ops::settings::tree(&s.settings).map_err(failed)?,
 				});
 				crate::record::start(&dir, crate::record::Start { window, hosts, panes })
 					.map_err(|e| failed(e.to_string()))?;

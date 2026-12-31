@@ -31,8 +31,19 @@ pub fn canonical(key: &str) -> &str {
 	key.strip_prefix("terminal.").unwrap_or(key)
 }
 
-/// `settings` as a JSON tree.
+/// `settings` as a JSON tree for plugins, scripts and Carly to read: the
+/// browser proxy goes without its login, which is the user's alone.
 pub fn tree(settings: &Settings) -> Result<Value, String> {
+	let mut tree = whole(settings)?;
+	if let Some(proxy) = &settings.browser_proxy {
+		tree["browser_proxy"] = json!(proxy.without_login());
+	}
+	Ok(tree)
+}
+
+/// `settings` as a JSON tree with every secret in it, to change and read
+/// back as [`Settings`].
+fn whole(settings: &Settings) -> Result<Value, String> {
 	serde_json::to_value(settings).map_err(|error| error.to_string())
 }
 
@@ -83,8 +94,7 @@ pub fn list(settings: &Settings, prefix: &str) -> Result<Value, String> {
 /// key, and `changed`, those of them off their defaults (what
 /// `settings.json` keeps). Without a prefix each preference is its value
 /// alone, which keeps the whole tree short enough to read in one answer;
-/// with one, its [`meta`] and `value`. The browser proxy goes without its
-/// login, which is no model's to read.
+/// with one, its [`meta`] and `value`.
 ///
 /// # Errors
 ///
@@ -118,10 +128,6 @@ fn overview_where(
 		if defaults.get(&key) != Some(&value) {
 			changed.push(key.clone());
 		}
-		let value = match &settings.browser_proxy {
-			Some(proxy) if key == "browser_proxy" => json!(proxy.without_login()),
-			_ => value,
-		};
 		let entry = if prefix.is_empty() {
 			value
 		} else {
@@ -477,9 +483,11 @@ pub fn set_many(app: &mut Tern, changes: &Map<String, Value>) -> Result<(), Stri
 	apply(app, next)
 }
 
-/// The window's settings with `changes`, validated but not applied.
+/// The window's settings with `changes`, validated but not applied. The
+/// browser proxy written back as [`tree`] reads it keeps its login.
 pub fn patched(app: &Tern, changes: &Map<String, Value>) -> Result<Settings, String> {
-	let mut value = tree(&app.session.settings)?;
+	let settings = &app.session.settings;
+	let mut value = whole(settings)?;
 	let mut keys = Vec::new();
 	for (key, change) in changes {
 		let key = canonical(key);
@@ -498,6 +506,12 @@ pub fn patched(app: &Tern, changes: &Map<String, Value>) -> Result<Settings, Str
 			));
 		}
 		keys.push(key);
+		if key == "browser_proxy"
+			&& let Some(proxy) = &settings.browser_proxy
+			&& change.as_str() == Some(proxy.without_login().as_str())
+		{
+			continue;
+		}
 		replace(&mut value, key, change.clone())?;
 	}
 	validate_special(&value, app)?;
