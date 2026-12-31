@@ -20,6 +20,10 @@ use objc2::{
 	runtime::{AnyObject, Bool, ProtocolObject, Sel},
 	sel,
 };
+#[cfg(feature = "tray")]
+use objc2_app_kit::{
+	NSAccessibility, NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength,
+};
 use objc2_app_kit::{
 	NSAllRomanInputSourcesLocaleIdentifier, NSAppearanceCustomization, NSAppearanceNameAqua,
 	NSAppearanceNameDarkAqua, NSApplication, NSCursor, NSDragOperation, NSDraggingContext,
@@ -29,8 +33,6 @@ use objc2_app_kit::{
 	NSViewFrameDidChangeNotification, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
 	NSWindowStyleMask, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
-#[cfg(feature = "tray")]
-use objc2_app_kit::{NSCellImagePosition, NSStatusBar, NSStatusItem, NSVariableStatusItemLength};
 use objc2_foundation::{
 	MainThreadMarker, NSArray, NSAttributedString, NSAttributedStringKey, NSDate, NSNotification,
 	NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSRange, NSRangePointer, NSRect,
@@ -2351,13 +2353,9 @@ impl StencilView {
 			(true, true) => NSCellImagePosition::ImageOnly,
 			(false, _) => NSCellImagePosition::NoImage,
 		});
-		// Setting a tool tip, even the same, has AppKit drop the one it
-		// shows without hiding its window: from a menu bar item of an app
-		// in the background that window then floats above every app.
-		let shown = button.toolTip().map(|t| t.to_string());
-		if shown.as_deref() != tray.tooltip.as_deref() {
-			button.setToolTip(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
-		}
+		// VoiceOver's name for the icon, not a tool tip: on macOS 27 AppKit
+		// can leave a status item's floating above every app.
+		button.setAccessibilityLabel(tray.tooltip.as_deref().map(NSString::from_str).as_deref());
 		let built = tray
 			.menu
 			.as_ref()

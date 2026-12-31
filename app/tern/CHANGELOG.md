@@ -441,6 +441,10 @@ versions (`src/changelog.rs`).
 
 - Find in rendered Markdown could leave the match hidden behind the find bar
 
+#### macOS
+
+- The menu bar icon no longer shows a tooltip, which could get stuck on top of other apps on macOS 27; its menu still starts with what is running
+
 ## 1.0.7
 
 ### Changed
