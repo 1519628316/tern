@@ -155,9 +155,12 @@ fn boxes_on_pdf_pages_go_to_the_agent_with_their_pictures() {
 #[test]
 fn markdown_comments_go_together_on_the_lines_their_text_is_on_by_then() {
 	let dir = tempfile::tempdir().expect("tempdir");
-	let (file, heard) = (dir.path().join("plan.md"), dir.path().join("heard"));
+	// macOS reaches its temporary folder through a symlink; the message names
+	// the document by its real path.
+	let root = dunce::canonicalize(dir.path()).expect("its real path");
+	let (file, heard) = (root.join("plan.md"), root.join("heard"));
 	fs::write(&file, "# Plan\n\nFirst step.\n\nSecond step.\n").expect("write the document");
-	let mut session = boot(dir.path(), &file, &heard);
+	let mut session = boot(&root, &file, &heard);
 
 	// The agent has the comments only once both are sent together.
 	for (nth, comment) in [(1, "Say why"), (2, "Drop it")] {
@@ -185,7 +188,7 @@ fn markdown_comments_go_together_on_the_lines_their_text_is_on_by_then() {
 	let app = session.app();
 	let [id] = send::targets(app).try_into().expect("one agent");
 	let agent = app.session.pane_mut(id).expect("agent");
-	agent.dir.path = dir.path().to_path_buf();
+	agent.dir.path = root;
 	agent.dir.host = Some("unattached.invalid".into());
 	run(&mut session, "click .cmt-send");
 	let text = hear(&mut session, &heard, "Drop it");

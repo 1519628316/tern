@@ -21,6 +21,14 @@ fn enter(window: &mut Window, text: &str) {
 	run(window, "key Enter");
 }
 
+/// Runs `line` in the focused shell and waits for the `marker` it prints: the
+/// shell never says it finished where it does not load the integration (macOS's
+/// `/bin/bash` 3.2 as a login shell).
+fn run_until(window: &mut Window, line: &str, marker: &str) {
+	run(window, &format!("run {line:?}"));
+	run(window, &format!("expect {marker:?}"));
+}
+
 fn expect_node(window: &mut Window, selector: &str) {
 	run(window, &format!("expect-node {selector:?}"));
 }
@@ -62,7 +70,12 @@ fn a_split_tabs_terminal_glimpse_keeps_its_shell_until_close_or_exit() {
 	run(&mut window, "ready");
 	window.app().session.settings.shell = String::from("/bin/bash");
 	run(&mut window, "split right");
-	run(&mut window, "run \"cd workspace\" done");
+	// Reports the directory (OSC 7) as the integration would.
+	run_until(
+		&mut window,
+		r#"cd workspace; printf '\033]7;file://%s\007in-%s\n' "$PWD" workspace"#,
+		"in-workspace",
+	);
 	let split_focus = focus(&mut window);
 	let split = window.app().session.tabs[0].root.clone();
 	run(&mut window, "prefs keyboard");
@@ -139,7 +152,7 @@ fn a_split_tabs_terminal_glimpse_keeps_its_shell_until_close_or_exit() {
 	run(&mut window, "key Escape");
 	enter(&mut window, "done");
 	run(&mut window, "expect \"resumed-with-escape\"");
-	run(&mut window, "run \"true\" done");
+	run_until(&mut window, r"printf 'idle-%s\n' shell", "idle-shell");
 	run(&mut window, "click \".tn-pane.glimpse .tn-close\"");
 	expect_hidden(&mut window, split_focus);
 	assert_eq!(window.app().session.tabs[0].root, split);

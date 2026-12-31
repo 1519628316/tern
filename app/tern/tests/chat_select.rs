@@ -1988,10 +1988,11 @@ fn a_handle_under_the_drawers_edge_can_be_dragged() {
 	let ui = &chat.session.app().ui;
 	let edge = ui.query_all("#tn-ph-edge").expect("selector")[0];
 	assert!(ui.rect_now(edge).raw().contains_inclusive(grip), "{grip:?} is beside the edge");
-	let to = chat.word("t", "Before");
+	// The handle stands above its line: move it by the lines' distance.
+	let to = grip.y + chat.word("t", "Before").y - at.y;
 	chat.run(&format!("touch down 1 {} {}", grip.x, grip.y));
-	chat.run(&format!("touch move 1 {} {} steps 6", grip.x, to.y));
-	chat.run(&format!("touch up 1 {} {}", grip.x, to.y));
+	chat.run(&format!("touch move 1 {} {to} steps 6", grip.x));
+	chat.run(&format!("touch up 1 {} {to}", grip.x));
 	chat.run("wait 400");
 	assert_eq!(chat.selected(), "Before it\n\nAfter");
 }

@@ -97,23 +97,24 @@ fn face(session: &mut Session<Tern>, selector: &str) -> stencil_math::Rect {
 }
 
 /// The question slides under the ask card's edge: nothing of it shows in the
-/// gutter beside it, as the finger goes nor as it springs back.
+/// gutter beside it, as the finger goes nor as it springs back. Read at the
+/// card's right edge: the drawer's strip takes every hit along the left one.
 #[test]
 fn a_swiped_question_never_leaves_the_ask_card() {
 	const OPEN: &str = "[data-role='omp.ask.open']";
 	let dir = tempfile::tempdir().expect("shots");
 	let mut session = boot(&dir, "omp-ask.jsonl", "s:1#187");
 	let y = face(&mut session, LEGEND).center().y;
-	run(&mut session, &format!("touch down 1 330 {y}"));
-	run(&mut session, &format!("touch move 1 220 {y} steps 8"));
-	let edge = face(&mut session, "[data-role='omp.ask.card']").x;
-	let lift = format!("touch up 1 220 {y}");
+	run(&mut session, &format!("touch down 1 60 {y}"));
+	run(&mut session, &format!("touch move 1 170 {y} steps 8"));
+	let edge = face(&mut session, "[data-role='omp.ask.card']").right();
+	let lift = format!("touch up 1 170 {y}");
 	for (when, line) in [("mid-swipe", "wait 16"), ("springing back", lift.as_str())] {
 		run(&mut session, line);
 		run(&mut session, "wait 16");
-		let x = face(&mut session, OPEN).x;
-		assert!(x < edge - 10.0, "{when}: the question at {x} passes the card's edge at {edge}");
-		assert!(shows(&mut session, OPEN, edge + 4.0), "{when}: it shows inside the card");
-		assert!(!shows(&mut session, OPEN, edge - 4.0), "{when}: it shows in the gutter");
+		let x = face(&mut session, OPEN).right();
+		assert!(x > edge + 10.0, "{when}: the question to {x} passes the card's edge at {edge}");
+		assert!(shows(&mut session, OPEN, edge - 4.0), "{when}: it shows inside the card");
+		assert!(!shows(&mut session, OPEN, edge + 4.0), "{when}: it shows in the gutter");
 	}
 }

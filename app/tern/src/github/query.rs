@@ -1585,7 +1585,13 @@ mod tests {
 				bounded::output(cmd, Some(b"body\n"), Instant::now() + Duration::from_secs(10), 4096)
 			};
 
-			// POSIX `/bin/sh`: `.profile` runs after `/etc/profile`, prints
+			// Apple's bash, its `/bin/sh` too, closes the descriptors the
+			// script saves when it starts as an interactive login shell; the
+			// ones WSL distributions ship keep them.
+			let apple = cfg!(target_os = "macos");
+			let sh = if apple { "/bin/dash" } else { "/bin/sh" };
+
+			// POSIX `sh`: `.profile` runs after `/etc/profile`, prints
 			// stdout/stderr noise, and attempts to read stdin; none of it leaks
 			// into `gh`'s pipes.
 			let sh_home = dir.path().join("home-sh");
@@ -1599,22 +1605,21 @@ mod tests {
 				),
 			)
 			.expect("write sh .profile");
-			let out = run("sh", "/bin/sh", &sh_home, WSL_GH_SCRIPT, &["api", "a 'b' \"c\" $HOME"])
+			let out = run("sh", sh, &sh_home, WSL_GH_SCRIPT, &["api", "a 'b' \"c\" $HOME"])
 				.expect("sh stub gh succeeds");
 			let out = wsl_gh_output(out).expect("gh ran");
 			assert_eq!(String::from_utf8_lossy(&out), "1|1|1||2|a 'b' \"c\" $HOME\nbody\n");
 
 			// Interactive variant leaves prompt/color env vars unset.
-			let out = run("sh-interactive", "/bin/sh", &sh_home, WSL_GH_INTERACTIVE_SCRIPT, &[
-				"auth", "login",
-			])
-			.expect("interactive stub gh succeeds");
+			let out =
+				run("sh-interactive", sh, &sh_home, WSL_GH_INTERACTIVE_SCRIPT, &["auth", "login"])
+					.expect("interactive stub gh succeeds");
 			assert_eq!(String::from_utf8_lossy(&out), "||||2|login\nbody\n");
 
 			// `bash` with Debian-style `.profile` -> `.bashrc` guarded on `$-`
 			// containing `i`: `PATH` added only in `.bashrc` is found and
 			// startup output/stdin reads are isolated.
-			if Path::new("/bin/bash").is_file() {
+			if !apple && Path::new("/bin/bash").is_file() {
 				let bash_home = dir.path().join("home-bash");
 				std::fs::create_dir_all(&bash_home).expect("bash home");
 				std::fs::write(
@@ -1676,8 +1681,7 @@ mod tests {
 				format!("echo '{noise}' >&2\nexport PATH=\"{}\"\n", empty_bin.display()),
 			)
 			.expect("write missing .profile");
-			let err =
-				run("missing", "/bin/sh", &missing_home, WSL_GH_SCRIPT, &["--version"]).unwrap_err();
+			let err = run("missing", sh, &missing_home, WSL_GH_SCRIPT, &["--version"]).unwrap_err();
 			match err {
 				Bounded::Failed(why) => assert!(wsl_gh_missing(&why), "{why}"),
 				other => panic!("expected Failed with exit 127, got {other:?}"),

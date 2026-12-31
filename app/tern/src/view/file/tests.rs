@@ -1918,6 +1918,7 @@ fn a_link_to_a_range_selects_its_lines() {
 	file_in(dir.path(), "Cargo.toml", "[package]\nname = \"a\"\nversion = \"1.0.0\"\n");
 	let follow = |app: &mut Tern, url: &str| {
 		crate::view::open_url(app, pane, url, Modifiers::default());
+		until(app, "the lookup", |app| !looking_up(app));
 		focused(app).expect("the file's block")
 	};
 	let selected = |app: &Tern, id| {
@@ -1976,10 +1977,12 @@ fn going_back_to_a_picture_keeps_it_a_picture() {
 		alt: true,
 		..Default::default()
 	});
+	until(&mut app, "the lookup", |app| !looking_up(app));
 	assert_ne!(focused(&app), Some(picture));
 	assert!(nav::step(&mut app, false), "back to the picture");
 	assert_eq!((focused(&app), mode(&app)), (Some(picture), Some(Mode::Image)));
 	crate::view::open_url(&mut app, pane, "logo.svg:2", Modifiers::default());
+	until(&mut app, "the lookup", |app| !looking_up(app));
 	assert_eq!((focused(&app), mode(&app)), (Some(picture), Some(Mode::Source)));
 }
 

@@ -1747,9 +1747,11 @@ fn desktop_remote_session_start_folder() {
 	for folder in [&global, &project, &literal] {
 		std::fs::create_dir_all(folder).unwrap();
 	}
-	std::fs::create_dir(dir.join("server")).expect("host config");
-	std::fs::write(dir.join("server/settings.json"), r#"{"start_folder":"~/global"}"#)
-		.expect("host settings");
+	std::fs::write(
+		dir.join("server/settings.json"),
+		r#"{"language": "en", "start_folder": "~/global"}"#,
+	)
+	.expect("host settings");
 	let (server, _) = serve_home(&dir);
 	let mut app = window(&dir);
 	app.session.settings.new_tabs = TabDir::Home;
