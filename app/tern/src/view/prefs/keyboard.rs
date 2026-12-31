@@ -1295,6 +1295,7 @@ const fn topic(command: Command) -> usize {
 		| Command::ShowRunning
 		| Command::NewSession
 		| Command::RenameSession
+		| Command::SetSessionStartFolder
 		| Command::LockSession
 		| Command::CloseSession
 		| Command::MoveSessionUp

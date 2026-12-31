@@ -674,34 +674,37 @@ pub struct Structure {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SavedSpace {
 	/// Id.
-	pub(crate) id:         u64,
+	pub(crate) id:           u64,
 	/// Name.
-	pub(crate) name:       String,
+	pub(crate) name:         String,
 	/// Its color label (`Space::color`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) color:      Option<TabColor>,
+	pub(crate) color:        Option<TabColor>,
 	/// The first tab that inherits the name, absent for independent names.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) shared_tab: Option<u64>,
+	pub(crate) shared_tab:   Option<u64>,
 	/// Its website data key ([`Space::key`]; older structures have none,
 	/// and get one as a window adopts them).
 	#[serde(default, skip_serializing_if = "String::is_empty")]
-	pub(crate) key:        String,
+	pub(crate) key:          String,
+	/// The session's raw Start folder expression ([`Space::start_folder`]).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) start_folder: Option<String>,
 	/// Locked against closing ([`Space::locked`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) locked:     bool,
+	pub(crate) locked:       bool,
 	/// Native IDs in the lock snapshot. Absent for pre-snapshot locks.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) protected:  Option<Vec<u64>>,
+	pub(crate) protected:    Option<Vec<u64>>,
 	/// Folded in the vertical tab list ([`Space::folded`]).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
-	pub(crate) folded:     bool,
+	pub(crate) folded:       bool,
 	/// Its note (`note:<id>`; older structures have none).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	pub(crate) note:       Option<String>,
+	pub(crate) note:         Option<String>,
 	/// Its parked panes ([`Space::park`]; older structures have none).
 	#[serde(default, skip_serializing_if = "Park::is_empty")]
-	pub(crate) park:       Park,
+	pub(crate) park:         Park,
 }
 
 /// A saved [`Tab`].
@@ -838,6 +841,9 @@ pub struct SavedPane {
 	/// before them shows a shell there).
 	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
 	pub(crate) chooser:        bool,
+	/// Host-local session supplying the directory of a pending launch.
+	#[serde(default, rename = "chooser_session_folder", skip_serializing_if = "Option::is_none")]
+	pub(crate) folder_of:      Option<u64>,
 	/// A Workplane's view (`None`: not a Workplane; older structures have
 	/// none, and a window from before them shows a shell there).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -939,6 +945,7 @@ impl SavedPane {
 			github: p.github().cloned(),
 			carly: p.is_carly(),
 			chooser: p.is_chooser(),
+			folder_of: p.folder_of,
 			workplane: p.workplane().copied(),
 			restored: false,
 			note: p.note.clone(),
@@ -982,13 +989,14 @@ impl SavedPane {
 		} else if self.carly {
 			Pane::carly_block(id, cwd)
 		} else if self.chooser {
-			Pane::chooser_block(id, cwd)
+			Pane { body: super::Body::Chooser, ..Pane::new(id, cwd, None) }
 		} else if let Some(workplane) = self.workplane {
 			Pane::workplane_block(id, cwd, workplane)
 		} else {
 			Pane::new(id, cwd, self.command.clone())
 		};
 		pane.agent.no_agent = self.no_agent;
+		pane.folder_of = self.folder_of;
 		pane.note.clone_from(&self.note);
 		pane.end_on_success = self.end_on_success;
 		if self.plugin.is_some() {
@@ -1935,6 +1943,7 @@ impl Session {
 			color: None,
 			shared_tab: None,
 			key: super::webdata::space_key(),
+			start_folder: None,
 			locked: false,
 			protected: Vec::new(),
 			folded: false,
@@ -2179,18 +2188,19 @@ impl Session {
 				.iter()
 				.filter(|s| on(s.id))
 				.map(|s| SavedSpace {
-					id:         native(s.id),
-					name:       s.name.clone(),
-					color:      s.color,
-					shared_tab: s.shared_tab.map(native),
-					key:        s.key.clone(),
-					locked:     s.locked,
-					protected:  s
+					id:           native(s.id),
+					name:         s.name.clone(),
+					color:        s.color,
+					shared_tab:   s.shared_tab.map(native),
+					key:          s.key.clone(),
+					start_folder: s.start_folder.clone(),
+					locked:       s.locked,
+					protected:    s
 						.locked
 						.then(|| s.protected.iter().copied().map(native).collect()),
-					folded:     s.folded,
-					note:       s.note.clone(),
-					park:       s.park.filter_map(|id| on(id).then_some(native(id))),
+					folded:       s.folded,
+					note:         s.note.clone(),
+					park:         s.park.filter_map(|id| on(id).then_some(native(id))),
 				})
 				.collect(),
 			space: space.map_or_default(native),
@@ -2439,27 +2449,28 @@ impl Session {
 			.spaces
 			.into_iter()
 			.map(|x| Space {
-				id:         tag(x.id),
-				name:       x.name,
-				color:      x.color,
-				shared_tab: x.shared_tab.map(tag),
-				key:        if x.key.is_empty() {
+				id:           tag(x.id),
+				name:         x.name,
+				color:        x.color,
+				shared_tab:   x.shared_tab.map(tag),
+				key:          if x.key.is_empty() {
 					keys
 						.remove(&tag(x.id))
 						.unwrap_or_else(super::webdata::space_key)
 				} else {
 					x.key
 				},
-				locked:     x.locked,
-				protected:  x
+				start_folder: x.start_folder,
+				locked:       x.locked,
+				protected:    x
 					.protected
 					.unwrap_or_default()
 					.into_iter()
 					.map(tag)
 					.collect(),
-				folded:     x.folded,
-				note:       x.note,
-				park:       x.park.filter_map(|id| Some(tag(id))),
+				folded:       x.folded,
+				note:         x.note,
+				park:         x.park.filter_map(|id| Some(tag(id))),
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
@@ -2625,13 +2636,8 @@ impl Session {
 			if self.space_of(space).is_none() || self.tabs.iter().any(|t| t.space == space) {
 				continue;
 			}
-			let cwd = if host_of(space) == LOCAL {
-				self.local_home()
-			} else {
-				hosts::remote_home()
-			};
 			tracing::warn!(space, "session of missing panes alone given a fresh tab");
-			self.open_tab(space, cwd);
+			self.open_tab(space, None);
 		}
 	}
 

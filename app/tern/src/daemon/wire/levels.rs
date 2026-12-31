@@ -236,13 +236,15 @@ use super::*;
 /// 107: a window closing a file names its copy, and says whether it may lack
 /// unsaved changes (`crate::files::wire::Request::Close`); a piece of a text
 /// names the copy it is for (`crate::files::wire::Reply::Chunk`).
+/// 108: daemons keep a session's Start folder in its saved structure and
+/// resolve it on the target host at launch ([`Spawn::folder_of`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 107;
+pub const VERSION: u32 = 108;
 
 /// The first level whose daemons name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`).
@@ -278,6 +280,10 @@ pub const RECOVER_LEVEL: u32 = 101;
 /// graphical-session environment for panes it starts
 /// ([`Request::SessionEnv`]).
 pub const SESSION_ENV_LEVEL: u32 = 100;
+
+/// The first level with persisted Session Start folders and host-local lookup
+/// at spawn.
+pub const SESSION_START_FOLDER_LEVEL: u32 = 108;
 
 /// The first level whose windows read
 /// [`OmpFailure::Failed`](super::super::omp::OmpFailure::Failed) and

@@ -1253,7 +1253,9 @@ fn mount_session(ui: &mut Document, parent: NodeId, group: &Group, space: u64) -
 				if space != app.session.space {
 					app.session.switch_space(space);
 				}
-				super::commands::Command::NewTab.run(app);
+				if space == app.session.space {
+					super::commands::Command::NewTab.run(app);
+				}
 			},
 			NavGroupAction::Toggle(folded) => app.session.set_folded(space, folded),
 		});

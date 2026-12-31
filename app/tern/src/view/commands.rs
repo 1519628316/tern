@@ -135,6 +135,9 @@ pub enum Command {
 	/// Rename the current session.
 	#[key(label = "core.commands.rename_session", icon = Icon::Pen)]
 	RenameSession,
+	/// Set or clear the current session's start folder.
+	#[key(label = "core.commands.set_session_start_folder", icon = Icon::FolderOpen)]
+	SetSessionStartFolder,
 	/// Lock (or unlock) the current session against closing
 	/// ([`super::guard`]).
 	#[key(label = "core.commands.lock_session", icon = Icon::Lock)]
@@ -1762,6 +1765,7 @@ impl Command {
 			}
 		}
 		match self {
+			Self::SetSessionStartFolder => !super::phone::on(app),
 			Self::BroadcastInput => super::broadcast::available(app),
 			Self::Carly | Self::CarlyNewConversation | Self::CarlyTasks | Self::NewCarlyBlock => {
 				super::carly::offered(app)
@@ -2221,6 +2225,14 @@ impl Command {
 				palette::close(app);
 				let (space, anchor) = (app.session.space, super::sessions::anchor(app));
 				menus::rename_session(app, space, anchor);
+				return;
+			},
+			Self::SetSessionStartFolder => {
+				if self.available(app) {
+					let (space, anchor) = (app.session.space, super::sessions::anchor(app));
+					palette::close(app);
+					menus::edit_session_start_folder(app, space, anchor);
+				}
 				return;
 			},
 			Self::LockSession => {

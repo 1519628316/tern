@@ -67,6 +67,7 @@ mod remote;
 mod retro;
 mod run_again;
 mod scrollback_editor;
+mod session_start_folder;
 mod settings_width;
 mod share_logs;
 mod sound_in_front;

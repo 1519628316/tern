@@ -297,6 +297,7 @@ fn commands_edit_the_structure_every_window_follows_and_drive_blocks() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	});
 	window.publish(
 		json!({
@@ -488,6 +489,7 @@ fn structure_edits_made_at_once_all_land() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	});
 	window.publish(
 		json!({
@@ -831,6 +833,7 @@ fn park_and_unpark_ask_the_window_showing_the_sessions() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	});
 	window.publish(
 		json!({
@@ -1406,6 +1409,7 @@ fn agents_wait_returns_an_open_question_but_not_one_just_answered() {
 		plugin:    None,
 		limits:    None,
 		reopens:   None,
+		folder_of: None,
 	});
 	window.publish(
 		json!({

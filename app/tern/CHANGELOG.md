@@ -15,6 +15,10 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- **Session start folder**: give a session its own folder to use instead of the computer’s Global start folder.
+
+### Changed
+
 - Settings › Appearance › Background shows thumbnails beside filenames and a larger preview before you apply an image.
 - **Review a branch from a shell**: `tern review --base BRANCH` opens the checkout's branch review against that base in its own tab, with `--name` and `--focus`
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none

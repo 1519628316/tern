@@ -692,8 +692,6 @@ pub struct Prefs {
 	/// The secrets the pages edit.
 	#[cfg(desktop)]
 	secrets:          secret::Secrets,
-	/// Stable suggest callback for [`PrefsPolicy`].
-	suggest:          Option<Rc<dyn Fn(&str, &str) -> Vec<String>>>,
 }
 
 /// Reports a finished Plugins › Install… and applies a finished secret read,
@@ -1075,7 +1073,7 @@ impl PrefsModel for TernPrefsModel {
 	}
 
 	fn suggest(&mut self, label: &str, value: &str) -> Vec<String> {
-		phone::suggest(label, value)
+		phone::suggest(label, value, self.remote_host.is_none())
 	}
 
 	fn feel(&mut self, doc: &mut Document, feel: kit::Feel) {
@@ -1356,7 +1354,6 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 		String::new()
 	};
 	sync_from_app(app, page == Some(Page::Git));
-	let suggest = app.prefs.suggest.clone();
 	let wide = if !stacked {
 		roomy(app, zoom::factor(app))
 	} else {
@@ -1367,7 +1364,6 @@ pub fn open(app: &mut Tern, page: Option<Page>) {
 		exit_label: exit.clone(),
 		stacked,
 		wide,
-		suggest,
 		host_syncs_query: true,
 	});
 	if stacked {
@@ -1519,8 +1515,6 @@ pub fn mount(app: &mut Tern) {
 	let scrim = dim(&mut app.ui, stage, false);
 	app.ui
 		.attach_component_sheets(scrim, "tn-pf-scrim", [&PREFS]);
-	let suggest: Rc<dyn Fn(&str, &str) -> Vec<String>> = Rc::new(phone::suggest);
-	app.prefs.suggest = Some(Rc::clone(&suggest));
 	let model_rc = Rc::clone(&app.prefs.model);
 	let kit = kit::Prefs::mount_model(
 		&mut app.ui,
@@ -1545,7 +1539,6 @@ pub fn mount(app: &mut Tern) {
 		exit_label:       String::new(),
 		stacked:          false,
 		wide:             false,
-		suggest:          Some(suggest),
 		host_syncs_query: true,
 	});
 	app.ui
@@ -1674,13 +1667,11 @@ pub fn stage_resized(app: &mut Tern) {
 	if kit.wide(&app.ui) != wide {
 		kit::set_wide(&mut app.ui, kit, wide);
 		let exit_label = String::new();
-		let suggest = app.prefs.suggest.clone();
 		app.ui.provide(kit.root(), PrefsPolicy {
 			title: Some(stencil_i18n::tr!("prefs.mod.settings")),
 			exit_label,
 			stacked: false,
 			wide,
-			suggest,
 			host_syncs_query: true,
 		});
 		app.render();
@@ -1789,13 +1780,11 @@ fn present(app: &mut Tern) {
 	} else {
 		String::new()
 	};
-	let suggest = app.prefs.suggest.clone();
 	app.ui.provide(kit.root(), PrefsPolicy {
 		title: Some(stencil_i18n::tr!("prefs.mod.settings")),
 		exit_label,
 		stacked,
 		wide,
-		suggest,
 		host_syncs_query: true,
 	});
 	sync_look(&mut app.ui, kit);

@@ -1369,6 +1369,7 @@ impl Session {
 			color: None,
 			shared_tab: None,
 			key: super::webdata::space_key(),
+			start_folder: None,
 			locked: false,
 			protected: Vec::new(),
 			folded: false,
@@ -1414,16 +1415,17 @@ impl Session {
 		if self.spaces.is_empty() {
 			let space = self.id_on(LOCAL);
 			self.spaces.push(Space {
-				id:         space,
-				name:       String::from(DEFAULT_SPACE),
-				color:      None,
-				shared_tab: None,
-				key:        super::webdata::space_key(),
-				locked:     false,
-				protected:  Vec::new(),
-				folded:     false,
-				note:       None,
-				park:       Park::default(),
+				id:           space,
+				name:         String::from(DEFAULT_SPACE),
+				color:        None,
+				shared_tab:   None,
+				key:          super::webdata::space_key(),
+				start_folder: None,
+				locked:       false,
+				protected:    Vec::new(),
+				folded:       false,
+				note:         None,
+				park:         Park::default(),
 			});
 			self.space = space;
 			self.open_tab(space, self.local_home());
@@ -2132,14 +2134,14 @@ impl Session {
 		}
 	}
 
-	/// Opens a tab in this machine's start folder, quoting launch `words`
-	/// for the local pane's configured shell even if a remote host is showing.
+	/// Opens a tab in the Start folder of this machine's session, quoting
+	/// launch `words` for the local pane's configured shell even if a remote
+	/// host is showing.
 	#[cfg(desktop)]
 	pub(crate) fn open_here(&mut self, words: &[String]) {
 		self.switch_host(LOCAL);
-		let home = self.local_home();
 		let command = crate::daemon::shell_command_line(&self.settings.shell_program(), words);
-		self.open_tab_running(self.space, home, command);
+		self.open_tab_running(self.space, None, command);
 	}
 
 	/// How to reach remote host `id`.
@@ -2148,13 +2150,13 @@ impl Session {
 	}
 
 	/// Opens a tab on remote host `id` running shell command line `command`
-	/// in its home directory, showing that host's sessions first.
+	/// in the session's Start folder, showing that host's sessions first.
 	pub fn open_on(&mut self, id: HostId, command: String) {
 		if id == LOCAL || self.host(id).is_none() {
 			return;
 		}
 		self.switch_host(id);
-		self.open_tab_running(self.space, remote_home(), Some(command));
+		self.open_tab_running(self.space, None, Some(command));
 	}
 
 	/// Has remote host `id` wait on a new connection attempt, whose news
