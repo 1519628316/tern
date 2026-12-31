@@ -604,8 +604,20 @@
 //! session never gets it. There the window runs it on this host's blocks
 //! alone, in this daemon's ids (`crate::view::automation`). Remote clients
 //! never send ops: only this machine's scripts drive browsers, so a client
-//! cannot drive another client's pages through this daemon. With no
-//! window the op fails at once (`no_window`), and a window
+//! cannot drive another client's pages through this daemon.
+//!
+//! A script picks the window itself, for the logins of its pages, with two
+//! ops the daemon handles. `{"op":"clients"}` answers `{"ok":{"epoch",
+//! "clients"}}`: this run of the daemon and every connected client that runs
+//! browser ops, whichever session it shows.
+//! `{"op":"on_client","epoch","conn","request":OP}` relays `OP` to client
+//! `conn` alone, never falling back to another: `epoch` must be this run's
+//! (connection numbers start over with the daemon), the client must show the
+//! session the op belongs to, and `OP`'s `block` must not live in another
+//! window. Anything else fails with `no_window`, a local window of another
+//! key included.
+//!
+//! With no window the op fails at once (`no_window`), and a window
 //! leaving fails the ops it held (`window_closed`). The daemon never times
 //! an op out: callers do. What the ops do is the window's
 //! (`crate::view::automation`): `open` floats a browser picture in picture

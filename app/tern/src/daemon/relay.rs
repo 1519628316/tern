@@ -147,10 +147,10 @@ impl Relay {
 	/// Script `script`'s op `id` (`json`): the frame to send, a
 	/// [`Reply::BrowserCall`] to the window `choose` picks, given the window
 	/// the op's `block` is pinned to (it checks that one is still connected,
-	/// else falls back to another), the pane the op's `owner` names and an
-	/// optional explicit client connection, or
-	/// at once a [`Reply::Browser`] error to the script when the op is no
-	/// JSON object or no window is there to run it.
+	/// else falls back to another), the pane the op's `owner` names and the
+	/// client an `on_client` op asks for; or at once a [`Reply::Browser`] to
+	/// the script: `list`'s answer to `clients`, or an error when the op is
+	/// malformed or no window is there to run it.
 	pub(super) fn ask(
 		&mut self,
 		script: u64,
@@ -196,7 +196,11 @@ impl Relay {
 		let owner = op.get("owner").and_then(Json::as_u64);
 		let Some(window) = choose(pinned, (owner, client)) else {
 			if client.is_some() {
-				let error = browser_error("no_window", "that client cannot run this browser request");
+				let error = browser_error(
+					"no_window",
+					"that client cannot run this request: take its epoch and connection from `clients` \
+					 again, and pick one that shows the request's session and holds its block",
+				);
 				return (script, Reply::Browser { id, json: error });
 			}
 			let error = browser_error(
