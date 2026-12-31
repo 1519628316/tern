@@ -376,6 +376,34 @@ fn sheets_replace_and_drop() {
 }
 
 #[test]
+fn wide_nested_selector_list_keeps_specificity_across_reload() {
+	// Each `&` expands to 256 parents. Only the last group, past index
+	// 65535, can beat the later ID rule: even the div inherits #other's
+	// specificity, and .on raises it above the earlier bare `&` matches.
+	let css =
+		format!("#other,{}div {{ {}&.on {{ width: 12px }} }}", "a,".repeat(254), "&,".repeat(256));
+	let mut doc = Document::new();
+	let errors = doc.load_sheet("wide.css", &css, "wide.css".into());
+	assert!(errors.is_empty(), "{errors:?}");
+	doc.add_sheet("later.css", "#subject { width: 8px }");
+	let body = doc.body();
+	let div = el(&mut doc, body, Tag::Div, "");
+	doc.set_attr(div, "id", "subject");
+	assert_eq!(px(&style(&mut doc, div), Property::Width), 8.0);
+	doc.add_class(div, "on");
+	assert_eq!(px(&style(&mut doc, div), Property::Width), 12.0);
+
+	doc.reload_sheets(|file| {
+		(file == Path::new("wide.css"))
+			.then(|| "div.on { height: 16px }".to_owned())
+			.ok_or(())
+	});
+	let reloaded = style(&mut doc, div);
+	assert_eq!(px(&reloaded, Property::Width), 8.0);
+	assert_eq!(px(&reloaded, Property::Height), 16.0);
+}
+
+#[test]
 fn later_sheets_win_ties_wherever_their_rules_sit() {
 	let mut doc = Document::new();
 	doc.add_sheet("first.css", "\n\n\n\n.a{color:rgb(1,0,0)}");

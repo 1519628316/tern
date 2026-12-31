@@ -161,6 +161,7 @@ versions (`src/changelog.rs`).
 - Opening a GitHub Actions workflow with a deeply nested condition could crash Tern
 - Accepting a deeply nested code snippet or cycling through choices repeated in the same snippet could crash the editor
 - Replaying a Vim macro that called other macros could freeze the editor
+- Loading a stylesheet with very large groups of nested selectors could crash Tern
 
 #### omp & agent chats
 
