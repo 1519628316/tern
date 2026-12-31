@@ -327,7 +327,11 @@ pub(super) fn select(doc: &mut Document, anchor: usize, focus_at: usize) -> bool
 	let value = doc.node(node).input.field().value.as_str();
 	let floor = |at: usize| segment::floor_char(value, at.min(value.len()));
 	let (anchor, caret) = (floor(anchor), floor(focus_at));
+	let before = doc.node(node).input.field().selection_generation;
 	field::select(doc, node, caret, anchor);
+	if doc.node(node).input.field().selection_generation != before {
+		super::handles::arm_field(doc, node);
+	}
 	true
 }
 

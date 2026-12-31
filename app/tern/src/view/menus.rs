@@ -2003,7 +2003,9 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 /// a name it offers (a tab's tidy title), is a row under it. ↓ and ↑ move
 /// the highlight between them, typing brings it back to the field, and ↵
 /// saves the highlighted one, as a click on the offer does. No title, no
-/// key legend, no buttons: ↵, Esc and a press outside say themselves.
+/// key legend, no buttons: ↵, Esc and a press outside say themselves. On a
+/// phone it docks at the window's foot, above the keyboard
+/// (phone-layout.css), instead of under `anchor`.
 fn open_rename(
 	app: &mut Tern,
 	title: &str,

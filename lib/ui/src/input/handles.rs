@@ -10,7 +10,10 @@
 //! text selection. Fields and host text show handles only on hosts
 //! without text interaction ([`crate::HostCaps::text_interaction`],
 //! whose host draws its own); an end in text an element paints itself
-//! ([`super::PaintedText`]) shows none.
+//! ([`super::PaintedText`]) shows none. A field's selection shows them
+//! only when a touch or the host's text system made it
+//! ([`HandleState::field`]); one the app makes (focus, then
+//! `select_input_range`) shows none.
 //!
 //! Dragging a handle moves that end of the selection to the text under
 //! the finger, offset by where the finger grabbed the handle so it never
@@ -131,7 +134,8 @@ struct Grab {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct HandleState {
 	/// The last press was a finger's (or a pen's touching as one): a
-	/// selection shows handles.
+	/// selection may show handles (a field's only while [`Self::field`]
+	/// matches it).
 	touch: bool,
 	/// Native text field whose current selection revision was made by touch
 	/// (`(node, FieldState::selection_generation)`). Programmatic selections
