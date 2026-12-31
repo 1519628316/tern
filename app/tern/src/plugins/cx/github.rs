@@ -81,7 +81,7 @@ impl UserData for GitHubCx<'_> {
 			lua.create_string(format_file_diff(file)).map(Value::String)
 		});
 		methods.add_method("threads", |lua, cx, (target, opts): (Value, Option<Table>)| {
-			let unresolved_only = option::<bool>(opts.as_ref(), "unresolved")?.unwrap_or(false);
+			let outdated = option::<bool>(opts.as_ref(), "outdated")?.unwrap_or(true);
 			let app = borrow(&cx.app)?;
 			let Some(resolved) = resolve_pull(&app, target)? else {
 				return Ok(Value::Nil);
@@ -94,7 +94,7 @@ impl UserData for GitHubCx<'_> {
 			};
 			let list: Vec<Json> = github::review_threads(comments)
 				.into_iter()
-				.filter(|t| !unresolved_only || t.unresolved())
+				.filter(|t| outdated || !t.outdated())
 				.map(|t| thread_json(&t))
 				.collect();
 			json::from_json(lua, &Json::Array(list))
@@ -631,7 +631,6 @@ fn thread_json(thread: &ReviewThread<'_>) -> Json {
 		"side": root.side.as_deref().unwrap_or("RIGHT"),
 		"author": root.user.as_ref().map_or("ghost", Actor::shown),
 		"body": root.body,
-		"resolved": false,
 		"outdated": thread.outdated(),
 		"created_at": root.created_at,
 		"url": root.html_url,
@@ -887,11 +886,11 @@ mod tests {
 				assert(#all_threads == 2)
 				assert(all_threads[1].file == "src/lib.rs" and all_threads[1].line == 2)
 				assert(all_threads[1].author == "ada" and all_threads[1].outdated == false)
-				assert(all_threads[1].resolved == false and #all_threads[1].replies == 1)
+				assert(#all_threads[1].replies == 1)
 				assert(all_threads[2].outdated == true)
 
-				local unresolved = cx.github:threads("@focused", { unresolved = true })
-				assert(#unresolved == 1 and unresolved[1].id == 10)
+				local current = cx.github:threads("@focused", { outdated = false })
+				assert(#current == 1 and current[1].id == 10)
 
 				local checks = cx.github:checks("@focused")
 				assert(#checks == 2)

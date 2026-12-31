@@ -1573,15 +1573,15 @@ export type GitBlame = {
 	path: string, total_lines: number, from_line: number, to_line: number,
 	truncated: boolean, more_ranges: number, ranges: { GitBlameRange },
 }
---- Draft commit composer proposal for `cx.git:propose_commit` (never runs `git commit`).
-export type GitCommitProposal = {
-	summary: string, body: string?, amend: boolean?, no_verify: boolean?, gpg_sign: boolean?,
-}
---- One step in a `cx.git:propose_rebase` draft plan.
+--- Draft commit message for `cx.git:propose_commit` (never runs `git commit`).
+export type GitCommitProposal = { summary: string, body: string?, amend: boolean? }
+--- One step in a `cx.git:propose_rebase` draft plan: a commit id of 4 or more digits and what to do with it.
+--- `message` is for `reword`, which keeps the commit's own without one.
 export type GitRebaseStepSpec = {
 	sha: string, action: ("pick" | "reword" | "squash" | "drop")?, message: string?,
 }
---- Draft interactive rebase or cherry-pick proposal for `cx.git:propose_rebase` (never runs `git rebase`).
+--- Draft interactive rebase or cherry-pick for `cx.git:propose_rebase` (never runs `git rebase`), oldest commit first.
+--- `onto` defaults to the parent of the oldest commit named, `auto_stash` to Settings › Git.
 export type GitRebaseProposal = {
 	mode: ("rebase" | "cherry-pick")?, onto: string?, auto_stash: boolean?,
 	steps: { GitRebaseStepSpec },
@@ -1595,9 +1595,9 @@ declare extern type GitCx with
 	function repo(self, path_or_pane: GitTarget): Awaitable<GitRepo>
 	--- Reads fresh staged, unstaged and conflict paths, including rename sources and per-side line counts.
 	function status(self, repo: GitTarget): Awaitable<GitStatus>
-	--- Lists current conflict paths, operation and active merge hunk count (uses RAM snapshot when open).
+	--- Lists current conflict paths, operation and the open conflict's unresolved hunk count.
 	function conflicts(self, repo: GitTarget): Awaitable<GitConflicts>
-	--- Reads one conflicted file's structured 3-way hunks and sides (uses open merge session when cached).
+	--- Reads one conflicted file's 3-way hunks and sides, with what the user picked so far when it is open.
 	function conflict(self, repo: GitTarget, path: string): Awaitable<GitConflictDoc>
 	--- Returns collapsed per-commit blame ranges for `path` (default worktree; `rev` resolves refs/SHAs).
 	--- Optional 1-based `from_line`/`to_line` slice and `limit` (default 500, max 2000).
@@ -1614,12 +1614,15 @@ declare extern type GitCx with
 	function unstage(self, repo: GitTarget, paths: { string }): Awaitable<string>
 	--- Commits staged changes with a full message; amend=true rewrites HEAD, not the worktree.
 	function commit(self, repo: GitTarget, message: string, opts: { amend: boolean? }?): Awaitable<string>
-	--- Synchronously pre-fills a local Git pane's commit composer without running `git commit`.
-	--- `pane` may be nil to target the focused or newest open local Git pane.
+	--- Fills a local Git pane's commit message for the user to review and commit; runs nothing.
+	--- `pane` nil is the focused or newest local Git pane. False for a missing, non-Git or remote pane; raises when the
+	--- user has written a message there. An unedited earlier proposal is replaced.
 	function propose_commit(self, pane: (number | string)?, spec: GitCommitProposal): boolean
-	--- Synchronously hydrates a draft interactive rebase or cherry-pick plan without running `git rebase`.
-	--- `pane` may be nil to target the focused or newest open local Git pane.
-	function propose_rebase(self, pane: (number | string)?, spec: GitRebaseProposal): boolean
+	--- Opens an interactive rebase or cherry-pick plan in a local Git pane for the user to review and start; runs nothing.
+	--- `pane` as in propose_commit; false for a missing, non-Git or remote pane. A rebase has to name every commit after
+	--- its base, with `drop` for those to remove. Fails when a plan is open there, a file has unsaved edits or git is
+	--- in the middle of an operation.
+	function propose_rebase(self, pane: (number | string)?, spec: GitRebaseProposal): Awaitable<boolean>
 	--- Lists local and remote branches with name/target/remote/upstream/ahead/behind/current/gone fields.
 	function branches(self, repo: GitTarget): Awaitable<{ any }>
 	--- Checks out a local/remote branch; detached=true checks out a revision without moving a branch.
@@ -1672,14 +1675,11 @@ export type GitHubFile = {
 export type GitHubReviewReply = {
 	id: number, author: string, body: string, created_at: string, url: string,
 }
---- Cached pull request review thread returned by `cx.github:threads`.
---- Note: REST review comments do not expose GraphQL resolution state, so
---- `resolved` reflects outdated/REST state and defaults to `false` under REST.
+--- Cached pull request review thread returned by `cx.github:threads`. `outdated`: its lines are gone from the
+--- current diff. Whether it was resolved on GitHub is not known.
 export type GitHubReviewThread = {
 	id: number, file: string, line: number?, start_line: number?, side: string,
 	author: string, body: string,
-	--- REST review comments do not expose GraphQL resolution state; reflects outdated/REST state and defaults to `false` under REST.
-	resolved: boolean,
 	outdated: boolean,
 	created_at: string, url: string, replies: { GitHubReviewReply },
 }
@@ -1698,8 +1698,8 @@ declare extern type GitHubCx with
 	function files(self, target: GitHubTarget?): { GitHubFile }?
 	--- Returns a bounded (64 KiB) unified diff patch for one file of a cached PR; nil when uncached or absent.
 	function diff(self, target: GitHubTarget?, path: string): string?
-	--- Reads cached pull request review threads; pass `{ unresolved = true }` to exclude outdated threads.
-	function threads(self, target: GitHubTarget?, opts: { unresolved: boolean? }?): { GitHubReviewThread }?
+	--- Reads cached pull request review threads; `{ outdated = false }` leaves out those whose lines are gone.
+	function threads(self, target: GitHubTarget?, opts: { outdated: boolean? }?): { GitHubReviewThread }?
 	--- Reads cached check runs and commit statuses (with cached failure/log excerpts when available).
 	function checks(self, target: GitHubTarget?): { GitHubCheck }?
 	--- Opens or navigates a GitHub block to a PR, issue, Actions run or list and returns its pane id.

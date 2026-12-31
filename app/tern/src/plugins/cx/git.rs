@@ -5,7 +5,6 @@ use std::{
 	collections::HashSet,
 	path::{Path, PathBuf},
 	rc::Rc,
-	sync::atomic::{AtomicU64, Ordering},
 	time::{Duration, Instant},
 };
 
@@ -17,8 +16,8 @@ use stencil_git::{
 	model::{Change, Operation, Rev, ReviewSource, Scope, Snapshot, Working, WorkingFile, short},
 	ops::Op,
 	read,
-	rebase::{RebaseMode, RebaseOperation, RebaseSession, RebaseStep, reset_reword_or_squash_chain},
-	repo::{MergeSession, Selection},
+	rebase::{RebaseMode, RebaseOperation, RebaseStep, reset_reword_or_squash_chain},
+	repo::MergeSession,
 	repos::{Opening, Place},
 };
 
@@ -116,9 +115,9 @@ impl UserData for GitCx<'_> {
 			background_dir(lua, &mut app, dir, Read::Conflicts)
 		});
 		methods.add_method("conflict", |lua, cx, (target, rel_path): (Value, String)| {
-			if rel_path.is_empty() || rel_path.contains('\0') {
+			if !in_worktree(&rel_path) {
 				return Err(mlua::Error::runtime(
-					"cx.git:conflict: `path` must be a non-empty repository-relative path",
+					"cx.git:conflict: `path` must be a literal repository-relative path",
 				));
 			}
 			let mut app = borrow(&cx.app)?;
@@ -139,9 +138,9 @@ impl UserData for GitCx<'_> {
 		methods.add_method(
 			"blame",
 			|lua, cx, (target, rel_path, opts): (Value, String, Option<Table>)| {
-				if rel_path.is_empty() || rel_path.contains('\0') {
+				if !in_worktree(&rel_path) {
 					return Err(mlua::Error::runtime(
-						"cx.git:blame: `path` must be a non-empty repository-relative path",
+						"cx.git:blame: `path` must be a literal repository-relative path",
 					));
 				}
 				let from_line = option::<u32>(opts.as_ref(), "from_line")?;
@@ -183,33 +182,50 @@ impl UserData for GitCx<'_> {
 			let Some(repo) = git::repo_mut(&mut app, id) else {
 				return Ok(false);
 			};
-			if !matches!(repo.sel, Selection::Wip) {
-				repo.select_wip();
+			if !repo.propose_message(draft.summary, draft.body, draft.amend) {
+				return Err(proposal_error(
+					"propose_commit",
+					"the user is writing a commit message there; ask them to clear it first",
+				));
 			}
-			repo.composer.summary = draft.summary;
-			repo.composer.body = draft.body;
-			repo.composer.amend = draft.amend;
-			repo.composer.no_verify = draft.no_verify;
-			if let Some(sign) = draft.gpg_sign {
-				repo.composer.gpg_sign = Some(sign);
-			}
-			repo.composer.stamp += 1;
-			repo.version += 1;
 			app.render();
 			Ok(true)
 		});
-		methods.add_method("propose_rebase", |_, cx, (pane, spec): (Value, Table)| {
+		methods.add_method("propose_rebase", |lua, cx, (pane, spec): (Value, Table)| {
 			let draft = parse_rebase_proposal(&spec)?;
 			let mut app = borrow(&cx.app)?;
 			let Some(id) = resolve_local_git_pane(&app, pane)? else {
-				return Ok(false);
+				return immediate_json(lua, &mut app, "git rebase plan", json!(false));
 			};
-			let Some(repo) = git::repo_mut(&mut app, id) else {
-				return Ok(false);
-			};
-			apply_rebase_proposal(repo, draft);
+			let session = open_rebase_proposal(&mut app, id, &draft)
+				.map_err(|why| proposal_error("propose_rebase", &why))?;
 			app.render();
-			Ok(true)
+			pending::hold(lua, &mut app, "git rebase plan", Some(deadline()), move |app, _| {
+				let closed = || Some(Err(String::from("the plan was closed or could not be read")));
+				let Some(repo) = git::repo_mut(app, id) else {
+					return closed();
+				};
+				let Some(plan) = repo.rebase.as_ref().filter(|r| r.session_id == session) else {
+					return closed();
+				};
+				if plan.loading {
+					return None;
+				}
+				let steps = match proposed_steps(&plan.steps, &draft.steps) {
+					Ok(steps) => steps,
+					Err(why) => {
+						repo.cancel_rebase();
+						app.render();
+						return Some(Err(why));
+					},
+				};
+				repo.edit_rebase(|plan| {
+					plan.steps = steps;
+					plan.version += 1;
+				});
+				app.render();
+				Some(Ok(json!(true)))
+			})
 		});
 		methods.add_method("repo", |lua, cx, target: Value| background(lua, cx, target, Read::Repo));
 		methods.add_method("status", |lua, cx, repo: Value| background(lua, cx, repo, Read::Status));
@@ -331,14 +347,19 @@ fn text(value: Value, field: &str, max: usize) -> mlua::Result<mlua::LuaString> 
 	}
 }
 
+/// Whether `path` names a file inside a repository's working tree.
+fn in_worktree(path: &str) -> bool {
+	!path.contains('\0')
+		&& !Path::new(path).is_absolute()
+		&& path
+			.split('/')
+			.all(|part| !matches!(part, "" | "." | "..") && !part.eq_ignore_ascii_case(".git"))
+}
+
 fn path(value: Value) -> mlua::Result<String> {
 	let value = text(value, "path", 4096)?;
 	let path = value.to_str()?;
-	if path.contains('\0')
-		|| path
-			.split('/')
-			.any(|part| matches!(part, "" | "." | "..") || part.eq_ignore_ascii_case(".git"))
-	{
+	if !in_worktree(&path) {
 		return Err(annotation_error("paths must be literal repository-relative Git paths"));
 	}
 	Ok(path.to_owned())
@@ -726,11 +747,9 @@ fn directory(app: &Tern, target: Value) -> mlua::Result<PathBuf> {
 
 /// Validated draft commit composer state for `cx.git:propose_commit`.
 struct CommitProposal {
-	summary:   String,
-	body:      String,
-	amend:     bool,
-	no_verify: bool,
-	gpg_sign:  Option<bool>,
+	summary: String,
+	body:    String,
+	amend:   bool,
 }
 
 fn proposal_error(method: &str, why: &str) -> mlua::Error {
@@ -752,7 +771,7 @@ fn check_fields(table: &Table, method: &str, allowed: &[&str]) -> mlua::Result<(
 }
 
 fn parse_commit_proposal(spec: &Table) -> mlua::Result<CommitProposal> {
-	check_fields(spec, "propose_commit", &["summary", "body", "amend", "no_verify", "gpg_sign"])?;
+	check_fields(spec, "propose_commit", &["summary", "body", "amend"])?;
 	let summary = match spec.raw_get::<Value>("summary")? {
 		Value::String(s) if s.as_bytes().len() <= 4096 => s.to_str()?.to_owned(),
 		_ => {
@@ -780,17 +799,7 @@ fn parse_commit_proposal(spec: &Table) -> mlua::Result<CommitProposal> {
 		Value::Boolean(b) => b,
 		_ => return Err(proposal_error("propose_commit", "`amend` must be a boolean")),
 	};
-	let no_verify = match spec.raw_get::<Value>("no_verify")? {
-		Value::Nil => false,
-		Value::Boolean(b) => b,
-		_ => return Err(proposal_error("propose_commit", "`no_verify` must be a boolean")),
-	};
-	let gpg_sign = match spec.raw_get::<Value>("gpg_sign")? {
-		Value::Nil => None,
-		Value::Boolean(b) => Some(b),
-		_ => return Err(proposal_error("propose_commit", "`gpg_sign` must be a boolean")),
-	};
-	Ok(CommitProposal { summary, body, amend, no_verify, gpg_sign })
+	Ok(CommitProposal { summary, body, amend })
 }
 
 struct ProposedStep {
@@ -802,7 +811,8 @@ struct ProposedStep {
 struct RebaseProposal {
 	mode:       RebaseMode,
 	onto:       Option<String>,
-	auto_stash: bool,
+	/// `None`: as Settings › Git has it.
+	auto_stash: Option<bool>,
 	steps:      Vec<ProposedStep>,
 }
 
@@ -834,8 +844,8 @@ fn parse_rebase_proposal(spec: &Table) -> mlua::Result<RebaseProposal> {
 		_ => return Err(proposal_error("propose_rebase", "`onto` must be a string")),
 	};
 	let auto_stash = match spec.raw_get::<Value>("auto_stash")? {
-		Value::Nil => false,
-		Value::Boolean(b) => b,
+		Value::Nil => None,
+		Value::Boolean(b) => Some(b),
 		_ => return Err(proposal_error("propose_rebase", "`auto_stash` must be a boolean")),
 	};
 	let Value::Table(steps_tbl) = spec.raw_get::<Value>("steps")? else {
@@ -867,17 +877,13 @@ fn parse_rebase_proposal(spec: &Table) -> mlua::Result<RebaseProposal> {
 		};
 		check_fields(&row, "propose_rebase", &["sha", "action", "message"])?;
 		let sha = match row.raw_get::<Value>("sha")? {
-			Value::String(s) if s.as_bytes().len() <= 128 => {
-				let sha = s.to_str()?;
-				if sha.trim().is_empty() || !single_line(&sha) {
-					return Err(proposal_error(
-						"propose_rebase",
-						"`sha` must be a nonblank single line",
-					));
-				}
-				sha.to_owned()
+			Value::String(s)
+				if (4..=64).contains(&s.as_bytes().len())
+					&& s.as_bytes().iter().all(u8::is_ascii_hexdigit) =>
+			{
+				s.to_str()?.to_ascii_lowercase()
 			},
-			_ => return Err(proposal_error("propose_rebase", "`sha` must be a string")),
+			_ => return Err(proposal_error("propose_rebase", "`sha` must be a commit id")),
 		};
 		let operation = match row.raw_get::<Value>("action")? {
 			Value::Nil => RebaseOperation::Pick,
@@ -920,50 +926,114 @@ fn parse_rebase_proposal(spec: &Table) -> mlua::Result<RebaseProposal> {
 	Ok(RebaseProposal { mode, onto, auto_stash, steps })
 }
 
-/// Hydrates a draft [`RebaseSession`] onto `repo` without executing git.
-fn apply_rebase_proposal(repo: &mut stencil_git::repo::RepoSession, draft: RebaseProposal) {
-	let mut steps: Vec<RebaseStep> = draft
-		.steps
-		.into_iter()
-		.map(|proposed| {
-			let commit = repo
-				.snap
-				.commits
-				.iter()
-				.find(|c| c.id == proposed.sha || c.id.starts_with(&proposed.sha));
-			let (sha, original_message, author, email) = match commit {
-				Some(c) => {
-					let msg = if c.subject.is_empty() {
-						c.summary.clone()
-					} else {
-						c.subject.clone()
-					};
-					(c.id.clone(), msg, c.author.clone(), c.email.clone())
+/// Opens git block `id`'s rebase panel on the commits `draft` covers, as the
+/// user would, and returns its session: git lists them with their whole
+/// messages, and [`proposed_steps`] then lays the draft over them. The user
+/// starts it or not.
+fn open_rebase_proposal(app: &mut Tern, id: u64, draft: &RebaseProposal) -> Result<u64, String> {
+	let auto_stash = draft
+		.auto_stash
+		.unwrap_or(app.session.settings.git.auto_stash_on_rebase);
+	let unsaved =
+		git::root(app, id).is_some_and(|root| git::editor::dirty_block_for(app, &root).is_some());
+	if unsaved {
+		return Err(String::from("a file edited there has unsaved changes"));
+	}
+	let repo = git::repo_mut(app, id)
+		.filter(|repo| repo.ready && !repo.snap.provisional)
+		.ok_or("the repository is still loading")?;
+	if repo.rebase.is_some() {
+		return Err(String::from("another plan is open there; ask the user to close it first"));
+	}
+	if repo.snap.operation.is_some() {
+		return Err(String::from("a merge, rebase or cherry-pick is in progress there"));
+	}
+	match draft.mode {
+		RebaseMode::CherryPick => {
+			repo.start_interactive_cherry_pick(draft.steps.iter().map(|s| s.sha.clone()).collect());
+		},
+		RebaseMode::Rebase => {
+			let base = match &draft.onto {
+				Some(onto) => Some(onto.clone()),
+				// The parent of the oldest commit named (`None`: it is a root).
+				None => repo
+					.snap
+					.commits
+					.iter()
+					.rev()
+					.find(|c| draft.steps.iter().any(|s| c.id.starts_with(&s.sha)))
+					.ok_or("none of the commits is in the history loaded there; name `onto`")?
+					.parents
+					.first()
+					.cloned(),
+			};
+			let label = base.as_deref().map_or_else(
+				|| String::from("root"),
+				|base| {
+					repo
+						.snap
+						.branches
+						.iter()
+						.find(|b| b.name == base || b.target == base)
+						.map_or_else(
+							|| {
+								let id = base.len() == 40 && base.bytes().all(|b| b.is_ascii_hexdigit());
+								let shown = if id { short(base) } else { base };
+								shown.to_owned()
+							},
+							|b| b.name.clone(),
+						)
 				},
-				None => (
-					proposed.sha,
-					proposed.message.clone().unwrap_or_default(),
-					String::new(),
-					String::new(),
-				),
-			};
-			let mut step = RebaseStep::with_meta(sha, original_message, author, email, 0);
-			step.operation = proposed.operation;
-			step.message = match proposed.operation {
-				RebaseOperation::Reword => Some(
-					proposed
-						.message
-						.unwrap_or_else(|| step.original_message.clone()),
-				),
-				_ => proposed.message,
-			};
-			step
-		})
-		.collect();
+			);
+			repo.start_interactive_rebase(base, label, auto_stash);
+		},
+	}
+	repo
+		.rebase
+		.as_ref()
+		.map(|plan| plan.session_id)
+		.ok_or_else(|| String::from("the plan could not be opened"))
+}
 
-	// Keep visual composer invariant: any `Pick` immediately backing a `Squash`
-	// chain is promoted to `Reword` with merged messages (preserving explicit
-	// custom `Reword` messages already set by the proposal).
+/// The steps of the plan git listed as `proposed` orders and changes them.
+///
+/// Every commit listed has to be named, since one left out of a rebase is
+/// dropped from the branch: a proposal says so with `drop`.
+fn proposed_steps(
+	listed: &[RebaseStep],
+	proposed: &[ProposedStep],
+) -> Result<Vec<RebaseStep>, String> {
+	let mut rest = listed.to_vec();
+	let mut steps = Vec::with_capacity(rest.len());
+	for want in proposed {
+		let at = rest
+			.iter()
+			.position(|step| step.sha.starts_with(&want.sha))
+			.ok_or_else(|| {
+				format!("{} is named twice or is not one of the commits after the base", want.sha)
+			})?;
+		let mut step = rest.remove(at);
+		step.operation = want.operation;
+		if want.operation == RebaseOperation::Reword {
+			step.message = Some(
+				want
+					.message
+					.clone()
+					.unwrap_or_else(|| step.original_message.clone()),
+			);
+		}
+		steps.push(step);
+	}
+	if let Some(missing) = rest.first() {
+		return Err(format!(
+			"`steps` leaves out {} commits after the base, {} first; name them all, with `action = \
+			 \"drop\"` for those to remove",
+			rest.len(),
+			short(&missing.sha),
+		));
+	}
+	// The panel's rule: a commit others are squashed into is a `Reword` with
+	// the messages joined, unless the proposal wrote its own.
 	for idx in 0..steps.len() {
 		if steps[idx].operation == RebaseOperation::Squash
 			&& let Some(prev) = stencil_git::rebase::next_non_drop_index(&steps, idx, -1)
@@ -973,95 +1043,7 @@ fn apply_rebase_proposal(repo: &mut stencil_git::repo::RepoSession, draft: Rebas
 			reset_reword_or_squash_chain(&mut steps, prev);
 		}
 	}
-
-	let head_branch = repo.snap.head.branch().map(str::to_owned);
-	let (base, base_label) = match draft.onto {
-		Some(onto) => {
-			let label = repo
-				.snap
-				.branches
-				.iter()
-				.find(|b| b.name == onto || b.target == onto)
-				.map_or_else(
-					|| {
-						if onto.len() == 40 && onto.bytes().all(|b| b.is_ascii_hexdigit()) {
-							short(&onto).to_owned()
-						} else {
-							onto.clone()
-						}
-					},
-					|b| b.name.clone(),
-				);
-			(onto, label)
-		},
-		None if draft.mode == RebaseMode::CherryPick => {
-			let label = head_branch.clone().unwrap_or_else(|| {
-				repo
-					.snap
-					.head
-					.oid()
-					.map_or_else(|| String::from("HEAD"), |o| short(o).to_owned())
-			});
-			(String::from("HEAD"), label)
-		},
-		None => {
-			let earliest = steps
-				.iter()
-				.filter_map(|step| {
-					repo
-						.snap
-						.commits
-						.iter()
-						.enumerate()
-						.find(|(_, c)| c.id == step.sha)
-				})
-				.max_by_key(|(idx, _)| *idx)
-				.map(|(_, commit)| commit);
-			match earliest {
-				Some(commit) => match commit.parents.first() {
-					Some(parent) => {
-						let label = repo
-							.snap
-							.branches
-							.iter()
-							.find(|b| b.target == *parent)
-							.map_or_else(|| short(parent).to_owned(), |b| b.name.clone());
-						(parent.clone(), label)
-					},
-					None => (String::new(), String::from("root")),
-				},
-				None => match steps.first() {
-					Some(first) => {
-						let base = format!("{}^", first.sha);
-						let label = format!("{}^", short(&first.sha));
-						(base, label)
-					},
-					None => (String::new(), String::from("root")),
-				},
-			}
-		},
-	};
-
-	static NEXT_PROPOSED_REBASE_SESSION_ID: AtomicU64 = AtomicU64::new((1 << 63) + 1);
-	let session_id = NEXT_PROPOSED_REBASE_SESSION_ID.fetch_add(1, Ordering::Relaxed);
-	let head_oid = (draft.mode == RebaseMode::Rebase)
-		.then(|| repo.snap.head.oid().map(str::to_owned))
-		.flatten();
-	let mut session = RebaseSession::new_loading(
-		session_id,
-		draft.mode,
-		base,
-		head_oid,
-		head_branch,
-		base_label,
-		0,
-		0,
-		draft.auto_stash,
-	);
-	session.set_steps(steps);
-	repo.open = None;
-	repo.rebase = Some(session);
-	repo.version += 1;
+	Ok(steps)
 }
 
 /// Bounds repository discovery and worker startup, not the git mutation itself.
@@ -1577,7 +1559,7 @@ mod tests {
 
 	use stencil_git::{
 		notes::Notes,
-		repo::{Quiet, RepoSession},
+		repo::{Quiet, RepoSession, Selection},
 	};
 	use stencil_thread::Later;
 
@@ -1651,9 +1633,11 @@ mod tests {
 					ok, err = pcall(function() cx.git:open(".", {how="diagonal"}) end)
 					assert(not ok and string.find(tostring(err), "placement", 1, true))
 					ok, err = pcall(function() cx.git:conflict(".", "") end)
-					assert(not ok and string.find(tostring(err), "non-empty", 1, true))
-					ok, err = pcall(function() cx.git:blame(".", "") end)
-					assert(not ok and string.find(tostring(err), "non-empty", 1, true))
+					assert(not ok and string.find(tostring(err), "repository-relative", 1, true))
+					ok, err = pcall(function() cx.git:conflict(".", "../outside") end)
+					assert(not ok and string.find(tostring(err), "repository-relative", 1, true))
+					ok, err = pcall(function() cx.git:blame(".", "/etc/hosts") end)
+					assert(not ok and string.find(tostring(err), "repository-relative", 1, true))
 					ok, err = pcall(function() cx.git:blame(".", "a.txt", {from_line=0}) end)
 					assert(not ok and string.find(tostring(err), "from_line", 1, true))
 					ok, err = pcall(function() cx.git:blame(".", "a.txt", {from_line=5, to_line=2}) end)
@@ -2152,7 +2136,7 @@ mod tests {
 	}
 
 	#[test]
-	fn git_propose_commit_and_propose_rebase_populate_drafts_without_running_ops() {
+	fn proposals_stay_drafts_and_keep_what_the_user_wrote() {
 		let f = Fixture::new();
 		for (idx, msg, body) in [
 			(1, "first commit", ""),
@@ -2225,15 +2209,13 @@ mod tests {
 					summary = "feat: draft commit",
 					body = "Body line 1\nBody line 2",
 					amend = true,
-					no_verify = true,
-					gpg_sign = false,
 				}))
 				local ok, err = pcall(function()
 					cx.git:propose_commit(git_pane, {summary = "line1\nline2"})
 				end)
 				assert(not ok and string.find(tostring(err), "single line", 1, true))
 				ok, err = pcall(function()
-					cx.git:propose_commit(git_pane, {summary = "ok", extra = 1})
+					cx.git:propose_commit(git_pane, {summary = "ok", no_verify = true})
 				end)
 				assert(not ok and string.find(tostring(err), "unknown field", 1, true))
 			"#,
@@ -2246,23 +2228,21 @@ mod tests {
 		assert_eq!(repo.composer.summary, "feat: draft commit");
 		assert_eq!(repo.composer.body, "Body line 1\nBody line 2");
 		assert!(repo.composer.amend);
-		assert!(repo.composer.no_verify);
-		assert_eq!(repo.composer.gpg_sign, Some(false));
 		assert!(repo.composer.stamp > prev_stamp);
 		assert_eq!(repo.sel, Selection::Wip);
 		assert!(repo.running.is_empty(), "propose_commit must never execute Op::Commit");
 		assert_eq!(f.0.head_oid(), head_before);
 
+		// The user's own message is never replaced.
+		git::repo_mut(&mut app, git_pane)
+			.unwrap()
+			.set_summary("what I typed");
 		super::super::scoped(&lua, &mut app, &caller, |cx| {
 			lua.globals().set("cx", cx)?;
 			lua.load(
 				r#"
-				assert(not cx.git:propose_rebase(terminal_pane, {
-					steps = {{sha = middle, action = "pick"}},
-				}))
-				assert(not cx.git:propose_rebase(remote_id, {
-					steps = {{sha = middle, action = "pick"}},
-				}))
+				local ok, err = pcall(function() cx.git:propose_commit(git_pane, {summary = "x"}) end)
+				assert(not ok and string.find(tostring(err), "clear it first", 1, true))
 				local function reject(spec)
 					local ok, err = pcall(function() cx.git:propose_rebase(git_pane, spec) end)
 					assert(not ok and string.find(tostring(err), "propose_rebase", 1, true))
@@ -2271,137 +2251,60 @@ mod tests {
 				reject({steps = {{sha = middle, action = "drop"}}})
 				reject({steps = {{sha = middle, action = "squash"}}})
 				reject({steps = {{sha = middle, action = "fixup"}}})
+				reject({steps = {{sha = "--exec=true", action = "pick"}}})
 				reject({steps = {{sha = middle, action = "pick"}}, bogus = true})
-				assert(cx.git:propose_rebase(git_pane, {
-					onto = oldest,
-					auto_stash = true,
-					steps = {
-						{sha = middle, action = "pick"},
-						{sha = newest, action = "squash"},
-					},
-				}))
 			"#,
 			)
 			.exec()
 		})
 		.unwrap();
+		assert_eq!(git::repo(&app, git_pane).unwrap().composer.summary, "what I typed");
 
+		let step =
+			|sha: &str, operation| ProposedStep { sha: sha.to_owned(), operation, message: None };
+		let draft = RebaseProposal {
+			mode:       RebaseMode::Rebase,
+			onto:       None,
+			auto_stash: Some(true),
+			steps:      vec![
+				step(&middle, RebaseOperation::Pick),
+				step(&newest, RebaseOperation::Squash),
+			],
+		};
+		let session = open_rebase_proposal(&mut app, git_pane, &draft).unwrap();
+		assert!(
+			open_rebase_proposal(&mut app, git_pane, &draft).is_err(),
+			"an open plan is never replaced"
+		);
+		let start = Instant::now();
+		while git::repo(&app, git_pane)
+			.unwrap()
+			.rebase
+			.as_ref()
+			.expect("the plan stays open")
+			.loading
+		{
+			app.poll();
+			assert!(start.elapsed() < Duration::from_secs(15), "timed out listing commits");
+			std::thread::sleep(Duration::from_millis(10));
+		}
 		let repo = git::repo(&app, git_pane).unwrap();
-		assert!(repo.open.is_none());
-		assert!(repo.running.is_empty(), "propose_rebase must never execute Op::InteractiveRebase");
-		let rebase = repo.rebase.as_ref().expect("draft rebase session opened");
-		assert!(!rebase.loading);
-		assert_eq!(rebase.mode, RebaseMode::Rebase);
-		assert_eq!(rebase.base, oldest);
-		assert!(rebase.auto_stash);
-		assert_eq!(rebase.steps.len(), 2);
-		assert_eq!(rebase.steps[0].sha, middle);
-		assert_eq!(rebase.steps[0].original_message, "second commit");
-		assert_eq!(rebase.steps[0].operation, RebaseOperation::Reword);
-		assert_eq!(rebase.steps[0].author, "Test");
-		assert!(rebase.steps[0].message.as_deref().is_some_and(|m| {
-			m.contains("second commit")
-				&& m.contains("third commit")
-				&& !m.contains("second commit body detail")
-		}));
-		assert_eq!(rebase.steps[1].sha, newest);
-		assert_eq!(rebase.steps[1].operation, RebaseOperation::Squash);
-		assert_eq!(f.0.head_oid(), head_before);
+		let plan = repo.rebase.as_ref().unwrap();
+		assert_eq!(plan.session_id, session);
+		assert_eq!(plan.base, oldest, "the parent of the oldest commit named");
+		assert!(plan.auto_stash);
 
-		// Explicit custom `reword` message + `drop` preserves custom text.
-		super::super::scoped(&lua, &mut app, &caller, |cx| {
-			lua.globals().set("cx", cx)?;
-			lua.load(
-				r#"
-				assert(cx.git:propose_rebase(nil, {
-					onto = oldest,
-					steps = {
-						{sha = middle, action = "reword", message = "custom combined message"},
-						{sha = newest, action = "drop"},
-					},
-				}))
-			"#,
-			)
-			.exec()
-		})
-		.unwrap();
-		let rebase = git::repo(&app, git_pane).unwrap().rebase.as_ref().unwrap();
-		assert_eq!(rebase.steps[0].operation, RebaseOperation::Reword);
-		assert_eq!(rebase.steps[0].message.as_deref(), Some("custom combined message"));
-		assert_eq!(rebase.steps[1].operation, RebaseOperation::Drop);
-		assert_eq!(f.0.head_oid(), head_before);
-
-		// Omitted `onto`: parent of earliest known commit among `steps`
-		// (even when reordered `[B, A]`), `""` for root commit, and `<sha>^`
-		// (never `--root`) when no step is present in `snap.commits`.
-		super::super::scoped(&lua, &mut app, &caller, |cx| {
-			lua.globals().set("cx", cx)?;
-			lua.load(
-				r#"
-				assert(cx.git:propose_rebase(git_pane, {
-					steps = {
-						{sha = newest, action = "pick"},
-						{sha = middle, action = "pick"},
-					},
-				}))
-			"#,
-			)
-			.exec()
-		})
-		.unwrap();
-		assert_eq!(
-			git::repo(&app, git_pane)
-				.unwrap()
-				.rebase
-				.as_ref()
-				.unwrap()
-				.base,
-			oldest
-		);
-
-		super::super::scoped(&lua, &mut app, &caller, |cx| {
-			lua.globals().set("cx", cx)?;
-			lua.load(
-				r#"
-				assert(cx.git:propose_rebase(git_pane, {
-					steps = {{sha = oldest, action = "pick"}},
-				}))
-			"#,
-			)
-			.exec()
-		})
-		.unwrap();
-		assert_eq!(
-			git::repo(&app, git_pane)
-				.unwrap()
-				.rebase
-				.as_ref()
-				.unwrap()
-				.base,
-			""
-		);
-
-		super::super::scoped(&lua, &mut app, &caller, |cx| {
-			lua.globals().set("cx", cx)?;
-			lua.load(
-				r#"
-				assert(cx.git:propose_rebase(git_pane, {
-					steps = {{sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef", action = "pick"}},
-				}))
-			"#,
-			)
-			.exec()
-		})
-		.unwrap();
-		assert_eq!(
-			git::repo(&app, git_pane)
-				.unwrap()
-				.rebase
-				.as_ref()
-				.unwrap()
-				.base,
-			"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef^"
-		);
+		// A squash keeps the whole messages.
+		let steps = proposed_steps(&plan.steps, &draft.steps).unwrap();
+		assert_eq!(steps[0].operation, RebaseOperation::Reword);
+		let message = steps[0].message.as_deref().unwrap();
+		assert!(message.contains("second commit body detail"), "{message}");
+		assert!(message.contains("third commit"), "{message}");
+		// A commit left out would be dropped from the branch.
+		assert!(proposed_steps(&plan.steps, &[step(&newest, RebaseOperation::Pick)]).is_err());
+		let dropped = [step(&newest, RebaseOperation::Pick), step(&middle, RebaseOperation::Drop)];
+		assert!(proposed_steps(&plan.steps, &dropped).is_ok());
+		assert!(repo.running.is_empty(), "a proposal runs nothing");
 		assert_eq!(f.0.head_oid(), head_before);
 	}
 
