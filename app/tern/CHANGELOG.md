@@ -572,6 +572,9 @@ versions (`src/changelog.rs`).
 #### Plugins & SDK
 
 - Avatar and attachment pictures stayed missing in windows opened after they were sent, such as on another computer
+### Fixed
+
+- Plugin styles could stay out of date on long lists after a class or attribute changed
 
 ## 1.0.6
 

@@ -197,7 +197,8 @@ impl Alternative {
 				} else {
 					None
 				};
-				compound.record_descendants(&Relaxed::default(), below.as_ref(), deps, true);
+				let below = below.as_ref().map(|s| (s, s.len()));
+				compound.record_descendants(&Relaxed::default(), below, deps, true);
 			}
 		}
 		// Context compounds testing a place among siblings are the host's
@@ -865,16 +866,20 @@ fn compound_class_bits(compound: &CompiledCompound) -> Option<u64> {
 pub(super) struct ActiveSubject {
 	parts:   Subject,
 	root:    NodeId,
+	/// How many leading `parts` match only below `root`
+	/// ([`DescendantEntry::subject`]).
+	inside:  usize,
 	/// A matching element has a class with one of these bits
 	/// ([`compound_class_bits`]); `None` when any element may match.
 	classes: Option<u64>,
 }
 
 impl ActiveSubject {
-	fn new(parts: &Subject, root: NodeId) -> Self {
+	fn new(parts: &Subject, inside: usize, root: NodeId) -> Self {
 		Self {
 			parts: Rc::clone(parts),
 			root,
+			inside,
 			classes: compound_class_bits(&parts[parts.len() - 1].1),
 		}
 	}
@@ -1050,6 +1055,17 @@ impl ActiveSubject {
 					.1
 					.carriers(index, FEW_CARRIERS, &mut finder.found)
 				{
+					// A scoped selector can start at the changed boundary itself
+					// (`:scope.card .row`) or above it (`.outer .row`). Dropping
+					// those carriers would lose rows. Try the row index or walk.
+					if at >= self.inside
+						&& !finder.found.is_empty()
+						&& doc
+							.inclusive_ancestors(node)
+							.any(|a| finder.found.contains(&a))
+					{
+						break;
+					}
 					finder.retain_below(doc, node);
 					let tied = self.parts[at + 1..]
 						.iter()
@@ -1099,8 +1115,13 @@ struct DescendantEntry {
 	filter:  Relaxed,
 	/// The rest of the selector; `None` when its subject is universal and
 	/// not tied by `>` steps to a keyed compound or to the element itself
-	/// ([`AncestorDeps::intern`]): every descendant is re-matched.
-	subject: Option<Subject>,
+	/// ([`AncestorDeps::intern`]): every descendant is re-matched. With it,
+	/// how many of its leading compounds match only below the changed
+	/// element: all of them, except that a scoped selector's own may match
+	/// at or above a scope boundary ([`CompiledSelector::record_boundary`]).
+	/// Scoped and plain selectors share interned subjects, so the count
+	/// stays here.
+	subject: Option<(Subject, usize)>,
 	/// For a `:has()` entry, the compound holding the `:has()`, when it is
 	/// tested on the element that anchors it: its descendants match
 	/// differently only when that compound does
@@ -1833,10 +1854,10 @@ pub(super) struct AncestorDeps {
 	/// Interned subjects of the entries and their hashes (reused on table
 	/// growth, without visiting the compounds again).
 	subjects:               HashTable<(u64, Subject)>,
-	/// Every descendant entry added, by feature, filter and subject address
-	/// ([`AncestorDeps::add_descendant`]): adding one stays O(1) instead of
-	/// scanning its list, which made compiling large sheets quadratic.
-	descendant_seen:        HashSet<(DescendantKey, Relaxed, usize)>,
+	/// Every descendant entry added, by feature, filter, subject address and
+	/// count ([`AncestorDeps::add_descendant`]): adding one stays O(1) instead
+	/// of scanning its list, which made compiling large sheets quadratic.
+	descendant_seen:        HashSet<(DescendantKey, Relaxed, (usize, usize))>,
 	/// Classes any selector tests, on any compound: toggling another one
 	/// cannot change what anything matches.
 	classes:                HashSet<Atom>,
@@ -1983,10 +2004,10 @@ impl AncestorDeps {
 			if !(entry.filter.matches(tag, old.0, old.1) || entry.filter.matches(tag, new.0, new.1)) {
 				continue;
 			}
-			let Some(subject) = &entry.subject else {
+			let Some((subject, inside)) = &entry.subject else {
 				return false;
 			};
-			out.push(ActiveSubject::new(subject, root));
+			out.push(ActiveSubject::new(subject, *inside, root));
 		}
 		true
 	}
@@ -2088,7 +2109,12 @@ impl AncestorDeps {
 
 	/// Interned subjects stay alive in `self.subjects`, so their addresses
 	/// identify them without scanning the feature's growing list.
-	fn add_descendant(&mut self, key: DescendantKey, filter: Relaxed, subject: Option<&Subject>) {
+	fn add_descendant(
+		&mut self,
+		key: DescendantKey,
+		filter: Relaxed,
+		subject: Option<(&Subject, usize)>,
+	) {
 		let list = match key {
 			DescendantKey::Class(class) => self.descendant_classes.entry(class).or_default(),
 			DescendantKey::Attr(name) => self.descendant_attrs.entry(name).or_default(),
@@ -2103,9 +2129,10 @@ impl AncestorDeps {
 			list.push(DescendantEntry { filter, subject: None, test: None });
 			return;
 		}
-		let at = subject.map_or(0, |s| Rc::as_ptr(s).cast::<()>().addr());
+		let at = subject.map_or((0, 0), |(s, inside)| (Rc::as_ptr(s).cast::<()>().addr(), inside));
 		if self.descendant_seen.insert((key, filter.clone(), at)) {
-			list.push(DescendantEntry { filter, subject: subject.cloned(), test: None });
+			let subject = subject.map(|(s, inside)| (Rc::clone(s), inside));
+			list.push(DescendantEntry { filter, subject, test: None });
 		}
 	}
 
@@ -2117,21 +2144,21 @@ impl AncestorDeps {
 		compound: &CompiledCompound,
 		own: bool,
 		filter: Relaxed,
-		subject: Option<&Subject>,
+		subject: Option<(&Subject, usize)>,
 	) {
 		let test = own.then_some(compound);
 		let same = |e: &DescendantEntry| {
 			e.filter == filter
 				&& e.test.as_ref() == test
 				&& match (&e.subject, subject) {
-					(Some(a), Some(b)) => Rc::ptr_eq(a, b),
+					(Some((a, m)), Some((b, n))) => Rc::ptr_eq(a, b) && *m == n,
 					(a, b) => a.is_none() && b.is_none(),
 				}
 		};
 		if !self.descendant_has.iter().any(same) {
 			self.descendant_has.push(DescendantEntry {
 				filter,
-				subject: subject.cloned(),
+				subject: subject.map(|(s, inside)| (Rc::clone(s), inside)),
 				test: test.cloned(),
 			});
 		}
@@ -2677,7 +2704,8 @@ impl CompiledSelector {
 		{
 			if !root.never && !deps.covers_boundary(root) && !subject.never_matches() {
 				let below = deps.intern(&subject.parts, &ScopeTests::default());
-				root.record_descendants(&Relaxed::default(), below.as_ref(), deps, true);
+				let below = below.as_ref().map(|s| (s, 0));
+				root.record_descendants(&Relaxed::default(), below, deps, true);
 			}
 			return;
 		}
@@ -2715,7 +2743,10 @@ impl CompiledSelector {
 					} else {
 						&anywhere
 					};
-					compound.record_descendants(outer, subject.as_ref(), deps, true);
+					// Compounds past `new_ancestors` are a scoped selector's
+					// own, not tied to the boundary before them.
+					let subject = subject.as_ref().map(|s| (s, new_ancestors - (i + 1)));
+					compound.record_descendants(outer, subject, deps, true);
 				}
 			}
 		}
@@ -3406,7 +3437,7 @@ impl CompiledCompound {
 	fn record_descendants(
 		&self,
 		outer: &Relaxed,
-		subject: Option<&Subject>,
+		subject: Option<(&Subject, usize)>,
 		deps: &mut AncestorDeps,
 		own: bool,
 	) {
@@ -4107,12 +4138,13 @@ thread_local! {
 }
 
 /// Moves the subjects one element's changes collected in `own` to `active`,
-/// each once. They all have that element as root and none active before does,
-/// so those are not searched: where every item of a long list flips a
-/// `:has()`, each would search all its ancestors activated.
+/// each once, with the smallest `inside` it was collected with. They all have
+/// that element as root and none active before does, so those are not
+/// searched: where every item of a long list flips a `:has()`, each would
+/// search all its ancestors activated.
 pub(super) fn activate_subjects(active: &mut Vec<ActiveSubject>, own: &mut Vec<ActiveSubject>) {
 	debug_assert!(own.array_windows().all(|[a, b]| a.root == b.root));
-	own.sort_unstable_by_key(|s| Rc::as_ptr(&s.parts).addr());
+	own.sort_unstable_by_key(|s| (Rc::as_ptr(&s.parts).addr(), s.inside));
 	own.dedup_by(|a, b| Rc::ptr_eq(&a.parts, &b.parts));
 	active.append(own);
 }
@@ -4121,11 +4153,12 @@ pub(super) fn activate_subjects(active: &mut Vec<ActiveSubject>, own: &mut Vec<A
 pub(super) fn push_subject(out: &mut Vec<ActiveSubject>, subject: ActiveSubject) {
 	#[cfg(test)]
 	SUBJECTS_SEARCHED.update(|searched| searched + out.len());
-	if !out
-		.iter()
-		.any(|s| s.root == subject.root && Rc::ptr_eq(&s.parts, &subject.parts))
+	match out
+		.iter_mut()
+		.find(|s| s.root == subject.root && Rc::ptr_eq(&s.parts, &subject.parts))
 	{
-		out.push(subject);
+		Some(same) => same.inside = same.inside.min(subject.inside),
+		None => out.push(subject),
 	}
 }
 
