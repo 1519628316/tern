@@ -160,26 +160,38 @@ fn replace(path: &Path, values: &Object) -> io::Result<()> {
 }
 
 /// Adds the saved state to `values` (the settings in `dir`), first moving
-/// the state an older Tern kept in `settings.json` to `state.json`.
+/// the state an older Tern kept in `settings.json` to `state.json`. When the
+/// move fails, `values` still gets that state, so this run keeps it.
 pub(super) fn restore(dir: &Path, values: &mut Object) -> io::Result<()> {
 	let state_path = path(dir);
-	if !take(values).is_empty() {
+	let legacy = take(values);
+	if legacy.is_empty() {
+		overlay(values, take(&mut read(&state_path)?));
+		return Ok(());
+	}
+	let moved = (|| -> io::Result<()> {
 		// Another process may already have migrated the file. Re-read both
 		// under the same lock as an ordinary save before replacing either.
 		let _guard = lock(dir)?;
-		*values = read(&dir.join(FILE))?;
+		let mut prefs = read(&dir.join(FILE))?;
 		let mut state = read(&state_path)?;
-		let legacy = take(values);
-		if !legacy.is_empty() {
-			overlay(&mut state, legacy);
+		let newer = take(&mut prefs);
+		if !newer.is_empty() {
+			overlay(&mut state, newer);
 			replace(&state_path, &state)?;
-			replace(&dir.join(FILE), values)?;
+			replace(&dir.join(FILE), &prefs)?;
 		}
+		*values = prefs;
 		overlay(values, take(&mut state));
-	} else {
-		overlay(values, take(&mut read(&state_path)?));
+		Ok(())
+	})();
+	if moved.is_err() {
+		if let Ok(mut state) = read(&state_path) {
+			overlay(values, take(&mut state));
+		}
+		overlay(values, legacy);
 	}
-	Ok(())
+	moved
 }
 
 /// A writer's last view, not necessarily what another process has since
@@ -256,12 +268,17 @@ fn apply(values: &mut Object, name: &str, value: Option<Value>) -> bool {
 	}
 }
 
+/// Whether the preference `name` is state. A state field that is a section
+/// itself (`sqlite.dialogs`) holds state alone.
 fn local(name: &str) -> bool {
 	match name.split_once('.') {
 		None => ROOT.contains(&name),
-		Some((section, field)) => SECTIONS
-			.iter()
-			.any(|&(s, keys)| s == section && keys.contains(&field)),
+		Some((section, field)) => {
+			let field = field.split_once('.').map_or(field, |(head, _)| head);
+			SECTIONS
+				.iter()
+				.any(|&(s, keys)| s == section && keys.contains(&field))
+		},
 	}
 }
 

@@ -733,6 +733,26 @@ fn local_state_migrates_without_moving_preferences_or_unknown_fields() {
 	assert_eq!(Settings::load_from(dir.path()), settings);
 }
 
+#[cfg(native)]
+#[test]
+fn import_dialog_choices_stay_in_the_state_file() {
+	let dir = tempfile::tempdir().unwrap();
+	let state = br#"{"sqlite":{"dialogs":{"csv_trim":false}}}"#;
+	std::fs::write(dir.path().join("state.json"), state).unwrap();
+	let mut settings = Settings::load_from(dir.path());
+	assert!(!settings.sqlite.dialogs.csv_trim);
+	settings.sqlite.dialogs.csv_header = false;
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	assert!(!dir.path().join(FILE).exists());
+	assert_eq!(Settings::load_from(dir.path()), settings);
+	// Back at its default, the choice leaves the state file.
+	settings.sqlite.dialogs.csv_trim = true;
+	write(dir.path(), settings.changes().unwrap()).unwrap();
+	let reloaded = Settings::load_from(dir.path());
+	assert!(reloaded.sqlite.dialogs.csv_trim);
+	assert!(!reloaded.sqlite.dialogs.csv_header);
+}
+
 #[test]
 fn toggling_git_changes_returns_to_the_quieter_view_last_used() {
 	use GitChangesSetting::{Full, Gutter, Off};
