@@ -1566,6 +1566,18 @@ impl Daemon {
 			.any(|c| c.conn.ready && c.conn.kind.is_window())
 	}
 
+	/// Recheck closed terminals, sleep transitions and paused clients shortly.
+	/// A layout blocked on the writer can wait for the next ordinary wakeup.
+	fn poll_soon(&self) -> bool {
+		self
+			.panes
+			.values()
+			.any(|p| p.sleep.is_awake() && !p.open && p.exited.is_none())
+			|| self.sleep_changing()
+			|| self.clients.values().any(|c| c.view.any_paused())
+			|| (self.saves.relaid && !self.saves.store.pending())
+	}
+
 	/// The loop: waits for the notes, applies requests, parses and tees
 	/// output, notices exits, saves the state, until it idles out, polling
 	/// fails, a stop signal arrives or `claim` is lost.
@@ -1578,18 +1590,7 @@ impl Daemon {
 		#[cfg(unix)]
 		let mut asked = Instant::now();
 		loop {
-			// Closed pseudoterminals whose program has not been reaped yet
-			// are checked again shortly, as is a structure waiting to be
-			// saved.
-			// So are panes going to sleep or waking.
-			let reaping = self
-				.panes
-				.values()
-				.any(|p| p.sleep.is_awake() && !p.open && p.exited.is_none())
-				|| self.sleep_changing();
-			// Idle waits wake it when they may hold.
-			let paused = self.clients.values().any(|c| c.view.any_paused());
-			let timeout = if reaping || self.saves.relaid || paused {
+			let timeout = if self.poll_soon() {
 				50
 			} else {
 				self.idle_wait().map_or(1000, |ms| ms.min(1000))
