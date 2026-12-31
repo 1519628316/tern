@@ -4722,10 +4722,6 @@ impl RepoSession {
 
 	/// Commits the composer (and pushes when `push`).
 	pub fn commit(&mut self, push: bool, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		if !self.can_commit() {
 			return;
 		}
@@ -4743,10 +4739,6 @@ impl RepoSession {
 
 	/// Stages every unstaged change (if any) and then commits the composer.
 	pub fn commit_all(&mut self, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		if !self.can_commit_all() {
 			return;
 		}
@@ -4971,16 +4963,9 @@ impl RepoSession {
 		}
 		// `ai_stage` refuses to start unready, and `ready` never resets.
 		if let Some((op, outcome)) = stage {
-			if self.snap.is_unsupported_rebase() {
-				Self::refuse_unsupported_rebase(notes);
-				if let Some(staging) = &mut self.staging {
-					staging.done = Some(Err(tr!("error.unsupported-rebase").into_owned()));
-				}
-			} else {
-				let ticket = self.submit(op);
-				if let Some(staging) = &mut self.staging {
-					staging.applying = Some((ticket, outcome));
-				}
+			let ticket = self.submit(op, None);
+			if let Some(staging) = &mut self.staging {
+				staging.applying = Some((ticket, outcome));
 			}
 		}
 		if changed {
@@ -5223,28 +5208,13 @@ impl RepoSession {
 
 	// ---------------------------------------------------------------- ops
 
-	/// Records a user-facing lockout notice when an external interactive or
-	/// apply-backend rebase is active.
-	fn refuse_unsupported_rebase(notes: &mut Notes) {
-		notes.push(
-			Level::Info,
-			tr!("repo.unsupported-rebase"),
-			tr!("repo.unsupported-rebase-detail"),
-		);
-	}
-
-	/// Runs `op` on the worker (refused while the snapshot is provisional or
-	/// during an unsupported external rebase, except non-mutating `Op::Fetch`).
+	/// Runs `op` on the worker (refused while the snapshot is provisional).
 	pub fn run(&mut self, op: Op, notes: &mut Notes) {
 		if !self.ready {
 			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
 			return;
 		}
-		if self.snap.is_unsupported_rebase() && !matches!(op, Op::Fetch { .. } | Op::FetchRemote(_)) {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
-		self.submit(op);
+		self.submit(op, None);
 	}
 
 	/// Retries `op` once with ephemeral credentials or passphrase on the worker.
@@ -5253,26 +5223,7 @@ impl RepoSession {
 			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
 			return;
 		}
-		if self.snap.is_unsupported_rebase() && !matches!(op, Op::Fetch { .. } | Op::FetchRemote(_)) {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
-		let label = tr!("repo.operation-pending", operation = op_label(&op));
-		let kind = PendingKind::of(&op);
-		let worktree_remove = match &op {
-			Op::WorktreeRemove { path, .. } | Op::WorktreeRemoveWithBranch { path, .. } => {
-				Some(path.clone())
-			},
-			_ => None,
-		};
-		let ticket = self.worker.submit(Job::OpWithAuth { op, auth });
-		if let Some(kind) = kind {
-			self.pending_kinds.push((ticket, kind));
-		}
-		self
-			.running
-			.push(Pending { ticket, label, worktree_remove });
-		self.touch();
+		self.submit(op, Some(auth));
 	}
 
 	/// Takes the pending auth or passphrase prompt, if any.
@@ -5308,11 +5259,8 @@ impl RepoSession {
 		if !self.ready {
 			return Err(tr!("error.repo-loading").into_owned());
 		}
-		if self.snap.is_unsupported_rebase() && !matches!(op, Op::Fetch { .. } | Op::FetchRemote(_)) {
-			return Err(tr!("error.unsupported-rebase").into_owned());
-		}
 		let (sender, receiver) = flume::unbounded();
-		let ticket = self.submit(op);
+		let ticket = self.submit(op, None);
 		self.observers.push((ticket, sender));
 		Ok(receiver)
 	}
@@ -5324,8 +5272,9 @@ impl RepoSession {
 		self.tickets.fetch = self.submit(Op::Fetch { prune });
 	}
 
-	/// Queues `op` behind a spinner; returns its ticket.
-	fn submit(&mut self, op: Op) -> u64 {
+	/// Queues `op` (with `auth`'s credentials) behind a spinner; returns its
+	/// ticket.
+	fn submit(&mut self, op: Op, auth: Option<AuthInput>) -> u64 {
 		let label = tr!("repo.operation-pending", operation = op_label(&op));
 		let kind = PendingKind::of(&op);
 		let worktree_remove = match &op {
@@ -5334,7 +5283,10 @@ impl RepoSession {
 			},
 			_ => None,
 		};
-		let ticket = self.worker.submit(Job::Op(op));
+		let ticket = self.worker.submit(match auth {
+			Some(auth) => Job::OpWithAuth { op, auth },
+			None => Job::Op(op),
+		});
 		if let Some(kind) = kind {
 			self.pending_kinds.push((ticket, kind));
 		}
@@ -5372,11 +5324,6 @@ impl RepoSession {
 	/// Safety guard determining whether undo and redo may currently execute.
 	#[must_use]
 	pub fn undo_guard(&self) -> UndoGuard {
-		let unsupported_rebase = self
-			.snap
-			.operation
-			.as_ref()
-			.is_some_and(|op| op.kind == OperationKind::Rebase);
 		let interactive_rebase_in_progress = self
 			.pending_kinds
 			.iter()
@@ -5387,7 +5334,7 @@ impl RepoSession {
 			.any(|(_, kind)| matches!(kind, PendingKind::DestructiveBatch | PendingKind::UndoRedo));
 		UndoGuard {
 			repo_open: self.ready,
-			unsupported_rebase,
+			operation_in_progress: self.snap.operation.is_some(),
 			interactive_rebase_in_progress,
 			destructive_batch_in_progress,
 		}
@@ -5419,10 +5366,6 @@ impl RepoSession {
 
 	/// Undoes the newest journal record.
 	pub fn undo(&mut self, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		if !self.undo_guard().allows_undo_redo() {
 			return;
 		}
@@ -5433,10 +5376,6 @@ impl RepoSession {
 
 	/// Redoes the newest undone record.
 	pub fn redo(&mut self, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		if !self.undo_guard().allows_undo_redo() {
 			return;
 		}
@@ -5448,10 +5387,6 @@ impl RepoSession {
 	/// Stages or unstages the picked diff rows, or discards them (refused
 	/// while whitespace is ignored: the rows are not git's own diff).
 	pub fn apply_rows(&mut self, action: RowAction, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		let Some(open) = &self.open else {
 			return;
 		};
@@ -5475,10 +5410,6 @@ impl RepoSession {
 	/// Stages, unstages, or discards one change row in 1 click without
 	/// disturbing the current picked-row selection.
 	pub fn apply_single_row(&mut self, row: usize, action: RowAction, notes: &mut Notes) {
-		if self.snap.is_unsupported_rebase() {
-			Self::refuse_unsupported_rebase(notes);
-			return;
-		}
 		let Some(open) = &self.open else {
 			return;
 		};
@@ -7290,11 +7221,9 @@ mod tests {
 			1,
 			Event::Snapshot(Box::new(Snapshot {
 				operation: Some(Operation {
-					kind:               OperationKind::Rebase,
-					conflicts:          Vec::new(),
-					incoming:           None,
-					unsupported_rebase: false,
-					interactive_rebase: false,
+					kind:      OperationKind::Rebase,
+					conflicts: Vec::new(),
+					incoming:  None,
 				}),
 				..Snapshot::default()
 			})),
@@ -7740,65 +7669,6 @@ mod tests {
 		assert_eq!(s.reveal.take(), Some(2));
 		s.clear_author_filter();
 		assert_eq!(s.reveal.take(), Some(2), "clearing author filter reveals selected commit");
-	}
-
-	#[test]
-	fn unsupported_rebase_centrally_blocks_mutations_but_allows_fetch() {
-		use crate::model::{OperationKind, Record};
-
-		let script = Script::default();
-		let mut s = script.session();
-		let mut notes = Notes::default();
-		let snap = Snapshot {
-			operation: Some(crate::model::Operation {
-				kind:               OperationKind::Rebase,
-				conflicts:          Vec::new(),
-				incoming:           None,
-				unsupported_rebase: true,
-				interactive_rebase: true,
-			}),
-			..Snapshot::default()
-		};
-		script.answer(&mut s, 1, Event::Snapshot(Box::new(snap)));
-		assert!(s.snap.is_unsupported_rebase());
-
-		let jobs_before = script.0.jobs.borrow().len();
-
-		// Mutating ops are centrally refused.
-		s.run(Op::StageAll, &mut notes);
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-		assert!(!notes.take_fresh().is_empty());
-
-		assert!(s.run_observed(Op::StageAll).is_err());
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-
-		s.composer.summary = String::from("should not commit");
-		s.composer.amend = true;
-		s.commit(false, &mut notes);
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-		assert!(!notes.take_fresh().is_empty());
-
-		s.apply_rows(crate::repo::RowAction::Stage, &mut notes);
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-		assert!(!notes.take_fresh().is_empty());
-
-		s.undo
-			.push(Record::Checkout { previous: String::from("main"), target: String::from("feat") });
-		s.undo(&mut notes);
-		assert_eq!(s.undo.len(), 1, "undo record must not be popped while blocked");
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-
-		s.redo
-			.push(Record::Checkout { previous: String::from("main"), target: String::from("feat") });
-		s.redo(&mut notes);
-		assert_eq!(s.redo.len(), 1, "redo record must not be popped while blocked");
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before);
-
-		// Non-mutating Op::Fetch remains permitted.
-		s.run(Op::Fetch { prune: false }, &mut notes);
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before + 1);
-		assert!(s.run_observed(Op::Fetch { prune: false }).is_ok());
-		assert_eq!(script.0.jobs.borrow().len(), jobs_before + 2);
 	}
 
 	#[test]

@@ -31,49 +31,36 @@ pub const PALETTE_LEN: u8 = 10;
 /// Synthetic WIP-slot node classification, in strict precedence order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WipNodeType {
-	/// An external or unsupported rebase is in progress (highest priority).
-	UnsupportedRebaseWarning,
 	/// Unmerged conflicts exist in the working tree.
 	MergeConflict,
-	/// Ordinary working-tree changes, or a supported merge/rebase in progress.
+	/// Ordinary working-tree changes, or an operation in progress.
 	WorkDirChanges,
 }
 
-/// Exact WIP-slot precedence:
-/// `UnsupportedRebaseWarning > MergeConflict > WorkDirChanges` (only when
-/// `has_head`).
-#[expect(
-	clippy::fn_params_excessive_bools,
-	reason = "public WIP-slot precedence predicate with independent status flags"
-)]
+/// The WIP slot's node: `MergeConflict` over `WorkDirChanges`, none before the
+/// first commit.
 pub const fn wip_node_type(
 	has_head: bool,
-	unsupported_rebase: bool,
 	has_changes: bool,
 	conflict_count: usize,
-	supported_rebase: bool,
-	merging: bool,
+	operation: bool,
 ) -> Option<WipNodeType> {
 	if !has_head {
-		return None;
+		None
+	} else if has_changes && conflict_count > 0 {
+		Some(WipNodeType::MergeConflict)
+	} else if has_changes || operation {
+		Some(WipNodeType::WorkDirChanges)
+	} else {
+		None
 	}
-	if unsupported_rebase {
-		return Some(WipNodeType::UnsupportedRebaseWarning);
-	}
-	if has_changes && conflict_count > 0 {
-		return Some(WipNodeType::MergeConflict);
-	}
-	if has_changes || supported_rebase || merging {
-		return Some(WipNodeType::WorkDirChanges);
-	}
-	None
 }
 
 /// Compacted parent commit SHAs for a synthetic WIP-slot node.
 ///
-/// Returns `[head_sha, incoming_sha]` for [`WipNodeType::MergeConflict`] and
-/// [`WipNodeType::UnsupportedRebaseWarning`] (deduplicated when equal),
-/// and `[head_sha]` for [`WipNodeType::WorkDirChanges`].
+/// Returns `[head_sha, incoming_sha]` for [`WipNodeType::MergeConflict`]
+/// (deduplicated when equal), and `[head_sha]` for
+/// [`WipNodeType::WorkDirChanges`].
 pub fn wip_parents<'a>(
 	kind: WipNodeType,
 	head: Option<&'a str>,
@@ -83,7 +70,7 @@ pub fn wip_parents<'a>(
 	if let Some(h) = head.filter(|s| !s.is_empty()) {
 		parents.push(h);
 	}
-	if matches!(kind, WipNodeType::MergeConflict | WipNodeType::UnsupportedRebaseWarning)
+	if kind == WipNodeType::MergeConflict
 		&& let Some(inc) = incoming.filter(|s| !s.is_empty())
 		&& !parents.contains(&inc)
 	{
@@ -683,7 +670,7 @@ pub struct Segment {
 	pub to_y:   Y,
 	/// Color index.
 	pub color:  u8,
-	/// Dashed connector (stash, WIP, merge-conflict or unsupported-rebase edge).
+	/// Dashed connector (stash, WIP or merge-conflict edge).
 	#[serde(default)]
 	pub dashed: bool,
 }
@@ -1523,48 +1510,17 @@ mod tests {
 
 	#[test]
 	fn wip_node_type_follows_exact_precedence() {
-		// Unborn HEAD suppresses every synthetic WIP-slot node.
-		assert_eq!(wip_node_type(false, true, true, 2, true, true), None);
-		// UnsupportedRebaseWarning beats MergeConflict and WorkDirChanges.
-		assert_eq!(
-			wip_node_type(true, true, true, 2, true, true),
-			Some(WipNodeType::UnsupportedRebaseWarning)
-		);
-		assert_eq!(
-			wip_node_type(true, true, false, 0, false, false),
-			Some(WipNodeType::UnsupportedRebaseWarning)
-		);
-		// MergeConflict requires working changes and at least one conflict.
-		assert_eq!(
-			wip_node_type(true, false, true, 1, false, true),
-			Some(WipNodeType::MergeConflict)
-		);
-		assert_eq!(
-			wip_node_type(true, false, false, 1, false, true),
-			Some(WipNodeType::WorkDirChanges)
-		);
-		// WorkDirChanges covers dirty trees, supported rebases, and clean merges.
-		assert_eq!(
-			wip_node_type(true, false, true, 0, false, false),
-			Some(WipNodeType::WorkDirChanges)
-		);
-		assert_eq!(
-			wip_node_type(true, false, false, 0, true, false),
-			Some(WipNodeType::WorkDirChanges)
-		);
-		assert_eq!(
-			wip_node_type(true, false, false, 0, false, true),
-			Some(WipNodeType::WorkDirChanges)
-		);
-		assert_eq!(wip_node_type(true, false, false, 0, false, false), None);
+		assert_eq!(wip_node_type(false, true, 2, true), None);
+		assert_eq!(wip_node_type(true, true, 1, true), Some(WipNodeType::MergeConflict));
+		assert_eq!(wip_node_type(true, false, 1, true), Some(WipNodeType::WorkDirChanges));
+		assert_eq!(wip_node_type(true, true, 0, false), Some(WipNodeType::WorkDirChanges));
+		assert_eq!(wip_node_type(true, false, 0, true), Some(WipNodeType::WorkDirChanges));
+		assert_eq!(wip_node_type(true, false, 0, false), None);
 	}
 
 	#[test]
-	fn wip_parents_compacts_head_and_incoming_for_conflict_and_warning() {
+	fn wip_parents_compacts_head_and_incoming_for_a_conflict() {
 		assert_eq!(wip_parents(WipNodeType::MergeConflict, Some("h"), Some("m")), vec!["h", "m"]);
-		assert_eq!(wip_parents(WipNodeType::UnsupportedRebaseWarning, Some("h"), Some("r")), vec![
-			"h", "r"
-		]);
 		// Deduplicates equal head and incoming SHAs, drops missing/empty entries.
 		assert_eq!(wip_parents(WipNodeType::MergeConflict, Some("h"), Some("h")), vec!["h"]);
 		assert_eq!(wip_parents(WipNodeType::MergeConflict, Some("h"), None), vec!["h"]);
@@ -1650,7 +1606,7 @@ mod tests {
 	}
 
 	#[test]
-	fn merge_conflict_and_unsupported_rebase_connect_head_and_incoming_with_dashed_edges() {
+	fn merge_conflict_connects_head_and_incoming_with_dashed_edges() {
 		let commits = [c("m", &["r"]), c("h", &["r"]), c("r", &[])];
 		let parents = wip_parents(WipNodeType::MergeConflict, Some("h"), Some("m"));
 		let mut entries =

@@ -165,7 +165,7 @@ impl GraphRead<'_> {
 		if self.repo.root.join(".gitmodules").is_file() {
 			snap.submodules = submodules(self.repo, &porcelain_v2)?;
 		}
-		snap.operation = operation(self.repo, &self.git_dir, &snap.working);
+		snap.operation = operation(&self.git_dir, &snap.working);
 		snap.commit_template = commit_template(
 			self.repo,
 			&self.git_dir,
@@ -279,7 +279,7 @@ pub(crate) fn status_with_template(
 	let _span = tracing::debug_span!("status").entered();
 	let git_dir = repo.git_dir()?;
 	let working = working(repo)?;
-	let operation = operation(repo, &git_dir, &working);
+	let operation = operation(&git_dir, &working);
 	let template = commit_template(repo, &git_dir, template_config, operation.is_some());
 	Ok((working, operation, template))
 }
@@ -2746,77 +2746,36 @@ fn read_oid(git_dir: &Path, name: &str) -> Option<String> {
 		.then(|| line.to_owned())
 }
 
-/// Reads `core.commentChar` for skipping comment lines in `git-rebase-todo`
-/// and `done`, defaulting to `#` when unset, blank, or `"auto"`.
-fn rebase_comment_prefix(repo: &Repo) -> String {
-	match repo.git(&["config", "--get", "core.commentChar"]) {
-		Ok(raw) => {
-			let trimmed = raw.trim_end_matches(['\r', '\n']);
-			if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("auto") {
-				String::from("#")
-			} else {
-				trimmed.to_owned()
-			}
-		},
-		Err(_) => String::from("#"),
-	}
-}
-
-/// Returns `true` when `rebase-merge/` holds directives that the graph cannot
-/// safely drive (any non-empty, non-comment todo/done directive other than
-/// `pick`/`p`/`noop`, or an in-progress `amend` pause). Modern Git's default
-/// merge backend always writes `rebase-merge/interactive` even for a plain
-/// `git rebase`, so that marker alone is not an unsupported rebase.
-fn rebase_merge_has_unsupported_steps(git_dir: &Path, comment_prefix: &str) -> bool {
-	if git_dir.join("rebase-merge/amend").exists() {
-		return true;
-	}
-	let comment = if comment_prefix.is_empty() {
-		"#"
-	} else {
-		comment_prefix
-	};
-	for name in ["rebase-merge/git-rebase-todo", "rebase-merge/done"] {
-		let Ok(text) = fs::read_to_string(git_dir.join(name)) else {
-			continue;
-		};
-		for line in text.lines() {
-			let trimmed = line.trim();
-			if trimmed.is_empty() || trimmed.starts_with(comment) {
-				continue;
-			}
-			let cmd = trimmed.split_whitespace().next().unwrap_or_default();
-			if !matches!(cmd, "pick" | "p" | "noop") {
-				return true;
-			}
-		}
-	}
-	false
-}
-
-/// The operation git stopped in, from marker files in `git_dir`, with the
-/// unmerged paths of `working` as its conflicts. A `git am` session
-/// (`rebase-apply/applying`) is not one of these.
-fn operation(repo: &Repo, git_dir: &Path, working: &Working) -> Option<Operation> {
+/// The operation git is stopped in, from marker files in `git_dir`. A `git
+/// am` session (`rebase-apply/applying`) is not one of these.
+pub(crate) fn operation_kind(git_dir: &Path) -> Option<OperationKind> {
 	let marker = |name: &str| git_dir.join(name).exists();
-	let rebase_merge = marker("rebase-merge");
-	let rebase_apply = marker("rebase-apply") && !marker("rebase-apply/applying");
-	let interactive_rebase = rebase_merge && {
-		let comment = rebase_comment_prefix(repo);
-		rebase_merge_has_unsupported_steps(git_dir, &comment)
-	};
-	let unsupported_rebase = interactive_rebase || rebase_apply;
-	let kind = if rebase_merge || rebase_apply {
-		OperationKind::Rebase
-	} else if marker("MERGE_HEAD") {
-		OperationKind::Merge
-	} else if marker("CHERRY_PICK_HEAD") {
-		OperationKind::CherryPick
-	} else if marker("REVERT_HEAD") {
-		OperationKind::Revert
-	} else {
-		return None;
-	};
+	if marker("rebase-merge") || (marker("rebase-apply") && !marker("rebase-apply/applying")) {
+		return Some(OperationKind::Rebase);
+	}
+	if marker("MERGE_HEAD") {
+		return Some(OperationKind::Merge);
+	}
+	if marker("CHERRY_PICK_HEAD") {
+		return Some(OperationKind::CherryPick);
+	}
+	if marker("REVERT_HEAD") {
+		return Some(OperationKind::Revert);
+	}
+	// Between two commits of a series, after a conflict was finished with a
+	// plain commit, only the sequencer's list says that more are to come.
+	let todo = fs::read_to_string(git_dir.join("sequencer/todo")).ok()?;
+	match todo.split_whitespace().next()? {
+		"pick" => Some(OperationKind::CherryPick),
+		"revert" => Some(OperationKind::Revert),
+		_ => None,
+	}
+}
+
+/// The operation git stopped in, with the unmerged paths of `working` as its
+/// conflicts.
+fn operation(git_dir: &Path, working: &Working) -> Option<Operation> {
+	let kind = operation_kind(git_dir)?;
 	let incoming = match kind {
 		OperationKind::Rebase => read_oid(git_dir, "REBASE_HEAD")
 			.or_else(|| read_oid(git_dir, "rebase-merge/stopped-sha"))
@@ -2832,7 +2791,7 @@ fn operation(repo: &Repo, git_dir: &Path, working: &Working) -> Option<Operation
 		.filter(|f| f.staged == Some(Change::Conflicted) || f.unstaged == Some(Change::Conflicted))
 		.map(|f| f.path.clone())
 		.collect();
-	Some(Operation { kind, conflicts, incoming, unsupported_rebase, interactive_rebase })
+	Some(Operation { kind, conflicts, incoming })
 }
 
 /// What `id` is compared against: its first parent, or the empty tree for a
@@ -3504,8 +3463,6 @@ mod tests {
 		assert_eq!(operation.kind, OperationKind::Merge);
 		assert_eq!(operation.conflicts, ["c.txt"]);
 		assert_eq!(operation.incoming.as_deref(), Some(theirs.as_str()));
-		assert!(!operation.unsupported_rebase);
-		assert!(!operation.interactive_rebase);
 
 		let snap = snapshot(&t.repo, 10).unwrap();
 		assert_eq!(snap.operation, Some(operation));
@@ -3546,7 +3503,7 @@ mod tests {
 	}
 
 	#[test]
-	fn unsupported_and_supported_rebase_states_are_detected() {
+	fn a_stopped_rebase_is_an_operation_whatever_its_steps() {
 		let t = TempRepo::new();
 		t.commit("c.txt", "base\n", "base");
 		t.git(&["checkout", "-q", "-b", "feature"]);
@@ -3566,74 +3523,28 @@ mod tests {
 		let snap = snapshot(&t.repo, 10).unwrap();
 		let op = snap.operation.as_ref().unwrap();
 		assert_eq!(op.kind, OperationKind::Rebase);
-		assert!(!op.unsupported_rebase);
-		assert!(!op.interactive_rebase);
 		assert_eq!(op.incoming.as_deref(), Some(feature_tip.as_str()));
 		assert_eq!(snap.wip_node_type(), Some(graph::WipNodeType::MergeConflict));
 		assert_eq!(snap.wip_parents(), vec![main_tip.as_str(), feature_tip.as_str()]);
 
-		// Unsupported interactive directives (`exec`, `reword`, `squash`, `drop`,
-		// etc.) mark an external interactive rebase; plain `pick`/`noop` and
-		// comments stay supported.
 		let git_dir = t.repo.git_dir().unwrap();
-		fs::write(
-			git_dir.join("rebase-merge/git-rebase-todo"),
-			"# comment\npick deadbeef msg\np deadbeef msg\nnoop\n",
-		)
-		.unwrap();
+		fs::write(git_dir.join("rebase-merge/git-rebase-todo"), "fixup deadbeef msg\n").unwrap();
 		let snap = snapshot(&t.repo, 10).unwrap();
-		let op = snap.operation.as_ref().unwrap();
-		assert!(!op.unsupported_rebase);
-		assert!(!op.interactive_rebase);
-
-		// Custom `core.commentChar` comments in `git-rebase-todo` are skipped
-		// instead of being misclassified as unsupported directives.
-		t.git(&["config", "core.commentChar", ";"]);
-		fs::write(
-			git_dir.join("rebase-merge/git-rebase-todo"),
-			"; custom comment\npick deadbeef msg\nnoop\n",
-		)
-		.unwrap();
-		let snap = snapshot(&t.repo, 10).unwrap();
-		let op = snap.operation.as_ref().unwrap();
-		assert!(!op.unsupported_rebase);
-		assert!(!op.interactive_rebase);
-		t.git(&["config", "--unset", "core.commentChar"]);
-
-		for todo in [
-			"exec echo hi\n",
-			"reword deadbeef msg\n",
-			"r deadbeef msg\n",
-			"squash deadbeef msg\n",
-			"s deadbeef msg\n",
-			"drop deadbeef msg\n",
-			"d deadbeef msg\n",
-		] {
-			fs::write(git_dir.join("rebase-merge/git-rebase-todo"), todo).unwrap();
-			let snap = snapshot(&t.repo, 10).unwrap();
-			let op = snap.operation.as_ref().unwrap();
-			assert!(op.unsupported_rebase, "expected unsupported for {todo:?}");
-			assert!(op.interactive_rebase, "expected interactive for {todo:?}");
-			assert!(snap.is_unsupported_rebase());
-			assert_eq!(snap.wip_node_type(), Some(graph::WipNodeType::UnsupportedRebaseWarning));
-			assert_eq!(snap.wip_parents(), vec![main_tip.as_str(), feature_tip.as_str()]);
-		}
+		assert_eq!(snap.operation.as_ref().unwrap().kind, OperationKind::Rebase);
+		assert_eq!(snap.wip_node_type(), Some(graph::WipNodeType::MergeConflict));
 
 		t.git(&["rebase", "--abort"]);
 		assert!(status(&t.repo).unwrap().1.is_none());
 
-		// Legacy `rebase-apply/` (without `applying`) is detected as an
-		// unsupported rebase.
+		// The apply backend's `rebase-apply/` (without `applying`) is one too.
 		let apply_dir = git_dir.join("rebase-apply");
 		fs::create_dir_all(&apply_dir).unwrap();
 		fs::write(apply_dir.join("orig-head"), format!("{feature_tip}\n")).unwrap();
 		let snap = snapshot(&t.repo, 10).unwrap();
 		let op = snap.operation.as_ref().unwrap();
 		assert_eq!(op.kind, OperationKind::Rebase);
-		assert!(op.unsupported_rebase);
-		assert!(!op.interactive_rebase);
 		assert_eq!(op.incoming.as_deref(), Some(feature_tip.as_str()));
-		assert_eq!(snap.wip_node_type(), Some(graph::WipNodeType::UnsupportedRebaseWarning));
+		assert_eq!(snap.wip_node_type(), Some(graph::WipNodeType::WorkDirChanges));
 
 		// `rebase-apply/applying` is a `git am` session, not a rebase operation.
 		fs::write(apply_dir.join("applying"), "").unwrap();

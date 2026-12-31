@@ -69,14 +69,6 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-	/// Whether an external or unsupported rebase is currently in progress.
-	pub fn is_unsupported_rebase(&self) -> bool {
-		self
-			.operation
-			.as_ref()
-			.is_some_and(|op| op.unsupported_rebase)
-	}
-
 	/// Number of unmerged paths in the working tree or active operation.
 	pub fn conflict_count(&self) -> usize {
 		let working = self
@@ -89,34 +81,20 @@ impl Snapshot {
 		working.max(op)
 	}
 
-	/// The synthetic WIP-slot node kind for this snapshot, obeying
-	/// `UnsupportedRebaseWarning > MergeConflict > WorkDirChanges` (only
-	/// when `HEAD` resolves to a commit).
+	/// The synthetic WIP-slot node kind for this snapshot
+	/// ([`crate::graph::wip_node_type`]).
 	pub fn wip_node_type(&self) -> Option<crate::graph::WipNodeType> {
-		let has_head = self.head.oid().is_some();
-		let unsupported_rebase = self.is_unsupported_rebase();
-		let has_changes = self.working.is_dirty();
-		let conflict_count = self.conflict_count();
-		let supported_rebase = self
-			.operation
-			.as_ref()
-			.is_some_and(|op| op.kind == OperationKind::Rebase && !op.unsupported_rebase);
-		let merging = self.operation.as_ref().is_some_and(|op| {
-			matches!(op.kind, OperationKind::Merge | OperationKind::CherryPick | OperationKind::Revert)
-		});
 		crate::graph::wip_node_type(
-			has_head,
-			unsupported_rebase,
-			has_changes,
-			conflict_count,
-			supported_rebase,
-			merging,
+			self.head.oid().is_some(),
+			self.working.is_dirty(),
+			self.conflict_count(),
+			self.operation.is_some(),
 		)
 	}
 
 	/// Compacted parent commit SHAs for the synthetic WIP-slot node:
-	/// `[head_sha, incoming_sha]` for merge-conflict and unsupported-rebase
-	/// nodes, `[head_sha]` for ordinary working-tree changes.
+	/// `[head_sha, incoming_sha]` for a merge conflict, `[head_sha]` for
+	/// ordinary working-tree changes.
 	pub fn wip_parents(&self) -> Vec<&str> {
 		let Some(kind) = self.wip_node_type() else {
 			return Vec::new();
@@ -439,22 +417,13 @@ pub enum SubmoduleState {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Operation {
 	/// Which operation.
-	pub kind:               OperationKind,
+	pub kind:      OperationKind,
 	/// Unmerged paths.
-	pub conflicts:          Vec<String>,
+	pub conflicts: Vec<String>,
 	/// Incoming commit being merged, rebased, cherry-picked or reverted
 	/// (`MERGE_HEAD`, `REBASE_HEAD`, `CHERRY_PICK_HEAD` or `REVERT_HEAD`).
 	#[serde(default)]
-	pub incoming:           Option<Oid>,
-	/// Whether a rebase in progress cannot be safely driven in-app (a
-	/// `rebase-merge/` session with non-`pick`/`noop` steps or an `amend`
-	/// pause, or a legacy `rebase-apply/` session).
-	#[serde(default)]
-	pub unsupported_rebase: bool,
-	/// Whether the unsupported rebase is a `rebase-merge/` session with
-	/// interactive/non-`pick` directives or an `amend` pause.
-	#[serde(default)]
-	pub interactive_rebase: bool,
+	pub incoming:  Option<Oid>,
 }
 
 /// The kind of an in-progress [`Operation`].
