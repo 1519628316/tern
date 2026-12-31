@@ -29,6 +29,9 @@ pub enum Sess {
 	/// Renames the current session.
 	#[op("session rename {name}")]
 	Rename(String),
+	/// Sets the current session's color (`none` clears it).
+	#[op("session color {color}")]
+	Color(String),
 	/// Closes the current session.
 	///
 	/// Through [`super::guard`]: a locked session refuses, and Confirm before
@@ -122,7 +125,28 @@ impl Sess {
 			},
 			Self::Rename(name) => {
 				let space = s.space;
-				s.rename_space(space, name.clone());
+				let pick = if name.is_empty() {
+					return Ok(Settle::After(SETTLED_MS));
+				} else {
+					name.clone()
+				};
+				s.rename_space(space, pick);
+			},
+			Self::Color(name) => {
+				let space = s.space;
+				let color = if name.eq_ignore_ascii_case("none") {
+					None
+				} else {
+					Some(
+						crate::session::TabColor::ALL
+							.into_iter()
+							.find(|c| c.key().eq_ignore_ascii_case(name))
+							.ok_or_else(|| {
+								CommandError::Failed(format!("unknown session color “{name}”"))
+							})?,
+					)
+				};
+				s.color_space(space, color);
 			},
 			Self::Close => {
 				let space = s.space;

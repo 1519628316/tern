@@ -114,6 +114,19 @@
 		.g-sp-cur::part(head) {
 			color: var(--t2);
 		}
+		/* Session color dot in vertical tab group headers (vtabs.rs mount_session). */
+		.nav-group::part(tc) {
+			display: none;
+			flex: none;
+			width: 7px;
+			height: 7px;
+			margin-right: 2px;
+			border-radius: 999px;
+			background: var(--tc);
+		}
+		.nav-group[data-sc-g]::part(tc) {
+			display: block;
+		}
 		/* a repository or directory gives up its middle, never its own name */
 		.g-path::part(label) {
 			-stencil-ellipsis-at: path;
@@ -540,38 +553,14 @@
 	}
 
 	/* tab color labels (session.rs TabColor, picked in the tab menu,
-   menus.rs): data-tc on a tab (tabbar.rs color) or a swatch sets --tc;
+   menus.rs): data-tc on a tab (tabbar.rs color) or a swatch sets --tc
+   (themes.css, shared with session colors);
    where a tab carries a surface wash the wash is the sole color marker
    (hiding .tn-tc so there is one carrier per fact). Float, tiles, studio
    and dock never show the dot in the tab bar. Rail and the vertical list
    show it on the tabs without a wash (the active one, and lifted, picked
    and drop-target ones); Mission Control cards and the phone drawer always
    do. */
-	/* the colors are the theme's data hues (themes.css: its ANSI colors and hues between them) */
-	[data-tc='red'] {
-		--tc: var(--data-5);
-	}
-	[data-tc='orange'] {
-		--tc: var(--data-2);
-	}
-	[data-tc='yellow'] {
-		--tc: var(--data-6);
-	}
-	[data-tc='green'] {
-		--tc: var(--data-1);
-	}
-	[data-tc='teal'] {
-		--tc: var(--data-4);
-	}
-	[data-tc='blue'] {
-		--tc: var(--data-0);
-	}
-	[data-tc='purple'] {
-		--tc: var(--data-7);
-	}
-	[data-tc='pink'] {
-		--tc: var(--data-3);
-	}
 	.tn-tc {
 		display: none;
 		flex: none;

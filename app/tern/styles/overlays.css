@@ -156,6 +156,15 @@
 		}
 		.ck-label {
 			font-size: 13px;
+			.tn-tc {
+				display: inline-block;
+				width: 7px;
+				height: 7px;
+				margin-right: 7px;
+				border-radius: 999px;
+				background: var(--tc);
+				vertical-align: middle;
+			}
 		}
 		.ck-sub {
 			font-size: 12px;
@@ -708,6 +717,9 @@
 		&.wide {
 			width: 560px;
 		}
+		&.has-colors {
+			width: 300px;
+		}
 	}
 	.tn-rename-row,
 	.tn-rename-offer {
@@ -783,6 +795,32 @@
 		}
 		&:active {
 			background: var(--row-press);
+		}
+	}
+	/* Session rename popover's color swatch row (menus.rs open_rename). */
+	.tn-rename-colors {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		height: 30px;
+		margin-top: 4px;
+		padding: 4px 6px 0 9px;
+		border-top: 1px solid var(--l1);
+		font-size: 13px;
+		color: var(--t2);
+		.tn-tc-sws {
+			flex: none;
+		}
+		> .ico {
+			flex: none;
+			width: 15px;
+			height: 15px;
+			color: var(--t3);
+		}
+		.tn-rename-color-lbl {
+			flex: 1 1 auto;
+			min-width: 0;
+			white-space: nowrap;
 		}
 	}
 }

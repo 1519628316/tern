@@ -299,6 +299,7 @@ versions (`src/changelog.rs`).
 - Hold or right-click **+** to open omp in a new tab, or drag its icon onto a pane to split it
 - Choose Don't ask again when quitting or closing the last window, or turn off Settings › Sessions › Confirm before quitting
 - Close a GitHub block with the × at the right end of its toolbar
+- **Session colors**: pick a color for any session from its menu, the Rename session popover, or mobile session actions; the active session's color tints the top bar (and column head or dock capsule) across layouts
 
 ### Changed
 

@@ -145,6 +145,10 @@
 			height: 15px;
 			color: inherit;
 		}
+		.tn-tc {
+			width: 9px;
+			height: 9px;
+		}
 		&:hover {
 			color: var(--t1);
 		}

@@ -457,6 +457,9 @@ pub struct SessionView {
 	pub id:     u64,
 	/// Its name.
 	pub name:   String,
+	/// Its color label (`None`: none).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub color:  Option<crate::session::TabColor>,
 	/// The session shown (by the window that published last).
 	pub shown:  bool,
 	/// Its tabs in order.
@@ -830,6 +833,7 @@ impl Script {
 			.map(|space| SessionView {
 				id:     space.id,
 				name:   space.name.clone(),
+				color:  space.color,
 				shown:  space.id == s.space,
 				tabs:   s
 					.space_tabs(space.id)
@@ -1332,6 +1336,7 @@ impl Script {
 			s.structure.spaces.push(SavedSpace {
 				id:         session,
 				name:       name.to_owned(),
+				color:      None,
 				shared_tab: Some(tab),
 				key:        key.clone(),
 				locked:     false,
@@ -2273,6 +2278,7 @@ impl Script {
 		self.structure.spaces.push(SavedSpace {
 			id,
 			name: String::from(DEFAULT_SPACE),
+			color: None,
 			shared_tab: Some(tab),
 			key: crate::session::webdata::space_key(),
 			locked: false,
@@ -3070,6 +3076,7 @@ impl Structure {
 					.name
 					.clone()
 					.unwrap_or_else(|| String::from(DEFAULT_SPACE)),
+				color:      None,
 				shared_tab: Some(tab.id),
 				key:        crate::session::webdata::space_key(),
 				locked:     false,
@@ -3552,6 +3559,7 @@ mod tests {
 			SavedSpace {
 				id:         1,
 				name:       String::from("work"),
+				color:      None,
 				shared_tab: None,
 				key:        String::new(),
 				locked:     false,
@@ -3563,6 +3571,7 @@ mod tests {
 			SavedSpace {
 				id:         5,
 				name:       String::from("play"),
+				color:      None,
 				shared_tab: None,
 				key:        String::new(),
 				locked:     false,
@@ -4012,6 +4021,7 @@ mod tests {
 		to.spaces.push(SavedSpace {
 			id:         60,
 			name:       String::from("other"),
+			color:      None,
 			shared_tab: None,
 			key:        String::new(),
 			locked:     false,

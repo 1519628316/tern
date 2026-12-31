@@ -349,6 +349,8 @@ struct Space {
 	id:     u64,
 	/// Its name.
 	name:   String,
+	/// Its color label.
+	color:  Option<crate::session::TabColor>,
 	/// It is the current one.
 	on:     bool,
 	/// It is locked (closing its tabs asks first).
@@ -1184,6 +1186,7 @@ fn sheet(app: &Tern) -> Sheet {
 		.map(|sp| Space {
 			id:     sp.id,
 			name:   sp.name.clone(),
+			color:  sp.color,
 			on:     sp.id == s.space,
 			locked: sp.locked,
 			folded: sp.folded,
@@ -1426,11 +1429,12 @@ fn sync_drawer(app: &mut Tern) {
 			for space in &next.spaces, key = space.id {
 				<section class="dw-space" class:on={space.on} class:folded={space.folded}>
 					<div class="dw-sh">
-						<button class="dw-sn tp-press"
+						<button class="dw-sn tp-press" data-tc={space.color.map(crate::session::TabColor::key)}
 							aria-current={if space.on { "true" } else { "false" }}
 							aria-expanded={if space.folded { "false" } else { "true" }}
 							title={if space.folded { tr!("phone.shell.show_its_tabs") } else { tr!("phone.shell.fold_its_tabs") }}
 							on:click={PhoneAction::Fold(space.id)}>
+							<span class="tn-tc" aria-hidden="true"/>
 							<span class="lbl">{space.name.as_str()}</span>
 							<span class="meta">{space.tabs.len()}</span>
 							<span class="dw-chev" aria-hidden="true"><i:chev/></span>

@@ -208,6 +208,8 @@ struct Group {
 	icon:    Option<Icon>,
 	/// Its name.
 	name:    String,
+	/// Its color label (session groups only).
+	color:   Option<TabColor>,
 	/// What its name abbreviates.
 	full:    Option<String>,
 	/// The current session, or the group holding the active tab.
@@ -866,12 +868,16 @@ fn groups(
 					})
 				})
 				.collect();
+			let color = session
+				.and_then(|space| s.space_of(space))
+				.and_then(|sp| sp.color);
 			let keep = query.is_empty() || !rows.is_empty();
 			keep.then(|| Group {
 				folded: query.is_empty() && s.group_folded(&group.key),
 				key: group.key,
 				icon: group.icon,
 				name: group.name,
+				color,
 				full: group.full,
 				current,
 				rows,
@@ -1230,6 +1236,11 @@ fn mount_session(ui: &mut Document, parent: NodeId, group: &Group, space: u64) -
 			&stencil_i18n::tr!("core.vtabs.new_tab_in_this_session"),
 		))
 		.mount(ui, parent);
+	let dot = ui.create(Tag::Span);
+	ui.add_class(dot, "tn-tc");
+	ui.set_attr(dot, "part", "tc");
+	ui.set_attr(dot, "aria-hidden", "true");
+	ui.insert_before(h.head, dot, Some(h.label));
 	ui.set_state(h.root, Mounted(group.key.clone()));
 	ui.attach_component_sheets(h.items, "tn-vt-items", &[tabbar::TABS]);
 	ui.on_action::<NavGroupAction>(h.root, move |doc, action| {
@@ -1273,6 +1284,11 @@ fn patch_entry(ui: &mut Document, root: NodeId, entry: &Entry<'_>) {
 			let h = *ui.component_state::<NavGroup>(root).expect("session group");
 			ui.toggle_class(root, "g-sp-cur", group.current);
 			ui.toggle_class(root, "g-sp", !group.current);
+			match group.color {
+				Some(color) => ui.patch_attr(root, "data-sc-g", color.key()),
+				None => ui.remove_attr(root, "data-sc-g"),
+			}
+			tabbar::color(ui, h.head, group.color);
 			if ui.text_content(h.label) != group.name {
 				ui.set_text(h.label, &group.name);
 			}

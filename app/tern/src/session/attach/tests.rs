@@ -1331,6 +1331,31 @@ fn tab_colors_round_trip_and_older_tabs_read_uncolored() {
 	assert_eq!(tab.color, None);
 }
 
+#[test]
+fn session_colors_round_trip_and_older_sessions_read_uncolored() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut s = attached(dir.path());
+	let first = s.space;
+	let second = s.new_space(Some(String::from("prod")));
+	s.color_space(first, Some(TabColor::Teal));
+	let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+	let back: Structure = serde_json::from_str(&json).expect("structure parses");
+	let colors: Vec<Option<TabColor>> = back.spaces.iter().map(|sp| sp.color).collect();
+	assert_eq!(colors, [Some(TabColor::Teal), None]);
+	assert_eq!(back.spaces[1].id, second);
+
+	// Re-adopting after local state changes restores the persisted colors.
+	s.color_space(first, None);
+	s.color_space(second, Some(TabColor::Red));
+	s.adopt(LOCAL, back, Adopt::Update);
+	assert_eq!(s.space_of(first).and_then(|sp| sp.color), Some(TabColor::Teal));
+	assert_eq!(s.space_of(second).and_then(|sp| sp.color), None);
+
+	let old = r#"{"id":1,"name":"work"}"#;
+	let space: SavedSpace = serde_json::from_str(old).expect("an older session parses");
+	assert_eq!(space.color, None);
+}
+
 /// A tab's resource ceilings outlive the window in its structure (the
 /// daemon's scripts split under them); an unlimited tab writes none, and
 /// older tabs read unlimited.
@@ -2260,6 +2285,7 @@ fn a_window_that_showed_a_remote_session_gets_one_here_only_if_that_host_fails()
 	s.spaces.push(Space {
 		id:         remote,
 		name:       String::from("work"),
+		color:      None,
 		shared_tab: None,
 		key:        String::new(),
 		locked:     false,

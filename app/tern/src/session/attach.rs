@@ -677,6 +677,9 @@ pub struct SavedSpace {
 	pub(crate) id:         u64,
 	/// Name.
 	pub(crate) name:       String,
+	/// Its color label (`Space::color`; older structures have none).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(crate) color:      Option<TabColor>,
 	/// The first tab that inherits the name, absent for independent names.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub(crate) shared_tab: Option<u64>,
@@ -1929,6 +1932,7 @@ impl Session {
 		self.spaces.push(Space {
 			id,
 			name,
+			color: None,
 			shared_tab: None,
 			key: super::webdata::space_key(),
 			locked: false,
@@ -2177,6 +2181,7 @@ impl Session {
 				.map(|s| SavedSpace {
 					id:         native(s.id),
 					name:       s.name.clone(),
+					color:      s.color,
 					shared_tab: s.shared_tab.map(native),
 					key:        s.key.clone(),
 					locked:     s.locked,
@@ -2436,6 +2441,7 @@ impl Session {
 			.map(|x| Space {
 				id:         tag(x.id),
 				name:       x.name,
+				color:      x.color,
 				shared_tab: x.shared_tab.map(tag),
 				key:        if x.key.is_empty() {
 					keys

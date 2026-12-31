@@ -709,6 +709,7 @@ impl Session {
 			spaces: vec![Space {
 				id:         1,
 				name:       String::from(DEFAULT_SPACE),
+				color:      None,
 				shared_tab: None,
 				key:        webdata::space_key(),
 				locked:     false,
@@ -3582,6 +3583,7 @@ impl Session {
 		self.spaces.push(Space {
 			id,
 			name,
+			color: None,
 			shared_tab: None,
 			key: webdata::space_key(),
 			locked: false,
@@ -3824,6 +3826,17 @@ impl Session {
 		}
 		self.tabs[at].name = name.map(str::to_owned);
 		self.touch();
+	}
+
+	/// Labels session `id` with `color` (`None`: back to none).
+	pub fn color_space(&mut self, id: u64, color: Option<TabColor>) {
+		if let Some(space) = self.spaces.iter_mut().find(|s| s.id == id) {
+			if space.color == color {
+				return;
+			}
+			space.color = color;
+			self.touch();
+		}
 	}
 
 	/// Labels tab `id` with `color` (`None`: back to none).

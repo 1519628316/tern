@@ -1366,6 +1366,7 @@ impl Session {
 		self.spaces.push(Space {
 			id,
 			name,
+			color: None,
 			shared_tab: None,
 			key: super::webdata::space_key(),
 			locked: false,
@@ -1415,6 +1416,7 @@ impl Session {
 			self.spaces.push(Space {
 				id:         space,
 				name:       String::from(DEFAULT_SPACE),
+				color:      None,
 				shared_tab: None,
 				key:        super::webdata::space_key(),
 				locked:     false,

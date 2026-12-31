@@ -1071,6 +1071,7 @@ fn panes_move_into_other_sessions_on_their_host_only() {
 	s.spaces.push(Space {
 		id:         remote,
 		name:       String::from("far"),
+		color:      None,
 		shared_tab: None,
 		key:        webdata::space_key(),
 		locked:     false,
@@ -1255,6 +1256,7 @@ fn moving_a_tab_rejects_missing_same_and_cross_host_destinations() {
 	s.spaces.push(Space {
 		id:         remote,
 		name:       String::from("remote"),
+		color:      None,
 		shared_tab: None,
 		key:        webdata::space_key(),
 		locked:     false,

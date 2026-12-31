@@ -237,6 +237,13 @@
 			pointer-events: auto;
 			-stencil-bridge: bridge(--dock top 22px 22px);
 		}
+		&[data-sc] #tabbar .tb-in {
+			background: var(--tn-sc-bar);
+			backdrop-filter: glass(var(--glass-frost), var(--tn-sc-dock-tint));
+			box-shadow:
+				inset 0 0 0 1px var(--tn-sc-edge),
+				var(--dock-shadow);
+		}
 		.tb-in > * {
 			flex: none;
 		}

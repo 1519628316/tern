@@ -597,6 +597,7 @@
 			box-shadow: none;
 		}
 		/* the chosen one: a ring drawn round it */
+		&.on[data-tc]::before,
 		&.on::before {
 			box-shadow:
 				0 0 0 2px var(--bg-3),

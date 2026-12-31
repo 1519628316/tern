@@ -1196,6 +1196,40 @@
    and none is "its own width, at most N": a `min-width` pads short titles
    out to N, a `width` (with `flex-basis: content`) sizes the strip to the
    floors */
+	/* Session color Soft Wash (html[data-sc], themes.css --tn-sc-*):
+	   tints the top bar across Tiles, Studio, Float's glass pill, Rail/vertical
+	   column heads, and auto-hidden drag bands. */
+	html[data-sc]:is(.lay-tiles, .lay-studio) #tabbar,
+	html[data-sc]:is(.lay-rail, .lay-float).tabs-v #tabbar,
+	html[data-sc] #tn-band {
+		background-color: var(--tn-sc-bar);
+		box-shadow: inset 0 -1px 0 var(--tn-sc-edge);
+		transition:
+			background-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+	}
+	/* Rail's default column runs top-to-bottom: wash only its top head band
+	   above the tab list rather than the full height of the column. */
+	html[data-sc].lay-rail.tabs-h #tabbar::before {
+		content: '';
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		height: calc(var(--tn-rail-top) / var(--tn-zoom, 1));
+		pointer-events: none;
+		background-color: var(--tn-sc-bar);
+		box-shadow: inset 0 -1px 0 var(--tn-sc-edge);
+		transition:
+			background-color 0.2s var(--ease),
+			box-shadow 0.2s var(--ease);
+	}
+	html[data-sc].lay-float.tabs-h #tabbar .tb-in:not(.tn-typing),
+	html[data-sc].lay-float.tabs-h #tabbar .tb-in:focus-within {
+		backdrop-filter: glass(var(--glass-frost), var(--tn-sc-glass-tint));
+		background-color: var(--tn-sc-bar);
+	}
+
 	html.lay-tiles {
 		#tabbar {
 			top: 0;

@@ -417,7 +417,8 @@
 				animation: phSheetUp 0.5s var(--ph-spring);
 			}
 			.tn-rename-row,
-			.tn-rename-offer {
+			.tn-rename-offer,
+			.tn-rename-colors {
 				height: var(--tp-row);
 				padding: 0 12px;
 				border-radius: calc(var(--ph-sheet-r) - var(--menu-pad));
