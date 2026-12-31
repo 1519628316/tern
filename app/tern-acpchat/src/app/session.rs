@@ -693,9 +693,8 @@ impl App {
 				_ => false,
 			});
 		}
-		if replayed {
-			self.session.kept = None;
-		}
+		// Any adopted session makes a chat set aside for a load obsolete.
+		self.session.kept = None;
 		if !replayed && self.session.id.as_ref().is_some_and(|old| *old != id) {
 			self.session.observer = None;
 			self.screen.child = None;
