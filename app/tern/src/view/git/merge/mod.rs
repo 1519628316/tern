@@ -75,7 +75,6 @@ enum MergeAction {
 	OpenExternalTool,
 	RequestSave,
 	ConfirmSave(SaveChoice),
-	ConfirmSaveAncestor,
 	DismissPrompt,
 	Confirm(Ask),
 	DismissAsk,

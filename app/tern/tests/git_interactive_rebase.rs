@@ -98,6 +98,7 @@ fn git_interactive_rebase_actions_squash_escape_and_phone_isolation() {
 
 	// Wait until the background RebasePlan job populates the 3 rows.
 	for _ in 0..40 {
+		run(&mut session, "git wait");
 		run(&mut session, "wait 50");
 		if session
 			.app()
@@ -192,8 +193,28 @@ fn git_interactive_rebase_actions_squash_escape_and_phone_isolation() {
 		"rebase panel stays open after closing reword popover"
 	);
 
-	// Second Escape closes the interactive rebase panel completely.
+	// The plan was changed: another Escape keeps it, and only Cancel drops it.
 	run(&mut session, "key Escape");
+	run(&mut session, "wait 50");
+	assert!(
+		!session
+			.app()
+			.ui
+			.query_all(".gb.rebase-open")
+			.expect("panel still open")
+			.is_empty(),
+		"Escape keeps a changed plan"
+	);
+	let cancel = {
+		let ui = &session.app().ui;
+		ui.query_all(".gb-rebase button")
+			.expect("the planner's buttons")
+			.into_iter()
+			.find(|&button| ui.text_content(button).contains("Cancel"))
+			.expect("a Cancel button")
+	};
+	let r = session.app().ui.rect_now(cancel).raw();
+	run(&mut session, &format!("click {} {}", r.x + r.w / 2.0, r.y + r.h / 2.0));
 	run(&mut session, "wait 50");
 	assert!(
 		session
@@ -202,7 +223,7 @@ fn git_interactive_rebase_actions_squash_escape_and_phone_isolation() {
 			.query_all(".gb.rebase-open")
 			.expect("panel closed")
 			.is_empty(),
-		"second Escape closes rebase panel"
+		"Cancel closes the rebase panel"
 	);
 
 	// Phone isolation: re-open Interactive Rebase on desktop, then transition to

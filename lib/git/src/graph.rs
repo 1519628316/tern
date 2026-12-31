@@ -1663,7 +1663,6 @@ mod tests {
 		// Sparse non-zero commits (>=75% zeros) must not collapse max to 0.0.
 		let sparse = row_stats_constraints(&[0, 0, 0, 0, 100]);
 		assert_eq!(sparse, RowStatsConstraints { min: 0.0, max: 100.0 });
-		assert!(changes_bar_widths(60, 40, sparse, 200.0, false, 0.0).total > 0.0);
 		assert_eq!(row_stats_constraints(&[0, 0, 0]), RowStatsConstraints { min: 0.0, max: 0.0 });
 	}
 

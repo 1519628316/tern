@@ -2886,8 +2886,8 @@ mod tests {
 		let after_week = frec.boost("cmd:push", t0 + 7 * 86_400);
 		assert!((after_week - b3 * 0.5).abs() < 1e-6);
 
-		// Frecency elevates a frequently used command under a shared synonym
-		// query.
+		// Among commands found by a shared synonym, a frequently used one comes
+		// first; a command named by the query stays above them.
 		let f = Fixture::new();
 		let mut ctx = f.ctx(None);
 		ctx.now = t0;
@@ -2897,7 +2897,8 @@ mod tests {
 		}
 		let sections = search_with_frecency(&ctx, Scope::Commands, "sync", Some(&frec2));
 		let cmds = &sections[0].hits;
-		assert_eq!(cmds[0].item.action, Action::Push);
+		assert_eq!(cmds[0].item.action, Action::SyncSubmodules);
+		assert_eq!(cmds[1].item.action, Action::Push);
 	}
 
 	#[test]

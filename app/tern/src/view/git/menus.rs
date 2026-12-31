@@ -953,21 +953,20 @@ fn reset_submenu(origin: &Origin, branch: &str, to: &str, is_head: bool) -> Menu
 		let entry = MenuItem::new(label).sub(note).on_click(move |doc| {
 			let (o, to, branch) = (o.clone(), to.clone(), branch.clone());
 			crate::view::defer(doc, move |app| {
-				let op = Op::Reset { to, mode };
 				if mode == ResetMode::Hard {
 					super::dialog::open(app, &o, Form::Confirm {
-						title: tr!(
+						title:  tr!(
 							"git.menus.reset_hard_title",
 							branch = &branch,
 							commit = stencil_git::model::short(&to)
 						),
-						body: String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
+						body:   String::from(tr!("git.menus.every_uncommitted_change_in_the_working")),
 						action: tr!("git.menus.reset_hard_2").into_owned(),
 						danger: true,
-						op,
+						op:     Op::Reset { to, mode },
 					});
 				} else {
-					run(app, &o, op);
+					run(app, &o, Op::Reset { to, mode });
 				}
 			});
 		});

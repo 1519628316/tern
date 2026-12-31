@@ -5179,8 +5179,8 @@ pub mod tests {
 		}
 	}
 
-	/// Test identity and no signing or hooks, whatever the user's global
-	/// config says.
+	/// Test identity, no signing, hooks or line ending conversion, whatever the
+	/// user's global config says.
 	fn configure(root: &Path) {
 		let repo = Repo { root: root.to_path_buf(), config: GitConfig::default() };
 		for (key, value) in [
@@ -5191,6 +5191,7 @@ pub mod tests {
 			("core.hooksPath", "/dev/null"),
 			("pull.rebase", "false"),
 			("fetch.prune", "false"),
+			("core.autocrlf", "false"),
 		] {
 			repo.git(&["config", key, value]).unwrap();
 		}

@@ -2564,6 +2564,44 @@ mod tests {
 		assert_eq!(render(&doc), Err(SaveError::Unencodable));
 	}
 
+	/// A file stored with CRLF keeps it in the index and on disk, whatever
+	/// `core.autocrlf` would do to a newly added one.
+	#[cfg(native)]
+	#[test]
+	fn saving_keeps_stored_crlf_under_any_autocrlf() {
+		use crate::ops::{Op, execute, tests::TempRepo};
+
+		for autocrlf in ["false", "input", "true"] {
+			let t = TempRepo::new();
+			t.write("a.txt", "one\r\nbase\r\n");
+			t.commit("base");
+			t.git(&["checkout", "-q", "-b", "feature"]);
+			t.write("a.txt", "one\r\ntheirs\r\n");
+			t.commit("theirs");
+			t.git(&["checkout", "-q", "main"]);
+			t.write("a.txt", "one\r\nours\r\n");
+			t.commit("ours");
+			t.git(&["config", "core.autocrlf", autocrlf]);
+			assert!(t.repo.git(&["merge", "feature"]).is_err());
+
+			let mut doc = read_conflict(&t.repo, "a.txt").unwrap();
+			assert_eq!((doc.eol, doc.edited), (LineEnding::CrLf, false), "{autocrlf}");
+			doc.conflict_mut(0).unwrap().take_chunk(Diff3Side::Right);
+			execute(&t.repo, &Op::SaveConflictResolution {
+				path:     String::from("a.txt"),
+				content:  doc
+					.render_bytes(SaveChoice::SaveOutput, BinarySelection::None)
+					.unwrap(),
+				stage:    true,
+				expected: doc.stamp.clone(),
+			})
+			.unwrap();
+			let stored = t.repo.git(&["show", ":0:a.txt"]).unwrap();
+			assert_eq!(stored, "one\r\ntheirs\r\n", "{autocrlf}");
+			assert_eq!(t.read("a.txt").as_deref(), Some("one\r\ntheirs\r\n"), "{autocrlf}");
+		}
+	}
+
 	/// A file resolved in another editor is told apart from git's own merge
 	/// output, and changes its stamp.
 	#[cfg(native)]
