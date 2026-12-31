@@ -499,6 +499,9 @@ fn bind(
 			b.pending = None;
 			b.open = false;
 			let mut out = describe(doc, n, &key, &name, ev);
+			if out.value.is_empty() && is_field(doc, n) {
+				out.value = doc.input_value(n).to_owned();
+			}
 			let (burst, active) = (burst.clone(), active.clone());
 			let (events, listener) = (events.clone(), listener.clone());
 			doc.after_layout(n, move |doc| {
