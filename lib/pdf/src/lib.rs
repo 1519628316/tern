@@ -416,6 +416,42 @@ mod tests {
 	}
 
 	#[test]
+	fn recursive_forms_skip_only_the_active_invocation() {
+		let mut pdf = PdfBuilder::new();
+		pdf.add_stream("/Subtype /Form /BBox [0 0 100 100]", b"/Nested Do BT /F 10 Tf (OK) Tj ET");
+		pdf.add_stream("/Subtype /Form /BBox [0 0 100 100]", b"/Outer Do");
+		pdf.add_object(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+		pdf.add_stream("", b"/Outer Do 1 0 0 1 0 40 cm /Outer Do");
+		pdf.add_object(
+			b"<< /Type /Page /Parent 6 0 R /MediaBox [0 0 100 100]
+			/Resources << /XObject << /Outer 1 0 R /Nested 2 0 R >> /Font << /F 3 0 R >> >>
+			/Contents 4 0 R >>",
+		);
+		pdf.add_object(b"<< /Type /Pages /Kids [5 0 R] /Count 1 >>");
+		let root = pdf.add_object(b"<< /Type /Catalog /Pages 6 0 R >>");
+		let doc = get_document(pdf.finish(root, None), DocumentOptions::default()).unwrap();
+		let page = doc.page(0).unwrap();
+		let text = page.text_content_uncached().unwrap();
+		assert_eq!(text.full_text().matches("OK").count(), 2);
+		let (ops, compiled) = page.compile_uncached().unwrap();
+		assert_eq!(compiled.full_text(), text.full_text());
+		assert_eq!(
+			ops.ops
+				.iter()
+				.filter(|op| matches!(op, Op::BeginGroup { .. }))
+				.count(),
+			4
+		);
+		assert_eq!(
+			ops.ops
+				.iter()
+				.filter(|op| matches!(op, Op::EndGroup))
+				.count(),
+			4
+		);
+	}
+
+	#[test]
 	fn text_only_mode_and_compile_uncached_parity() {
 		let mut pdf = PdfBuilder::new();
 

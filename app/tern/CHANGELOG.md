@@ -171,6 +171,7 @@ versions (`src/changelog.rs`).
 - A stylesheet with repeated `&` selectors could freeze Tern while loading
 - Opening a JSON or JSONL table with different keys on every row could run out of memory
 - Rendering a PDF with complex shading or spot colors could freeze or crash Tern
+- Some PDFs could hang when opened or searched because a page kept including the same drawing inside itself
 
 #### omp & agent chats
 
