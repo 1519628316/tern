@@ -2859,7 +2859,9 @@ def _rpc_list_functions(params):
 
     entries = []
     for f in _funcs():
-        if named_only and f.getSymbol().getSource() == SourceType.DEFAULT:
+        # A thunk's own symbol is a default one; it shows its target's name.
+        target = f.getThunkedFunction(True) if named_only and f.isThunk() else f
+        if named_only and target.getSymbol().getSource() == SourceType.DEFAULT:
             continue
         name = str(f.getName())
         demangled = _demangle(name)
