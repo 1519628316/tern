@@ -1,6 +1,6 @@
 //! The sidebar: Rail's own tab bar or the vertical tab list (`vtabs`):
 //! every session's tabs grouped by session, the tab filter at its foot and,
-//! under it in studio, the inbox bell ([`inbox::foot_badge`]).
+//! beside it in studio, the inbox bell ([`inbox::foot_badge`]).
 //!
 //! `#sidebar` shows only with vertical tabs (`html.tabs-v`, `tabs.css`); the
 //! rows and the filter are `vtabs`'s.
@@ -98,8 +98,8 @@ pub fn mount(app: &mut Tern) {
 	)
 	.expect("shell sidebar mount");
 	vtabs::mount_list(app, side);
-	vtabs::mount_filter(app, side);
-	inbox::foot_badge(app, side);
+	let field = vtabs::mount_filter(app, side);
+	inbox::foot_badge(app, field);
 	mount_grip(&mut app.ui, side, "tn-vt-grip", true);
 	let list = vtabs::list(app);
 	app.ui

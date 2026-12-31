@@ -174,6 +174,7 @@ versions (`src/changelog.rs`).
 - Browser automation allowlists now restrict navigation to HTTP and HTTPS and enforce host restrictions on network loads more strictly.
 - A third block in a tab now stacks below the right one and leaves the left one at full height, instead of taking a row across the bottom
 - In many themes, running dots, timers and progress are blue or cyan instead of orange, so they no longer look like warnings
+- With side tabs in Rail and Studio, Restart to update and Send to cloud progress sit above the tab filter, and Studio's bell next to the Settings gear
 
 #### iOS & Android
 
@@ -200,6 +201,7 @@ versions (`src/changelog.rs`).
 
 #### Tabs
 
+- With side tabs in the Float layout, Restart to update and Send to cloud progress ran over the terminal
 - Working tabs have a color of their own, easy to tell from failed or waiting ones, and an agent that finished out of sight keeps a green check until you view it
 - **Show agent activity in tabs** also shows failed agents, says the state when an agent gives no text or step, and covers every block of a split tab
 - The Agents widget and omp's agent tray show working in the same color as tabs
