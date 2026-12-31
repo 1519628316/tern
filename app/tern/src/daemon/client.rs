@@ -1639,7 +1639,7 @@ impl Client {
 			return RestartOutcome::Legacy(self.spawn_terminal(spawn, config, true));
 		}
 		let restart_id = self.shared.subsystems().answers.next_id();
-		let generation = {
+		let (generation, retired) = {
 			let mut panes = self.shared.panes.lock();
 			let generation = panes.pull.generation();
 			panes.pull.invalidate(pane);
@@ -1649,13 +1649,14 @@ impl Client {
 			let state = panes.map.entry(pane).or_default();
 			state.exit = None;
 			state.pending_restart = Some(restart_id);
+			let mut discarded = None;
 			if state.pending.is_some() {
 				state.resync = true;
-				self.shared.discard_inbox(&mut panes, pane);
+				discarded = Some(self.shared.discard_inbox(&mut panes, pane));
 			}
-			panes.checkpoint.take_if(|(of, ..)| *of == pane);
-			generation
+			(generation, (discarded, panes.take_checkpoint(pane)))
 		};
+		drop(retired);
 		self
 			.shared
 			.send_gen(&Request::RestartPane { id: restart_id, spawn }, generation);
@@ -1665,26 +1666,23 @@ impl Client {
 	/// Opens the mirror before sending the start or restart request.
 	fn spawn_terminal(&self, spawn: Spawn, config: Config, restart: bool) -> Terminal {
 		let pane = spawn.pane;
-		let inbox = {
+		let (inbox, retired) = {
 			let mut panes = self.shared.panes.lock();
-			self.shared.discard_inbox(&mut panes, pane);
-			if restart {
-				panes.map.remove(&pane);
-				panes.checkpoint.take_if(|(of, ..)| *of == pane);
-			}
+			let discarded = self.shared.discard_inbox(&mut panes, pane);
+			let replaced = restart.then(|| (panes.map.remove(&pane), panes.take_checkpoint(pane)));
 			let inbox = self.shared.pane_inbox(&mut panes, pane);
 			let state = panes.map.entry(pane).or_default();
-			state.pending = None;
 			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
-			state.cold_inbox = None;
+			let cold = state.cold_inbox.take();
 			state.told = Some((spawn.cols, spawn.rows));
 			state.strayed = false;
 			// The daemon may not send this window the new pane's snapshot.
 			state.kept = spawn.keep_open;
 			panes.pull.spawned(pane);
-			inbox
+			(inbox, (discarded, replaced, cold))
 		};
+		drop(retired);
 		// The daemon's screen takes the config shown now; its values follow.
 		let (surfaces, prompt) = {
 			let looks = &self.shared.session.lock().looks;
@@ -1984,9 +1982,11 @@ impl Client {
 
 	/// Forgets pane `pane` without ending it (another window closed it).
 	pub fn forget(&self, pane: u64) {
-		let mut panes = self.shared.panes.lock();
-		self.shared.discard_inbox(&mut panes, pane);
-		panes.forget(pane);
+		let retired = {
+			let mut panes = self.shared.panes.lock();
+			(self.shared.discard_inbox(&mut panes, pane), panes.forget(pane))
+		};
+		drop(retired);
 	}
 
 	/// What the daemon's prompt engine sent for pane `pane` since the last
@@ -2188,16 +2188,29 @@ impl Client {
 	/// Registers `inbox` to receive [`wire::Reply::Blob`]s for sleeping pane
 	/// `pane` without reinstating a live output inbox.
 	pub fn register_cold_inbox(&self, pane: u64, inbox: &Inbox) {
-		let mut panes = self.shared.panes.lock();
-		panes.pull.replace_cold_screen(pane);
-		panes.map.entry(pane).or_default().cold_inbox = Some(inbox.clone());
+		let previous = {
+			let mut panes = self.shared.panes.lock();
+			panes.pull.replace_cold_screen(pane);
+			panes
+				.map
+				.entry(pane)
+				.or_default()
+				.cold_inbox
+				.replace(inbox.clone())
+		};
+		drop(previous);
 	}
 
 	/// Unregisters sleeping pane `pane`'s cold blob inbox.
 	pub fn unregister_cold_inbox(&self, pane: u64) {
-		if let Some(state) = self.shared.panes.lock().map.get_mut(&pane) {
-			state.cold_inbox = None;
-		}
+		let retired = self
+			.shared
+			.panes
+			.lock()
+			.map
+			.get_mut(&pane)
+			.and_then(|state| state.cold_inbox.take());
+		drop(retired);
 	}
 
 	/// Requests cold chunk `chunk` of `snapshot` as an [`Update::SurfaceChunk`].

@@ -225,6 +225,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - With `TERN_CONFIG_DIR` set, installed agent adapters and chat prompt history now live in that folder too
+### Fixed
+
+- Windows could freeze as a pane went to sleep, closed or failed to start, or as an image arrived in a chat
 
 ## 1.0.8
 

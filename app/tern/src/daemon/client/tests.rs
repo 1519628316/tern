@@ -2269,6 +2269,142 @@ fn restoring_a_window_snapshot_keeps_its_own_output_prompt_and_exit() {
 	assert!(!client.screen_waits(1));
 }
 
+/// Bytes that report, as they are freed, whether the pane lock was free.
+struct FreedProbe {
+	shared: Weak<Shared>,
+	freed:  Sender<bool>,
+}
+
+impl AsRef<[u8]> for FreedProbe {
+	fn as_ref(&self) -> &[u8] {
+		b"x"
+	}
+}
+
+impl Drop for FreedProbe {
+	fn drop(&mut self) {
+		if let Some(shared) = self.shared.upgrade() {
+			let _ = self.freed.send(shared.panes.try_lock().is_some());
+		}
+	}
+}
+
+/// A retired mirror can own a decoded document, a flood of output and a
+/// split checkpoint. The window takes the pane lock every frame, so none
+/// of them may be freed while another thread holds it.
+#[test]
+fn a_retired_mirror_is_freed_after_the_pane_lock() {
+	let hibernated = Reply::Hibernated {
+		pane:             1,
+		snapshot:         17,
+		title:            String::new(),
+		cwd:              String::new(),
+		cols:             20,
+		rows:             4,
+		omp_session_file: None,
+		keep_awake:       false,
+		header:           Bytes::new(),
+		tail_screen:      Bytes::new(),
+		tail_chunks:      0,
+		loaded_chunks:    Vec::new(),
+		wake_error:       None,
+		instance:         0,
+		history_lines:    0,
+	};
+	let failed =
+		Reply::Failed { pane: 1, error: "gone".into(), terminal: true, restart_id: 0 };
+	let spawn = Spawn {
+		pane:      1,
+		cwd:       "/tmp".into(),
+		program:   "/bin/sh".into(),
+		args:      Vec::new(),
+		cols:      20,
+		rows:      4,
+		theme:     None,
+		keep_open: false,
+		prompt:    None,
+		plugin:    None,
+		limits:    None,
+		reopens:   None,
+	};
+	type Retire<'a> = &'a dyn Fn(&Client);
+	let retire: [(&str, usize, Retire<'_>); 5] = [
+		("hibernated", 3, &|client| client.shared.apply(hibernated.clone())),
+		("failed", 3, &|client| client.shared.apply(failed.clone())),
+		("forgotten", 3, &|client| client.forget(1)),
+		("restarted", 3, &|client| {
+			client.restart_pane(spawn.clone(), Config::default());
+		}),
+		// The mirror outlives the connection, its partial checkpoint doesn't.
+		("disconnected", 1, &|client| client.shared.end_pending("lost")),
+	];
+	for (how, count, retire) in retire {
+		let (client, _) = recording(wire::HIBERNATE_LEVEL, None);
+		let (freed, frees) = flume::unbounded();
+		let probe = || {
+			Bytes::from_owner(FreedProbe {
+				shared: Arc::downgrade(&client.shared),
+				freed:  freed.clone(),
+			})
+		};
+		client.shared.apply(Reply::Snapshot {
+			pane:       1,
+			cols:       20,
+			rows:       4,
+			exited:     None,
+			keep_open:  false,
+			screen:     probe(),
+			instance:   0,
+			restart_id: 0,
+		});
+		client
+			.shared
+			.apply(Reply::Output { pane: 1, seq: 1, bytes: probe(), credit: 0 });
+		client
+			.shared
+			.apply(Reply::CheckpointPart { pane: 1, bytes: probe() });
+		assert!(frees.is_empty(), "{how}: the mirror still waits");
+		retire(&client);
+		assert_eq!(frees.drain().collect::<Vec<_>>(), vec![true; count], "{how}");
+	}
+}
+
+/// Queuing a blob copies it, may start its pane's parser and wakes the
+/// window's consumers: the window must not wait for any of that.
+#[test]
+fn a_blob_is_queued_without_the_pane_lock() {
+	let (client, _) = recording(wire::VERSION, None);
+	let inbox = Inbox::new();
+	client.register_cold_inbox(1, &inbox);
+	let link = PaneLink { pane: 1, shared: Arc::clone(&client.shared) };
+	let mut term = Terminal::remote(Screen::new(20, 4), link, &inbox);
+	let (tx, parsed) = flume::unbounded();
+	term.parse_in_background(stencil_thread::Wake::new(move || {
+		let _ = tx.send(());
+	}));
+
+	// Stop the reader where it tells the window, past queuing the blob.
+	let delivery = client.shared.delivery.lock();
+	let shared = Arc::clone(&client.shared);
+	let reader = stencil_thread::Builder::new("test-blob-reader", stencil_thread::Qos::User)
+		.spawn(move || {
+			shared.apply(Reply::Blob {
+				pane:  1,
+				id:    "a".into(),
+				mime:  "image/png".into(),
+				bytes: Bytes::from_static(b"x"),
+			});
+		})
+		.unwrap();
+	let queued = parsed.recv_timeout(Duration::from_secs(2));
+	let free = client.shared.panes.try_lock().is_some();
+	drop(delivery);
+	reader.join().unwrap();
+
+	queued.expect("the parser takes the blob");
+	assert!(free, "the reader held the pane lock while it queued a blob");
+}
+
 #[test]
 fn discarding_a_mirror_returns_its_credit_and_fences_the_old_parser() {
 	let (client, sent) = recording(wire::OUTPUT_CREDIT_LEVEL, None);
