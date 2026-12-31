@@ -1016,15 +1016,6 @@ pub struct Drag {
 	to:      Option<f32>,
 }
 
-/// Cached visible pane list and lookup set shared across [`fit`] and [`tick`].
-#[derive(Default)]
-struct DrawnCache {
-	/// `(session.version, lag_tab)` when `list` and `set` were populated.
-	key:  Option<(u64, Option<u64>)>,
-	list: Vec<u64>,
-	set:  HashSet<u64>,
-}
-
 /// The mounted stage.
 #[derive(Default)]
 pub struct Stage {
@@ -1076,14 +1067,6 @@ pub struct Stage {
 	landed:             bool,
 	/// How many panes each tab shown held at its last sync ([`balance`]).
 	counts:             HashMap<u64, usize>,
-	/// Cached drawn pane list/set reused across [`fit`] and [`tick`].
-	drawn_cache:        DrawnCache,
-	/// Reusable scratch set for alive pane membership in [`sync`].
-	scratch_alive:      HashSet<u64>,
-	/// Reusable scratch buffer for resize plans in [`fit`].
-	scratch_plans:      Vec<(u64, super::surface::Planned, bool)>,
-	/// Reusable scratch buffer for postponed scrollback rewraps in [`fit`].
-	scratch_postponed:  Vec<u64>,
 }
 
 impl Stage {
@@ -2459,25 +2442,6 @@ fn drawn(app: &Tern) -> Vec<u64> {
 	panes
 }
 
-/// Returns the cached visible pane list and lookup set for the current
-/// session version and lagging tab, reusing allocations across [`fit`] and
-/// [`tick`].
-fn take_drawn(app: &mut Tern) -> DrawnCache {
-	let key = (app.session.version, app.stage.lag.as_ref().map(|l| l.tab));
-	let mut cache = std::mem::take(&mut app.stage.drawn_cache);
-	if cache.key != Some(key) {
-		cache.list.clear();
-		if let Some(tab) = shown(app) {
-			cache.list.extend(tab.visible());
-		}
-		cache.list.extend(app.session.summoned().first());
-		cache.set.clear();
-		cache.set.extend(cache.list.iter().copied());
-		cache.key = Some(key);
-	}
-	cache
-}
-
 /// The pane with the keys on the stage: the front summoned pane, else the
 /// shown tab's focused one.
 fn keyed(app: &Tern) -> Option<u64> {
@@ -2926,9 +2890,7 @@ fn sync(app: &mut Tern, change: Change) {
 			app.stage.motion = Some(motion);
 		}
 	}
-	let mut alive_set = std::mem::take(&mut app.stage.scratch_alive);
-	alive_set.clear();
-	alive_set.extend(alive.iter().copied());
+	let alive_set: HashSet<u64> = alive.iter().copied().collect();
 	// A pane whose body another registration takes now retires its old view
 	// before the new one mounts in the same pane below, never both: a
 	// provisional file view once its host binds a more specific block, a
@@ -2966,7 +2928,6 @@ fn sync(app: &mut Tern, change: Change) {
 		}
 		keep
 	});
-	app.stage.scratch_alive = alive_set;
 	// A closed pane's surface views went without unmounting their slots.
 	super::surface_media::keep_panes(app, &alive);
 	for id in alive {
@@ -5104,13 +5065,13 @@ pub fn fit(app: &mut Tern) {
 		resized(app, size);
 	}
 	super::banners::place(app);
-	let drawn_cache = take_drawn(app);
+	let visible = drawn(app);
 	let typed = typed_in(app, keyed(app));
 	let shown = super::surface::Cx::of(app, true);
 	let mut asks = Vec::new();
 	let mut resized = false;
 	let Tern { ui, session, stage, .. } = app;
-	let visible_set = &drawn_cache.set;
+	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	// The cards over the stage take the height it landed at after this fit:
 	// terminals take their sizes in the next.
 	let landed = std::mem::take(&mut stage.landed);
@@ -5120,11 +5081,9 @@ pub fn fit(app: &mut Tern) {
 	let sliding = stage.sliding || landed;
 	let motion = stage.motion.as_ref();
 	let traveling = |id| motion.is_some_and(|m| m.travels.contains_key(&id));
-	let mut plans = std::mem::take(&mut stage.scratch_plans);
-	plans.clear();
+	let mut plans = Vec::new();
 	// Panes whose scrollback rewrap waits for the rearrangement to land.
-	let mut postponed = std::mem::take(&mut stage.scratch_postponed);
-	postponed.clear();
+	let mut postponed = Vec::new();
 	for view in &mut stage.panes {
 		let Some(handle) = view
 			.body
@@ -5259,8 +5218,6 @@ pub fn fit(app: &mut Tern) {
 		view.pace.after_fit(ui, view.root, settled);
 		view.pace.follow(ui, false);
 	}
-	stage.scratch_plans = plans;
-	stage.scratch_postponed = postponed;
 	super::surface::answer(app, asks);
 	if app.stage.warming.is_some() {
 		fit_warm(app, &shown.hidden(super::surface::Hidden::Warm));
@@ -5270,8 +5227,7 @@ pub fn fit(app: &mut Tern) {
 	}
 	super::quicklook::fit(app);
 	super::draft::fit(app);
-	app.stage.mounted.clone().fit(app, &drawn_cache.list);
-	app.stage.drawn_cache = drawn_cache;
+	app.stage.mounted.clone().fit(app, &visible);
 	// The composer as the frame laid it out, for the host's text system.
 	super::composer::publish(app);
 	// Then the typing held while an agent started goes into it.
@@ -5370,7 +5326,8 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	let_go(app);
 	let mut frames = warm(app);
-	let drawn_cache = take_drawn(app);
+	let visible = drawn(app);
+	let visible_set: HashSet<u64> = visible.iter().copied().collect();
 	let focus = keyed(app);
 	let typed = typed_in(app, focus);
 	let window = app.session.window_focused;
@@ -5379,7 +5336,6 @@ pub fn tick(app: &mut Tern) -> bool {
 	let touch = pacing && super::phone::on(app);
 	let mut grid_style = None;
 	let Tern { ui, session, stage, .. } = app;
-	let visible_set = &drawn_cache.set;
 	let tick = stage.ticks;
 	for view in &mut stage.panes {
 		if pacing {
@@ -5482,8 +5438,7 @@ pub fn tick(app: &mut Tern) -> bool {
 	}
 	app.stage.in_tick = false;
 	frames |= super::surface_media::tick(app);
-	frames |= super::file::tick(app, &drawn_cache.list, window);
-	app.stage.drawn_cache = drawn_cache;
+	frames |= super::file::tick(app, &visible, window);
 	frames |= super::sqlite::tick(app, window);
 	frames |= super::notebook::tick(app, window);
 	frames |= super::explorer::tick_all(app, window);
