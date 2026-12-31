@@ -1988,10 +1988,6 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 		stencil_screen::source::force_synthetic();
 		stencil_procs::force_synthetic();
 	}
-	// Windows integrates only when asked: a registration in place is kept
-	// current whatever the setting (Settings shows the registration).
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	let integrate = !headless && (cfg!(windows) || settings.desktop_integration);
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	let recovery = !headless && crate::launch_guard::recovering();
 	#[cfg(target_os = "macos")]
@@ -2067,20 +2063,16 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 			});
 		}
 	}
-	// Desktop housekeeping (account sign-in, updater, crash/report senders,
-	// managed tool managers and desktop integration) starts once the launch
-	// reaches `interactive` so it does not compete with window creation or
-	// frame-1 paint.
-	#[cfg(desktop)]
+	// A desktop window may sign in to a Stencil account (shots, goldens and
+	// `serve` never do).
+	#[cfg(hosts)]
 	if !headless {
-		app.launch.start_services = true;
-	}
-	// A macOS Tern bundle links itself onto the shell's PATH; a packaged
-	// Linux Tern runs wherever its tarball was extracted; a packaged
-	// Windows Tern's updates skip the installer's registration.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if integrate {
-		app.launch.integrate = true;
+		super::account::launch(&mut app);
+		// A desktop window manages omp once the user asks.
+		super::managed::launch(&mut app);
+		// Both start, with the updater, the report senders and the desktop
+		// integration, once the window takes input (`window::start_services`).
+		app.launch.services_due = true;
 	}
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 	if recovery {

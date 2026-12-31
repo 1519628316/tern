@@ -591,8 +591,8 @@ fn leave_pending(app: &Tern) {
 
 /// Starts what one window carries: the updater, the report senders
 /// and the tool managers. The first window of a launch
-/// does once it can be woken, and the window that takes over from it
-/// ([`inherit`]).
+/// does once it takes input (`window::start_services`), and the window that
+/// takes over from it ([`inherit`]).
 #[cfg(desktop)]
 pub(super) fn carry(app: &mut Tern) {
 	use super::services::Capability;
@@ -1310,22 +1310,6 @@ fn lowest_free(taken: &BTreeSet<String>) -> String {
 	}
 }
 
-/// Whether secondary/restored windows may open now: deferred on desktop
-/// until post-interactive startup initializes the process-wide account worker
-/// and service carrier (`app.launch.start_services`).
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-const fn may_open_windows(app: &Tern) -> bool {
-	#[cfg(desktop)]
-	{
-		!app.launch.start_services
-	}
-	#[cfg(not(desktop))]
-	{
-		let _ = app;
-		true
-	}
-}
-
 /// Opens what window `app` queued: the windows the daemon keeps sessions for
 /// that no window shows (the first window, once it attached at launch), then
 /// the one ⌘N asked for.
@@ -1348,9 +1332,7 @@ pub fn sync(app: &mut Tern, host: &mut Host) {
 				}
 			});
 		}
-		if may_open_windows(app) {
-			open_windows(app, host);
-		}
+		open_windows(app, host);
 		// Panes another window handed over open here, in front.
 		let id = slot_of(app);
 		let (handed, opened) = REGISTRY.with_borrow_mut(|r| {
@@ -1484,7 +1466,13 @@ fn open_windows(app: &mut Tern, host: &mut Host) {
 	if app.session.attached() {
 		app.windows.reopens.extend(app.session.take_reopen());
 	}
-	drain_queued_opens(app, |app, key, action| {
+	// They share this window's account ([`super::account::share`]), whose
+	// worker starts with the launch's services.
+	#[cfg(desktop)]
+	if app.launch.services_due {
+		return;
+	}
+	while let Some((key, action)) = next_open(app) {
 		let attach = match action {
 			Open::Restore | Open::Quick => Attach::Restore,
 			_ => Attach::Fresh,
@@ -1493,27 +1481,9 @@ fn open_windows(app: &mut Tern, host: &mut Host) {
 		match Dial::connect(app.session.waker(), key.clone(), attach, DialMode::Join) {
 			Ok(dial) => {
 				app.windows.opening = Some(Opening { key, action, dial });
-				true
+				break;
 			},
-			Err(error) => {
-				refused(app, &key, action, &error);
-				false
-			},
-		}
-	});
-}
-
-/// Drains queued window opens once [`may_open_windows`] permits it, calling
-/// `open` for each queued `(key, action)` and stopping when `open` returns
-/// `true` (an async dial is now in flight).
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-fn drain_queued_opens(app: &mut Tern, mut open: impl FnMut(&mut Tern, String, Open) -> bool) {
-	if !may_open_windows(app) {
-		return;
-	}
-	while let Some((key, action)) = next_open(app) {
-		if open(app, key, action) {
-			break;
+			Err(error) => refused(app, &key, action, &error),
 		}
 	}
 }
@@ -1970,58 +1940,5 @@ mod tests {
 		assert_eq!(lowest_free(&r.keys), "3", "another window still shows 2");
 		r.closed(mirror);
 		assert_eq!(lowest_free(&r.keys), "2");
-	}
-
-	#[cfg(desktop)]
-	#[test]
-	fn queued_window_waits_for_deferred_services_and_opens_on_completion_wake() {
-		use std::time::Duration;
-
-		use stencil_thread::Wake;
-		use stencil_window::Doc;
-
-		let mut app = Tern::new(crate::session::Session::new(
-			crate::settings::Settings::default(),
-			std::env::temp_dir(),
-			true,
-		));
-		let (wake_tx, wake_rx) = flume::bounded(4);
-		Doc::waker(
-			&mut app,
-			Wake::new(move || {
-				let _ = wake_tx.try_send(());
-			}),
-		);
-		while wake_rx.try_recv().is_ok() {}
-
-		// Queue a new window while deferred startup services are pending.
-		app.launch.start_services = true;
-		app.windows.new = true;
-		let mut opened = Vec::new();
-		drain_queued_opens(&mut app, |_, key, action| {
-			opened.push((key, matches!(action, Open::New { .. })));
-			true
-		});
-		assert!(
-			opened.is_empty(),
-			"queued window must wait while deferred services have not started"
-		);
-		assert!(app.windows.new, "queued request must stay pending until services start");
-
-		// Completing deferred services clears the gate and wakes the window
-		// without needing another user input or drawn frame.
-		super::super::window::start_deferred_services_with(&mut app, |_| {});
-		wake_rx
-			.recv_timeout(Duration::from_secs(5))
-			.expect("completing deferred services must wake the window for sync");
-
-		// On the woken sync pass, the queued window opens immediately.
-		drain_queued_opens(&mut app, |_, key, action| {
-			opened.push((key, matches!(action, Open::New { .. })));
-			true
-		});
-		assert_eq!(opened.len(), 1, "queued window must open on the completion wake");
-		assert!(opened[0].1, "opened window must be the queued Open::New request");
-		assert!(!app.windows.new, "queued request must be consumed once opened");
 	}
 }

@@ -84,46 +84,27 @@ const HELP_ITEM: &str = "help.docs";
 /// The Help menu's Open Tern manual item (the book built in).
 const MANUAL_ITEM: &str = "open_manual";
 
-/// Fallback deadline (ms) after a desktop window attaches before deferred
-/// startup housekeeping runs even without a drawn frame (e.g. a launch that
-/// starts hidden or minimized where the compositor pauses frames). Long enough
-/// that `--exit-after-first-frame` exits after frame 1 well before it fires.
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-const POST_INTERACTIVE_FALLBACK_MS: u64 = 1500;
+/// How long a launch's window that draws no frame (hidden, minimized) goes
+/// without its services ([`start_services`]).
+#[cfg(desktop)]
+const SERVICES_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
-/// The window's wake, held until the first frame is up, plus non-frame-1
-/// startup housekeeping deferred until after `interactive`.
+/// What a window holds back until its first frame is up.
 pub struct Launch {
 	/// The wake the session gets after the first frame.
-	wake: Wake,
+	wake:                    Wake,
 	/// Frames begun since the wake arrived, or two once it was handed over.
-	frames: u8,
-	/// Start process-wide account, updater, crash/report and managed-tool
-	/// services after `interactive`.
+	frames:                  u8,
+	/// The window has yet to start its launch's services
+	/// ([`start_services`]).
 	#[cfg(desktop)]
-	pub(super) start_services: bool,
-	/// Start background profiler and macOS limits helper check after
-	/// `interactive`.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	start_background: bool,
-	/// Refresh desktop/CLI integration (`firstrun::integrate`) after
-	/// `interactive`.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	pub(super) integrate: bool,
+	pub(super) services_due: bool,
 	/// The UI clock's 30-second health timer has been armed in this window.
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	health_timer: bool,
-	/// Deadline after which deferred startup runs even if no frame has drawn
-	/// yet (hidden or minimized launch).
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fallback_at: Option<std::time::Instant>,
-	/// Background wake timer armed for `fallback_at`; aborted once deferred
-	/// startup runs or the window drops.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fallback_timer: Option<tokio::task::JoinHandle<()>>,
+	health_timer:            bool,
 	/// Last `system_title_bar` value reflected in the Windows menu bar.
 	#[cfg(windows)]
-	system_title_bar: Option<bool>,
+	system_title_bar:        Option<bool>,
 }
 
 impl Default for Launch {
@@ -132,189 +113,45 @@ impl Default for Launch {
 			wake: Wake::Noop,
 			frames: 2,
 			#[cfg(desktop)]
-			start_services: false,
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			start_background: false,
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			integrate: false,
+			services_due: false,
 			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 			health_timer: false,
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			fallback_at: None,
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			fallback_timer: None,
 			#[cfg(windows)]
 			system_title_bar: None,
 		}
 	}
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-impl Drop for Launch {
-	fn drop(&mut self) {
-		self.disarm_fallback();
-	}
-}
-
-impl Launch {
-	/// Whether any non-health deferred startup hook is waiting (safe to run
-	/// on the hidden/minimized fallback timer).
-	const fn needs_fallback(&self) -> bool {
-		#[cfg(desktop)]
-		if self.start_services {
-			return true;
-		}
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		if self.start_background || self.integrate {
-			return true;
-		}
-		#[cfg(not(native))]
-		let _ = self;
-		false
-	}
-
-	/// Whether the hidden/minimized startup fallback deadline has elapsed at
-	/// `now`.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fn fallback_elapsed(&self, now: std::time::Instant) -> bool {
-		self.fallback_at.is_some_and(|at| now >= at)
-	}
-
-	/// Arms a one-shot fallback timer so hidden or minimized launches run
-	/// deferred startup housekeeping (excluding crash-loop health clearing)
-	/// even when no frame is drawn.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fn arm_fallback(&mut self, bus: &super::services::CapabilityBus, delay: std::time::Duration) {
-		if !self.needs_fallback() || self.fallback_at.is_some() {
-			return;
-		}
-		let deadline = std::time::Instant::now() + delay;
-		self.fallback_at = Some(deadline);
-		let bus = bus.clone();
-		let handle = stencil_os::io(stencil_thread::Qos::User).spawn(async move {
-			tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
-			bus.wake_window();
-		});
-		self.fallback_timer = Some(handle);
-	}
-
-	/// Cancels any armed fallback timer once deferred startup has run.
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	fn disarm_fallback(&mut self) {
-		self.fallback_at = None;
-		if let Some(handle) = self.fallback_timer.take() {
-			handle.abort();
-		}
-	}
-}
-
-/// Starts deferred process-wide services (`app.launch.start_services`) with
-/// `start` and wakes the window so `Doc::sync` -> `windows::sync` opens any
-/// queued/restored sibling windows immediately once account and carrier state
-/// are initialized.
+/// Starts the services of the launch whose window `app` is, once: what its
+/// first window carries ([`super::windows::carry`]) and the desktop
+/// integration.
+///
+/// They wait for the window to take input, so its first frame shares neither
+/// the UI thread nor the disk with them, though no longer than
+/// [`SERVICES_WAIT`]. Returns whether they still wait.
 #[cfg(desktop)]
-pub(super) fn start_deferred_services_with(app: &mut Tern, start: impl FnOnce(&mut Tern)) {
-	if std::mem::take(&mut app.launch.start_services) {
-		start(app);
-		app.wakes.bus.wake_window();
+fn start_services(app: &mut Tern) -> bool {
+	if !app.launch.services_due {
+		return false;
 	}
-}
-
-/// Runs deferred startup hooks once `interactive` is true or (on desktop) the
-/// hidden/minimized fallback deadline has elapsed at `now`. The crash-loop
-/// health timer (`arm_health`) is armed **only** after a real `interactive`
-/// turn so a hidden launch cannot clear its crash-loop record before a frame
-/// presents. Returns whether deferred startup is still waiting.
-fn maybe_run_post_interactive_with(
-	app: &mut Tern,
-	interactive: bool,
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))] pending_health: bool,
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))] now: std::time::Instant,
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))] arm_health: impl FnOnce(&mut Tern),
-	run: impl FnOnce(&mut Tern),
-) -> bool {
+	let waited = app.ui.now >= SERVICES_WAIT.as_secs_f64() * 1000.0;
+	if !waited && !stencil_window::perf::interactive() {
+		return true;
+	}
+	app.launch.services_due = false;
+	super::windows::carry(app);
+	// A macOS Tern bundle links itself onto the shell's PATH; a packaged
+	// Linux Tern runs wherever its tarball was extracted; a packaged Windows
+	// Tern's updates skip the installer's registration. Windows integrates
+	// only when asked: a registration in place is kept current whatever the
+	// setting (Settings shows the registration).
 	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if interactive && !app.launch.health_timer && pending_health {
-		app.launch.health_timer = true;
-		arm_health(app);
-	}
-	if app.launch.needs_fallback() {
-		let ready = interactive || {
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			{
-				app.launch.fallback_elapsed(now)
-			}
-			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-			{
-				false
-			}
-		};
-		if ready {
-			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-			app.launch.disarm_fallback();
-			run(app);
-		}
-	}
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	{
-		app.launch.needs_fallback() || (!app.launch.health_timer && pending_health)
-	}
-	#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-	{
-		app.launch.needs_fallback()
-	}
-}
-
-/// Runs deferred post-interactive startup once the launch has reached
-/// `interactive` or the hidden/minimized fallback deadline has elapsed.
-/// Returns whether deferred startup is still waiting.
-fn maybe_run_post_interactive(app: &mut Tern) -> bool {
-	maybe_run_post_interactive_with(
-		app,
-		stencil_window::perf::interactive(),
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		crate::launch_guard::pending(),
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		std::time::Instant::now(),
-		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-		|app| {
-			app.ui
-				.after_for(app.stage.root(), crate::launch_guard::HEALTHY_MS, |_| {
-					crate::launch_guard::healthy();
-				});
-		},
-		run_post_interactive,
-	)
-}
-
-/// Runs non-frame-1 startup housekeeping once the launch has reached
-/// `interactive` (or the hidden/minimized fallback elapses), so it does not
-/// compete with window creation or frame-1 paint (and
-/// `--exit-after-first-frame` exits before it runs).
-fn run_post_interactive(app: &mut Tern) {
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	app.launch.disarm_fallback();
-	#[cfg(desktop)]
-	start_deferred_services_with(app, |app| {
-		super::account::launch(app);
-		super::managed::launch(app);
-		super::windows::carry(app);
-	});
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if std::mem::take(&mut app.launch.start_background) {
-		#[cfg(target_os = "macos")]
-		crate::limits::refresh_helper();
-		crate::background_profile::start(
-			app.session.settings.background_profiling,
-			&app.session.settings.profile_digest_url,
-		);
-	}
-	#[cfg(any(target_os = "macos", target_os = "linux", windows))]
-	if std::mem::take(&mut app.launch.integrate) {
+	if cfg!(windows) || app.session.settings.desktop_integration {
 		crate::firstrun::integrate(crate::firstrun::Integration::Refresh);
 	}
-	#[cfg(not(native))]
-	let _ = app;
+	// The other windows of the launch open now (`windows::open_windows`).
+	app.wakes.bus.wake_window();
+	false
 }
 
 /// The window: a tab bar holding the traffic lights, over HUD
@@ -2086,11 +1923,21 @@ impl Doc for Tern {
 			stencil_harness::control::add_source(crate::daemon::ctl::PANE.name, lines);
 		}
 		self.session.enable_relaunch();
-		self.launch.start_background = true;
-		self.launch.arm_fallback(
-			&self.wakes.bus,
-			std::time::Duration::from_millis(POST_INTERACTIVE_FALLBACK_MS),
+		#[cfg(target_os = "macos")]
+		crate::limits::refresh_helper();
+		crate::background_profile::start(
+			self.session.settings.background_profiling,
+			&self.session.settings.profile_digest_url,
 		);
+		// A window out of sight gets wakes but no frames.
+		#[cfg(desktop)]
+		if self.launch.services_due {
+			let bus = self.wakes.bus.clone();
+			stencil_os::io(stencil_thread::Qos::User).spawn(async move {
+				tokio::time::sleep(SERVICES_WAIT).await;
+				bus.wake_window();
+			});
+		}
 	}
 
 	fn waker(&mut self, wake: Wake) {
@@ -2106,12 +1953,7 @@ impl Doc for Tern {
 		// canvases, profiles, plugins) and the process views got their wakes
 		// in `services::install`.
 		#[cfg(desktop)]
-		{
-			if !self.launch.start_services {
-				super::windows::carry(self);
-			}
-			super::cloud::attach(self, bus.waker(Capability::Cloud));
-		}
+		super::cloud::attach(self, bus.waker(Capability::Cloud));
 		// A phone has no Stencil account: its reports go without one.
 		#[cfg(all(native, not(desktop)))]
 		crate::report::start(|| None);
@@ -2159,7 +2001,8 @@ impl Doc for Tern {
 	/// Apply receiver effects even while occluded. Screens draw once at tick.
 	fn refresh(&mut self) {
 		self.deliver_services();
-		let _ = maybe_run_post_interactive(self);
+		#[cfg(desktop)]
+		start_services(self);
 	}
 
 	fn host_event(&mut self, host: &mut Host, event: &Event) -> bool {
@@ -2292,9 +2135,7 @@ impl Doc for Tern {
 			super::git::window_focus(self, true);
 			#[cfg(target_os = "macos")]
 			{
-				if !self.launch.start_background {
-					crate::limits::refresh_helper();
-				}
+				crate::limits::refresh_helper();
 				super::permissions::window_focus(self);
 			}
 			self.render();
@@ -2347,7 +2188,24 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
-		let waiting_for_interactive = maybe_run_post_interactive(self);
+		#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+		let waiting_for_interactive = if self.launch.health_timer || !crate::launch_guard::pending() {
+			false
+		} else if stencil_window::perf::interactive() {
+			self.launch.health_timer = true;
+			self
+				.ui
+				.after_for(self.stage.root(), crate::launch_guard::HEALTHY_MS, |_| {
+					crate::launch_guard::healthy();
+				});
+			false
+		} else {
+			true
+		};
+		#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+		let waiting_for_interactive = false;
+		#[cfg(desktop)]
+		let waiting_for_interactive = start_services(self) || waiting_for_interactive;
 		self.stage.reclaim_terms(&mut self.session);
 		self.drain_deferred();
 		// Frames without a host turn (headless sessions) publish here.
@@ -3660,136 +3518,17 @@ mod tests {
 		}
 	}
 
+	#[cfg(desktop)]
 	#[test]
-	fn launch_housekeeping_stays_idle_for_headless_and_survives_waker() {
-		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		assert!(!app.launch.needs_fallback());
-		#[cfg(desktop)]
-		{
-			app.launch.start_services = true;
-			assert!(app.launch.needs_fallback());
-		}
+	fn a_launch_out_of_sight_starts_its_services_without_a_frame() {
+		let settings = Settings { desktop_integration: false, ..Settings::default() };
+		let mut app = Tern::new(Session::new(settings, std::env::temp_dir(), true));
+		app.launch.services_due = true;
 		Doc::waker(&mut app, Wake::Noop);
-		assert_eq!(app.launch.frames, 0);
-		#[cfg(desktop)]
-		assert!(app.launch.start_services, "waker must preserve deferred service startup");
-	}
-
-	#[cfg(desktop)]
-	#[test]
-	fn deferred_service_startup_clears_flag_and_wakes_window_for_sync() {
-		use std::sync::{
-			Arc,
-			atomic::{AtomicUsize, Ordering},
-		};
-		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		let wakes = Arc::new(AtomicUsize::new(0));
-		let count = Arc::clone(&wakes);
-		app.launch.start_services = true;
-		Doc::waker(
-			&mut app,
-			Wake::new(move || {
-				count.fetch_add(1, Ordering::SeqCst);
-			}),
-		);
-		let before = wakes.load(Ordering::SeqCst);
-		let mut started = 0usize;
-		start_deferred_services_with(&mut app, |_| started += 1);
-		assert!(!app.launch.start_services);
-		assert_eq!(started, 1);
-		assert_eq!(
-			wakes.load(Ordering::SeqCst) - before,
-			1,
-			"completing deferred service startup must wake the window for windows::sync"
-		);
-		// Second call is a no-op once cleared.
-		start_deferred_services_with(&mut app, |_| started += 1);
-		assert_eq!(started, 1);
-		assert_eq!(wakes.load(Ordering::SeqCst) - before, 1);
-	}
-
-	#[cfg(desktop)]
-	#[test]
-	fn post_interactive_fallback_runs_services_without_arming_health_timer() {
-		use std::time::{Duration, Instant};
-
-		let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
-		let (wake_tx, wake_rx) = flume::bounded(4);
-		Doc::waker(
-			&mut app,
-			Wake::new(move || {
-				let _ = wake_tx.try_send(());
-			}),
-		);
-		while wake_rx.try_recv().is_ok() {}
-
-		app.launch.start_services = true;
-		app.launch
-			.arm_fallback(&app.wakes.bus, Duration::from_millis(20));
-		let deadline = app.launch.fallback_at.expect("fallback deadline armed");
-
-		// Before the deadline, with `interactive == false`, neither services
-		// nor the crash-loop health timer run.
-		let mut started = 0usize;
-		let mut health_armed = 0usize;
-		let before = deadline
-			.checked_sub(Duration::from_millis(1))
-			.unwrap_or(deadline);
-		if before < deadline {
-			let waiting = maybe_run_post_interactive_with(
-				&mut app,
-				false,
-				true,
-				before,
-				|_| health_armed += 1,
-				|app| {
-					start_deferred_services_with(app, |_| started += 1);
-				},
-			);
-			assert!(waiting, "should still wait before fallback deadline");
-			assert_eq!(started, 0);
-			assert_eq!(health_armed, 0);
-			assert!(app.launch.start_services);
-		}
-
-		// The background timer wakes the window even when no frame is drawn.
-		wake_rx
-			.recv_timeout(Duration::from_secs(5))
-			.expect("fallback timer must wake hidden/minimized window");
-
-		// Once the deadline expires with `interactive == false`, services run
-		// but the crash-loop health timer stays unarmed until a real presented
-		// `interactive` turn.
-		let waiting = maybe_run_post_interactive_with(
-			&mut app,
-			false,
-			true,
-			Instant::now(),
-			|_| health_armed += 1,
-			|app| {
-				start_deferred_services_with(app, |_| started += 1);
-			},
-		);
-		assert!(waiting, "still waiting for interactive turn to arm crash-loop health timer");
-		assert_eq!(started, 1);
-		assert_eq!(health_armed, 0, "hidden-launch fallback must never arm launch-health timer");
-		assert!(!app.launch.start_services);
-		assert!(!app.launch.health_timer);
-		assert!(app.launch.fallback_at.is_none());
-		assert!(app.launch.fallback_timer.is_none());
-
-		// A real `interactive == true` turn arms the health timer once.
-		let waiting = maybe_run_post_interactive_with(
-			&mut app,
-			true,
-			true,
-			Instant::now(),
-			|_| health_armed += 1,
-			|_| started += 1,
-		);
-		assert!(!waiting, "interactive turn completes remaining launch hooks");
-		assert_eq!(started, 1);
-		assert_eq!(health_armed, 1);
-		assert!(app.launch.health_timer);
+		Doc::refresh(&mut app);
+		assert!(app.launch.services_due, "the first frame comes before them");
+		app.ui.now = SERVICES_WAIT.as_secs_f64() * 1000.0;
+		Doc::refresh(&mut app);
+		assert!(!app.launch.services_due, "no frame came");
 	}
 }
