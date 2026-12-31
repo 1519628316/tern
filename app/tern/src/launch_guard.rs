@@ -194,10 +194,12 @@ impl Launch {
 		self.save();
 	}
 
-	/// Starts a record write without making the window wait for disk I/O.
+	/// Starts a record write without making the window wait for disk I/O. Not
+	/// `Utility`, whose I/O is throttled: the record should land before a
+	/// driver crash, and quitting may wait for it.
 	fn queue_save(self: &Arc<Self>) -> Option<JoinHandle<()>> {
 		let launch = Arc::clone(self);
-		match Builder::new("tern-launch-record", Qos::Utility).spawn(move || launch.save()) {
+		match Builder::new("tern-launch-record", Qos::User).spawn(move || launch.save()) {
 			Ok(worker) => Some(worker),
 			Err(error) => {
 				tracing::warn!(%error, "cannot start a window launch record write");
