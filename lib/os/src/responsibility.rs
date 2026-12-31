@@ -443,12 +443,13 @@ mod tests {
 			assert!(marker.exists(), "the child ran the comparison");
 			return;
 		};
-		let parent = libc::pid_t::try_from(std::process::id()).expect("a process id");
 		let mut plain = sleeper(false);
 		let mut own = sleeper(true);
 		let own_pid = libc::pid_t::try_from(own.id()).expect("a process id");
 		let plain_responsible = responsible(plain.id());
 		let own_responsible = responsible(own.id());
+		// This process, unless it runs from a volume `disclaim` leaves alone.
+		let parent = responsible(std::process::id());
 		let _ = plain.kill();
 		let _ = own.kill();
 		let _ = plain.wait();
