@@ -165,8 +165,8 @@ From a shell:
 - `tern remote pair [--addr IP:PORT]...` prints a code that pairs a phone with
   this computer, as **Connect from mobile…** shows it, for a computer without a
   window. Pass `--addr IP:PORT` (up to four times) to advertise explicit direct
-  addresses in order instead of automatic Tailscale/Mesh discovery; relay
-  fallback still applies.
+  addresses in order instead of the ones Tern finds; the relay stays the
+  fallback unless it is [turned off](#using-tern-without-the-relay).
 - `tern remote trust HOST[:PORT] SHA256:…`, on the connecting device, pins
   a host's key as `host-key` printed it.
 - `tern remote hosts`, `tern remote discover` and `tern remote forget
@@ -281,7 +281,8 @@ Devices then connect over a network they are both on: your LAN, or a VPN such
 as Tailscale, WireGuard, ZeroTier or Cloudflare Mesh. A pairing code offers
 the computer's addresses on these, so give the computer an address that does
 not change (a DHCP reservation on your router, or its VPN address): a paired
-phone finds it there.
+phone finds it there. `tern remote pair --addr IP:PORT` offers an address Tern
+does not find itself.
 
 After turning it off, scan a new code (**Connect from mobile…**) on each phone
 already paired, unless the phone already connects over Tailscale, Mesh or

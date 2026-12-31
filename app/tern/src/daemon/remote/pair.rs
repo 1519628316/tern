@@ -777,7 +777,8 @@ struct Args {
 
 /// Parses one explicit `--addr` value: must be a dialable `IP:PORT`
 /// (`192.0.2.10:8376` or `[2001:db8::10]:8376`, with a non-zero port, a
-/// specified canonical IP, and no IPv6 scope id).
+/// specified canonical IP, and no IPv6 scope id). Loopback is none: it
+/// would name the phone itself.
 #[cfg(desktop)]
 fn parse_addr(raw: &str) -> Result<SocketAddr, String> {
 	let bad = || stencil_i18n::tr!("daemon.remote_pair.bad_addr", addr = format!("{raw:?}"));
@@ -786,7 +787,7 @@ fn parse_addr(raw: &str) -> Result<SocketAddr, String> {
 		return Err(bad());
 	}
 	let addr = SocketAddr::new(addr.ip().to_canonical(), addr.port());
-	if addr.port() == 0 || addr.ip().is_unspecified() {
+	if addr.port() == 0 || addr.ip().is_unspecified() || addr.ip().is_loopback() {
 		return Err(bad());
 	}
 	Ok(addr)
@@ -1343,6 +1344,8 @@ mod tests {
 			&["--addr", "0.0.0.0:8376"][..],
 			&["--addr", "[::]:8376"][..],
 			&["--addr", "[::ffff:0.0.0.0]:8376"][..],
+			&["--addr", "127.0.0.1:8376"][..],
+			&["--addr", "[::1]:8376"][..],
 			&["--addr", "[fe80::1%3]:8376"][..],
 			&["--addr", "192.0.2.10:70000"][..],
 			&["--bogus"][..],
