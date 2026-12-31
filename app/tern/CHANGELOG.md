@@ -523,6 +523,12 @@ versions (`src/changelog.rs`).
 
 - Tab completion could insert stray text on the command line in Git Bash or when a phone and computer shared a terminal
 
+### Fixed
+
+#### macOS
+
+- Option+Arrow word navigation, word deletion, and double-click selection now segment CJK text by words instead of jumping across whole CJK runs
+
 ## 1.0.7
 
 ### Changed
