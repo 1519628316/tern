@@ -98,6 +98,9 @@ versions (`src/changelog.rs`).
 #### Git & Review changes
 
 - Staging or unstaging part of a file could clear Git's record of unresolved conflicts in other files
+### Fixed
+
+- Sending large messages from Rust SDK apps or Tern could stall
 
 ## 1.0.8
 
