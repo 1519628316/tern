@@ -77,6 +77,7 @@ versions (`src/changelog.rs`).
 - Widgets can bring their own styles, which don't mix when attached hosts run different versions of a plugin
 - Opening a Chrome trace in the flame graph could crash Tern when many events ended at the same time
 - Drawing a TikZ arc with an enormous sweep could crash Tern; a single arc now accepts up to ten turns
+- Opening a PIZ-compressed OpenEXR image with subsampled channels could crash Tern
 
 #### omp & agent chats
 
