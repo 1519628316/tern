@@ -924,7 +924,7 @@ fn open_pane_menu(
 			);
 		}
 		tools.extend(hibernate_items(app, id));
-		if !chat && !kept {
+		if !chat && app.session.restartable(id) {
 			tools.push(item(Command::Restart));
 		}
 	} else if procs {

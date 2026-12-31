@@ -165,7 +165,7 @@ fn build(app: &mut Tern, page: NodeId, id: u64) {
 		.value(facts.shell)
 		.destructive()
 		.key("restart")
-		.disabled(facts.kept)
+		.disabled(!facts.restarts)
 		.on_click(move |doc| super::defer(doc, move |app| restart(app, id)))
 		.mount(ui, shell);
 }
@@ -265,8 +265,10 @@ struct Facts {
 	/// The shell runs (it has a terminal to clear).
 	live:     bool,
 	/// It shows a lost host's text ([`crate::session::Pane::keeps_text`]),
-	/// with no program to paste into or restart.
+	/// with no program to paste into.
 	kept:     bool,
+	/// Its shell can start again ([`crate::session::Session::restartable`]).
+	restarts: bool,
 	/// The shell marks its commands (OSC 133), so output can be selected
 	/// and folded by command.
 	blocks:   bool,
@@ -292,6 +294,7 @@ impl Facts {
 			text: term.is_some(),
 			live: pane.is_some_and(|p| p.term.is_some()),
 			kept: pane.is_some_and(crate::session::Pane::keeps_text),
+			restarts: app.session.restartable(id),
 			blocks,
 			shell,
 		}

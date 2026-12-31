@@ -171,7 +171,7 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 	};
 	let split = s.tab().is_some_and(|t| t.root.leaves().len() > 1);
 	let parks = Command::ParkPane.available(app);
-	let kept = s.pane(pane).is_some_and(crate::session::Pane::keeps_text);
+	let restartable = s.restartable(pane);
 	let ui = &mut app.ui;
 	phone_sheet::section(ui, page, &tr!("phone.actions.this_pane_2"));
 	let group = phone_sheet::group(ui, page, &tr!("phone.actions.this_pane_2"));
@@ -203,7 +203,7 @@ fn this_pane(app: &mut Tern, page: NodeId) {
 		.icon(Icon::Refresh)
 		.destructive()
 		.key("restart")
-		.disabled(kept)
+		.disabled(!restartable)
 		.on_click(move |doc| crate::view::defer(doc, move |app| term_actions::restart(app, pane)))
 		.mount(ui, group);
 	text_size(app, group);

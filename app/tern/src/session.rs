@@ -3008,17 +3008,20 @@ impl Session {
 		tab
 	}
 
+	/// Whether pane `id` can start a program again ([`Self::restart`]): not on
+	/// a lost host, whose text stays.
+	pub fn restartable(&self, id: u64) -> bool {
+		self.client_of(id).is_some() || !self.pane(id).is_some_and(Pane::keeps_text)
+	}
+
 	/// Restarts pane `id`'s program in its directory.
 	pub fn restart(&mut self, id: u64) {
 		tracing::debug!(id, "pane restart requested");
-		let client = self.client_of(id);
-		let atomic = client.is_some_and(|client| client.hibernates());
-		// Nothing can start on a lost host: its text stays.
-		let lost = client.is_none();
-		let Some(pane) = self
-			.pane_mut(id)
-			.filter(|p| p.body.is_program() && !(lost && p.keeps_text()))
-		else {
+		if !self.restartable(id) {
+			return;
+		}
+		let atomic = self.client_of(id).is_some_and(|client| client.hibernates());
+		let Some(pane) = self.pane_mut(id).filter(|p| p.body.is_program()) else {
 			return;
 		};
 		// An atomic replacement can fail without disturbing the old job.

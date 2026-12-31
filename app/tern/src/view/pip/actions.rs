@@ -416,7 +416,7 @@ pub fn pip_menu(app: &mut Tern, id: u64, invoker: Option<NodeId>, x: f32, y: f32
 			(Command::Paste, !kept),
 			(Command::Find, !chat),
 			(Command::Clear, !chat && !kept),
-			(Command::Restart, !chat && !kept),
+			(Command::Restart, !chat && app.session.restartable(id)),
 		];
 		for (command, _) in commands.into_iter().filter(|&(_, shown)| shown) {
 			items.push(item(
