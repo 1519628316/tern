@@ -35,6 +35,8 @@ const ROOT: &[&str] = &[
 	"inspector_width",
 	"park_pile",
 	"park_pile_size",
+	"quick_summon_width",
+	"quick_summon_height",
 ];
 
 /// Fields of settings sections that are state.

@@ -127,6 +127,11 @@ desktop's keyboard settings. Settings › Keyboard › Quick terminal sets its
 style and whether it hides when it loses focus. **Keep as a tab in the main
 window** ⌘↩ (Ctrl+Alt+Enter) keeps its terminal.
 
+Drag the card's edges to size it; it opens at that size from then on. As
+**Summon** it grows with its output until you drag its top or bottom edge;
+drag it back down to a line and it sizes itself again. If a bar of your own
+covers the top of **Drop**, raise **Distance from the top** to hang it lower.
+
 ## Default shortcuts
 
 Mac chords first, PC chords (Windows and Linux) in parentheses. Settings ›

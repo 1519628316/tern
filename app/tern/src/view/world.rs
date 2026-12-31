@@ -281,6 +281,10 @@ pub enum World {
 	/// and Summon's terminal rows and foot; the window stays the viewport.
 	#[op("quick {style}")]
 	Quick(QuickStyle),
+	/// Drags the staged quick terminal's bottom edge, as Summon, until its
+	/// card is that tall in points ([`super::quick::stage_drag`]).
+	#[op("quick drag {height}")]
+	QuickDrag(f32),
 	/// Needs-attention entries recorded on the focused pane
 	/// ([`super::inbox::Seed`]).
 	#[op(flatten)]
@@ -912,8 +916,19 @@ impl scenario::World for World {
 				super::quick::stage(app, *style);
 				return Ok(Settle::After(SETTLED_MS));
 			},
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			Self::QuickDrag(height) if app.desktop.quick.is_some() => {
+				super::quick::stage_drag(app, *height);
+				return Ok(Settle::After(SETTLED_MS));
+			},
+			#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+			Self::QuickDrag(_) => {
+				return Err(CommandError::Failed(String::from(
+					"no quick terminal here: `quick summon`",
+				)));
+			},
 			#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-			Self::Quick(_) => {
+			Self::Quick(_) | Self::QuickDrag(_) => {
 				return Err(CommandError::Failed(
 					stencil_i18n::tr!("core.world_scenario.quick_no_quick_terminal_here").into_owned(),
 				));

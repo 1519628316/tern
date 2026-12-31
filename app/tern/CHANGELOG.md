@@ -721,6 +721,8 @@ versions (`src/changelog.rs`).
 - Pinch to zoom into slides and drag to pan; switching slides fits the new slide to the view.
 - Connect a language server for any file extension and choose where its workspace starts in `settings.json`.
 - **Parked panes per tab**: Settings › Appearance › Show parked panes can keep each parked pane's card in the tab it was parked from instead of every tab
+- **Resizable Summon**: drag the quick terminal's edges and it reopens at that size; drag it down to a line to have it grow with its output again
+- Hang the quick terminal's Drop card lower, clear of a custom menu bar (Settings › Keyboard › Quick terminal › Distance from the top)
 
 ## 1.0.6
 
