@@ -108,6 +108,7 @@ pub use host::{Host, Proxy};
 pub(crate) use input::MULTI_CLICK;
 use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 use parking_lot::Mutex;
+use stencil_os::device::property;
 
 use crate::{
 	App, AppPhase, DSize, DVec2, DialogResult, Event, PowerEvent, Vec2, WindowOptions,
@@ -116,7 +117,7 @@ use crate::{
 
 /// Whether Android runs in its emulator, by the name of the Vulkan driver.
 pub fn emulator() -> bool {
-	boot::property(c"ro.hardware.vulkan").as_deref() == Some("ranchu")
+	property(c"ro.hardware.vulkan").as_deref() == Some("ranchu")
 }
 
 /// The activity `android_main` received.

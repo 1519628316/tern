@@ -509,7 +509,7 @@ pub struct Shared {
 	#[cfg(feature = "tray")]
 	tray:                    RefCell<Option<TrayIcon>>,
 	/// The window's icons at its DPI.
-	icons:                   WindowIcons,
+	pub(super) icons:        WindowIcons,
 	/// The accessibility adapter and its state.
 	pub a11y:                Accessibility,
 	/// Drag and drop in both directions.
