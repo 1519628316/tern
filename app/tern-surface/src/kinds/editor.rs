@@ -961,10 +961,39 @@ impl Ed {
 		self.predict.clear();
 	}
 
-	fn expire_prediction(&mut self, now: f64) {
-		if self.predict.expired(now) {
+	/// Input of unknown effect went to the program
+	/// ([`editing::Predict::hold`]).
+	fn hold(&mut self) {
+		let (Some(d), false) = (&self.drawn, self.masked()) else {
+			return;
+		};
+		let reported = self.reported;
+		self
+			.predict
+			.hold(|| Echo { text: d.text.clone(), cursor: reported });
+	}
+
+	/// Input that leaves nothing to expect went to the program
+	/// ([`editing::Predict::forwarded`]).
+	fn forwarded(&mut self) {
+		let (Some(d), false) = (&self.drawn, self.masked()) else {
 			self.clear_prediction();
+			return;
+		};
+		if self.predict.has_splices() {
+			self.sel = None;
 		}
+		let reported = self.reported;
+		self
+			.predict
+			.forwarded(|| Echo { text: d.text.clone(), cursor: reported });
+	}
+
+	fn expire_prediction(&mut self, now: f64) {
+		if self.predict.expired(now) && self.predict.has_splices() {
+			self.sel = None;
+		}
+		self.predict.expire(now);
 	}
 
 	/// Maps a caret in the text the program will hold back to its drawing.
@@ -1722,6 +1751,15 @@ fn queue_prefix(text: &str, decor: &[Decor]) -> Option<Range<usize>> {
 	(marked && (text.starts_with("->") || text.starts_with("=>"))).then_some(0..2)
 }
 
+/// Whether `node` is an editor for a prompt written in Markdown: its composer
+/// takes one ([`stencil_term::surface::part::in_markdown_composer`]) and its
+/// draft is not code of its own (`lang`).
+pub fn takes_markdown_prompt(doc: &TermDoc, node: &Node) -> bool {
+	node.kind() == Kind::Editor
+		&& Props(node.props()).str("lang").is_none_or(str::is_empty)
+		&& stencil_term::surface::part::in_markdown_composer(doc, node)
+}
+
 /// Whether this editor requests Markdown drawing, directly or on its container.
 fn in_composer(doc: &TermDoc, node: &Node) -> bool {
 	let mut at = Some(node);
@@ -1755,6 +1793,11 @@ fn edit_plan(
 	let ed = m.get::<Ed>().filter(|ed| !ed.modal)?;
 	let d = ed.drawn.as_ref()?;
 	let flow = ed.text?;
+	// The program breaks the line where its caret is; one planned here on a
+	// caret about to move would land elsewhere.
+	if !local && op == Op::Command(EditCommand::InsertNewline) && ed.predict.unconfirmed(ui.now) {
+		return None;
+	}
 	let (text, cursor) = ed.state(ui.now)?;
 	let current = !ui.styles().dirty && !ui.layout().dirty && d.text == text;
 	let mut goal = ed.goal;
@@ -1961,7 +2004,8 @@ pub fn replay_finished(m: &Mounted) -> bool {
 /// ([`editing::Predict`]), and the typing expected draws at the caret at
 /// once ([`Ed::expected_typing`]). A key of unknown effect leaves it drawn
 /// until the program answers ([`editing::Predict::hold`]); one that sends
-/// the text drops it.
+/// the text drops it. Until then the text and caret are
+/// [`editing::Predict::unconfirmed`].
 pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 	if m.get::<Ed>().is_none() {
 		return false;
@@ -1983,8 +2027,8 @@ pub fn sent(ui: &mut Document, m: &mut Mounted, sent: Sent<'_>) -> bool {
 				ed.expect_edit(next, from, at.cursor, 0);
 			}
 		},
-		Sent::Other => ed.predict.hold(),
-		Sent::Text(_) | Sent::Submit => ed.clear_prediction(),
+		Sent::Other => ed.hold(),
+		Sent::Text(_) | Sent::Submit => ed.forwarded(),
 	}
 	redraw_ahead(ui, m)
 }

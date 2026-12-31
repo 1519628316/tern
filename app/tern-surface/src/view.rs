@@ -2200,6 +2200,9 @@ pub struct Editing {
 	pub focus: Option<String>,
 	/// A waking program's prompt while its host still holds the edit.
 	pub(crate) queued: Option<Box<(String, kinds::editing::Echo)>>,
+	/// Whether the focus takes a prompt written in Markdown
+	/// ([`kinds::editor::takes_markdown_prompt`]).
+	markdown_prompt: bool,
 	/// The focus moved to a node since the last fit, which brings it into
 	/// view ([`reveal_focus`]).
 	focus_moved: bool,

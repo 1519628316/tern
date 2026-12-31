@@ -772,6 +772,9 @@ versions (`src/changelog.rs`).
 
 - Muting a tab from a notification banner, a card that needs you or the Notification Center had no Undo
 - Color, vCPU and RAM were out of line with the other rows of a tab's menu
+#### omp & agent chats
+
+- **Numbered lists continue themselves**: ⇧↩ (Shift+Enter) after `1.` in the composer starts `2.`, and on an empty item ends the list
 
 ## 1.0.6
 

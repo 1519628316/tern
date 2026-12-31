@@ -1771,6 +1771,58 @@ fn a_hibernated_pane_wakes_on_focus_only_after_a_stay() {
 }
 
 #[test]
+fn shift_return_in_a_hibernated_composer_continues_a_numbered_list() {
+	use super::super::composer;
+
+	let Asleep { mut app, pane, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	let shift_return = KeyPress::new(Key::Enter, Modifiers { shift: true, ..Modifiers::default() });
+	assert!(composer::insert(&mut app, "Do:"));
+	assert!(composer::key(&mut app, &shift_return));
+	assert!(composer::insert(&mut app, "1. one"));
+	assert!(composer::key(&mut app, &shift_return));
+	assert_eq!(draft(&app, pane), Some("Do:\n1. one\n2. "));
+	assert!(composer::key(&mut app, &shift_return));
+	assert_eq!(draft(&app, pane), Some("Do:\n1. one\n"));
+
+	// ⌥⏎ breaks the line and no more.
+	let option_return = KeyPress::new(Key::Enter, Modifiers { alt: true, ..Modifiers::default() });
+	assert!(composer::insert(&mut app, "1. two"));
+	assert!(composer::key(&mut app, &option_return));
+	assert_eq!(draft(&app, pane), Some("Do:\n1. one\n1. two\n"));
+}
+
+/// A user's ⇧⏎ keybind runs in a sleeping pane too, leaving its draft alone.
+#[test]
+fn a_shift_return_keybind_runs_over_a_hibernated_composer() {
+	use super::super::{composer, keymap, keys};
+	use crate::settings::Binding;
+
+	let Asleep { mut app, pane, .. } = asleep();
+	app.session.settings.hibernate.wake_on_type = false;
+	assert!(composer::insert(&mut app, "1. one"));
+	let action = Binding::One("new_tab".into());
+	app.session
+		.settings
+		.keybinds
+		.insert("shift+enter".into(), action);
+	let errors = keymap::apply(&app.session.settings, app.plugins.keys());
+	assert!(errors.is_empty(), "{errors:?}");
+	keys::publish(&mut app);
+	let tabs = app.session.tabs.len();
+	app.ui.handle_input(InputEvent::KeyDown {
+		key:      Key::Enter,
+		mods:     Modifiers { shift: true, ..Modifiers::default() },
+		physical: Default::default(),
+		repeat:   false,
+	});
+	app.stage.reclaim_terms(&mut app.session);
+	app.drain_deferred();
+	assert_eq!(app.session.tabs.len(), tabs + 1, "the keybind's action ran");
+	assert_eq!(draft(&app, pane), Some("1. one"));
+}
+
+#[test]
 fn a_whitespace_return_keeps_the_acp_draft_editable_while_waking() {
 	use super::super::composer;
 

@@ -464,6 +464,12 @@ pub(super) fn unbound(press: &KeyPress) -> bool {
 	chords(press).any(|chord| keymap.unbinds(&[chord]))
 }
 
+/// Whether the keymap runs an action for `press` alone where focus is.
+pub(super) fn bound(app: &Tern, press: &KeyPress) -> bool {
+	let keymap = keymap::current();
+	chords(press).any(|chord| keymap.get(&[chord]).iter().any(|a| applies(app, a)))
+}
+
 /// Whether a sequence's last key repeats `action` on its own for
 /// [`REPEAT_MS`] (tmux binds its pane keys `-r`).
 const fn repeats(action: &Action) -> bool {
@@ -1299,8 +1305,8 @@ pub(super) fn refresh(app: &mut Tern) {
 /// turn ([`refresh`]), and before app code dispatches input itself.
 pub(super) fn publish(app: &mut Tern) {
 	let keymap = keymap::current();
-	let here = Here::new(app);
 	let composer = super::composer::Keys::of(app);
+	let here = Here::new(app);
 	// Sized as last time: the set grows without rehashing as it fills.
 	let before = KeyContext::current(&app.ui).map_or(0, |ctx| ctx.applies.len());
 	let mut applies = stencil_hash::HashSet::with_capacity_and_hasher(before, Default::default());
