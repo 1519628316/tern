@@ -1598,6 +1598,16 @@ fn state() -> State {
 			pane(2, false, Some(PromptStyle::Imported)),
 			pane(3, false, Some(PromptStyle::Starship)),
 		],
+		showing:    [(
+			Actor {
+				principal: String::from("SHA256:k phone"),
+				method:    Method::SshKey,
+				user:      String::from("me"),
+			},
+			Showing { space: 2, active: Some(22), recent: vec![(1, 11), (2, 22)] },
+		)]
+		.into_iter()
+		.collect(),
 	}
 }
 
@@ -1778,6 +1788,7 @@ fn a_state_file_a_build_before_the_log_wrote_reads() {
 		theme:      Theme::default(),
 		surfaces:   None,
 		panes:      Vec::new(),
+		showing:    HashMap::default(),
 	};
 	assert_eq!(State::decode(&tds8(&bare)), Ok(bare));
 	assert_eq!(State::decode(b"TDS6\0\0\0\0"), Err(DecodeError::Malformed));
@@ -1977,8 +1988,10 @@ impl V7 {
 #[test]
 fn a_state_file_of_the_previous_encoding_still_reads() {
 	// That encoding predates plugin panes, ACP chats, tab limits,
-	// `--restore` and the commands shells ran or that were cut off.
+	// `--restore`, the commands shells ran or that were cut off, and what
+	// phones showed.
 	let mut state = state();
+	state.showing.clear();
 	for pane in &mut state.panes {
 		pane.plugin = None;
 		pane.acp_session = None;

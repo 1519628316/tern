@@ -138,6 +138,7 @@ versions (`src/changelog.rs`).
 
 #### iOS & Android
 
+- Reopening Tern on a phone could show the computer's session instead of the one you left, after the computer's Tern restarted or `tern focus` ran there
 - Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
 
 ## 1.0.7

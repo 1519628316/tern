@@ -83,7 +83,10 @@ use stencil_os::user::Env;
 use stencil_term::{Config, Prompt, Screen, SurfaceEnv, Theme};
 
 use self::file::Log;
-use super::wire::{PaneState, ResumeRecord, State};
+use super::{
+	identity::Actor,
+	wire::{PaneState, ResumeRecord, Showing, State},
+};
 pub use crate::session::shell_events::parse_omp_session as session_file;
 #[cfg(doc)]
 use crate::session::shell_events::{ACP_SESSION_VAR, OMP_SESSION_VAR, command_was_quit as quit};
@@ -1346,6 +1349,8 @@ pub(super) struct StateDelta {
 	pub(super) surfaces:    Option<SurfaceEnv>,
 	/// Live non-shadow pane ids in deterministic order.
 	pub(super) live_ids:    Vec<u64>,
+	/// What each device's window showing every window showed last.
+	pub(super) showing:     HashMap<Actor, Showing>,
 	/// Snapshots only for panes whose state changed since the last save.
 	pub(super) dirty_panes: Vec<PaneState>,
 }
@@ -1389,6 +1394,7 @@ struct StateMeta {
 	layouts:    BTreeMap<String, String>,
 	theme:      Theme,
 	surfaces:   Option<SurfaceEnv>,
+	showing:    HashMap<Actor, Showing>,
 	live_ids:   Vec<u64>,
 }
 
@@ -1462,6 +1468,7 @@ impl Assembler {
 					layouts: state.layouts,
 					theme: state.theme,
 					surfaces: state.surfaces,
+					showing: state.showing,
 					live_ids,
 				}
 			},
@@ -1482,6 +1489,7 @@ impl Assembler {
 					layouts:    delta.layouts,
 					theme:      delta.theme,
 					surfaces:   delta.surfaces,
+					showing:    delta.showing,
 					live_ids:   delta.live_ids,
 				}
 			},
@@ -1501,6 +1509,7 @@ impl Assembler {
 			theme: meta.theme,
 			surfaces: meta.surfaces,
 			panes,
+			showing: meta.showing.clone(),
 		}
 	}
 
@@ -2890,6 +2899,7 @@ mod tests {
 			theme:      stencil_term::Theme::default(),
 			surfaces:   None,
 			panes:      vec![pane(1, 20_000), pane(2, 50)],
+			showing:    HashMap::default(),
 		};
 		let all = lines(&state.panes[0]);
 		let small = state.panes[1].history.clone();
@@ -2950,6 +2960,7 @@ mod tests {
 			layouts:     layout(r#"{"v":1}"#),
 			theme:       Theme::default(),
 			surfaces:    None,
+			showing:     HashMap::default(),
 			live_ids:    vec![1, 2],
 			dirty_panes: Vec::new(),
 		}));
@@ -2972,6 +2983,7 @@ mod tests {
 			layouts:     layout(r#"{"v":2}"#),
 			theme:       Theme::default(),
 			surfaces:    None,
+			showing:     HashMap::default(),
 			live_ids:    vec![1, 2],
 			dirty_panes: vec![p1_next],
 		}));
@@ -2980,6 +2992,7 @@ mod tests {
 			layouts:     layout(r#"{"v":3}"#),
 			theme:       Theme::default(),
 			surfaces:    None,
+			showing:     HashMap::default(),
 			live_ids:    vec![1, 2],
 			dirty_panes: vec![p2_next],
 		}));
@@ -2998,6 +3011,7 @@ mod tests {
 			layouts:     layout(r#"{"v":4}"#),
 			theme:       Theme::default(),
 			surfaces:    None,
+			showing:     HashMap::default(),
 			live_ids:    vec![2],
 			dirty_panes: Vec::new(),
 		}));
@@ -3016,6 +3030,7 @@ mod tests {
 			theme:      Theme::default(),
 			surfaces:   None,
 			panes:      Vec::new(),
+			showing:    HashMap::default(),
 		}));
 		let cleared = assembler.manifest(&meta);
 		assert!(cleared.layouts.is_empty());
@@ -3041,6 +3056,7 @@ mod tests {
 				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":1}"#))]),
 				theme:       Theme::default(),
 				surfaces:    None,
+				showing:     HashMap::default(),
 				live_ids:    vec![1, 2],
 				dirty_panes: Vec::new(),
 			},
@@ -3056,6 +3072,7 @@ mod tests {
 				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":2}"#))]),
 				theme:       Theme::default(),
 				surfaces:    None,
+				showing:     HashMap::default(),
 				live_ids:    vec![1, 2],
 				dirty_panes: vec![p1],
 			},
@@ -3067,6 +3084,7 @@ mod tests {
 				layouts:     BTreeMap::from([(String::new(), String::from(r#"{"step":3}"#))]),
 				theme:       Theme::default(),
 				surfaces:    None,
+				showing:     HashMap::default(),
 				live_ids:    vec![1, 3],
 				dirty_panes: vec![p3],
 			},
@@ -3113,6 +3131,7 @@ mod tests {
 				theme:      Theme::default(),
 				surfaces:   None,
 				panes:      Vec::new(),
+				showing:    HashMap::default(),
 			},
 			vec![snap.clone()],
 		));
