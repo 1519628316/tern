@@ -622,6 +622,13 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - The cursor takes the color a program or shell sets for it, and keeps it when a window reattaches
+### Fixed
+
+- In narrow panes, omp's `/git` view had no room for the changed files
+
+#### iOS & Android
+
+- The changed files in omp's `/git` view were hidden behind the commit box and could not be scrolled, and its toolbar buttons overlapped
 
 ## 1.0.6
 
