@@ -1706,7 +1706,7 @@ fn grid_holds(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
 /// `TermPolicy::take_text`: text typed or committed into the grid that is
 /// not the program's: dropped while a chat's web page has the keyboard,
 /// one character the extra keys hold modifiers for, or the composer's.
-fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
+fn grid_text(doc: &mut Document, root: NodeId, text: &str) -> bool {
 	let Some(ctx) = keys::KeyContext::current(doc) else {
 		return false;
 	};
@@ -1723,9 +1723,19 @@ fn grid_text(doc: &mut Document, _: NodeId, text: &str) -> bool {
 		return true;
 	}
 	if ctx.composer_inserts() {
+		let Some(&GridOwner { id, .. }) = doc.state::<GridOwner>(root) else {
+			return false;
+		};
 		let text = text.to_owned();
 		defer(doc, move |app| {
-			composer::insert(app, &text);
+			// Over a picker's selected query the edit only clears it: the
+			// text itself is still the program's.
+			if !composer::insert(app, &text) {
+				grid_sending(app, id, Sending::Text(&text));
+				if let Some(term) = app.session.pane_mut(id).and_then(|p| p.term.as_mut()) {
+					term.write(text.as_bytes());
+				}
+			}
 		});
 		return true;
 	}
