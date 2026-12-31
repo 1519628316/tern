@@ -316,7 +316,11 @@ pub(crate) fn handle_keydown(
 		return false;
 	}
 	let Some(stroke) = key_press_to_vim(press) else {
-		mapping::interrupt(ui, root);
+		// Shift goes down on its own before the key it changes, which may be
+		// the next one of a mapping.
+		if !matches!(press.key, Key::Other(code) if code.is_modifier()) {
+			mapping::interrupt(ui, root);
+		}
 		return false;
 	};
 	// A new physical key supersedes a put that hasn't landed. In particular,

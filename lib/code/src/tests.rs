@@ -2697,6 +2697,31 @@ fn vimrc_longest_match_wins_and_a_shorter_match_runs_on_timeout() {
 	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 0);
 }
 
+#[test]
+fn vimrc_mappings_survive_the_shift_press_before_a_capital() {
+	use stencil_ui::{Code, Key, Modifiers};
+
+	let mut app = vim_editor("abcd", "nnoremap mM $");
+	vim_keys(&mut app, "m");
+	app.ui.handle_input(InputEvent::KeyDown {
+		key:      Key::Other(Code::ShiftLeft),
+		mods:     Modifiers { shift: true, ..Default::default() },
+		repeat:   false,
+		physical: Default::default(),
+	});
+	vim_keys(&mut app, "M");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 3);
+}
+
+#[test]
+fn vimrc_a_mapped_zero_still_extends_a_count() {
+	let mut app = vim_editor("  abcdefghijkl", "nnoremap 0 ^");
+	vim_keys(&mut app, "10l");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 10);
+	vim_keys(&mut app, "0");
+	assert_eq!(app.code.view(&app.ui).unwrap().primary_head(), 2);
+}
+
 /// Hold requests until the test chooses to answer them, if ever.
 fn vim_clipboard(app: &mut App) -> Rc<RefCell<Vec<crate::vim::ClipboardRead>>> {
 	let requests = Rc::new(RefCell::new(Vec::new()));

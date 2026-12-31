@@ -610,10 +610,13 @@ impl VimState {
 	}
 
 	/// Literal arguments to a command and the key that ends a recording
-	/// must reach Vim without being remapped.
+	/// must reach Vim without being remapped, and so must a `0` that extends
+	/// a count.
 	#[must_use]
 	pub fn can_map(&self, stroke: KeyStroke) -> bool {
-		self.prefix.is_none() && !self.stops_recording(stroke)
+		self.prefix.is_none()
+			&& !self.stops_recording(stroke)
+			&& !(self.count.is_some() && stroke.plain_char() == Some('0'))
 	}
 
 	fn stops_recording(&self, stroke: KeyStroke) -> bool {
