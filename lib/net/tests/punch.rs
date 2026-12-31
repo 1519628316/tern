@@ -278,7 +278,7 @@ async fn easy_and_hard_port_guess_connects_directly() {
 	let relay = LoopbackRelay::start().await.expect("a v3 relay");
 	for (a_nat, b_nat) in [(Nat::Hard, Nat::Easy), (Nat::Easy, Nat::Hard)] {
 		let guess = |nat, defaults| PunchConfig {
-			stun_servers: Some(vec![stun_addr]),
+			stun_servers: Some(vec![stun_addr.into()]),
 			allow_relay_fallback: false,
 			tier2_delay: Duration::from_millis(50),
 			port_guess_sockets: 8,
@@ -386,7 +386,7 @@ async fn relayed_connection_moves_to_guessed_direct_path() {
 	let relay = LoopbackRelay::start().await.expect("a v3 relay");
 	for (a_nat, b_nat) in [(Nat::Hard, Nat::Easy), (Nat::Easy, Nat::Hard)] {
 		let cfg = |nat, defaults| PunchConfig {
-			stun_servers: Some(vec![stun_addr]),
+			stun_servers: Some(vec![stun_addr.into()]),
 			allow_relay_fallback: true,
 			tier2_delay: Duration::from_millis(300),
 			tier3_delay: Duration::ZERO,
@@ -500,7 +500,7 @@ async fn failed_background_port_guess_leaves_relayed_connection_running_and_clea
 	// Host advertises port guessing but takes no guess slot, simulating an
 	// old host whose attempt already ended or a blocked path.
 	let b = node(&relay, key(), LOOPBACK, Candidates::Interfaces, PunchConfig {
-		stun_servers: Some(vec![stun_addr]),
+		stun_servers: Some(vec![stun_addr.into()]),
 		max_concurrent_port_guess: 0,
 		port_guess_sockets: 8,
 		force_nat: Some(Nat::Easy),
@@ -509,7 +509,7 @@ async fn failed_background_port_guess_leaves_relayed_connection_running_and_clea
 	serve(&b);
 
 	let client_cfg = || PunchConfig {
-		stun_servers: Some(vec![stun_addr]),
+		stun_servers: Some(vec![stun_addr.into()]),
 		allow_relay_fallback: true,
 		max_concurrent_port_guess: 1,
 		tier2_delay: Duration::from_millis(50),

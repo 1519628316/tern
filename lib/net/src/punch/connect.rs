@@ -36,7 +36,7 @@ use super::{
 	seal::{self, EphemeralKey, KnockKey, SealError},
 	types::{
 		HostInfo, Method, MethodOutcome, Nat, Offer, ProbeReport, PunchConfig, PunchError,
-		RouterMapping, WireSignal,
+		RouterMapping, StunServer, WireSignal,
 	},
 };
 use crate::{
@@ -198,7 +198,7 @@ pub fn bind(
 	server: Option<noq::ServerConfig>,
 	relaying: Option<Relaying>,
 	candidates: Candidates,
-	punch: PunchConfig,
+	mut punch: PunchConfig,
 ) -> io::Result<Bound> {
 	let local = socket.local_addr()?;
 	let link = relaying
@@ -231,6 +231,8 @@ pub fn bind(
 		ready: watch::channel(false).0,
 		refresh: watch::channel(0).0,
 		map_wake: Notify::new(),
+		stun_servers: RwLock::new(punch.stun_servers.take()),
+		runtime: tokio::runtime::Handle::current(),
 		extra,
 		direct: direct.clone(),
 		pending: Mutex::default(),
@@ -273,14 +275,7 @@ impl Puncher {
 	/// dispatcher, as `shared` calls for.
 	fn start(shared: Shared) -> Self {
 		let shared = Arc::new(shared);
-		let local = shared.udp.local_addr();
 		let mut tasks = Vec::with_capacity(3);
-		if stuns(&shared.candidates, &shared.config, local) {
-			let shared = Arc::clone(&shared);
-			tasks.push(tokio::spawn(async move { shared.discover().await }).abort_handle());
-		} else {
-			shared.ready.send_replace(true);
-		}
 		if let Some(link) = shared.link.clone() {
 			let shared = Arc::clone(&shared);
 			tasks.push(tokio::spawn(async move { shared.dispatch(&link).await }).abort_handle());
@@ -288,15 +283,41 @@ impl Puncher {
 		let puncher = Self {
 			shared,
 			tasks: Arc::new(Tasks(Mutex::new(TaskState {
-				handles:         tasks,
-				stopped:         false,
-				portmap_started: false,
+				handles:           tasks,
+				stopped:           false,
+				discovery_started: false,
+				portmap_started:   false,
 			}))),
 		};
+		puncher.start_discovery();
 		if puncher.shared.serving {
 			puncher.start_portmap();
 		}
 		puncher
+	}
+
+	/// Starts discovery, once, when there are STUN servers to ask; without
+	/// any, the interfaces' addresses are all a dial could wait for.
+	fn start_discovery(&self) {
+		let shared = &self.shared;
+		let asks =
+			stuns(&shared.candidates, shared.stun_servers.read().as_deref(), shared.udp.local_addr());
+		if !asks {
+			shared.found_addresses();
+			return;
+		}
+		let mut state = self.tasks.0.lock();
+		if state.stopped || state.discovery_started {
+			return;
+		}
+		state.discovery_started = true;
+		let discovering = Arc::clone(shared);
+		state.handles.push(
+			shared
+				.runtime
+				.spawn(async move { discovering.discover().await })
+				.abort_handle(),
+		);
 	}
 
 	/// Starts the router-mapping loop once when configured and eligible.
@@ -446,6 +467,21 @@ impl Puncher {
 		self.shared.udp.sidecar_count()
 	}
 
+	/// Asks `servers` for this host's public address from now on: the
+	/// built-in ones for `None`, nobody for an empty list, which also
+	/// forgets the address they told. Callable from any thread.
+	pub fn set_stun_servers(&self, servers: Option<Vec<StunServer>>) {
+		{
+			let mut current = self.shared.stun_servers.write();
+			if *current == servers {
+				return;
+			}
+			*current = servers;
+		}
+		self.start_discovery();
+		self.refresh();
+	}
+
 	/// Stops discovery, router mapping and answering knocks.
 	pub fn stop(&self) {
 		self.tasks.abort();
@@ -454,9 +490,10 @@ impl Puncher {
 
 /// Background task handles and lifecycle state for a [`Puncher`].
 struct TaskState {
-	handles:         Vec<AbortHandle>,
-	stopped:         bool,
-	portmap_started: bool,
+	handles:           Vec<AbortHandle>,
+	stopped:           bool,
+	discovery_started: bool,
+	portmap_started:   bool,
 }
 
 /// The background tasks of a [`Puncher`], aborted with its last clone.
@@ -503,6 +540,11 @@ struct Shared {
 	refresh:         watch::Sender<u64>,
 	/// Wakes router mapping on a refresh or gateway/LAN change.
 	map_wake:        Notify,
+	/// The STUN servers to ask ([`Puncher::set_stun_servers`]); the
+	/// configuration's are moved here.
+	stun_servers:    RwLock<Option<Vec<StunServer>>>,
+	/// Where the engine's tasks run.
+	runtime:         tokio::runtime::Handle,
 	/// External addresses for [`Direct`]'s candidates.
 	extra:           Arc<RwLock<Vec<SocketAddr>>>,
 	/// Direct-path coordinator notified when external candidates change.
@@ -730,25 +772,39 @@ impl Shared {
 	async fn discover(&self) {
 		let mut refresh = self.refresh.subscribe();
 		let mut servers: Vec<SocketAddr> = Vec::new();
+		let mut asked: Option<Vec<StunServer>> = None;
 		let mut failures: usize = 0;
 		loop {
 			let _ = *refresh.borrow_and_update();
+			let custom = self.stun_servers.read().clone();
+			let off = custom.as_ref().is_some_and(Vec::is_empty);
+			if custom != asked {
+				// No more keepalives to servers that are not wanted.
+				servers.clear();
+				failures = 0;
+				asked = custom;
+			}
 			let local_before = discover::local_host_info();
-			let previous = self.host.read().clone();
-			if !same_network(&previous, &local_before) {
-				let (cleared, _) =
-					merge_discovery(&previous, local_before.clone(), &[], self.config.force_nat);
+			let same = same_network(&self.host.read(), &local_before);
+			if off || !same {
+				let (cleared, _) = merge_discovery(
+					&HostInfo::default(),
+					local_before.clone(),
+					&[],
+					self.config.force_nat,
+				);
 				self.set_host(cleared);
 				failures = 0;
 				servers.clear();
 			}
 
-			let custom = self.config.stun_servers.as_deref();
-			let mut sightings = discover::reflect_default(&self.udp, custom, STUN_TIMEOUT).await;
+			let mut sightings =
+				discover::reflect_default(&self.udp, asked.as_deref(), STUN_TIMEOUT).await;
 			let local = discover::local_host_info();
 			// The network changed under the round: its answers may name an
-			// address of the old one, so it counts as unanswered.
-			if !same_network(&local_before, &local) {
+			// address of the old one, so it counts as unanswered. So does one
+			// whose servers are no longer the ones to ask.
+			if !same_network(&local_before, &local) || *self.stun_servers.read() != asked {
 				sightings.clear();
 			}
 			let last_local = LocalInterfaces::of(&local);
@@ -757,13 +813,13 @@ impl Shared {
 			let (info, answered) =
 				merge_discovery(&previous, local, &sightings, self.config.force_nat);
 			self.set_host(info);
-			self
-				.ready
-				.send_if_modified(|ready| !std::mem::replace(ready, true));
+			self.found_addresses();
 
 			if answered {
 				failures = 0;
 				servers = sightings.into_iter().map(|(server, _)| server).collect();
+			} else if off {
+				failures = 0;
 			} else if network_changed {
 				failures = 1;
 				servers.clear();
@@ -803,6 +859,13 @@ impl Shared {
 				}
 			}
 		}
+	}
+
+	/// Tells dials the first discovery is done; it stays so.
+	fn found_addresses(&self) {
+		self
+			.ready
+			.send_if_modified(|ready| !std::mem::replace(ready, true));
 	}
 
 	/// Keeps a router mapping for the socket, renewing it and mapping
@@ -1769,11 +1832,9 @@ fn initial_host(candidates: &Candidates, config: &PunchConfig) -> HostInfo {
 ///
 /// Only interface candidates do; the built-in servers are not asked from
 /// loopback, and an empty list disables STUN.
-fn stuns(candidates: &Candidates, config: &PunchConfig, local: SocketAddr) -> bool {
+fn stuns(candidates: &Candidates, servers: Option<&[StunServer]>, local: SocketAddr) -> bool {
 	*candidates == Candidates::Interfaces
-		&& config
-			.stun_servers
-			.as_deref()
+		&& servers
 			.map_or_else(|| !local.ip().to_canonical().is_loopback(), |servers| !servers.is_empty())
 }
 
@@ -2809,7 +2870,7 @@ mod tests {
 			None,
 			Candidates::Interfaces,
 			PunchConfig {
-				stun_servers: Some(vec![stun_addr]),
+				stun_servers: Some(vec![stun_addr.into()]),
 				portmap: false,
 				..PunchConfig::for_client()
 			},
@@ -2858,6 +2919,59 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn stun_servers_change_live_and_off_forgets_the_address() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		let seen = addr("198.51.100.1:5000");
+		let reply = Arc::new(Mutex::new(Some(seen)));
+		let rounds = Arc::new(AtomicUsize::new(0));
+		let (stun_addr, stun_task) = fake_stun(reply, Arc::clone(&rounds)).await;
+		let bound = punch::bind(
+			std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("udp"),
+			noq::EndpointConfig::default(),
+			None,
+			None,
+			Candidates::Interfaces,
+			PunchConfig {
+				stun_servers: Some(Vec::new()),
+				portmap: false,
+				..PunchConfig::for_client()
+			},
+		)
+		.expect("bind");
+		let told = |want: Option<SocketAddr>| {
+			let punch = bound.punch.clone();
+			tokio::time::timeout(Duration::from_secs(5), async move {
+				while punch.host_info().reflexive_v4 != want {
+					sleep(Duration::from_millis(10)).await;
+				}
+			})
+		};
+
+		// Off from the start: nobody asked. Turned on from a thread outside
+		// the runtime, as a settings change is.
+		assert_eq!(bound.punch.host_info().reflexive_v4, None);
+		let punch = bound.punch.clone();
+		std::thread::scope(|scope| {
+			stencil_thread::Builder::new("settings", stencil_thread::Qos::User)
+				.spawn_scoped(scope, || punch.set_stun_servers(Some(vec![stun_addr.into()])))
+				.expect("a thread");
+		});
+		told(Some(seen)).await.expect("asked once turned on");
+
+		bound.punch.set_stun_servers(Some(Vec::new()));
+		told(None).await.expect("forgotten once turned off");
+		let asked = rounds.load(Ordering::SeqCst);
+		bound.punch.refresh();
+		sleep(REFRESH_FLOOR + Duration::from_millis(300)).await;
+		assert_eq!(rounds.load(Ordering::SeqCst), asked, "asked while off");
+		assert_eq!(bound.punch.host_info().reflexive_v4, None);
+
+		bound.punch.stop();
+		stun_task.abort();
+	}
+
+	#[tokio::test]
 	async fn refresh_triggers_round_and_coalesces_bursts() {
 		use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2874,7 +2988,7 @@ mod tests {
 			None,
 			Candidates::Interfaces,
 			PunchConfig {
-				stun_servers: Some(vec![stun_addr]),
+				stun_servers: Some(vec![stun_addr.into()]),
 				portmap: false,
 				..PunchConfig::for_client()
 			},

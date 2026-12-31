@@ -15,20 +15,20 @@ use tokio::{
 use super::{
 	mux::UdpHandle,
 	stun,
-	types::{HostInfo, Nat, PunchConfig},
+	types::{HostInfo, Nat, PunchConfig, StunServer},
 };
 use crate::{direct::is_virtual, tailscale::is_tailnet};
 
-const STUN_SERVERS: [(&str, u16); 4] = [
-	("stun.cloudflare.com", 3478),
-	("stun.l.google.com", 19302),
-	("global.stun.twilio.com", 3478),
-	("stun.nextcloud.com", 443),
+static STUN_SERVERS: [StunServer; 4] = [
+	StunServer::new("stun.cloudflare.com", 3478),
+	StunServer::new("stun.l.google.com", 19302),
+	StunServer::new("global.stun.twilio.com", 3478),
+	StunServer::new("stun.nextcloud.com", 443),
 ];
 /// Asked only by computers in mainland China ([`in_mainland_china`]), where
 /// the others may be blocked.
-const FALLBACK_STUN_SERVERS: [(&str, u16); 2] =
-	[("stun.miwifi.com", 3478), ("stun.chat.bilibili.com", 3478)];
+static FALLBACK_STUN_SERVERS: [StunServer; 2] =
+	[StunServer::new("stun.miwifi.com", 3478), StunServer::new("stun.chat.bilibili.com", 3478)];
 /// The IANA time zones of mainland China, old names included.
 const MAINLAND_CHINA_ZONES: [&str; 7] = [
 	"Asia/Shanghai",
@@ -180,15 +180,15 @@ async fn stun_reflect_from(
 /// Resolves up to one unique `IPv4` address per host, preserving list order.
 /// Once two distinct addresses resolve, waits briefly for stragglers instead of
 /// the full timeout.
-async fn resolve_servers(hosts: &[(&'static str, u16)], timeout: Duration) -> Vec<SocketAddr> {
-	if hosts.is_empty() || timeout.is_zero() {
+async fn resolve_servers(servers: &[StunServer], timeout: Duration) -> Vec<SocketAddr> {
+	if servers.is_empty() || timeout.is_zero() {
 		return Vec::new();
 	}
 
 	let mut lookups = JoinSet::new();
-	for (index, &(host, port)) in hosts.iter().enumerate() {
+	for (index, StunServer { host, port }) in servers.iter().cloned().enumerate() {
 		lookups.spawn(async move {
-			let addresses = tokio::time::timeout(timeout, stencil_os::lookup(host, port))
+			let addresses = tokio::time::timeout(timeout, stencil_os::lookup(&host, port))
 				.await
 				.ok()?
 				.ok()?;
@@ -290,8 +290,8 @@ where
 	sightings
 }
 
-/// Queries the supplied STUN servers, or resolves and queries public servers.
-/// An explicitly empty list disables discovery without doing any I/O.
+/// Resolves and queries the supplied STUN servers, or public ones. An
+/// explicitly empty list disables discovery without doing any I/O.
 ///
 /// With the built-in list, four global servers (Cloudflare first) are tried
 /// first. The two mainland China fallback servers are resolved and queried
@@ -303,11 +303,12 @@ where
 /// times `timeout`.
 pub async fn reflect_default(
 	udp: &UdpHandle,
-	custom_servers: Option<&[SocketAddr]>,
+	custom_servers: Option<&[StunServer]>,
 	timeout: Duration,
 ) -> Vec<(SocketAddr, SocketAddr)> {
 	if let Some(servers) = custom_servers {
-		return stun_reflect(udp, servers, timeout).await;
+		let servers = resolve_servers(servers, timeout).await;
+		return stun_reflect(udp, &servers, timeout).await;
 	}
 
 	let primary = resolve_servers(&STUN_SERVERS, timeout).await;

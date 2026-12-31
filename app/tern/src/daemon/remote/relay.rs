@@ -26,13 +26,14 @@ use stencil_net::{
 	Conn, NodeId, PathKind,
 	direct::{Candidates, Direct},
 	infra::{Infra, ProxyMode},
-	punch::{self, Method, PunchConfig, PunchError, Puncher},
+	punch::{self, Method, PunchConfig, PunchError, Puncher, StunServer},
 	relay::{RelayError, RelayIdentity, RelayLink, RelayTarget, Relaying},
 	tls,
 };
 use ureq::http::HeaderValue;
 
 use super::addresses;
+use crate::settings::Settings;
 
 /// A client process's relayed endpoint, its link and the runtime they
 /// live on.
@@ -99,6 +100,18 @@ pub(super) fn default_infra() -> Infra {
 
 /// What the test hook ([`use_relay`]) puts in place of Tern's relay.
 static OVERRIDE: Mutex<Option<Infra>> = Mutex::new(None);
+
+/// The STUN servers settings name ([`stun_servers`]): `None` for the
+/// built-in ones, nobody when empty.
+type StunChoice = Option<Vec<StunServer>>;
+
+/// What the settings last named ([`use_stun_servers`]); `None` before any
+/// were taken on.
+static STUN_SERVERS: Mutex<Option<StunChoice>> = Mutex::new(None);
+
+/// How long a list of STUN servers rests before it is asked: its names are
+/// saved as they are typed, and half a name is no server's.
+const TYPED: Duration = Duration::from_secs(2);
 
 /// A thread is making the client ahead of its first use ([`warm`]).
 static WARMING: AtomicBool = AtomicBool::new(false);
@@ -209,8 +222,55 @@ pub(super) fn client() -> Result<Client, String> {
 /// relay it asks no public STUN server: whether two processes of one machine
 /// then seem to share a network depends on the NAT the tests run behind.
 fn punch_config() -> PunchConfig {
-	let stun_servers = OVERRIDE.lock().is_some().then(Vec::new);
+	let stun_servers = if OVERRIDE.lock().is_some() {
+		Some(Vec::new())
+	} else {
+		let taken = STUN_SERVERS.lock().clone();
+		taken.unwrap_or_else(|| stun_servers(&Settings::load()))
+	};
 	PunchConfig { stun_servers, ..PunchConfig::for_client() }
+}
+
+/// The servers [`Settings::stun_servers`] names: `None` for the built-in
+/// ones. Entries that name none are left out, so a list of mistakes asks
+/// nobody.
+pub(super) fn stun_servers(settings: &Settings) -> StunChoice {
+	settings.stun_servers.as_ref().map(|servers| {
+		servers
+			.iter()
+			.filter_map(|server| {
+				server
+					.parse()
+					.inspect_err(|error| tracing::debug!(%error, "STUN server left out"))
+					.ok()
+			})
+			.collect()
+	})
+}
+
+/// Has the process's relay client, if made, ask the STUN servers `settings`
+/// name from now on: at once when that is nobody or the built-in ones, else
+/// once the list has rested ([`TYPED`]).
+pub fn use_stun_servers(settings: &Settings) {
+	let servers = stun_servers(settings);
+	if STUN_SERVERS.lock().replace(servers.clone()).as_ref() == Some(&servers)
+		|| OVERRIDE.lock().is_some()
+	{
+		return;
+	}
+	let Some(client) = CLIENT.lock().clone() else {
+		return;
+	};
+	let punch = client.punch.clone();
+	client.runtime.spawn(async move {
+		if servers.as_ref().is_some_and(|servers| !servers.is_empty()) {
+			tokio::time::sleep(TYPED).await;
+		}
+		// A later change has its own turn.
+		if STUN_SERVERS.lock().as_ref() == Some(&servers) {
+			punch.set_stun_servers(servers);
+		}
+	});
 }
 
 /// An endpoint on a fresh port of every address (IPv6 dual-stack, IPv4
