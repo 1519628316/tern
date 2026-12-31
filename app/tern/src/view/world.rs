@@ -1991,13 +1991,14 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.remote_only();
 	}
-	let mut app = if headless {
-		Tern::new(session)
-	} else {
+	if !headless {
 		// Waits for the thread above, and picks the store if that never ran.
 		stencil_secrets::boot(mode);
-		Tern::unrendered(session, installed)
-	};
+	}
+	let mut app = Tern::unrendered(session, installed);
+	if headless {
+		app.render();
+	}
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");
 	// Offscreen frames have no desktop behind them to show through (nor do
