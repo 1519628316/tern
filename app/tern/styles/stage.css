@@ -1065,6 +1065,14 @@
 		&.ind {
 			animation: tnInd 1.3s var(--ease) infinite;
 		}
+		/* An inactive window renders indeterminate progress as a calm full-width
+		   resting bar (matching .sf-still .sf-progress.indeterminate .fill)
+		   rather than pausing tnInd off-track at translateX(-100%). */
+		html.inactive &.ind {
+			animation: none;
+			width: 100% !important;
+			opacity: 0.35;
+		}
 	}
 	@keyframes tnInd {
 		from {

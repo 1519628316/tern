@@ -298,6 +298,9 @@ versions (`src/changelog.rs`).
 
 - Text typed while an omp chat wakes no longer disappears briefly from the composer
 - An omp chat keeps your place in the conversation when it goes to sleep or wakes up
+### Changed
+
+- Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
 
 ## 1.0.8
 
