@@ -13,41 +13,103 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
-### Added
-
-- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
-- With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
-
 ### Changed
 
-- The API key of a self-hosted cloud needs entering once more in Settings › Hosts: Tern now keeps it for that server alone, so a plugin or an edited settings file cannot send it elsewhere
-- Each tab remembers its own Files pane width
 - Newly opened windows use less video memory at many sizes, until they are enlarged
-- Relayout on close also evens out the blocks left behind when one is parked or moved to another tab, session or window
 
-#### Carly
+## 1.0.8
 
-- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+### Breaking Changes
 
-### Fixed
+- Plugins: `tern.fs.write` and `tern.fs.remove` now return an awaitable; handle errors and follow-up work in `:next`
 
-- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
-- A window could freeze for seconds when very many animated labels or indicators showed in one place
-- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
-- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
-- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
-- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
-- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
-- Closing or switching away from a video or audio file could freeze the window
-- A plugin reading its saved values while the disk was slow to answer could freeze the window
-- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
+### Added
+
+- **Find and Replace** in files and notes: click the chevron in the Find box, or press ⌥⌘F while editing on Mac
+- **Remote dev servers in your browser**: right-click a remote pane's `localhost` link, or have every click do it in Settings › Hosts › Port forwarding (macOS, Windows and Linux)
+- **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers
+- **Quieter Git changes**: show them only in the gutter, or hide them, in Settings › Files & Editor › Git changes
+- **Archives by keyboard**: browse with the arrow keys and open a file with Return; closing it takes you back to the archive
+- **Bold words in canvas text**: select words in a text box or label and choose Bold (Clean and Mono looks)
+- **Wrapping indent**: align wrapped lines to the left edge or to the line's own indent (Settings › Files & Editor)
+- Send a summary of where Tern spends its time to your own URL every 12 hours (Settings › Advanced › Digest endpoint, with Background profiling on)
+- Keep a command out of Agents with `--no-agent` on `tern new tab` and `tern split`, or `agent = false` in window plugins
+
+#### Tabs
+
+- **Group side tabs** by session, git remote, directory or status, and sort each group by status or name (Settings › Appearance)
+
+#### Plugins
+
+- Window plugins can react when a setting changes, a pane's program exits or its unread alert changes: `tern.on` with `settings_changed`, `pane_exited` or `pane_alert_changed`
+- In git diffs, plugins can color notes and file badges, and quote a line so its note follows it or shows Outdated
+- Set `min_tern_version` in `plugin.toml` to tell people which Tern release your plugin needs
+- Widgets can bring their own styles, which don't mix when attached hosts run different versions of a plugin
 
 #### omp & agent chats
 
-- omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
-- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
-- Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
-- Very long chats with thousands of thoughts no longer stutter with every new message
+- **Feedback from a chat**: ask Claude Code or Codex to draft a bug report or suggestion for you to edit and send (off by default, Settings › Agents › MCP servers)
+- Collapse a question over the composer to one line to read the reply behind it; your answers are kept
+- Programs can keep their pane from hibernating until their next scheduled task, and still show as **done**
+
+### Changed
+
+- Self-hosted cloud: enter your API key once more in Settings › Hosts; Tern now keeps it for that server alone
+- Pairing a phone no longer also lets it log in over SSH; for phones you already paired, run `tern remote doctor --host`
+- The tab bar's Find button opens the focused block's own find, and closes it when pressed again
+- Each tab remembers its own Files pane width
+- **Relayout on close** also evens out the remaining blocks when you park or move one
+
+#### Carly
+
+- Her voice follows your preferences in `USER.md`, sticks to one task at a time, and passes on your yes or no instead of answering for you
+
+#### omp & agent chats
+
+- omp's questions rise out of the composer, like approvals, instead of sitting at the end of the chat (needs the latest omp)
+- Claude Code's context meter fills toward the point where Claude auto-compacts, once its ACP adapter reports it
+
+### Fixed
+
+- Tern could freeze while a disk, network share or file manager was slow to answer
+- Windows could freeze or stutter with a lot open, especially long lists, many animated labels or plugin styles
+- Terminals could freeze after a long redraw, or as the pointer moved over an image
+- Reconnecting to a remote host or waking its panes could freeze the window
+- Closing or switching away from a video or audio file could freeze the window
+- With MSAA on, windows could freeze for several seconds as they opened or when you changed its level
+- On Linux, Windows and Android, a slow or busy graphics driver could freeze Tern
+- On Linux and Android, showing a rare character could freeze the window while Tern searched your fonts
+- The Copy shortcut ignored text selected inside full-screen Claude Code and Codex
+- Undoing back to the saved text still marked the file unsaved and asked to save it on close
+- Find opened an empty scrollback search over files and canvases, and showed buttons that did nothing in scrollback
+- Find in selection now keeps the text it searches highlighted
+- Space opens and closes Quick Look for the selected file in a Files block
+- Going back in a Files block with the keyboard left Forward grayed out
+- Ctrl+C in Vim Insert mode copies selected text instead of leaving Insert mode
+- A Markdown code block's language menu could run off the window or close as it opened, and left out languages you or your plugins added
+- On Linux hosts, `tern remote setup` and `tern remote doctor --host` could use the wrong key file
+- Small visual glitches in find boxes, Files block menus and DevTools
+
+#### omp & agent chats
+
+- Long chats could freeze or stutter as you opened, scrolled or switched to them, and with every new message
+- With omp's Tool Activity on Concise, calls made together with a file read stayed outside Fold work
+
+#### Tabs
+
+- Holding a modifier to show tab numbers shifted the tabs and their titles
+
+#### Plugins
+
+- `tern plugin test` printed false warnings about malformed open requests
+
+#### macOS
+
+- Process lists showed Tern's ovnfs as a bare version number; run `ovnfs restart` after its next update to see its name
+
+#### iOS & Android
+
+- Find in rendered Markdown could leave the match hidden behind the find bar
 
 ## 1.0.7
 
