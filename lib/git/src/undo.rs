@@ -4,12 +4,16 @@
 //! | op | record | undo | redo |
 //! |---|---|---|---|
 //! | commit, amend, reword | `Head` soft | `reset --soft before` | `reset --soft after` |
-//! | merge, fast-forward, pull, rebase, cherry-pick, revert | `Head` hard | `reset --hard before` | `reset --hard after` |
-//! | reset | `Head` with its mode | `reset --<mode> before` | `reset --<mode> after` |
+//! | merge, fast-forward, pull, rebase, cherry-pick, revert | `Head` hard | `reset --keep before` | `reset --keep after` |
+//! | reset | `Head` with its mode, `--keep` for `--hard` | `reset --<mode> before` | `reset --<mode> after` |
 //! | checkout | `Checkout` | check out `previous` | check out `target` |
 //! | create branch | `BranchCreate` | back to `previous`, delete the branch if it still points at `target` | recreate and check out |
 //! | delete branches | `BranchDelete` | recreate each at its tip, all or none, tracking its upstream again | delete again |
 //! | rename branch | `BranchRename` | rename back | rename again |
+//! | discard | `Discard` | put the files back | discard them again |
+//!
+//! Neither direction overwrites uncommitted changes or commits made since:
+//! they refuse with what is in the way.
 
 #[cfg(native)]
 use std::fmt::Write as _;
@@ -23,7 +27,10 @@ use crate::model::{Record, short};
 use crate::{
 	GitError, Repo,
 	model::ResetMode,
-	ops::{current_branch, delete_branches, git, git_input, operand, rev, switch_to},
+	ops::{
+		capture_discard_backup, current_branch, delete_branches, git, git_input, in_progress,
+		operand, reset_keep, rev, staged_paths, switch_to,
+	},
 };
 
 /// Commit subject used for hidden backup commits created by
@@ -45,9 +52,9 @@ fn is_unstage_discard_backup(repo: &Repo, stash: &str) -> bool {
 pub struct UndoGuard {
 	/// The repository has finished loading and is open for mutations.
 	pub repo_open: bool,
-	/// An unsupported or external rebase is in progress.
-	pub unsupported_rebase: bool,
-	/// An interactive rebase is in progress.
+	/// A merge, rebase, cherry-pick or revert is stopped half way.
+	pub operation_in_progress: bool,
+	/// An interactive rebase is running.
 	pub interactive_rebase_in_progress: bool,
 	/// A destructive batch operation (such as multi-branch deletion or an
 	/// in-flight undo/redo) is currently running.
@@ -59,15 +66,15 @@ impl UndoGuard {
 	#[must_use]
 	pub const fn allows_undo_redo(self) -> bool {
 		self.repo_open
-			&& !self.unsupported_rebase
+			&& !self.operation_in_progress
 			&& !self.interactive_rebase_in_progress
 			&& !self.destructive_batch_in_progress
 	}
 
-	/// Whether any rebase condition is currently blocking undo and redo.
+	/// Whether a rebase or another stopped operation blocks undo and redo.
 	#[must_use]
 	pub const fn rebase_in_progress(self) -> bool {
-		self.unsupported_rebase || self.interactive_rebase_in_progress
+		self.operation_in_progress || self.interactive_rebase_in_progress
 	}
 }
 
@@ -145,7 +152,7 @@ fn short_ref(value: &str) -> &str {
 #[cfg(native)]
 pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 	match record {
-		Record::Head { before, mode, .. } => reset(repo, *mode, before),
+		Record::Head { before, after, mode, .. } => move_head(repo, *mode, after, before),
 		Record::Checkout { previous, .. } => switch_to(repo, previous),
 		Record::BranchCreate { branch, target, previous } => {
 			let branch = operand(branch)?;
@@ -193,6 +200,7 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 			let commit_spec = format!("{stash}^{{commit}}");
 			git(repo, &["rev-parse", "--verify", "-q", &commit_spec])?;
 			let restore_index = is_unstage_discard_backup(repo, stash);
+			refuse_edited(repo, stash, paths, restore_index)?;
 			let index_tree = format!("{stash}^2");
 			let has_index_tree = restore_index
 				&& git(repo, &["rev-parse", "--verify", "-q", &format!("{index_tree}^{{commit}}")])
@@ -301,7 +309,7 @@ pub fn undo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 #[cfg(native)]
 pub fn redo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 	match record {
-		Record::Head { after, mode, .. } => reset(repo, *mode, after),
+		Record::Head { before, after, mode, .. } => move_head(repo, *mode, before, after),
 		Record::Checkout { target, .. } => switch_to(repo, target),
 		Record::BranchCreate { branch, target, .. } => {
 			git(repo, &["switch", "-c", operand(branch)?, "--", operand(target)?])?;
@@ -313,9 +321,25 @@ pub fn redo(repo: &Repo, record: &Record) -> Result<(), GitError> {
 		},
 		Record::BranchRename { from, to } => rename(repo, from, to),
 		Record::Discard { stash, paths } => {
+			let stash = stash.trim();
+			let staged_too = is_unstage_discard_backup(repo, stash);
+			// Only what the first discard backed up: later edits have no copy.
+			let current = capture_discard_backup(repo, paths, staged_too)?;
+			let same = |old: &str, new: &str| {
+				let mut args = vec!["--literal-pathspecs", "diff", "--quiet", old, new, "--"];
+				args.extend(paths.iter().map(String::as_str));
+				git(repo, &args).is_ok()
+			};
+			let unchanged = current.is_some_and(|current| {
+				same(stash, &current)
+					&& (!staged_too || same(&format!("{stash}^2"), &format!("{current}^2")))
+			});
+			if !unchanged {
+				return Err(GitError::Invalid(tr!("error.redo-discard-changed").into_owned()));
+			}
 			let mut no_stash = repo.clone();
 			no_stash.config.auto_stash = false;
-			let op = if is_unstage_discard_backup(repo, stash.trim()) {
+			let op = if staged_too {
 				crate::ops::Op::UnstageAndDiscard(paths.clone())
 			} else {
 				crate::ops::Op::Discard(paths.clone())
@@ -389,10 +413,57 @@ fn run_chunked_paths(repo: &Repo, prefix: &[&str], paths: &[&str]) -> Result<(),
 	Ok(())
 }
 
-/// `git reset --<mode> <to>`.
+/// Refuses to restore the discarded `paths` over changes made to them since.
 #[cfg(native)]
-fn reset(repo: &Repo, mode: ResetMode, to: &str) -> Result<(), GitError> {
-	git(repo, &["reset", "-q", &format!("--{}", mode.as_str()), operand(to)?, "--"])?;
+fn refuse_edited(
+	repo: &Repo,
+	stash: &str,
+	paths: &[String],
+	staged_too: bool,
+) -> Result<(), GitError> {
+	for chunk in paths.chunks(DISCARD_PATH_CHUNK) {
+		let mut args = vec!["--literal-pathspecs", "status", "--porcelain", "-z", "--no-renames"];
+		args.extend(["--untracked-files=all", "--ignored", "--"]);
+		args.extend(chunk.iter().map(String::as_str));
+		let status = git(repo, &args)?;
+		for entry in status.split('\0') {
+			let Some((state, path)) = entry.split_at_checked(3) else {
+				continue;
+			};
+			let clean =
+				matches!(state.as_bytes(), [staged, b' ', _] if !staged_too || *staged == b' ');
+			if !clean {
+				return Err(GitError::Invalid(tr!(
+					"error.undo-discard-changed",
+					path = path,
+					id = short(stash)
+				)));
+			}
+		}
+	}
+	Ok(())
+}
+
+/// Moves `HEAD` from the commit `from`, where the recorded change left it, to
+/// `to`; `Hard` takes the worktree along but no uncommitted change.
+#[cfg(native)]
+fn move_head(repo: &Repo, mode: ResetMode, from: &str, to: &str) -> Result<(), GitError> {
+	let (from, to) = (operand(from)?, operand(to)?);
+	if in_progress(repo)?.is_some() {
+		return Err(GitError::Invalid(tr!("error.undo-during-operation").into_owned()));
+	}
+	if rev(repo, "HEAD")?.as_deref() != Some(from) {
+		return Err(GitError::Invalid(tr!("error.undo-moved-head").into_owned()));
+	}
+	match mode {
+		ResetMode::Soft => {},
+		// Unstages everything: refused when that loses a staged version.
+		ResetMode::Mixed => {
+			staged_paths(repo)?;
+		},
+		ResetMode::Hard => return reset_keep(repo, to),
+	}
+	git(repo, &["reset", "-q", &format!("--{}", mode.as_str()), to, "--"])?;
 	Ok(())
 }
 
@@ -421,7 +492,7 @@ mod guard_and_preview_tests {
 	fn undo_guard_enforces_all_safety_rules() {
 		let open = UndoGuard {
 			repo_open: true,
-			unsupported_rebase: false,
+			operation_in_progress: false,
 			interactive_rebase_in_progress: false,
 			destructive_batch_in_progress: false,
 		};
@@ -429,9 +500,9 @@ mod guard_and_preview_tests {
 		assert!(!open.rebase_in_progress());
 
 		assert!(!UndoGuard { repo_open: false, ..open }.allows_undo_redo());
-		let unsupported = UndoGuard { unsupported_rebase: true, ..open };
-		assert!(!unsupported.allows_undo_redo());
-		assert!(unsupported.rebase_in_progress());
+		let stopped = UndoGuard { operation_in_progress: true, ..open };
+		assert!(!stopped.allows_undo_redo());
+		assert!(stopped.rebase_in_progress());
 
 		let interactive = UndoGuard { interactive_rebase_in_progress: true, ..open };
 		assert!(!interactive.allows_undo_redo());
@@ -585,6 +656,82 @@ mod tests {
 		redo(&t.repo, &record).unwrap();
 		assert_eq!(t.head(), first);
 		assert_eq!(t.read("a.txt").as_deref(), Some("one\n"));
+	}
+
+	#[test]
+	fn undoing_a_merge_keeps_uncommitted_changes() {
+		let mut t = TempRepo::with_commit();
+		t.repo.config.auto_stash = true;
+		t.write("mine.txt", "mine\n");
+		t.write("staged.txt", "s\n");
+		let before = t.commit("files");
+		t.git(&["switch", "-q", "-c", "side"]);
+		t.write("a.txt", "side\n");
+		t.commit("side");
+		t.git(&["switch", "-q", "main"]);
+		t.write("mine.txt", "work in progress\n");
+		t.write("staged.txt", "staged work\n");
+		t.exec(Op::Stage(vec![String::from("staged.txt")]));
+		let record = record_of(&t, Op::Merge(String::from("side")));
+		let merged = t.head();
+
+		t.exec(Op::Undo(record.clone()));
+		assert_eq!(t.head(), before);
+		assert_eq!(t.read("a.txt").as_deref(), Some("one\n"));
+		assert_eq!(t.read("mine.txt").as_deref(), Some("work in progress\n"));
+		assert_eq!(t.staged(), ["staged.txt"]);
+
+		// A change to a file the merge touched is in the way.
+		t.write("a.txt", "precious\n");
+		let refused = execute(&t.repo, &Op::Redo(record.clone()));
+		assert!(matches!(refused, Err(GitError::Invalid(_))), "{refused:?}");
+		assert_eq!(t.head(), before);
+		assert_eq!(t.read("a.txt").as_deref(), Some("precious\n"));
+		assert_eq!(t.staged(), ["staged.txt"]);
+
+		t.git(&["checkout", "--", "a.txt"]);
+		t.exec(Op::Redo(record));
+		assert_eq!(t.head(), merged);
+		assert_eq!(t.read("mine.txt").as_deref(), Some("work in progress\n"));
+	}
+
+	#[test]
+	fn undo_refuses_to_drop_later_commits_and_staged_versions() {
+		let t = TempRepo::with_commit();
+		t.write("b.txt", "b\n");
+		t.commit("b");
+		let first = t.rev("HEAD~1");
+		let record = record_of(&t, Op::Reset { to: first, mode: ResetMode::Hard });
+
+		t.write("a.txt", "staged\n");
+		t.git(&["add", "a.txt"]);
+		t.write("a.txt", "staged and more\n");
+		assert!(matches!(undo(&t.repo, &record), Err(GitError::Invalid(_))));
+		assert_eq!(t.git(&["show", ":a.txt"]), "staged\n");
+
+		// Committed in a terminal since.
+		let later = t.commit("later");
+		assert!(matches!(undo(&t.repo, &record), Err(GitError::Invalid(_))));
+		assert_eq!(t.head(), later);
+	}
+
+	#[test]
+	fn undo_and_redo_of_a_discard_keep_later_edits() {
+		let mut t = TempRepo::with_commit();
+		t.repo.config.auto_stash = true;
+		t.write("a.txt", "first\n");
+		let record = record_of(&t, Op::Discard(vec![String::from("a.txt")]));
+
+		t.write("a.txt", "second\n");
+		assert!(matches!(undo(&t.repo, &record), Err(GitError::Invalid(_))));
+		assert_eq!(t.read("a.txt").as_deref(), Some("second\n"));
+
+		t.git(&["checkout", "--", "a.txt"]);
+		undo(&t.repo, &record).unwrap();
+		assert_eq!(t.read("a.txt").as_deref(), Some("first\n"));
+		t.write("a.txt", "third\n");
+		assert!(matches!(redo(&t.repo, &record), Err(GitError::Invalid(_))));
+		assert_eq!(t.read("a.txt").as_deref(), Some("third\n"));
 	}
 
 	#[test]

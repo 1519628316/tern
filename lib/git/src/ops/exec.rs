@@ -1038,16 +1038,14 @@ fn git_with_index(repo: &Repo, index_path: &Path, args: &[&str]) -> Result<Strin
 
 /// Captures an unreachable backup commit of the pre-discard worktree state for
 /// `paths` (and, when `include_index` is true, the staged index state as a
-/// second parent) without touching `.git/index` or `refs/stash`.
-fn capture_discard_backup(
+/// second parent) without touching `.git/index` or `refs/stash`; `None` when
+/// they hold no such changes, during an operation and on the builtin git.
+pub fn capture_discard_backup(
 	repo: &Repo,
 	paths: &[String],
 	include_index: bool,
 ) -> Result<Option<Oid>, GitError> {
-	if !repo.config.auto_stash
-		|| crate::builtin::selected(&repo.config.program)
-		|| in_progress(repo)?.is_some()
-	{
+	if crate::builtin::selected(&repo.config.program) || in_progress(repo)?.is_some() {
 		return Ok(None);
 	}
 	let Some(head) = rev(repo, "HEAD")? else {
@@ -2882,22 +2880,9 @@ fn save_changes(repo: &Repo, scope: &Scope, path: &str, dest: &Path) -> Result<O
 	Ok(toast(tr!("outcome.saved-patch", path = stencil_i18n::Arg::display(&dest.display()))))
 }
 
-/// The operation git is in the middle of, from the marker files in the git
-/// directory.
-fn in_progress(repo: &Repo) -> Result<Option<OperationKind>, GitError> {
-	let dir = repo.git_dir()?;
-	let kind = if dir.join("rebase-merge").is_dir() || dir.join("rebase-apply").is_dir() {
-		Some(OperationKind::Rebase)
-	} else if dir.join("MERGE_HEAD").is_file() {
-		Some(OperationKind::Merge)
-	} else if dir.join("CHERRY_PICK_HEAD").is_file() {
-		Some(OperationKind::CherryPick)
-	} else if dir.join("REVERT_HEAD").is_file() {
-		Some(OperationKind::Revert)
-	} else {
-		None
-	};
-	Ok(kind)
+/// The operation git is in the middle of ([`crate::read::operation_kind`]).
+pub fn in_progress(repo: &Repo) -> Result<Option<OperationKind>, GitError> {
+	Ok(crate::read::operation_kind(&repo.git_dir()?))
 }
 
 /// Returns whether a persisted `CherryPickSeqState` matches the currently
@@ -4677,30 +4662,72 @@ fn drop_commits(repo: &Repo, ids: &[Oid]) -> Result<Outcome, GitError> {
 			}
 		})
 		.collect();
+	let message = tr!("outcome.dropped-commits", count = drop_set.len());
 	if plan.iter().all(|step| step.operation.is_drop()) {
-		let mut outcome = with_auto_stash(repo, "drop commits", || {
-			head_move(repo, &["reset", "--hard", &base, "--"], HeadMove::Reset, ResetMode::Hard)
-		})?;
-		let pop_conflict = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-		let dropped = tr!("outcome.dropped-commits", count = drop_set.len());
-		outcome.message = if outcome.message.contains(&pop_conflict) {
-			format!("{dropped} {pop_conflict}")
-		} else {
-			dropped
-		};
-		return Ok(outcome);
+		return with_auto_stash(repo, "drop commits", || {
+			reset_keep(repo, &base)?;
+			let record = head_record(repo, Some(head), "reset", ResetMode::Hard)?;
+			Ok(Outcome { message, record, commit: None, unchanged: false })
+		});
 	}
-	let mut outcome = interactive_rebase(repo, Some(&base), &plan, repo.config.auto_stash, None)?;
-	let pop_conflict = tr!("outcome.auto-stash-pop-conflict", entry = "stash@{0}");
-	let dropped = tr!("outcome.dropped-commits", count = drop_set.len());
-	outcome.message = if outcome.message.contains(&pop_conflict) {
-		format!("{dropped} {pop_conflict}")
-	} else if outcome.message == tr!("outcome.interactive-rebase-stash-conflict") {
-		outcome.message
-	} else {
-		dropped
-	};
-	Ok(outcome)
+	interactive_rebase(repo, Some(&base), &plan, repo.config.auto_stash, None, message)
+}
+
+/// The paths with staged changes, all of which the worktree has too.
+///
+/// # Errors
+/// [`GitError::Invalid`] when a staged version differs from the file in the
+/// worktree, so that a reset would lose it, or a path is unmerged; the git
+/// error.
+pub fn staged_paths(repo: &Repo) -> Result<Vec<String>, GitError> {
+	let status =
+		repo.git(&["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no"])?;
+	let mut staged = Vec::new();
+	for entry in status.split('\0') {
+		let Some((state, path)) = entry.split_at_checked(3) else {
+			continue;
+		};
+		match state.as_bytes() {
+			[b' ', ..] => {},
+			[_, b' ', _] => staged.push(path.to_owned()),
+			[b'U', _, _] | [_, b'U', _] | b"AA " | b"DD " => {
+				return Err(GitError::Invalid(tr!("error.unresolved-conflict", path = path)));
+			},
+			_ => return Err(GitError::Invalid(tr!("error.partly-staged", path = path))),
+		}
+	}
+	Ok(staged)
+}
+
+/// Moves `HEAD` and its branch to `to`, taking the files that differ along and
+/// keeping every uncommitted change, staged ones staged.
+///
+/// # Errors
+/// [`GitError::Invalid`] when a change is in the way; nothing moved then.
+pub fn reset_keep(repo: &Repo, to: &str) -> Result<(), GitError> {
+	let to = operand(to)?;
+	let staged = staged_paths(repo)?;
+	if !crate::builtin::selected(&repo.config.program) {
+		// `--keep` takes a file that only has a new date for a changed one.
+		let _ = git(repo, &["update-index", "-q", "--refresh"]);
+	}
+	git(repo, &["reset", "-q", "--keep", to, "--"]).map_err(|error| match error {
+		GitError::Failed { message, .. } => {
+			GitError::Invalid(tr!("error.changes-in-the-way", error = &message))
+		},
+		other => other,
+	})?;
+	// `--keep` unstages; the worktree has the same content (checked above).
+	let (present, deleted): (Vec<String>, Vec<String>) = staged
+		.into_iter()
+		.partition(|path| std::fs::symlink_metadata(repo.root.join(path)).is_ok());
+	for paths in present.chunks(256) {
+		git(repo, &with_paths(&["add", "-f"], paths))?;
+	}
+	for paths in deleted.chunks(256) {
+		git(repo, &with_paths(&["rm", "--cached", "-q", "--ignore-unmatch"], paths))?;
+	}
+	Ok(())
 }
 
 /// Discards uncommitted modifications (and untracked files) inside submodule
