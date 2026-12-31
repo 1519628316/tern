@@ -1064,6 +1064,12 @@ versions (`src/changelog.rs`).
 - In Needs you, a long Back label could push the title and Done off the screen
 - Buttons in Needs you are easier to tap
 - The web client plays browser-supported videos with sound and downloads individual files from the Files pane.
+- **Images in notes**: paste a screenshot into a note on any host; on this computer, drop image files on a note or pick them with `/` › Image, in Markdown files too
+
+### Fixed
+
+- A note whose Save As failed showed the new file anyway, and its latest text could stay unsaved
+- Files dropped on a Markdown file had broken links when their name held `#`, `?` or `%`
 
 ## 1.0.6
 

@@ -165,6 +165,25 @@ changed on disk is never saved over.
 session, beside the focused block. **Session note** shows the session's own
 note, which every tab of the session reaches.
 
+Paste an image into a note to show it where the cursor is, or in place of the
+selected text, even if you type on while it is saved. Tern keeps a copy with the
+note, on the note's host, up to 20 MB per image as PNG. Paste in the formatted
+view: the Markdown source takes no images. A remote host needs a Tern that
+keeps images too; update it if the paste fails.
+
+In the formatted view, drop image files on a note on this computer to show them
+where you drop them. The note links to the originals and copies nothing, so an
+image you move or delete no longer shows. A note on a remote host takes no
+dropped images.
+
+On a desktop, type `/` and choose **Image** to pick image files in the system
+file dialog instead. They are linked at the cursor, in a note or a Markdown file
+on this computer.
+
+Deleting the note deletes the images pasted into it. **Save as…** copies the
+pasted images the text links to beside the new file. It fails, and the note
+stays, when a different file there has an image's name.
+
 ## External editor
 
 On desktop, **Settings › Files & Editor › External editor › Editor** takes

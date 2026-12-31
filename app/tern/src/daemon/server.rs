@@ -3590,7 +3590,8 @@ impl Daemon {
 		| files::wire::Request::Search { id, .. }
 		| files::wire::Request::Replace { id, .. }
 		| files::wire::Request::Format { id, .. }
-		| files::wire::Request::WorkspaceSymbols { id, .. }) = request
+		| files::wire::Request::WorkspaceSymbols { id, .. }
+		| files::wire::Request::SaveNoteImage { id, .. }) = request
 		else {
 			return;
 		};

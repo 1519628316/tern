@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 
 use smallvec::SmallVec;
+use stencil_files::proto::path_string;
 
 use super::*;
 
@@ -167,7 +168,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				d.load = Load::Loading { done: 0, total: size };
 			} else if let Some(text) = &d.text {
 				let mut text = text.borrow_mut();
-				text.meta.path = meta.path;
+				text.meta.path.clone_from(&meta.path);
 				text.meta.stored = meta.text;
 				text.meta.lossy = meta.lossy;
 				text.meta.read_only.clone_from(&d.read_only);
@@ -177,6 +178,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				let dirty = app.files.client.dirty(doc);
 				mark_dirty(app, doc, dirty);
 			}
+			note_became_file(app, doc, &meta.path);
 			true
 		},
 		FileEvent::Moved { doc, to } => doc_moved(app, doc, &to),
@@ -276,6 +278,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					d.mine = Some(Mine { text, dirty, disk: d.disk, conflict: d.bar == Bar::Conflict });
 				}
 				d.disk_seq += 1;
+				d.save_as_lost();
 				if let Some(text) = kept {
 					app.files.client.keep(doc, text);
 				}
@@ -413,6 +416,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			crate::view::palette::workspace_symbols_found(app, ticket, &root, symbols, done);
 			false
 		},
+		FileEvent::NoteImage { ticket, name } => note_image_saved(app, ticket, Some(&name)),
 		FileEvent::Stat { ticket, path, stat } => {
 			if let Some(at) = app.files.stats.iter().position(|(t, _)| *t == ticket) {
 				let (_, reply) = app.files.stats.swap_remove(at);
@@ -475,8 +479,15 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			if handles.is_empty() {
 				d.disk_seq += 1;
 			}
-			d.saving = None;
-			d.save_failed = None;
+			// A note's own save, not the Save As the user asked for: that one's
+			// answer is still to come, or its failure still to be seen.
+			let pending = d.save_as.pending();
+			if !pending {
+				d.saving = None;
+			}
+			if !matches!(d.save_as, SaveAs::Failed(_)) {
+				d.save_failed = None;
+			}
 			if clean {
 				d.saved = Some(app.ui.now);
 				d.saved_undo = d.text.as_ref().map_or(0, |t| t.borrow().history.undo_len());
@@ -491,7 +502,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			// Typed while it saved: that text is still this window's to write.
 			d.edited &= !clean;
 			let later = d.edited && d.auto_at.is_none();
-			let leaving = std::mem::take(&mut d.leaving);
+			let leaving = if pending {
+				Vec::new()
+			} else {
+				std::mem::take(&mut d.leaving)
+			};
 			mark_dirty(app, doc, !clean);
 			for (id, leave) in leaving {
 				match leave {
@@ -514,7 +529,8 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 			app.files.blame.invalidate(doc);
 			true
 		},
-		FileEvent::SaveFailed { doc, failure } => {
+		FileEvent::SaveFailed { doc, to, failure } => {
+			let named = app.files.client.names_failed_saves(doc);
 			let Some(d) = app.files.doc_mut(doc) else {
 				return false;
 			};
@@ -535,8 +551,18 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				}
 				return true;
 			}
-			d.saving = None;
-			d.leaving.clear();
+			// The Save As under way, or another save of the note: that one's
+			// answer is still to come then. An older hub does not say which.
+			let failed = match &d.save_as {
+				SaveAs::Pending(path) if !named || to == Some(path_string(path)) => Some(path.clone()),
+				_ => None,
+			};
+			let pending = failed.is_none() && d.save_as.pending();
+			if !pending {
+				d.saving = None;
+				d.leaving.clear();
+				d.save_as = failed.map_or(SaveAs::Idle, SaveAs::Failed);
+			}
 			let auto = std::mem::take(&mut d.auto);
 			let name = d.file.name().to_owned();
 			match failure {
@@ -589,7 +615,9 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 					});
 				},
 			}
-			cancel_close(app, doc);
+			if !pending {
+				cancel_close(app, doc);
+			}
 			true
 		},
 		FileEvent::Changed { doc, kind: wire::DiskChange::Binary, clean, .. } => {
@@ -635,6 +663,7 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return false;
 			};
 			d.read_only = Some(reason.clone());
+			d.save_as_lost();
 			// The client dropped the saves it held: the handles' end here.
 			let savers: Vec<(DocHandle, bool)> = d.savers.drain(..).flatten().collect();
 			if let Some(text) = &d.text {
@@ -715,6 +744,10 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 				return true;
 			}
 			if crate::view::termlinks::answer(app, ticket, None) {
+				return true;
+			}
+			if note_image_saved(app, ticket, None) {
+				tracing::warn!(id = ticket, error = %error, "pasted image not kept with its note");
 				return true;
 			}
 			if let Some(at) = app.files.fetches.iter().position(|f| f.ticket == ticket) {
@@ -807,9 +840,11 @@ pub(super) fn apply(app: &mut Tern, event: FileEvent, now: f64) -> bool {
 		},
 		FileEvent::LspDiagnostics { doc, diagnostics } => lsp::on_diagnostics(app, doc, diagnostics),
 		FileEvent::LspDisconnected { host } => {
-			for doc in app.files.docs.iter().filter(|d| d.file.host == host) {
+			for doc in app.files.docs.iter_mut().filter(|d| d.file.host == host) {
 				app.files.lsp.forget_doc(doc.id);
+				doc.save_as_lost();
 			}
+			note_images_lost(app, host);
 			true
 		},
 		FileEvent::LspStatus { doc, server, language, workspace, status, capabilities } => {

@@ -3759,6 +3759,18 @@ pub(crate) fn recording(level: u32, room: Option<Room>) -> (Client, Arc<Mutex<Ve
 	(Client::from_shared(shared), sent)
 }
 
+/// Drops `client`'s link, as an outage does (window tests).
+#[cfg(all(test, desktop))]
+pub(crate) fn drop_link(client: &Client) {
+	client.shared.end_pending("the link dropped");
+}
+
+/// Brings `client`'s link back after [`drop_link`].
+#[cfg(all(test, desktop))]
+pub(crate) fn restore_link(client: &Client) {
+	client.shared.push(Update::Link(LinkState::Connected));
+}
+
 /// [`recording`] for a phone, which shows every window's sessions
 /// ([`Client::shows_every`]).
 #[cfg(all(test, desktop))]

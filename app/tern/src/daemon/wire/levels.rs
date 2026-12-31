@@ -245,6 +245,9 @@ use super::*;
 /// [`CARLY_VOICE_LEVEL`]).
 /// 113: windows hear which program is in front of each pane's terminal
 /// ([`Reply::Foreground`], [`FOREGROUND_LEVEL`]).
+/// 111: the file hub keeps images with notes, and a failed Save As says which
+/// it was (`crate::files::wire::Reply::SaveFailed`'s `to`;
+/// [`NOTE_IMAGE_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
@@ -264,6 +267,10 @@ pub const FOREGROUND_LEVEL: u32 = 113;
 /// An older one drops the request as malformed, so a window offers the
 /// voice only on daemons from here on.
 pub const CARLY_VOICE_LEVEL: u32 = 109;
+
+/// First level whose file hub answers
+/// [`crate::files::wire::Request::SaveNoteImage`].
+pub const NOTE_IMAGE_LEVEL: u32 = 111;
 
 /// The first level whose daemons name the remotes of directories' checkouts
 /// (`daemon::git::GitRequest::Remotes`).
