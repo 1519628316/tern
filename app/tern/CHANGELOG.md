@@ -687,6 +687,11 @@ versions (`src/changelog.rs`).
 - An address given up in Add remote host could, by answering late, connect the next address to the wrong machine
 - Setting up another machine over SSH in Add remote host took a host that was reconnecting, and its tabs, out of the window
 - Esc on the host key question after an SSH setup closed Add remote host and kept the host; it now refuses the key, as Cancel does
+### Fixed
+
+#### iOS & Android
+
+- Some H.264 videos could fail to play or show corrupted frames on Android devices; playback now falls back to software decoding
 
 ## 1.0.6
 
