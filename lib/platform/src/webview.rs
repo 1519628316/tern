@@ -286,7 +286,9 @@ pub enum WebViewEvent {
 	/// `Focus(true)` when the host can identify the press.
 	PointerFocus,
 	/// The page asked for a new window (a `target="_blank"` link,
-	/// `window.open`) at this address; nothing opens unless the app does.
+	/// `window.open`) at this address; nothing opens unless the app does, or
+	/// lets the page open its popups
+	/// ([`Host::set_webview_popups`](crate::Host::set_webview_popups)).
 	NewWindow(String),
 	/// The page asked for a security key or passkey (WebAuthn) and the
 	/// engine refused it: on macOS `WebKit` serves them only to apps holding
