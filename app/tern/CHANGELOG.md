@@ -43,6 +43,7 @@ versions (`src/changelog.rs`).
 - A program in the terminal offering a drag with a malformed preview picture could crash Tern by running it out of memory
 - Commands whose lens was off in Settings › Lenses, such as `git diff`, printed everything at once instead of opening your pager
 - Opening MP4 or QuickTime files with deeply nested audio metadata could crash Tern
+- Remote screen sharing could accept malformed pointer images with impossible dimensions
 - Moving blocks with attached decorations during a view update could freeze the window
 - The terminal Copy shortcut now copies text selected inside full-screen Claude Code and Codex
 - Find opened an empty Find in scrollback over blocks without scrollback, such as files and canvases
