@@ -183,6 +183,7 @@ versions (`src/changelog.rs`).
 - Tern could open repeatedly when a `tern:` link went unhandled or a plugin redirected it back to Tern
 - Scrolling a long pane off and back to the bottom, or loading a surface stylesheet, could stutter for a frame
 - A malformed TIFF image could crash Tern by running it out of memory
+- Opening CBOR and MessagePack files with large or deeply nested map keys could freeze Tern
 
 #### omp & agent chats
 
