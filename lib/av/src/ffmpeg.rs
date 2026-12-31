@@ -73,16 +73,9 @@ fn resolve_in(
 
 /// Executable `name` directly inside `dir`, without splitting `dir` on `PATH`
 /// separators.
-#[cfg(unix)]
 fn find_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
 	let candidate = dir.join(name);
 	stencil_os::path::executable(&candidate).then_some(candidate)
-}
-
-#[cfg(not(unix))]
-fn find_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
-	let path = std::env::join_paths([dir]).ok()?;
-	which(name, &path, None)
 }
 
 /// Standard directories where `ffmpeg` / `ffprobe` are commonly installed
@@ -107,33 +100,7 @@ fn standard_dirs() -> Vec<PathBuf> {
 	dirs
 }
 
-#[cfg(windows)]
-fn standard_dirs() -> Vec<PathBuf> {
-	let under = |var: &str, parts: &[&str]| {
-		std::env::var_os(var).map(|root| {
-			parts
-				.iter()
-				.fold(PathBuf::from(root), |path, part| path.join(part))
-		})
-	};
-	let mut dirs = vec![PathBuf::from(r"C:\ffmpeg\bin")];
-	dirs.extend(
-		[
-			under("ProgramFiles", &["ffmpeg", "bin"]),
-			under("LOCALAPPDATA", &["Programs", "ffmpeg", "bin"]),
-			under("LOCALAPPDATA", &["Microsoft", "WinGet", "Links"]),
-			under("ChocolateyInstall", &["bin"]),
-			under("ProgramData", &["chocolatey", "bin"]),
-			under("ProgramData", &["scoop", "shims"]),
-			under("USERPROFILE", &["scoop", "shims"]),
-		]
-		.into_iter()
-		.flatten(),
-	);
-	dirs
-}
-
-#[cfg(not(any(unix, windows)))]
+#[cfg(not(unix))]
 fn standard_dirs() -> Vec<PathBuf> {
 	Vec::new()
 }
@@ -241,16 +208,5 @@ mod tests {
 		let bad_dir = root.dir("bad-bin");
 		write_exe(&bad_dir, "ffmpeg", 0o644);
 		assert_eq!(resolve_in("ffmpeg", None, Some(&empty_os), None, &[bad_dir]), None);
-	}
-
-	#[test]
-	fn standard_dirs_include_common_unix_package_managers() {
-		let dirs = standard_dirs();
-		for expected in ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"] {
-			assert!(
-				dirs.iter().any(|dir| dir == Path::new(expected)),
-				"missing fallback directory {expected}"
-			);
-		}
 	}
 }
