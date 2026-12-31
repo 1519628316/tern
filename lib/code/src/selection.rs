@@ -216,11 +216,20 @@ impl CodeView {
 	/// transaction's `after`), the caret stays visible. The caller tells
 	/// the host ([`CodeAction::Edited`](crate::CodeAction::Edited)).
 	pub fn apply(&mut self, ui: &mut stencil_ui::Document, doc: &mut Document, tx: &Transaction) {
-		let _span = tracing::trace_span!("code_edit").entered();
-		doc.apply(tx);
 		if let Some(session) = &mut self.snippet {
 			session.map_changes(&tx.changes);
 		}
+		self.apply_with_snippet_mapped(ui, doc, tx);
+	}
+
+	fn apply_with_snippet_mapped(
+		&mut self,
+		ui: &mut stencil_ui::Document,
+		doc: &mut Document,
+		tx: &Transaction,
+	) {
+		let _span = tracing::trace_span!("code_edit").entered();
+		doc.apply(tx);
 		self.follow(doc);
 		self.sels = tx.after.clone();
 		self.sels.clamp(&doc.text);
@@ -387,8 +396,7 @@ impl CodeView {
 		ui: &mut stencil_ui::Document,
 		doc: &mut Document,
 	) -> Option<Transaction> {
-		let session = self.snippet.as_ref()?;
-		let (changes, after) = session.cycle_choice(&doc.text)?;
+		let (changes, after) = self.snippet.as_mut()?.cycle_choice(&doc.text)?;
 		let tx = Transaction {
 			changes,
 			before: self.sels.clone(),
@@ -396,7 +404,7 @@ impl CodeView {
 			kind: EditKind::Other,
 			at_ms: ui.now,
 		};
-		self.apply(ui, doc, &tx);
+		self.apply_with_snippet_mapped(ui, doc, &tx);
 		Some(tx)
 	}
 

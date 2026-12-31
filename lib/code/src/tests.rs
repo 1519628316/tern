@@ -2688,6 +2688,25 @@ fn completion_applies_import_and_snippet_as_one_undo_step() {
 }
 
 #[test]
+fn adjacent_choice_mirrors_stay_separate_across_cycles() {
+	let (mut app, _) = app("", Layout::Block, 320.0, 200.0);
+	frame(&mut app, 0.0);
+	app.code.with(&mut app.ui, |ui, view, doc| {
+		view
+			.insert_snippet(ui, doc, "${1|a,bee,|}$1", &crate::SnippetEnv::default())
+			.expect("snippet");
+		for (expected, selections) in [("beebee", 2), ("", 1), ("aa", 2)] {
+			view.snippet_cycle_choice(ui, doc).expect("choice");
+			assert_eq!(doc.text.text(0..doc.text.len()), expected);
+			assert_eq!(view.selections().len(), selections);
+		}
+		assert!(view.snippet_step(ui, doc, false));
+		assert_eq!(view.primary_head(), 2);
+		assert!(!view.snippet_active());
+	});
+}
+
+#[test]
 fn snippet_session_mirrors_edits_and_steps_tabstops() {
 	let (mut app, _) = app("", Layout::Block, 320.0, 200.0);
 	frame(&mut app, 0.0);

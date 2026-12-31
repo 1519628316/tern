@@ -159,6 +159,7 @@ versions (`src/changelog.rs`).
 - Pasting and running multiple commands at once in fish could print a shell error
 - SQLite plots could freeze or crash Tern with extreme dates or a wide range of values on a logarithmic axis
 - Opening a GitHub Actions workflow with a deeply nested condition could crash Tern
+- Accepting a deeply nested code snippet or cycling through choices repeated in the same snippet could crash the editor
 
 #### omp & agent chats
 
