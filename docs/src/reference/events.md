@@ -473,7 +473,8 @@ something in it is unseen.
 A program that exits, or whose pane goes to sleep, while `working` or
 `waiting_input` turns `idle`. When the window attaches or reconnects to a
 host, a pane fires once if its status is not the one the window last had
-(`idle` for a pane new to it).
+(`idle` for a pane new to it). While a host is disconnected its panes keep the
+status last heard, which may be out of date.
 
 ### `review_changed`
 
