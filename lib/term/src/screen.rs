@@ -570,18 +570,15 @@ struct VtState {
 	/// Last row of the scroll region (inclusive).
 	bottom:           usize,
 	/// What renderers show while a synchronized update holds
-	/// ([`Screen::shown`]): `Some` while ?2026 is set, except inside a
-	/// [`Screen::feed_tee`] batch where [`Self::skip_sync_freeze`] elides the
-	/// snapshot because the batch itself closes ?2026 before returning.
+	/// ([`Screen::shown`]): `Some` exactly while ?2026 is set, but for a
+	/// batch parsed with [`Self::skip_sync_freeze`].
 	frozen:           Option<sync::Frozen>,
-	/// Recycled line buffers from prior synchronized updates, overwritten in
-	/// place on the next [`Screen::freeze`] instead of allocating/freeing
-	/// `rows` `Vec<Cell>` buffers every TUI frame.
+	/// The rows of the last synchronized update that froze, for the next one
+	/// to overwrite while output keeps coming; [`Screen::poll_history`] frees
+	/// them once it pauses.
 	frozen_pool:      Vec<Line>,
-	/// True during [`Screen::feed_tee`] when the current batch starts in
-	/// ground state with no held update and is guaranteed to end with an
-	/// executed `CSI ? 2026 l`, so `?2026h` inside the batch can skip copying
-	/// the grid into `frozen`.
+	/// Whether the batch being parsed ends every update it begins, so none
+	/// needs a frozen frame ([`Screen::feed_tee`]).
 	skip_sync_freeze: bool,
 	/// Tab stops per column.
 	tabs:             Vec<bool>,
