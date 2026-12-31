@@ -1239,7 +1239,7 @@ pub(super) fn link_items(
 			&url,
 			hyperlink,
 			move |app, url| {
-				if !super::routed_link(app, id, &url, Modifiers::default()) {
+				if !super::routed_link(app, id, &url, Modifiers::default(), super::LinkOrigin::InApp) {
 					app.system.open_url(url);
 				}
 			},
@@ -2064,7 +2064,9 @@ pub fn new_profile(app: &mut Tern, id: u64, anchor: NodeId) {
 /// focused color, Esc cancels). ↓ and ↑ move the highlight between the field
 /// and offer, typing brings it back to the field, and ↵ in the field saves
 /// the highlighted one, as a click on the offer does. No title, no key
-/// legend, no buttons: ↵, Esc and a press outside say themselves.
+/// legend, no buttons: ↵, Esc and a press outside say themselves. On a
+/// phone it docks at the window's foot, above the keyboard
+/// (phone-layout.css), instead of under `anchor`.
 #[allow(clippy::too_many_arguments, reason = "internal popover builder")]
 fn open_rename(
 	app: &mut Tern,
@@ -2303,25 +2305,13 @@ fn open_rename(
 		}
 		true
 	});
-	let rect = app.ui.rect(origin);
-	let raw = rect.raw();
 	if !super::phone::on(app) {
+		// The field stays where it opens, so a tab still sliding over gets it
+		// under where the tab comes to rest.
+		let raw = app.ui.rect(origin).raw() - tabbar::shift(app, origin);
 		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
-	} else if origin == app.ui.body() || raw.is_empty() {
-		place_at(&mut app.ui, pop, 8.0, 56.0);
-	} else {
-		app.ui.set_layer_anchor_sizing(
-			pop,
-			Some(AnchorPlacement {
-				anchor: Anchor::Rect(rect),
-				prefer: Side::Below,
-				gap:    6.0,
-				margin: 8.0,
-			}),
-			AnchorSizing::Fixed(Overflow::Flip),
-		);
+		super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
 	}
-	super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
 	app.menus.rename = Some(pop);
 	app.ui.show_top_layer(
 		pop,
