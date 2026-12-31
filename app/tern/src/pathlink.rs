@@ -247,19 +247,48 @@ pub fn below<'a>(path: &'a Path, dir: &Path) -> Option<&'a Path> {
 	Some(Path::new(rest.trim_start_matches(sep)))
 }
 
+/// Splits a WSL share path (`\\wsl.localhost\Ubuntu\home\me` or
+/// `\\wsl$\Ubuntu\home\me`) into its borrowed `(distro, tail)` parts without
+/// allocating.
+fn wsl_share_parts(path: &str) -> Option<(&str, &str)> {
+	let sep = ['/', '\\'];
+	let rest = path
+		.strip_prefix(r"\\")
+		.or_else(|| path.strip_prefix("//"))?;
+	let (server, rest) = rest.split_once(sep)?;
+	if !wsl_server(server) {
+		return None;
+	}
+	let (distro, tail) = rest.split_once(sep).unwrap_or((rest, ""));
+	(!distro.is_empty()).then_some((distro, tail))
+}
+
+/// The WSL distribution and Linux path inside it for a WSL share path
+/// (`\\wsl.localhost\Ubuntu\home\me` or `\\wsl$\Ubuntu\home\me`).
+///
+/// Accepts either separator; the share root itself maps to `"/"`.
+#[cfg(any(windows, test))]
+pub(crate) fn wsl_share(path: &Path) -> Option<(&str, String)> {
+	let sep = ['/', '\\'];
+	let (distro, tail) = wsl_share_parts(path.to_str()?)?;
+	let mut linux = String::new();
+	for part in tail.split(sep).filter(|p| !p.is_empty()) {
+		linux.push('/');
+		linux.push_str(part);
+	}
+	if linux.is_empty() {
+		linux.push('/');
+	}
+	Some((distro, linux))
+}
+
 /// The WSL distribution whose share holds `path` (a [`windows_root`] root,
 /// or anything below it), by either name Windows gives it:
 /// `\\wsl.localhost\Ubuntu`, and `\\wsl$\Ubuntu` as Windows 10 names it.
 /// Either separator: a Mac reads a remote WSL shell's directory as
 /// `//wsl.localhost/Ubuntu/home/me`.
 fn wsl_distro(path: &str) -> Option<&str> {
-	let sep = ['/', '\\'];
-	let rest = path
-		.strip_prefix(r"\\")
-		.or_else(|| path.strip_prefix("//"))?;
-	let (server, rest) = rest.split_once(sep)?;
-	let distro = rest.split(sep).next().unwrap_or_default();
-	(wsl_server(server) && !distro.is_empty()).then_some(distro)
+	wsl_share_parts(path).map(|(distro, _)| distro)
 }
 
 /// Whether `server` is the one Windows serves WSL's file systems under:
@@ -376,7 +405,7 @@ pub fn wsl_at(path: &Path, dir: &Path, here: bool) -> Option<PathBuf> {
 
 /// The default WSL distribution's name, read once.
 #[cfg(windows)]
-fn default_distro() -> Option<&'static str> {
+pub(crate) fn default_distro() -> Option<&'static str> {
 	static DISTRO: std::sync::LazyLock<Option<String>> =
 		std::sync::LazyLock::new(lxss::default_distro);
 	DISTRO.as_deref()
@@ -1101,5 +1130,27 @@ mod tests {
 		for url in ["https://stencil.so/a", "mailto:a@b.c", "file:///a.md", "#heading", ""] {
 			assert_eq!(linked(url), None, "{url}");
 		}
+	}
+
+	#[test]
+	fn wsl_share_splits_distribution_and_linux_path() {
+		assert_eq!(
+			wsl_share(Path::new(r"\\wsl.localhost\Ubuntu\home\me\repo")),
+			Some(("Ubuntu", String::from("/home/me/repo")))
+		);
+		assert_eq!(
+			wsl_share(Path::new(r"\\wsl$\Debian\srv\app\")),
+			Some(("Debian", String::from("/srv/app")))
+		);
+		assert_eq!(
+			wsl_share(Path::new(r"\\wsl.localhost\Ubuntu")),
+			Some(("Ubuntu", String::from("/")))
+		);
+		assert_eq!(
+			wsl_share(Path::new("//wsl.localhost/Ubuntu/home/me")),
+			Some(("Ubuntu", String::from("/home/me")))
+		);
+		assert_eq!(wsl_share(Path::new(r"C:\Users\me")), None);
+		assert_eq!(wsl_share(Path::new(r"\\fileserver\share\dir")), None);
 	}
 }

@@ -392,6 +392,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **Reply with Selection** can now be run from the command palette and bound to a key in Settings › Keyboard
+### Fixed
+
+#### Windows
+
+- GitHub blocks and pull request badges now fall back to `gh` in WSL when `gh` is not installed on Windows
 
 ## 1.0.6
 

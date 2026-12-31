@@ -454,8 +454,29 @@ fn failure(fail: &Fail) -> (std::borrow::Cow<'static, str>, std::borrow::Cow<'st
 
 /// Signs `gh` in: a tab beside the block runs `gh auth login`, whose
 /// prompts the user answers there.
+///
+/// On Windows, when native `gh` is not installed and a default WSL distribution
+/// is registered, runs `gh auth login` inside that distribution's login shell
+/// so it authenticates the same `gh` that [`crate::github::query`] invokes.
 fn sign_in(app: &mut Tern, id: u64) {
 	let cwd = app.session.pane(id).map(|p| p.dir.path.clone());
+	#[cfg(windows)]
+	if crate::session::hosts::on_this_machine(crate::session::hosts::host_of(app.session.space))
+		&& !crate::github::query::native_gh_installed()
+		&& let Some(distro) = crate::pathlink::default_distro()
+	{
+		let args = crate::github::query::wsl_gh_interactive_args(distro, "/tmp", &[
+			"auth",
+			"login",
+			"--hostname",
+			"github.com",
+			"--web",
+		]);
+		app.session
+			.new_tab_program(cwd, String::from("wsl.exe"), args);
+		app.render();
+		return;
+	}
 	app.session.new_tab_with(crate::session::Launch {
 		cwd,
 		command: Some(String::from("gh auth login --hostname github.com --web")),
