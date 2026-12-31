@@ -290,10 +290,10 @@ pub fn sync(app: &mut Tern, id: u64) {
 				<span class="kd-fic"><i:file/></span>
 				<div class="kd-path" title={&req.path}>
 					<span class="dir">{dir}</span><span class="nm">{name}</span>
-					if inline_dirty {
-						<span class="kd-dirty" aria-hidden="true"/>
-					}
 				</div>
+				if inline_dirty {
+					<span class="kd-dirty" aria-hidden="true"/>
+				}
 				<span class="kd-from">
 					if let Some(from) = from {
 						<span class="kd-w">

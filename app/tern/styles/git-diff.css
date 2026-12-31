@@ -102,8 +102,6 @@
 			}
 		}
 		.kd-path {
-			display: inline-flex;
-			align-items: center;
 			min-width: 0;
 			white-space: nowrap;
 			overflow: hidden;
@@ -121,7 +119,6 @@
 			width: 6px;
 			height: 6px;
 			border-radius: 50%;
-			margin-left: 6px;
 			flex: none;
 			background: var(--warn);
 		}
@@ -180,9 +177,10 @@
 	.gb-surface {
 		.kd-tools {
 			display: flex;
+			flex-wrap: wrap;
 			align-items: center;
 			gap: 6px;
-			flex: none;
+			min-width: 0;
 		}
 		.kd-sides.locked button {
 			pointer-events: none;
@@ -347,8 +345,6 @@
 			min-width: 0;
 			display: flex;
 			flex-direction: column;
-			container-type: inline-size;
-			container-name: kd-view;
 		}
 		.kd-cols {
 			display: flex;
