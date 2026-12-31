@@ -353,8 +353,7 @@ impl Model {
 			let starts = [m.sides[0].len(), m.sides[1].len()];
 			// Line numbers carry the position: between hunks a quiet fold
 			// marker counts the unchanged lines skipped.
-			let first = [h.old_start, h.new_start];
-			let mut num = first;
+			let mut num = [h.old_start, h.new_start];
 			let header_at = m.rows.len();
 			m.heads.push(h.head.clone());
 			if !recorded && k > 0 {
@@ -432,7 +431,7 @@ impl Model {
 				m.gaps.push(if k == 0 {
 					0
 				} else {
-					first[0].saturating_sub(end[0])
+					h.old_start.saturating_sub(end[0])
 				});
 				end = num;
 			}
@@ -1902,8 +1901,15 @@ mod tests {
 
 	#[test]
 	fn successive_recorded_edits_keep_their_own_numbers_and_headers() {
-		let p = parse("@@ -10240 +10240 @@ first\n-old\n+middle\n@@ -3,0 +4 @@ earlier\n+new\n");
-		let m = Model::build(&p.hunks, true);
+		let files = stencil_diff::patch::parse_patch(
+			"@@ -10240 +10240 @@ first\n-old\n+middle\n@@ -3,0 +4 @@ earlier\n+new\n",
+		);
+		let hunks: Vec<_> = files
+			.iter()
+			.flat_map(|file| &file.hunks)
+			.map(recorded_hunk)
+			.collect();
+		let m = Model::build(&hunks, true);
 		assert_eq!(m.max_num(), 10240);
 		assert_eq!(m.headers, ["@@ -10240,1 +10240,1 @@", "@@ -3,0 +4,1 @@"]);
 		assert_eq!(m.gaps, [10239, 0]);

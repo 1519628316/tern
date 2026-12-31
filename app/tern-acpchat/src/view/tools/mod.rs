@@ -701,10 +701,15 @@ pub fn diff_text(old: Option<&str>, new: &str) -> String {
 		if !out.is_empty() {
 			out.push('\n');
 		}
+		// Starts are one-based, but a unified head names the line before an
+		// empty range.
 		let _ = write!(
 			out,
 			"@@ -{},{} +{},{} @@",
-			hunk.old_start, hunk.old_lines, hunk.new_start, hunk.new_lines
+			hunk.old_start - u32::from(hunk.old_lines == 0),
+			hunk.old_lines,
+			hunk.new_start - u32::from(hunk.new_lines == 0),
+			hunk.new_lines
 		);
 		for line in hunk.lines {
 			out.push('\n');
