@@ -271,6 +271,9 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
+### Fixed
+
+- Opening certain SVG or XML files could cause a large memory spike
 
 ## 1.0.8
 

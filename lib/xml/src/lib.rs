@@ -26,6 +26,7 @@ pub const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 const XMLNS_NS: &str = "http://www.w3.org/2000/xmlns/";
 const ENTITY_DEPTH_LIMIT: usize = 16;
 const ENTITY_BYTE_LIMIT: usize = 1024 * 1024;
+const INITIAL_CAPACITY_CAP: usize = 65_536;
 const ROOT: NodeId = NodeId(0);
 
 /// Limits and opt-ins for parsing a document.
@@ -905,12 +906,20 @@ impl<'input> Parser<'input> {
 		if options.nodes_limit == 0 {
 			return Err(Error::NodesLimitExceeded(0));
 		}
-		// One vectorized pass sizes both arenas so neither reallocates: every
-		// node but the root starts at or right before a `<`, and every attribute
-		// has an `=`.
+		// One vectorized pass sizes both arenas so typical documents do not
+		// reallocate, while capping upfront reservations before syntax is
+		// validated: every node but the root starts at or right before a `<`,
+		// and every attribute has an `=`.
 		let (tags, equals) = count_markup(text.as_bytes());
-		let node_capacity = (2 * tags + 2).min(options.nodes_limit as usize);
-		let attribute_capacity = equals;
+		let nodes_limit = options.nodes_limit as usize;
+		let node_capacity = tags
+			.saturating_mul(2)
+			.saturating_add(2)
+			.min(nodes_limit)
+			.min(INITIAL_CAPACITY_CAP);
+		let attribute_capacity = equals
+			.min(nodes_limit.saturating_mul(4))
+			.min(INITIAL_CAPACITY_CAP);
 		let mut nodes = Vec::with_capacity(node_capacity);
 		nodes.push(NodeData {
 			kind:         Kind::Root,
@@ -2597,5 +2606,51 @@ mod tests {
 			Document::parse_with_options(xml, options),
 			Err(Error::NodesLimitExceeded(_))
 		));
+	}
+
+	#[test]
+	fn upfront_capacity_is_bounded_for_non_markup_equals_and_angle_brackets() {
+		use std::fmt::Write as _;
+
+		let equals_text = format!("<r>{}</r>", "=".repeat(1_000_000));
+		let limited = ParsingOptions { nodes_limit: 3, ..ParsingOptions::default() };
+		let doc = Document::parse_with_options(&equals_text, limited).unwrap();
+		assert_eq!(doc.attributes.len(), 0);
+		assert!(
+			doc.attributes.capacity() <= 12,
+			"attribute capacity {} should be bounded by nodes_limit",
+			doc.attributes.capacity()
+		);
+
+		let doc_default = Document::parse(&equals_text).unwrap();
+		assert_eq!(doc_default.attributes.len(), 0);
+		assert!(
+			doc_default.attributes.capacity() <= 65_536,
+			"attribute capacity {} should be bounded under default options",
+			doc_default.attributes.capacity()
+		);
+
+		let tags_cdata = format!("<r><![CDATA[{}]]></r>", "<".repeat(1_000_000));
+		let doc_tags = Document::parse(&tags_cdata).unwrap();
+		assert_eq!(doc_tags.nodes.len(), 3);
+		assert!(
+			doc_tags.nodes.capacity() <= 65_536,
+			"node capacity {} should be bounded under default options",
+			doc_tags.nodes.capacity()
+		);
+
+		let max_limit = ParsingOptions { nodes_limit: u32::MAX, ..ParsingOptions::default() };
+		let doc_max = Document::parse_with_options(&equals_text, max_limit).unwrap();
+		assert!(doc_max.attributes.capacity() <= 65_536);
+
+		let mut many_attrs = String::from("<r");
+		for i in 0..32 {
+			write!(many_attrs, " a{i}='é={i}'").unwrap();
+		}
+		many_attrs.push_str("/>");
+		let tight = ParsingOptions { nodes_limit: 2, ..ParsingOptions::default() };
+		let doc_many = Document::parse_with_options(&many_attrs, tight).unwrap();
+		assert_eq!(doc_many.root_element().attributes().len(), 32);
+		assert_eq!(doc_many.root_element().attribute("a31"), Some("é=31"));
 	}
 }
