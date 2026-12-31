@@ -304,6 +304,11 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
+### Changed
+
+#### omp & agent chats
+
+- The omp composer changes shade when it has the keyboard and takes focus in the active pane when no other control needs it
 
 ## 1.0.8
 

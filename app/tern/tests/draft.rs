@@ -127,6 +127,35 @@ fn keys_typed_as_ctrl_g_opens_the_editor_land_at_the_caret() {
 }
 
 #[test]
+fn the_composer_recovers_unclaimed_keys_but_leaves_find_in_focus() {
+	let mut session = open_draft("draft-focus");
+	let caret = session.app().ui.query_all(".sf-editor .sf-caret").unwrap()[0];
+	for line in ["key Meta+f", "window-focus off", "window-focus on", "wait 100"] {
+		run(&mut session, line);
+	}
+	let ui = &session.app().ui;
+	assert!(!ui.visible(caret), "no second caret while Find has the keys");
+	assert!(ui.focused().is_some_and(|f| ui.has_class(f, "find-in")));
+
+	run(&mut session, "key Escape");
+	// An input can let go without another control taking focus or the pane
+	// changing.
+	session.app().ui.blur();
+	run(&mut session, "wait 50");
+	assert!(session.app().ui.visible(caret), "the composer has the caret again");
+	for line in ["key Meta+a", "type \"x\""] {
+		run(&mut session, line);
+	}
+	let events = &state(&mut session)["focused"]["surface_events"];
+	assert!(
+		events.as_array().unwrap().iter().any(|e| {
+			e["ev"] == "edit" && e["from"] == 0 && e["to"] == DRAFT.len() && e["text"] == "x"
+		}),
+		"the first key replaces the draft: {events}"
+	);
+}
+
+#[test]
 fn typing_right_after_select_all_replaces_the_whole_draft() {
 	let mut session = open_draft("select-all");
 	// No frame passes between ⌘A and the first typed key but the one ⌘A
