@@ -1271,6 +1271,21 @@ impl Screen {
 		self.runs_at_range(self.range_row(usize::from(row)))
 	}
 
+	/// Whether a visible cursor sits past column zero on a row with runs.
+	pub(crate) fn cursor_on_content(&self) -> bool {
+		let Some((row, 1..)) = self.cursor() else {
+			return false;
+		};
+		let row = self.range_row(usize::from(row));
+		let Some(line) = self.line_at_range(row) else {
+			return false;
+		};
+		let (cells, _) = Self::run_cells(line, self.selection.range(), self.abs_of_range(row));
+		cells
+			.iter()
+			.any(|cell| cell.multicell().is_none_or(|block| block.is_origin()))
+	}
+
 	/// Range-row counterpart of [`Screen::runs`].
 	#[must_use]
 	pub fn runs_at_range(&self, row: i64) -> Vec<Run> {
@@ -1369,6 +1384,29 @@ impl Screen {
 		))
 	}
 
+	/// The cells that can contribute runs, keeping selected trailing blanks.
+	fn run_cells(
+		line: &Line,
+		selection: Option<Selection>,
+		abs: u64,
+	) -> (&[Cell], impl Fn(usize) -> bool + '_) {
+		let cells = line.cells();
+		let span = selection
+			.and_then(|s| s.span(abs, cells.len()))
+			.map(|(from, to)| selection::whole_tabs(cells, from, to));
+		let selected = move |col| span.is_some_and(|span| selection::covers(span, cells, col));
+		let end = cells
+			.iter()
+			.enumerate()
+			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
+			// A wide character's spacer, a default blank itself, goes with it.
+			.map_or_default(|last| {
+				let wide = cells[last].width() == Width::Wide;
+				(last + 1 + usize::from(wide)).min(cells.len())
+			});
+		(&cells[..end], selected)
+	}
+
 	/// The runs of `line`, absolute line `abs`, with `selection` and virtual
 	/// `marker` highlighted ([`Screen::runs`]).
 	fn line_runs(
@@ -1377,21 +1415,7 @@ impl Screen {
 		marker: Option<&Marker>,
 		abs: u64,
 	) -> Vec<Run> {
-		let span = selection
-			.and_then(|s| s.span(abs, line.cells().len()))
-			.map(|(from, to)| selection::whole_tabs(line.cells(), from, to));
-		let selected =
-			|col: usize| span.is_some_and(|span| selection::covers(span, line.cells(), col));
-		let end = line
-			.cells()
-			.iter()
-			.enumerate()
-			.rposition(|(col, cell)| !cell.is_default_blank() || selected(col))
-			// A wide character's spacer, a default blank itself, goes with it.
-			.map_or_default(|last| {
-				let wide = line.cells()[last].width() == Width::Wide;
-				(last + 1 + usize::from(wide)).min(line.cells().len())
-			});
+		let (cells, selected) = Self::run_cells(line, selection, abs);
 		let mut virtual_marks = Vec::new();
 		if let Some(marker) = marker {
 			let mut scratch = marks::LineScratch::default();
@@ -1402,14 +1426,11 @@ impl Screen {
 		let mut style = Style::DEFAULT;
 		// Whether the last run holds wide characters.
 		let mut wide = false;
-		let mut col = 0;
-		while col < end {
-			let cell = line.cells()[col];
+		for (col, &cell) in cells.iter().enumerate() {
 			// A block's text is reported once, by its top-left cell.
 			if let Some(block) = cell.multicell()
 				&& !block.is_origin()
 			{
-				col += 1;
 				continue;
 			}
 			let selected = selected(col);
@@ -1469,7 +1490,6 @@ impl Screen {
 					});
 				},
 			}
-			col += 1;
 		}
 		runs
 	}

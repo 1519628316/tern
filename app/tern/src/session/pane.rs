@@ -1877,16 +1877,12 @@ impl Pane {
 		self.exited.is_none() && self.error.is_none()
 	}
 
-	/// Whether the program is settled for tests and scenarios: a shell shows
-	/// its prompt, or a program speaking the surface protocol (omp) listens,
-	/// which draws no prompt on the grid.
+	/// Whether the live terminal shows a prompt or its surface is listening,
+	/// without taking the parser's screen.
 	pub fn at_prompt(&self) -> bool {
-		self.term.as_ref().is_some_and(|t| {
-			let screen = t.screen();
-			screen.surfaces().listening()
-				|| screen
-					.cursor()
-					.is_some_and(|(row, col)| col > 0 && !screen.runs(row).is_empty())
-		})
+		self
+			.term
+			.as_ref()
+			.is_some_and(|term| term.with_screen_summary(|summary| summary.at_prompt))
 	}
 }
