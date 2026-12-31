@@ -6397,17 +6397,13 @@ fn a_scoped_sheets_change_follows_its_roots() {
 	assert_eq!(red(&mut doc, inside), 0);
 }
 
-/// Every element whose `:has()` flips activates the selectors below it at a
-/// cost of its own: the subjects its ancestors activated are not searched
-/// again for each one.
-#[test]
-fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
+/// Restyles a list of `count` rows after a class change on the list and, on
+/// the first half of the rows, a class change and a flipped `:has()`, each
+/// tested by `rules` rules that select the one `.leaf` in every row.
+fn flip_rows(count: usize, rules: usize) {
 	use std::fmt::Write as _;
-	const ROWS: usize = 1100;
-	const RULES: usize = 40;
-	// More `.leaf`s than an index lookup takes: the walk keeps the subjects.
 	let mut css = String::new();
-	for i in 0..RULES {
+	for i in 0..rules {
 		write!(
 			css,
 			".on .leaf:not(.x{i}){{margin-left:{i}px}}
@@ -6419,7 +6415,7 @@ fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
 	let mut doc = doc_with(&css);
 	let body = doc.body();
 	let list = el(&mut doc, body, Tag::Div, "");
-	let rows: Vec<(NodeId, NodeId)> = (0..ROWS)
+	let rows: Vec<(NodeId, NodeId)> = (0..count)
 		.map(|_| {
 			let row = el(&mut doc, list, Tag::Div, "row");
 			(row, el(&mut doc, row, Tag::Div, "leaf"))
@@ -6428,23 +6424,17 @@ fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
 	restyle(&mut doc);
 
 	// The rows after the first half keep their `:has()` as it is.
-	let (flipped, kept) = rows.split_at(ROWS / 2);
+	let (flipped, kept) = rows.split_at(count / 2);
 	doc.add_class(list, "on");
 	for &(row, _) in flipped {
 		el(&mut doc, row, Tag::Div, "flag");
 		doc.add_class(row, "lit");
 	}
-	let searched = || super::matching::SUBJECTS_SEARCHED.take();
-	searched();
+	super::matching::SUBJECTS_SEARCHED.set(0);
+	super::matching::CARRIERS_TESTED.set(0);
 	restyle(&mut doc);
-	let searched = searched();
-	assert!(
-		searched <= ROWS * RULES,
-		"{} flipped rows searched {searched} active subjects",
-		flipped.len()
-	);
 
-	let last = (RULES - 1) as f32;
+	let last = (rules - 1) as f32;
 	let margins = |leaf: NodeId| {
 		let style = &doc.nodes[leaf].style.computed;
 		[Property::MarginLeft, Property::MarginTop, Property::MarginRight].map(|p| px(style, p))
@@ -6454,6 +6444,54 @@ fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
 	}
 	for &(_, leaf) in kept {
 		assert_eq!(margins(leaf), [last, 0.0, 0.0]);
+	}
+}
+
+/// Every element whose `:has()` flips activates the selectors below it at a
+/// cost of its own: the subjects its ancestors activated are not searched
+/// again for each one.
+#[test]
+fn flipped_has_anchors_do_not_search_their_ancestors_subjects() {
+	// More `.leaf`s than an index lookup takes: the walk keeps the subjects.
+	const ROWS: usize = 1100;
+	const RULES: usize = 40;
+	flip_rows(ROWS, RULES);
+	let searched = super::matching::SUBJECTS_SEARCHED.get();
+	assert!(searched <= ROWS * RULES, "{ROWS} rows searched {searched} active subjects");
+}
+
+/// A changed element looks up what its subjects select among the elements
+/// below it: the ones the rest of the document holds are not tested again
+/// for each changed row.
+#[test]
+fn changed_rows_do_not_test_the_carriers_in_every_other_row() {
+	// Few enough `.leaf`s for an index lookup.
+	const ROWS: usize = 1000;
+	const RULES: usize = 40;
+	flip_rows(ROWS, RULES);
+	let tested = super::matching::CARRIERS_TESTED.get();
+	// The list's own lookups test every leaf once per rule.
+	assert!(tested <= 2 * ROWS * RULES, "{ROWS} rows tested {tested} carriers");
+}
+
+/// A scope that starts at a small changed element re-matches a rule whose
+/// other ancestor stands above it.
+#[test]
+fn a_small_scopes_change_re_matches_rules_that_reach_above_it() {
+	let mut doc = doc_with(
+		".row{color:rgb(1,0,0)}
+		@scope (.on) { .outer .row { color:rgb(5,0,0) } }",
+	);
+	let body = doc.body();
+	let outer = el(&mut doc, body, Tag::Div, "outer");
+	let cards = [(); 2].map(|()| el(&mut doc, outer, Tag::Div, "card"));
+	let rows = cards.map(|card| el(&mut doc, card, Tag::Div, "row"));
+	restyle(&mut doc);
+	for (on, want) in [(true, 5), (false, 1)] {
+		doc.toggle_class(cards[0], "on", on);
+		restyle(&mut doc);
+		assert_eq!(red(&mut doc, rows[0]), want, "the scope's row");
+		assert_eq!(red(&mut doc, rows[1]), 1, "the other card's row");
 	}
 }
 

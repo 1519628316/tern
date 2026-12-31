@@ -90,6 +90,7 @@ versions (`src/changelog.rs`).
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Plugin or program stylesheets with hundreds of `:has()` rules could freeze the window when a long list changed at once
 - A plugin stylesheet with an `@container` rule that changed its container's own width could freeze the window
+- Many rows of a long list changing at once could freeze the window when stylesheets had many rules for what is inside a row
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
 - Showing a tab, pane or menu got slower with every animated label or indicator hidden elsewhere, and could freeze the window
 - With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
