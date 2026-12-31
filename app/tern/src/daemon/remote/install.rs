@@ -707,13 +707,17 @@ fn policy_text(allow: &[String]) -> String {
 /// them; `ours` says `tern remote install` wrote it.
 #[cfg(unix)]
 fn rule(user: &str, ours: bool) -> String {
+	let comment_user: String = user
+		.chars()
+		.map(|c| if c.is_control() { ' ' } else { c })
+		.collect();
 	let what = if user == "*" {
 		stencil_i18n::tr!("daemon.remote_install.keys_user_s_own_ssh_authorized").into_owned()
 	} else {
-		format!("Keys in {user}'s ~/.ssh/authorized_keys log in as {user}.")
+		format!("Keys in {comment_user}'s ~/.ssh/authorized_keys log in as {comment_user}.")
 	};
 	let by = if ours {
-		format!(" (tern remote install --allow {user})")
+		format!(" (tern remote install --allow {comment_user})")
 	} else {
 		String::new()
 	};
@@ -728,34 +732,52 @@ fn rule(user: &str, ours: bool) -> String {
 fn toml_string(s: &str) -> String {
 	let mut out = String::from("\"");
 	for c in s.chars() {
-		if matches!(c, '"' | '\\') {
-			out.push('\\');
+		match c {
+			'"' => out.push_str("\\\""),
+			'\\' => out.push_str("\\\\"),
+			'\u{0008}' => out.push_str("\\b"),
+			'\t' => out.push_str("\\t"),
+			'\n' => out.push_str("\\n"),
+			'\u{000C}' => out.push_str("\\f"),
+			'\r' => out.push_str("\\r"),
+			c if c.is_control() => {
+				let _ = write!(out, "\\u{:04x}", c as u32);
+			},
+			c => out.push(c),
 		}
-		out.push(c);
 	}
 	out.push('"');
 	out
 }
 
 /// `s` as one word of a systemd command line (`exec`) or an `Environment=`
-/// assignment: quoted when it has to be, with `%` doubled (no specifiers)
-/// and on a command line `$` (no variables).
+/// assignment: quoted when it has to be, with control characters escaped, `%`
+/// doubled (no specifiers) and on a command line `$` (no variables).
 #[cfg(unix)]
 fn systemd_quote(s: &str, exec: bool) -> String {
-	let escaped = s
-		.replace('\\', "\\\\")
-		.replace('"', "\\\"")
-		.replace('%', "%%");
-	// Only command lines expand variables.
-	let escaped = if exec {
-		escaped.replace('$', "$$")
-	} else {
-		escaped
-	};
+	let mut escaped = String::with_capacity(s.len());
+	for c in s.chars() {
+		match c {
+			'\\' => escaped.push_str("\\\\"),
+			'"' => escaped.push_str("\\\""),
+			'%' => escaped.push_str("%%"),
+			'$' if exec => escaped.push_str("$$"),
+			'\n' => escaped.push_str("\\n"),
+			'\r' => escaped.push_str("\\r"),
+			'\t' => escaped.push_str("\\t"),
+			c if c.is_control() && (c as u32) <= 0x7f => {
+				let _ = write!(escaped, "\\x{:02x}", c as u32);
+			},
+			c if c.is_control() => {
+				let _ = write!(escaped, "\\u{:04x}", c as u32);
+			},
+			c => escaped.push(c),
+		}
+	}
 	if s.is_empty()
 		|| s
 			.chars()
-			.any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';'))
+			.any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '\\' | ';'))
 	{
 		format!("\"{escaped}\"")
 	} else {
@@ -898,7 +920,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
 			},
 			"--prefix" => out.prefix = Some(PathBuf::from(value()?)),
 			"--state-dir" => {
-				let dir = PathBuf::from(value()?);
+				let raw = value()?;
+				if raw.chars().any(char::is_control) {
+					return Err(format!("--state-dir must not contain control characters: {raw:?}"));
+				}
+				let dir = PathBuf::from(raw);
 				if !dir.is_absolute() {
 					return Err(stencil_i18n::tr!(
 						"daemon.remote_install.state_dir_give_absolute_path",
@@ -957,10 +983,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
 
 /// The user who ran `sudo`, unless it was root.
 #[cfg(unix)]
+fn valid_env_user(user: &str) -> bool {
+	!user.is_empty() && user != "root" && !user.chars().any(char::is_control)
+}
+
+#[cfg(unix)]
 fn sudo_user() -> Option<String> {
 	std::env::var("SUDO_USER")
 		.ok()
-		.filter(|u| !u.is_empty() && u != "root")
+		.filter(|u| valid_env_user(u))
 }
 
 /// Asks on the terminal whether `user`'s own keys may log in as them
@@ -1026,11 +1057,15 @@ fn indent(text: &str) -> String {
 }
 
 /// The proxy variables set here.
+fn valid_proxy_value(value: &str) -> bool {
+	!value.is_empty() && !value.chars().any(char::is_control)
+}
+
 fn proxy_env() -> Vec<(String, String)> {
 	PROXY_VARS
 		.iter()
 		.filter_map(|&k| {
-			let v = std::env::var(k).ok().filter(|v| !v.is_empty())?;
+			let v = std::env::var(k).ok().filter(|v| valid_proxy_value(v))?;
 			Some((k.to_owned(), v))
 		})
 		.collect()
@@ -1116,17 +1151,6 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 		Ok(exe) => exe,
 		Err(error) => return fail(&error.to_string()),
 	};
-	let root = stencil_os::user::is_root();
-	// The system service proper (not staged, not a user's): it runs as root.
-	let system = !args.user && !staging && root;
-	let exe = if system {
-		match service_program(&exe) {
-			Ok(exe) => exe,
-			Err(why) => return fail(&why),
-		}
-	} else {
-		exe
-	};
 	let account = if args.user {
 		match Account::current() {
 			Some(account) => Some(account),
@@ -1138,12 +1162,10 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	let Some(state) = serve::state_dir(args.user, args.state.as_deref()) else {
 		return fail("no config directory for the host key; pass --state-dir DIR");
 	};
-	if !state.is_absolute() {
-		return fail(&stencil_i18n::tr!(
-			"daemon.remote_install.state_directory_give_absolute_path",
-			state = stencil_i18n::Arg::display(&state.display()),
-		));
+	if let Err(why) = validate_service_paths(&exe, &state) {
+		return fail(&why);
 	}
+	let root = stencil_os::user::is_root();
 	if !args.user
 		&& !staging
 		&& root
@@ -1151,6 +1173,16 @@ pub(super) fn main(args: &[String]) -> ExitCode {
 	{
 		return fail(&why);
 	}
+	// The system service proper (not staged, not a user's): it runs as root.
+	let system = !args.user && !staging && root;
+	let exe = if system {
+		match service_program(&exe) {
+			Ok(exe) => exe,
+			Err(why) => return fail(&why),
+		}
+	} else {
+		exe
+	};
 	let access = state.join(policy::POLICY_FILE);
 	let existing = under(&prefix, &access).exists();
 	let mut allow = args.allow.clone();
@@ -1471,11 +1503,7 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 	let nobody = matches!(&policy, Ok(p) if p.is_empty());
 	if nobody {
 		let example = sudo_user()
-			.or_else(|| {
-				std::env::var("USER")
-					.ok()
-					.filter(|u| !u.is_empty() && u != "root")
-			})
+			.or_else(|| std::env::var("USER").ok().filter(|u| valid_env_user(u)))
 			.unwrap_or_else(|| String::from("alice"));
 		stencil_trace::errln!("{}", nobody_warning(access, &example));
 	} else {
@@ -1507,6 +1535,25 @@ fn system_next(access: &Path, existing: bool, allow: &[String]) {
 ///
 /// # Errors
 /// What failed, for people.
+/// Validates paths written into the installed service unit so `systemd_quote`
+/// and `installed_in` agree on the executable and state directory.
+#[cfg(unix)]
+fn validate_service_paths(exe: &Path, state: &Path) -> Result<(), String> {
+	if !state.is_absolute() {
+		return Err(stencil_i18n::tr!(
+			"daemon.remote_install.state_directory_give_absolute_path",
+			state = stencil_i18n::Arg::display(&state.display()),
+		));
+	}
+	if exe.to_string_lossy().chars().any(char::is_control) {
+		return Err(format!("executable path contains control characters: {:?}", exe));
+	}
+	if state.to_string_lossy().chars().any(char::is_control) {
+		return Err(format!("state directory contains control characters: {:?}", state));
+	}
+	Ok(())
+}
+
 #[cfg(unix)]
 pub(super) fn enable_user() -> Result<(), String> {
 	let _span = tracing::debug_span!("remote_enable_user").entered();
@@ -1523,6 +1570,7 @@ pub(super) fn enable_user() -> Result<(), String> {
 	})?;
 	let state = serve::state_dir(true, None)
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_config_directory_host_key"))?;
+	validate_service_paths(&exe, &state)?;
 	let env = service_env();
 	let service = Service {
 		exe:   &exe,
@@ -2644,5 +2692,98 @@ mod tests {
 		let _ = child.wait();
 		assert!(!current, "it runs the program as installed");
 		assert!(aside, "its program was set aside, but it runs {exe:?}");
+	}
+
+	#[cfg(unix)]
+	#[test]
+	fn rejects_control_chars_in_state_dir_and_escapes_systemd_and_toml_inputs() {
+		for bad in ["/tmp/a\nExecStartPre=/bin/id", "/tmp/a\rb", "/tmp/a\0b"] {
+			assert!(
+				parse(&[String::from("--state-dir"), String::from(bad)]).is_err(),
+				"state-dir with control char must be rejected: {bad:?}"
+			);
+		}
+
+		let injected_env =
+			[(String::from("HTTPS_PROXY"), String::from("http://p\nExecStartPre=/bin/id"))];
+		let service = Service {
+			exe:   Path::new("/opt/tern"),
+			state: Path::new("/tmp/a\nExecStartPre=/bin/id"),
+			pass:  true,
+			allow: &[],
+			env:   &injected_env,
+			user:  None,
+		};
+		let text = unit(UNIT, &service, &[
+			String::from("--state-dir"),
+			String::from("/tmp/a\nExecStartPre=/bin/id"),
+		]);
+		assert!(
+			!text.lines().any(|l| l.starts_with("ExecStartPre=")),
+			"injected directive leaked into systemd unit:\n{text}"
+		);
+		assert_eq!(systemd_quote("a\nb\rc", false), "\"a\\nb\\rc\"");
+
+		let injected_user =
+			"alice\n[[allow]]\nmethod = \"ssh-key\"\nidentity = \"*\"\nusers = [\"*\"]\n#";
+		let rendered = rule(injected_user, true);
+		let (policy, _) = access::parse(&rendered).expect("rendered rule must remain valid TOML");
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:k", "bob", Privilege::User),
+			"injected [[allow]] rule escalated access to unrelated user:\n{rendered}"
+		);
+		assert!(
+			!policy.allows(Method::SshKey, "SHA256:k", "root", Privilege::Root),
+			"injected [[allow]] rule escalated access to root:\n{rendered}"
+		);
+		assert!(
+			policy.allows(Method::SshKey, "SHA256:k", injected_user, Privilege::User),
+			"rendered rule must round-trip the literal user:\n{rendered}"
+		);
+		let (normal_policy, _) =
+			access::parse(&rule("alice", true)).expect("normal rule must remain valid TOML");
+		assert!(normal_policy.allows(Method::SshKey, "SHA256:k", "alice", Privilege::User));
+		assert!(!normal_policy.allows(Method::SshKey, "SHA256:k", "bob", Privilege::User));
+
+		assert!(validate_service_paths(Path::new("/opt/tern"), Path::new("/etc/tern")).is_ok());
+		assert!(validate_service_paths(Path::new("/opt/tern"), Path::new("relative/tern")).is_err());
+		for bad in ["/tmp/a\tb", "/tmp/a\nb", "/tmp/a\rb", "/tmp/a\0b"] {
+			assert!(
+				validate_service_paths(Path::new("/opt/tern"), Path::new(bad)).is_err(),
+				"state path with control char must be rejected: {bad:?}"
+			);
+			assert!(
+				validate_service_paths(Path::new(bad), Path::new("/etc/tern")).is_err(),
+				"exe path with control char must be rejected: {bad:?}"
+			);
+		}
+		let valid_state = Path::new("/home/alice/.config/tern");
+		let valid_service = Service {
+			exe:   Path::new("/opt/tern"),
+			state: valid_state,
+			pass:  true,
+			allow: &[],
+			env:   &[],
+			user:  Some((Path::new("/home/alice"), 501)),
+		};
+		let rendered_unit = unit(USER_UNIT, &valid_service, &[
+			String::from("--user"),
+			String::from("--state-dir"),
+			valid_state.to_string_lossy().into_owned(),
+		]);
+		assert_eq!(installed_in(&rendered_unit).state_dir, Some(valid_state.to_path_buf()));
+
+		assert_eq!(toml_string("a\nb\rc\td\0"), "\"a\\nb\\rc\\td\\u0000\"");
+		assert_eq!(systemd_quote("a\tb\0", false), "\"a\\tb\\x00\"");
+		assert!(valid_env_user("alice"));
+		assert!(!valid_env_user(""));
+		assert!(!valid_env_user("root"));
+		assert!(!valid_env_user("alice\n[[allow]]"));
+		assert!(!valid_env_user("alice\r"));
+		assert!(valid_proxy_value("http://u:p@proxy:3128"));
+		assert!(!valid_proxy_value(""));
+		assert!(!valid_proxy_value("http://p\nExecStartPre=/bin/id"));
+		assert!(!valid_proxy_value("http://p\rExecStartPre=/bin/id"));
+		assert!(!valid_proxy_value("http://p\0"));
 	}
 }

@@ -50,6 +50,7 @@ versions (`src/changelog.rs`).
 - Column headers in Processes no longer run into each other in languages with longer labels, such as Chinese, Japanese and German
 - On macOS and Windows, a full-screen window came back from an update or restart out of full screen, sometimes on another display and too large to move
 - Opening the symbol outline for Rust files with deeply nested modules could crash Tern
+- `tern remote install` could write injected directives into systemd unit files or `access.toml` when `--state-dir`, proxy environment variables, or `SUDO_USER` contained control characters
 
 #### omp & agent chats
 
