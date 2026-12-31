@@ -360,7 +360,6 @@ versions (`src/changelog.rs`).
 - The code editor could crash while composing text with an input method on Wayland
 - Tern now starts with CPU rendering when no graphics adapter can run the renderer
 - Inside WSL, panes lost the Windows folders on `PATH` and WSL's own variables, so `explorer.exe`, `clip.exe` and other Windows programs were not found
-- The Load average widget and card could say your cores were full while CPUs sat idle, when many tasks were only waiting on disk or other I/O
 
 #### iOS & Android
 
