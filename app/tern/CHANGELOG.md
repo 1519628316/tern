@@ -160,6 +160,7 @@ versions (`src/changelog.rs`).
 - SQLite plots could freeze or crash Tern with extreme dates or a wide range of values on a logarithmic axis
 - Opening a GitHub Actions workflow with a deeply nested condition could crash Tern
 - Accepting a deeply nested code snippet or cycling through choices repeated in the same snippet could crash the editor
+- Replaying a Vim macro that called other macros could freeze the editor
 
 #### omp & agent chats
 
