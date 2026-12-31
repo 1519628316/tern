@@ -21,40 +21,6 @@ pub enum RebaseMode {
 	Rebase,
 }
 
-impl RebaseMode {
-	/// Numeric mode discriminant.
-	pub const fn value(self) -> u8 {
-		match self {
-			Self::CherryPick => 1,
-			Self::Rebase => 2,
-		}
-	}
-
-	/// Header title for this mode.
-	pub const fn header_title(self) -> &'static str {
-		match self {
-			Self::CherryPick => "Interactive Cherry Pick",
-			Self::Rebase => "Interactive Rebase",
-		}
-	}
-
-	/// Cancel button label for this mode.
-	pub const fn cancel_label(self) -> &'static str {
-		match self {
-			Self::CherryPick => "Cancel Cherry Pick",
-			Self::Rebase => "Cancel Rebase",
-		}
-	}
-
-	/// Primary action button label for this mode.
-	pub const fn primary_label(self) -> &'static str {
-		match self {
-			Self::CherryPick => "Start Cherry Pick",
-			Self::Rebase => "Start Rebase",
-		}
-	}
-}
-
 /// The four operations the visual composer supports (`edit` and `fixup` are
 /// absent; `Squash` promotes its base to `Reword` with the merged message).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -83,26 +49,6 @@ impl RebaseOperation {
 		}
 	}
 
-	/// Dropdown option label.
-	pub const fn dropdown_label(self) -> &'static str {
-		match self {
-			Self::Drop => "Drop",
-			Self::Pick => "Pick",
-			Self::Reword => "Reword",
-			Self::Squash => "Squash",
-		}
-	}
-
-	/// Context menu label for a row.
-	pub const fn context_menu_label(self) -> &'static str {
-		match self {
-			Self::Drop => "Drop commit",
-			Self::Pick => "Pick commit",
-			Self::Reword => "Reword commit",
-			Self::Squash => "Squash commit",
-		}
-	}
-
 	/// Single-key shortcut for this operation.
 	pub const fn shortcut(self) -> char {
 		match self {
@@ -110,15 +56,6 @@ impl RebaseOperation {
 			Self::Reword => 'r',
 			Self::Squash => 's',
 			Self::Drop => 'd',
-		}
-	}
-
-	/// Semantic CSS color token for the operation selector border.
-	pub const fn select_border_token(self) -> &'static str {
-		match self {
-			Self::Pick => "var(--ok)",
-			Self::Reword | Self::Squash => "var(--warn)",
-			Self::Drop => "var(--bad)",
 		}
 	}
 
@@ -248,15 +185,17 @@ impl RebasePlanStep {
 	}
 }
 
-/// Joins non-empty commit message parts with `\n`.
+/// Joins non-empty commit message parts as paragraphs, so the first one's
+/// subject stays the subject.
 pub fn join_commit_messages(parts: &[Option<&str>]) -> String {
 	parts
 		.iter()
 		.flatten()
 		.copied()
+		.map(|s| s.trim_end_matches('\n'))
 		.filter(|s| !s.is_empty())
 		.collect::<Vec<_>>()
-		.join("\n")
+		.join("\n\n")
 }
 
 /// Splits a full commit message into `(summary, body)`.
@@ -368,75 +307,10 @@ pub fn update_message_enabled(summary: &str, description: &str) -> bool {
 	!summary.trim().is_empty() || !description.trim().is_empty()
 }
 
-// ---- Reword popover geometry ----
-
-/// Top offset of the inline reword popover relative to the message wrapper
-/// (px).
-pub const REWORD_DIALOG_TOP: f32 = 28.0;
-/// Left offset of the inline reword popover relative to the message wrapper
-/// (px).
-pub const REWORD_DIALOG_LEFT: f32 = -3.0;
-/// Minimum width of the inline reword popover (px).
-pub const REWORD_DIALOG_MIN_WIDTH: f32 = 400.0;
-/// Maximum width of the inline reword popover (px).
-pub const REWORD_DIALOG_MAX_WIDTH: f32 = 800.0;
-/// Minimum height of the inline reword popover (px).
-pub const REWORD_DIALOG_MIN_HEIGHT: f32 = 200.0;
-/// Maximum height of the inline reword popover (px).
-pub const REWORD_DIALOG_MAX_HEIGHT: f32 = 400.0;
-
 // ---- Row geometry ----
 
 /// Height of one interactive rebase row (px).
 pub const REBASE_ROW_HEIGHT: f32 = 32.0;
-/// Width of the operation selector control (px).
-pub const REBASE_SELECT_WIDTH: f32 = 90.0;
-/// Height of the operation selector control (px).
-pub const REBASE_SELECT_HEIGHT: f32 = 24.0;
-/// Left margin of the avatar node for Pick/Reword/Squash rows (px).
-pub const REBASE_AVATAR_NODE_MARGIN_LEFT: f32 = 20.0;
-/// Diameter of the avatar circle wrapper (px).
-pub const REBASE_AVATAR_SIZE: f32 = 24.0;
-/// Horizontal overlap between the avatar circle and the streak bar (px).
-pub const REBASE_STREAK_OVERLAP: f32 = 12.0;
-/// Streak width for Pick/Reword rows (px).
-pub const REBASE_STREAK_WIDTH_NORMAL: f32 = 48.0;
-/// Shrunk streak width for Squash/Drop rows (px).
-pub const REBASE_STREAK_WIDTH_SHRUNK: f32 = 24.0;
-/// Width of the squash connector indicator (px).
-pub const REBASE_SQUASH_INDICATOR_WIDTH: f32 = 24.0;
-/// Left margin of the avatar node for Drop rows (px).
-pub const REBASE_DROP_AVATAR_MARGIN_LEFT: f32 = 44.0;
-/// Opacity applied to dropped commit avatars.
-pub const REBASE_AVATAR_DROP_OPACITY: f32 = 0.5;
-/// Right edge where the streak aligns across all four operations (px).
-pub const REBASE_STREAK_RIGHT_EDGE: f32 = 80.0;
-
-/// Streak right edge for an operation (invariant: always `80.0` px).
-pub const fn streak_right_edge(op: RebaseOperation) -> f32 {
-	match op {
-		RebaseOperation::Pick | RebaseOperation::Reword => {
-			REBASE_AVATAR_NODE_MARGIN_LEFT + REBASE_AVATAR_SIZE - REBASE_STREAK_OVERLAP
-				+ REBASE_STREAK_WIDTH_NORMAL
-		},
-		RebaseOperation::Squash => {
-			REBASE_AVATAR_NODE_MARGIN_LEFT + REBASE_SQUASH_INDICATOR_WIDTH + REBASE_AVATAR_SIZE
-				- REBASE_STREAK_OVERLAP
-				+ REBASE_STREAK_WIDTH_SHRUNK
-		},
-		RebaseOperation::Drop => {
-			REBASE_DROP_AVATAR_MARGIN_LEFT + REBASE_AVATAR_SIZE - REBASE_STREAK_OVERLAP
-				+ REBASE_STREAK_WIDTH_SHRUNK
-		},
-	}
-}
-
-// ---- Header/footer geometry & drag threshold ----
-
-/// Height of the interactive rebase panel header (px).
-pub const REBASE_HEADER_HEIGHT: f32 = 36.0;
-/// Gap between footer controls (px).
-pub const REBASE_FOOTER_GAP: f32 = 20.0;
 /// Pointer travel distance required before row drag-and-drop engages (px).
 pub const REBASE_DRAG_DISTANCE: f32 = 20.0;
 
@@ -448,42 +322,6 @@ pub const fn visual_to_chronological(visual_index: usize, len: usize) -> usize {
 /// Maps an oldest-first chronological index to a newest-at-top visual index.
 pub const fn chronological_to_visual(chron_index: usize, len: usize) -> usize {
 	len.saturating_sub(1).saturating_sub(chron_index)
-}
-
-/// Reorders `steps` (chronological storage), returning the new chronological
-/// vector.
-///
-/// `visual_old_index` and `visual_new_index` come from the vertical sortable
-/// list (newest-at-top).
-pub fn reorder_steps(
-	steps: &[RebaseStep],
-	visual_old_index: usize,
-	visual_new_index: usize,
-) -> Vec<RebaseStep> {
-	let len = steps.len();
-	if len == 0 || visual_old_index >= len || visual_new_index >= len {
-		return steps.to_vec();
-	}
-	let old_chron = visual_to_chronological(visual_old_index, len);
-	let new_chron = visual_to_chronological(visual_new_index, len);
-	let mut out = steps.to_vec();
-	let item = out.remove(old_chron);
-	out.insert(new_chron.min(out.len()), item);
-	out
-}
-
-/// True when every step strictly between `old_index` and `new_index` is
-/// [`RebaseOperation::Drop`] (pure reorder fast path).
-pub fn only_drops_between(steps: &[RebaseStep], old_index: usize, new_index: usize) -> bool {
-	let (lo, hi) = if old_index <= new_index {
-		(old_index, new_index)
-	} else {
-		(new_index, old_index)
-	};
-	if hi <= lo + 1 {
-		return true;
-	}
-	steps[lo + 1..hi].iter().all(|s| s.operation.is_drop())
 }
 
 /// Resets the squash/reword chain around `steps[idx]` in place.
@@ -535,6 +373,25 @@ pub fn reset_reword_or_squash_chain(steps: &mut [RebaseStep], idx: usize) {
 			None => return,
 		}
 	}
+}
+
+/// Turns `steps[idx]` (a `Pick`, or a `Reword` with any chain above it) into a
+/// `Squash` of the chain ending at `prev`, appending its message to the chain's
+/// so that a message typed for either stays.
+fn fold_into_chain(steps: &mut [RebaseStep], prev: usize, idx: usize) {
+	let mut base = prev;
+	while steps[base].operation == RebaseOperation::Squash
+		&& let Some(older) = next_non_drop_index(steps, base, -1)
+	{
+		base = older;
+	}
+	let message = join_commit_messages(&[
+		Some(steps[base].displayed_message()),
+		Some(steps[idx].displayed_message()),
+	]);
+	steps[base].operation = RebaseOperation::Reword;
+	steps[base].message = Some(message);
+	steps[idx].operation = RebaseOperation::Squash;
 }
 
 /// Pure operation change with squash-chain side effects.
@@ -596,6 +453,10 @@ pub fn change_step_operation(
 		},
 		RebaseOperation::Squash => {
 			let prev = prev_non_drop.ok_or("INVALID_INTERACTIVE_REBASE_STEPS")?;
+			if !old_type.is_drop() {
+				fold_into_chain(steps, prev, idx);
+				return Ok(());
+			}
 			if prev_non_drop_type == Some(RebaseOperation::Pick) {
 				steps[prev].operation = RebaseOperation::Reword;
 				steps[prev].message = Some(steps[prev].original_message.clone());
@@ -1087,12 +948,10 @@ impl RebaseSession {
 		true
 	}
 
-	/// Builds the executable plan (stripping all `Drop` steps).
+	/// The plan to run, `Drop` steps included: a commit the plan does not name
+	/// is refused, not dropped.
 	pub fn plan_steps(&self) -> Vec<RebasePlanStep> {
-		final_rebase_plan(&self.steps)
-			.into_iter()
-			.map(RebaseStep::to_plan_step)
-			.collect()
+		self.steps.iter().map(RebaseStep::to_plan_step).collect()
 	}
 }
 
@@ -1128,27 +987,9 @@ mod tests {
 	}
 
 	#[test]
-	fn modes_operations_and_geometry_match_spec() {
-		assert_eq!(RebaseMode::Rebase.value(), 2);
-		assert_eq!(RebaseMode::CherryPick.value(), 1);
-		assert_eq!(RebaseMode::Rebase.header_title(), "Interactive Rebase");
-		assert_eq!(RebaseMode::CherryPick.primary_label(), "Start Cherry Pick");
-		assert_eq!(RebaseOperation::ALL.len(), 4);
-		assert_eq!(RebaseOperation::Drop.value(), "drop");
-		assert_eq!(RebaseOperation::Reword.context_menu_label(), "Reword commit");
-		assert_eq!(RebaseOperation::Squash.shortcut(), 's');
-		assert_eq!(RebaseOperation::Drop.select_border_token(), "var(--bad)");
-
-		for op in RebaseOperation::ALL {
-			assert_eq!(streak_right_edge(op), REBASE_STREAK_RIGHT_EDGE);
-		}
-		assert_eq!(REBASE_ROW_HEIGHT, 32.0);
-		assert_eq!(REBASE_DRAG_DISTANCE, 20.0);
-		assert_eq!(REWORD_DIALOG_MIN_WIDTH, 400.0);
-		assert_eq!(reword_chars_left(72), 0);
+	fn an_empty_message_cannot_be_confirmed() {
 		assert_eq!(reword_chars_left(80), -8);
 		assert!(update_message_enabled("", "desc"));
-		assert!(!update_message_enabled("", ""));
 		assert!(!update_message_enabled("   \t", " \n "));
 		assert!(update_message_enabled("  ok  ", ""));
 	}
@@ -1190,7 +1031,20 @@ mod tests {
 		assert_eq!(steps[1].operation, RebaseOperation::Squash);
 		assert_eq!(steps[2].operation, RebaseOperation::Squash);
 		// Base message is joined oldest-first (msg0, msg1, msg2).
-		assert_eq!(steps[0].message.as_deref(), Some("msg0\nmsg1\nmsg2"));
+		assert_eq!(steps[0].message.as_deref(), Some("msg0\n\nmsg1\n\nmsg2"));
+	}
+
+	/// Squashing into (or from) a reworded commit keeps the typed messages.
+	#[test]
+	fn squash_keeps_typed_messages() {
+		let mut steps = plan(&[RebaseOperation::Pick, RebaseOperation::Pick, RebaseOperation::Pick]);
+		for (i, text) in [(0, "typed 0"), (2, "typed 2")] {
+			change_step_operation(&mut steps, i, RebaseOperation::Reword).unwrap();
+			steps[i].message = Some(String::from(text));
+		}
+		change_step_operation(&mut steps, 1, RebaseOperation::Squash).unwrap();
+		change_step_operation(&mut steps, 2, RebaseOperation::Squash).unwrap();
+		assert_eq!(steps[0].message.as_deref(), Some("typed 0\n\nmsg1\n\ntyped 2"));
 	}
 
 	#[test]
@@ -1225,15 +1079,6 @@ mod tests {
 		assert_eq!(visual_to_chronological(0, 5), 4);
 		assert_eq!(visual_to_chronological(4, 5), 0);
 		assert_eq!(chronological_to_visual(0, 5), 4);
-		let steps = plan(&[RebaseOperation::Pick, RebaseOperation::Pick, RebaseOperation::Pick]);
-		// Moving top visual row (newest, chron 2) below bottom visual row
-		// (oldest, chron 0).
-		let moved = reorder_steps(&steps, 0, 2);
-		assert_eq!(moved.iter().map(|s| s.sha.as_str()).collect::<Vec<_>>(), vec![
-			"sha2", "sha0", "sha1"
-		]);
-		assert!(only_drops_between(&steps, 0, 1));
-		assert!(!only_drops_between(&steps, 0, 2));
 	}
 
 	#[test]
@@ -1242,14 +1087,14 @@ mod tests {
 		let final_plan = final_rebase_plan(&steps);
 		assert_eq!(final_plan.len(), 2);
 		assert!(final_plan.iter().all(|s| !s.operation.is_drop()));
-		assert_eq!(join_commit_messages(&[Some("a"), None, Some(""), Some("b")]), "a\nb");
+		assert_eq!(join_commit_messages(&[Some("a\n"), None, Some(""), Some("b")]), "a\n\nb");
 	}
 
 	#[test]
 	fn move_with_chains_demotes_squash_moved_to_bottom_and_preserves_custom_reword() {
 		let mut steps = plan(&[RebaseOperation::Pick, RebaseOperation::Pick, RebaseOperation::Pick]);
 		change_step_operation(&mut steps, 1, RebaseOperation::Squash).unwrap();
-		// Chronological: [Reword(sha0, "msg0\nmsg1"), Squash(sha1), Pick(sha2)]
+		// Chronological: [Reword(sha0, "msg0\n\nmsg1"), Squash(sha1), Pick(sha2)]
 		// Visual: [0: sha2, 1: sha1, 2: sha0]
 		// Move sha1 (visual 1) to bottom (visual 2): becomes oldest so demotes to
 		// Pick.

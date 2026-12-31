@@ -1043,7 +1043,8 @@ pub const MAX_REBASE_STEPS: usize = 500;
 
 /// Enumerates commits in `<base>..HEAD` (or all commits reachable from `HEAD`
 /// when `base` is `None`) in chronological (oldest-first) order for interactive
-/// rebase.
+/// rebase. A range holding a merge is refused: replaying it as a flat list
+/// would leave the merge out.
 pub fn rebase_steps(
 	repo: &Repo,
 	base: Option<&str>,
@@ -1065,12 +1066,15 @@ fn rebase_steps_bounded(
 		},
 		None => String::from("HEAD"),
 	};
+	let merge = repo.git(&["rev-list", "--merges", "-n1", "--end-of-options", &range, "--"])?;
+	if !merge.trim().is_empty() {
+		return Err(GitError::Invalid(tr!("error.rebase-merge-history").into_owned()));
+	}
 	let limit_arg = format!("-n{}", max_steps.saturating_add(1));
 	let out = repo.git(&[
 		"log",
 		&limit_arg,
 		"--reverse",
-		"--no-merges",
 		"--no-show-signature",
 		"-z",
 		REBASE_LOG_FORMAT,
@@ -4631,6 +4635,23 @@ mod tests {
 				"expected invalid error for {bad:?}"
 			);
 		}
+	}
+
+	/// A merge in the range would be missing from the plan, and its commits
+	/// flattened out of the history.
+	#[test]
+	fn rebase_steps_refuse_a_range_holding_a_merge() {
+		let t = TempRepo::new();
+		let base = t.commit("a.txt", "a\n", "base");
+		t.git(&["checkout", "-q", "-b", "side"]);
+		t.commit("b.txt", "b\n", "side");
+		t.git(&["checkout", "-q", "main"]);
+		t.commit("c.txt", "c\n", "main");
+		t.git(&["merge", "-q", "--no-edit", "side"]);
+		let merge = t.git(&["rev-parse", "HEAD"]).trim().to_owned();
+		t.commit("d.txt", "d\n", "after");
+		assert!(matches!(rebase_steps(&t.repo, Some(&base)), Err(GitError::Invalid(_))));
+		assert_eq!(rebase_steps(&t.repo, Some(&merge)).unwrap().len(), 1);
 	}
 
 	#[test]

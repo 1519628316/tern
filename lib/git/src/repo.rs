@@ -1236,7 +1236,12 @@ pub struct RepoSession {
 	/// AI staging in progress or its last outcome (the WIP banner).
 	pub staging: Option<AiStaging>,
 	/// Active interactive rebase or cherry-pick session.
-	pub rebase: Option<RebaseSession>,
+	pub rebase:            Option<RebaseSession>,
+	/// The plan being run and its operation's ticket.
+	rebase_run:            Option<(u64, RebaseSession)>,
+	/// The plan whose run failed, until a status read tells whether git stopped
+	/// in the middle of it or it can be shown again.
+	rebase_failed:         Option<RebaseSession>,
 	/// Monotonic counter assigning unique IDs to each [`RebaseSession`].
 	rebase_seq: u64,
 	/// Compose asked with nothing staged: its patch is requested once the
@@ -1424,6 +1429,8 @@ impl RepoSession {
 			visibility,
 			staging: None,
 			rebase: None,
+			rebase_run: None,
+			rebase_failed: None,
 			rebase_seq: 0,
 			compose_after_stage: false,
 			commit_after_stage: None,
@@ -1766,6 +1773,7 @@ impl RepoSession {
 					&& self.snap.operation == operation
 					&& self.snap.commit_template == commit_template
 				{
+					self.restore_rebase();
 					return None;
 				}
 				let changed = self.open_changed(&working);
@@ -1775,6 +1783,7 @@ impl RepoSession {
 				snap.operation = operation;
 				snap.commit_template = commit_template;
 				self.after_status(changed);
+				self.restore_rebase();
 				self.apply_commit_template();
 			},
 			Event::Detail(mut detail) => {
@@ -2225,6 +2234,7 @@ impl RepoSession {
 		{
 			staging.done = Some(result.as_ref().map(|_| outcome).map_err(Clone::clone));
 		}
+		let plan = self.rebase_run.take_if(|(id, _)| *id == ticket);
 		if let Some(at) = self.observers.iter().position(|(id, _)| *id == ticket) {
 			let (_, sender) = self.observers.swap_remove(at);
 			let answer = result
@@ -2420,7 +2430,13 @@ impl RepoSession {
 		if self.rebase.as_ref().is_some_and(|r| {
 			r.mode == RebaseMode::Rebase && r.head_oid.as_deref() != self.snap.head.oid()
 		}) {
-			self.rebase = None;
+			if self.rebase.take().is_some_and(|r| r.is_modified()) {
+				notes.push(
+					Level::Info,
+					tr!("repo.rebase-outdated"),
+					tr!("repo.rebase-outdated-detail"),
+				);
+			}
 			self.tickets.rebase_plan = 0;
 		}
 		if let Selection::Commits { ids, anchor } = &mut self.sel {
@@ -2439,6 +2455,7 @@ impl RepoSession {
 			}
 		}
 		self.after_status(changed);
+		self.restore_rebase();
 		self.apply_commit_template();
 	}
 
@@ -5180,30 +5197,28 @@ impl RepoSession {
 		let Some(session) = self.rebase.take() else {
 			return;
 		};
-		let plan = session.plan_steps();
-		if plan.is_empty() {
-			notes.push(Level::Error, tr!("repo.rebase-step-failed"), "");
-			self.touch();
+		if !self.ready {
+			notes.push(Level::Info, tr!("repo.still-loading"), tr!("repo.try-again"));
 			return;
 		}
-		match session.mode {
-			RebaseMode::Rebase => {
-				let base = (!session.base.trim().is_empty()).then_some(session.base);
-				self.run(
-					Op::InteractiveRebase {
-						base,
-						steps: plan,
-						auto_stash: session.auto_stash,
-						expected_head: session.head_oid,
-					},
-					notes,
-				);
-			},
-			RebaseMode::CherryPick => {
-				self.run(Op::InteractiveCherryPick { steps: plan }, notes);
-			},
+		if session.steps.iter().all(|s| s.operation.is_drop()) {
+			notes.push(Level::Error, tr!("repo.rebase-step-failed"), "");
+			return;
 		}
-		self.touch();
+		let steps = session.plan_steps();
+		let op = match session.mode {
+			RebaseMode::Rebase => Op::InteractiveRebase {
+				base: (!session.base.trim().is_empty()).then(|| session.base.clone()),
+				steps,
+				auto_stash: session.auto_stash,
+				expected_head: session.head_oid.clone(),
+			},
+			RebaseMode::CherryPick => Op::InteractiveCherryPick { steps },
+		};
+		let plan = self.rebase.take();
+		self.tickets.rebase_plan = 0;
+		let ticket = self.submit(op, None);
+		self.rebase_run = plan.map(|plan| (ticket, plan));
 	}
 
 	// ---------------------------------------------------------------- ops
