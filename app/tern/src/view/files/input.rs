@@ -292,7 +292,7 @@ fn press(
 		return;
 	}
 	if !touch {
-		super::drag::arm(app, i, button, mods, x, y);
+		super::drag::arm(app, i, segment, button, mods, x, y);
 	}
 	if on_chevron {
 		toggle_row(app, i, mods.alt);

@@ -1725,9 +1725,7 @@ pub fn row_path(app: &Tern, i: usize) -> Option<(hosts::HostId, PathBuf, bool)> 
 	let (tree, flat, _) = root.shown();
 	let row = flat.get(i)?;
 	let node = match app.tree.segment {
-		Some((tail, k)) if tail == row.tail && k < row.span && !root.filtering() => {
-			(k..row.span).fold(row.tail, |at, _| tree.parent(at))
-		},
+		Some((tail, k)) if tail == row.tail && !root.filtering() => row.segment(tree, k),
 		_ => row.tail,
 	};
 	Some((root.key.host, root.abs(&tree.rel(node)), tree.kind(node).is_dir()))

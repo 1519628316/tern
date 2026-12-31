@@ -179,6 +179,9 @@ versions (`src/changelog.rs`).
 - Very long timelines in the Work Tape could crowd the ruler or freeze Tern
 
 - curl output picked the wrong view or stayed plain when options were bundled (`curl -so -`) or values started with `-` (`curl -d -h`)
+### Fixed
+
+- Dragging a parent folder by its name in a compact Files row moved the folder inside it instead
 
 ## 1.0.8
 
