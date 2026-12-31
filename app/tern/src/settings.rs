@@ -613,6 +613,10 @@ pub struct Settings {
 	/// General › Browser; `None`: as the system does. A remote host's pages
 	/// load through the host whatever it says.
 	pub browser_proxy:           Option<BrowserProxy>,
+	/// Trackpad pinches over a browser block's page go to the page itself
+	/// instead of stepping its page zoom (macOS), Settings › General ›
+	/// Browser.
+	pub browser_pinch_to_page:   bool,
 	/// Which machine browser blocks and inline pages of a remote host's
 	/// panes reach at `localhost` (Settings › Hosts › Browser blocks).
 	pub remote_localhost:        RemoteLocalhost,

@@ -145,6 +145,18 @@ fn browser(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) {
 	if stencil_platform::webview_proxies() {
 		browser_proxy(doc, prefs, model, sec);
 	}
+	if stencil_platform::webview_pinch_to_page() {
+		switch(
+			doc,
+			prefs,
+			model,
+			sec,
+			&stencil_i18n::tr!("prefs.pages.browser_pinch_to_page"),
+			&stencil_i18n::tr!("prefs.pages.browser_pinch_to_page_hint"),
+			|s| s.browser_pinch_to_page,
+			|s, v| s.browser_pinch_to_page = v,
+		);
+	}
 	if !crate::view::webdata::STORES {
 		return;
 	}

@@ -16,6 +16,7 @@ mod agents;
 mod ask_swipe_phone;
 mod av_view;
 mod browser;
+mod browser_pinch;
 mod bundle;
 mod cancel_add_host;
 mod cli;

@@ -515,8 +515,8 @@ pub use webcall::{
 pub use webview::{
 	UserAgent, WebContextMenu, WebFrame, WebInspector, WebNav, WebNeeds, WebPatch, WebPixels,
 	WebProxy, WebProxyProtocol, WebRect, WebRelease, WebStore, WebViewEvent, WebViewHole, WebViewId,
-	WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_policy,
-	webview_proxies,
+	WebViewLook, WebViewPolicy, WebViewSnapshot, set_webview_policy, webview_pinch_to_page,
+	webview_policy, webview_proxies,
 };
 #[cfg(windows)]
 pub use win::{Host, Proxy, Window};
