@@ -30,51 +30,11 @@ pub type Images = Rc<RefCell<HashMap<String, ImageKey>>>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct AvatarRevision(u64);
 
-/// Maximum uploaded avatar GPU textures retained at once before evicting the
-/// least-recently-used entry.
-const MAX_AVATAR_IMAGES: usize = 256;
-
-/// Tracks recency of uploaded avatar keys for LRU eviction.
-#[derive(Default)]
-struct AvatarLru {
-	tick:      u64,
-	last_used: HashMap<String, u64>,
-}
-
-impl AvatarLru {
-	/// Marks `key` as recently used if already tracked.
-	fn touch(&mut self, key: &str) {
-		if let Some(slot) = self.last_used.get_mut(key) {
-			self.tick += 1;
-			*slot = self.tick;
-		}
-	}
-
-	/// Records or refreshes `key` as the most recently used entry.
-	fn record(&mut self, key: String) {
-		self.tick += 1;
-		self.last_used.insert(key, self.tick);
-	}
-
-	/// Removes and returns the least-recently-used key, if any.
-	fn pop_oldest(&mut self) -> Option<String> {
-		let oldest = self
-			.last_used
-			.iter()
-			.min_by_key(|(_, tick)| **tick)
-			.map(|(k, _)| k.clone())?;
-		self.last_used.remove(&oldest);
-		Some(oldest)
-	}
-}
-
 /// The avatar registry.
 #[derive(Default)]
 pub struct Avatars {
 	/// Uploaded pictures.
 	images: Images,
-	/// LRU access recency for [`Self::images`].
-	lru:    RefCell<AvatarLru>,
 	/// Bumped whenever a picture finishes uploading.
 	rev:    u64,
 	/// The followed repository's host, which fetches the pictures.
@@ -96,15 +56,8 @@ impl Avatars {
 		if trimmed.is_empty() {
 			return;
 		}
-		let already_loaded = if trimmed.bytes().all(|b| !b.is_ascii_uppercase()) {
-			self.lru.borrow_mut().touch(trimmed);
-			self.images.borrow().contains_key(trimmed)
-		} else {
-			let key = trimmed.to_lowercase();
-			self.lru.borrow_mut().touch(&key);
-			self.images.borrow().contains_key(&key)
-		};
-		if already_loaded {
+		let images = self.images.borrow();
+		if images.contains_key(trimmed) || images.contains_key(&trimmed.to_lowercase()) {
 			return;
 		}
 		repos.avatar(self.host, email, self.github.clone());
@@ -127,21 +80,11 @@ impl Avatars {
 				bytes:  avatar.pixels.iter().flat_map(|px| px.0).collect(),
 			};
 			let old = self.images.borrow().get(&key).copied();
-			let image = if let Some(old) = old {
-				ui.replace_image_for(body, old, data)
-			} else {
-				while self.images.borrow().len() >= MAX_AVATAR_IMAGES {
-					let Some(evicted_key) = self.lru.borrow_mut().pop_oldest() else {
-						break;
-					};
-					if let Some(evicted_img) = self.images.borrow_mut().remove(&evicted_key) {
-						ui.release_image_for(body, evicted_img);
-					}
-				}
-				ui.add_image_for(body, data)
+			let image = match old {
+				Some(old) => ui.replace_image_for(body, old, data),
+				None => ui.add_image_for(body, data),
 			};
-			self.images.borrow_mut().insert(key.clone(), image);
-			self.lru.borrow_mut().record(key);
+			self.images.borrow_mut().insert(key, image);
 		}
 		self.rev += 1;
 		ui.provide(body, AvatarRevision(self.rev));
@@ -307,7 +250,7 @@ pub fn sync(app: &mut Tern) {
 
 #[cfg(test)]
 mod tests {
-	use super::{AvatarLru, avatar_tooltip};
+	use super::avatar_tooltip;
 
 	#[test]
 	fn tooltip_includes_co_authors_after_primary() {
@@ -319,18 +262,5 @@ mod tests {
 			]),
 			"Ada <ada@example.com>, Grace Hopper, Linus"
 		);
-	}
-
-	#[test]
-	fn avatar_lru_evicts_least_recently_used_and_respects_touch() {
-		let mut lru = AvatarLru::default();
-		lru.record(String::from("a@example.com"));
-		lru.record(String::from("b@example.com"));
-		lru.record(String::from("c@example.com"));
-		lru.touch("a@example.com");
-		assert_eq!(lru.pop_oldest().as_deref(), Some("b@example.com"));
-		assert_eq!(lru.pop_oldest().as_deref(), Some("c@example.com"));
-		assert_eq!(lru.pop_oldest().as_deref(), Some("a@example.com"));
-		assert_eq!(lru.pop_oldest(), None);
 	}
 }
