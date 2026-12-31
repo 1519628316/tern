@@ -161,6 +161,7 @@ versions (`src/changelog.rs`).
 - Searching a program's settings could crash Tern or miss highlights on labels with characters such as İ or K
 - The Timewarrior prompt could crash on an incomplete interval starting with a non-ASCII character
 - Opening a program’s settings could crash Tern if a number’s minimum was higher than its maximum
+- Extracting text from a PDF could use excessive memory when a font mapped many characters to long strings
 
 #### omp & agent chats
 
