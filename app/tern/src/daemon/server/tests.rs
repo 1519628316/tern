@@ -2010,7 +2010,7 @@ fn a_restored_program_is_answered_while_a_later_launch_is_held() {
 		theme:      stencil_term::Theme::default(),
 		surfaces:   None,
 		panes:      vec![asks, saved_shell(2, "~"), saved_shell(3, "~")],
-		showing:    HashMap::new(),
+		showing:    HashMap::default(),
 	};
 	let (mut wakeup, notes) = channel().expect("channel");
 	let mut daemon = Daemon::new(Path::new("daemon.sock"), Store::new(None), notes);
@@ -2078,7 +2078,7 @@ fn every_pane_is_read_back_before_the_first_program_starts() {
 		theme:      stencil_term::Theme::default(),
 		surfaces:   None,
 		panes:      vec![saved_shell(1, &cwd), hidden],
-		showing:    HashMap::new(),
+		showing:    HashMap::default(),
 	};
 	let store = Store::new(Some(dir.path().join("daemon.state")));
 	let asleep = store.hibernate_dir().expect("a snapshot directory");

@@ -9217,6 +9217,7 @@ version = "0.1.0"
 dependencies = [
  "encoding_rs",
  "memchr",
+ "objc2-core-foundation",
  "regex",
  "smallvec",
  "stencil-i18n",
@@ -9433,6 +9434,7 @@ dependencies = [
  "stencil-color",
  "stencil-devtools",
  "stencil-effects",
+ "stencil-gfx",
  "stencil-harness",
  "stencil-i18n",
  "stencil-image",
