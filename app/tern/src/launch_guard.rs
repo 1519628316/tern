@@ -36,7 +36,13 @@ pub fn start() {
 	let Some(dir) = crate::daemon::state_dir() else {
 		return;
 	};
-	match Launch::start(&dir, crate::commit().unwrap_or(crate::VERSION), SystemTime::now()) {
+	// The CPU fallback replaced the launch before this one on purpose: that one
+	// didn't die.
+	#[cfg(target_os = "linux")]
+	let died = u8::from(std::env::var_os(stencil_window::GPU_RETRY_ENV).is_none());
+	#[cfg(not(target_os = "linux"))]
+	let died = 1;
+	match Launch::start(&dir, crate::commit().unwrap_or(crate::VERSION), SystemTime::now(), died) {
 		Ok(Some(launch)) => {
 			if launch.recovering() {
 				tracing::warn!(early_deaths = launch.early_deaths, "starting in recovery mode");
@@ -123,7 +129,9 @@ struct Launch {
 }
 
 impl Launch {
-	fn start(dir: &Path, build: &str, now: SystemTime) -> io::Result<Option<Self>> {
+	/// `died` is what an unhealthy launch before this one adds to the early
+	/// deaths: 0 when it was replaced on purpose, else 1.
+	fn start(dir: &Path, build: &str, now: SystemTime, died: u8) -> io::Result<Option<Self>> {
 		fs::create_dir_all(dir)?;
 		// Lock a separate, stable file: replacing the record must not drop the
 		// lock.
@@ -148,7 +156,7 @@ impl Launch {
 		};
 		let early_deaths = failed
 			.as_ref()
-			.map_or(0, |record| (record.early_deaths + 1).min(RECOVER_AFTER));
+			.map_or(0, |record| (record.early_deaths + died).min(RECOVER_AFTER));
 		let launch = Self {
 			_lock: lock,
 			path,
@@ -251,7 +259,7 @@ mod tests {
 	const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
 	fn start(dir: &Path) -> Launch {
-		Launch::start(dir, BUILD, NOW).unwrap().unwrap()
+		Launch::start(dir, BUILD, NOW, 1).unwrap().unwrap()
 	}
 
 	#[test]
@@ -297,8 +305,8 @@ mod tests {
 	fn concurrent_second_launches_cannot_count_or_clear_a_launch() {
 		let dir = tempfile::tempdir().unwrap();
 		let first = start(dir.path());
-		assert!(Launch::start(dir.path(), BUILD, NOW).unwrap().is_none());
-		assert!(Launch::start(dir.path(), BUILD, NOW).unwrap().is_none());
+		assert!(Launch::start(dir.path(), BUILD, NOW, 1).unwrap().is_none());
+		assert!(Launch::start(dir.path(), BUILD, NOW, 1).unwrap().is_none());
 		drop(first);
 		assert!(!start(dir.path()).recovering());
 		assert!(start(dir.path()).recovering());
@@ -380,10 +388,10 @@ mod tests {
 		fs::write(dir.path().join(FILE), serde_json::to_vec(&old_schema).unwrap()).unwrap();
 		assert_eq!(start(dir.path()).early_deaths, 0);
 		let later = NOW + MAX_AGE + Duration::from_secs(1);
-		let stale = Launch::start(dir.path(), BUILD, later).unwrap().unwrap();
+		let stale = Launch::start(dir.path(), BUILD, later, 1).unwrap().unwrap();
 		assert_eq!(stale.early_deaths, 0);
 		drop(stale);
-		let replacement = Launch::start(dir.path(), "new-build", later)
+		let replacement = Launch::start(dir.path(), "new-build", later, 1)
 			.unwrap()
 			.unwrap();
 		assert_eq!(replacement.early_deaths, 0);

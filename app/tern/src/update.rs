@@ -2632,6 +2632,16 @@ pub fn relaunch(why: Relaunch, windows: &[String], place: &Place) -> Result<(), 
 		})?,
 	};
 	let mut command = Command::new(exe);
+	// An automatic CPU fallback ends with a renderer picked in Settings, which
+	// `STENCIL_GPU` would override.
+	#[cfg(target_os = "linux")]
+	if std::env::var_os(stencil_window::GPU_RETRY_ENV).is_some()
+		&& crate::settings::Settings::saved_gpu().renderer != crate::settings::Renderer::Auto
+	{
+		command
+			.env_remove("STENCIL_GPU")
+			.env_remove(stencil_window::GPU_RETRY_ENV);
+	}
 	if why == Relaunch::Update {
 		command.env(RESTARTED_ENV, "1");
 	}

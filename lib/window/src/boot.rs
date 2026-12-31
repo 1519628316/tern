@@ -712,7 +712,7 @@ impl<D: Doc, F: FnOnce(Rc<Gpu>, &WindowOptions) -> DocWindow<D>> Launch<D, F> {
 		match result {
 			Ok(gpu) => gpu,
 			Err(err) => {
-				if should_retry_cpu(no_adapter, std::env::var_os("STENCIL_GPU").is_some())
+				if should_retry_cpu(no_adapter, !matches!(crate::gpu_preference(), Ok(None)))
 					&& retry_with_cpu()
 				{
 					unreachable!("exec replaces the process");
@@ -750,6 +750,11 @@ const fn should_retry_cpu(no_adapter: bool, gpu_env_set: bool) -> bool {
 	no_adapter && !gpu_env_set
 }
 
+/// Set on the process an automatic CPU fallback starts, which tells it from a
+/// `STENCIL_GPU` the user gave.
+#[cfg(target_os = "linux")]
+pub const GPU_RETRY_ENV: &str = "STENCIL_GPU_RETRY";
+
 /// Replaces this process with one started for the CPU renderer, so Mesa's
 /// software rasterizer is prepared before any graphics library loads. Returns
 /// only when the process could not be replaced.
@@ -764,10 +769,15 @@ fn retry_with_cpu() -> bool {
 		"no GPU adapter runs the renderer; retrying with the CPU renderer (STENCIL_GPU=cpu)"
 	);
 	stencil_trace::flush();
-	let error = std::process::Command::new(exe)
+	let mut command = std::process::Command::new(exe);
+	command
 		.args(std::env::args_os().skip(1))
 		.env("STENCIL_GPU", "cpu")
-		.exec();
+		.env(GPU_RETRY_ENV, "1");
+	// SAFETY: `restore` is async-signal-safe. The new image finds the user's
+	// open-file limit, not the one this process raised to.
+	unsafe { command.pre_exec(stencil_os::open_files::restore) };
+	let error = command.exec();
 	tracing::warn!(%error, "cannot restart with the CPU renderer");
 	false
 }

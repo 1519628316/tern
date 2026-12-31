@@ -270,6 +270,8 @@ pub mod web;
 mod window;
 
 pub use app::{App, Mode};
+#[cfg(target_os = "linux")]
+pub use boot::GPU_RETRY_ENV;
 #[cfg(desktop)]
 pub use boot::run_child;
 #[cfg(native)]
