@@ -260,9 +260,8 @@ fn blur_row(px: f32, ym: f32, rect: vec4f, r0: vec4f, r1: vec4f, e: f32, inv_e: 
 	return select(0.0, hl - hr, xr > xl);
 }
 
-// Fast branchless inverse error function (Winitzki, a = 0.147): max
-// relative error ~1.3e-4, keeping 8-point CDF-warped Gauss-Legendre shadow
-// quadrature within < 0.5/255 of the exact 2D Gaussian integral.
+// Fast branchless inverse error function (Winitzki, a = 0.147), within
+// about 0.2%: it only places the quadrature's rows, whose weights are exact.
 fn erfinv_approx(x: f32) -> f32 {
 	let ln = log(max(1.0 - x * x, 1e-20));
 	let t = 4.33074675 + 0.5 * ln;

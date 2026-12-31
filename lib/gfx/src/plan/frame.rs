@@ -192,8 +192,9 @@ impl Canvas {
 
 	/// Replays the last plan for `view` instead of planning `scene` again
 	/// ([`Replay`]): `scene` is the recording it planned, and only what the
-	/// canvases it composites at the top level show, or the opacity of
-	/// slotted layers it composites at the top level, may have changed. Their
+	/// canvases it composites at the top level show, or the opacity and place
+	/// ([`can_patch_translation`]) of slotted layers it composites at the top
+	/// level, may have changed. Their
 	/// items (and composites) are patched as a plan would record them, the
 	/// damage follows from the items, and the ops, instances and data stand
 	/// (the frame data too, unless [`Replay::patched`]). False, with nothing
