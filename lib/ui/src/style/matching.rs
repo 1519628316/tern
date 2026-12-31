@@ -174,8 +174,8 @@ impl Alternative {
 
 	/// Records what a change elsewhere in the tree can do through the
 	/// context compounds (`:is(.on .x)`, `:not(.a + *)`), as
-	/// [`CompiledSelector::new`] does for a selector's own compounds, the
-	/// host element (the one testing the `:is()`) standing for the last
+	/// [`CompiledSelector::record_deps`] does for a selector's own compounds,
+	/// the host element (the one testing the `:is()`) standing for the last
 	/// compound. A context compound is an ancestor or a previous sibling of
 	/// the host, so of the outer selector's subject too: with `subject` (the
 	/// host is that subject) a feature it tests re-matches the elements
@@ -1498,7 +1498,7 @@ impl HasAnchors {
 			return;
 		}
 		list.push(anchor);
-		self.revision += 1;
+		self.revision = self.revision.wrapping_add(1).max(1);
 		self.any = true;
 		self.groups |= group;
 		self.states |= states;
@@ -1784,7 +1784,7 @@ impl HasArgs {
 			self.file(compound.clone(), group);
 		}
 		self.sets.push((compounds, group));
-		self.generation += 1;
+		self.generation = self.generation.wrapping_add(1).max(1);
 		group
 	}
 
@@ -1962,8 +1962,19 @@ pub(super) struct AncestorDeps {
 
 impl AncestorDeps {
 	/// The attributes selectors test (`id` included).
-	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> {
+	pub(super) fn tested_attrs(&self) -> impl ExactSizeIterator<Item = &Atom> + Clone {
 		self.selector_attrs.keys()
+	}
+
+	/// Fresh dependency tables carrying forward the monotonic `:has()`
+	/// revisions (so cached per-node fingerprints never collide across a
+	/// rebuild) and `bloom_values` (so existing `RuleIndex` filters stay valid).
+	pub(super) fn cleared_for_rebuild(&self) -> Self {
+		let mut deps = Self { bloom_values: self.bloom_values, ..Self::default() };
+		deps.has_args.generation = self.has_args.generation.wrapping_add(1).max(1);
+		deps.has_inside.revision = self.has_inside.revision.wrapping_add(1).max(1);
+		deps.has_beside.revision = self.has_beside.revision.wrapping_add(1).max(1);
+		deps
 	}
 
 	#[cfg(test)]
@@ -2239,6 +2250,8 @@ impl AncestorDeps {
 		};
 		let cx = MatchCx::new(doc);
 		let mut hasher = stencil_hash::hasher();
+		self.has_inside.revision.hash(&mut hasher);
+		self.has_beside.revision.hash(&mut hasher);
 		for (index, entry) in self.descendant_has.iter().enumerate() {
 			if !entry.filter.matches(n.tag(), n.classes.as_slice(), &has) {
 				continue;
@@ -2306,7 +2319,7 @@ impl AncestorDeps {
 	/// change which groups it was in before ([`AncestorDeps::has_anchors`]).
 	pub(super) fn has_groups(&self, doc: &Document, node: NodeId) -> (u32, u32) {
 		let args = &self.has_args;
-		if args.generation == 0 {
+		if args.sets.is_empty() {
 			return (0, 0);
 		}
 		(args.generation, args.groups(&MatchCx::new(doc), node))
@@ -2338,7 +2351,7 @@ impl AncestorDeps {
 	/// The `:has()` argument groups some element below `node` is in; every
 	/// group when there are too many elements to look at.
 	pub(super) fn has_below(&self, doc: &Document, node: NodeId) -> u32 {
-		if self.has_args.generation == 0 {
+		if self.has_args.sets.is_empty() {
 			return 0;
 		}
 		self.has_args.below(doc, node)
@@ -2725,29 +2738,34 @@ fn relaxed_prefix(
 }
 
 impl CompiledSelector {
-	/// Compiles `selector`, recording its ancestor features into `deps`. A
-	/// `:scope` in it is one of `roots`, those of the rule's `@scope`: a
-	/// feature it tests changes nothing on other elements.
-	pub(super) fn new(selector: &Selector, roots: &[Self], deps: &mut AncestorDeps) -> Self {
+	/// Compiles `selector` without recording invalidation dependencies; callers
+	/// that register a rule into [`Styles`] record them through
+	/// [`Self::record_deps`].
+	pub(super) fn new(selector: &Selector) -> Self {
 		let parts: Box<[(Combinator, CompiledCompound)]> = selector
 			.parts
 			.iter()
-			.map(|(combinator, compound)| {
-				let compiled = CompiledCompound::new(compound);
-				compiled.record_names(&compiled, deps);
-				compiled.each_state(&Relaxed::default(), &mut |i, source| {
-					deps.state_compounds[i].insert(source);
-				});
-				(*combinator, compiled)
-			})
+			.map(|(combinator, compound)| (*combinator, CompiledCompound::new(compound)))
 			.collect();
-		let scope = if parts.iter().any(|(_, c)| c.has_context_pseudo()) {
+		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+	}
+
+	/// Records this compiled selector's invalidation dependencies into `deps`.
+	/// A `:scope` in it is one of `roots`, those of the rule's `@scope`: a
+	/// feature it tests changes nothing on other elements.
+	pub(super) fn record_deps(&self, roots: &[Self], deps: &mut AncestorDeps) {
+		for (_, compiled) in &self.parts {
+			compiled.record_names(compiled, deps);
+			compiled.each_state(&Relaxed::default(), &mut |i, source| {
+				deps.state_compounds[i].insert(source);
+			});
+		}
+		let scope = if self.parts.iter().any(|(_, c)| c.has_context_pseudo()) {
 			ScopeTests::new(roots)
 		} else {
 			ScopeTests::default()
 		};
-		Self::record_path(&parts, parts.len(), &scope, deps);
-		Self { parts, pseudo_element: selector.pseudo_element, specificity: selector.specificity }
+		Self::record_path(&self.parts, self.parts.len(), &scope, deps);
 	}
 
 	/// Records how changes to this scope boundary can affect `subject`.
@@ -2899,6 +2917,17 @@ impl CompiledSelector {
 		self.parts.iter().any(|(combinator, c)| {
 			combinator.is_sibling() || c.uses(&CompiledPseudo::is_indexed) || c.links_siblings()
 		})
+	}
+
+	/// Whether the selector crosses a component boundary with `::part()`.
+	pub(super) fn uses_part(&self) -> bool {
+		self.parts.iter().any(|(link, _)| *link == Combinator::Part)
+	}
+
+	/// Whether the selector uses `:has()` anywhere, including inside `:is()`,
+	/// `:not()`, or `:nth-child(... of ...)`.
+	pub(super) fn uses_has(&self) -> bool {
+		self.parts.iter().any(|(_, c)| c.uses_has())
 	}
 
 	/// Whether this selector has only a single compound (no combinators).
@@ -3727,6 +3756,18 @@ impl CompiledCompound {
 			other => f(other),
 		})
 	}
+
+	fn uses_has(&self) -> bool {
+		self.pseudo.iter().any(|p| match p {
+			CompiledPseudo::Has(_) => true,
+			CompiledPseudo::Not(list) | CompiledPseudo::Is(list) => list
+				.iter()
+				.flat_map(Alternative::compounds)
+				.any(Self::uses_has),
+			CompiledPseudo::NthChild { of: Some(list), .. } => list.iter().any(Self::uses_has),
+			_ => false,
+		})
+	}
 }
 
 /// The `[name]` test a pseudo-class that is an attribute's presence
@@ -4551,12 +4592,11 @@ fn compiled_list(selectors: &str) -> Compiled {
 
 /// Compiles an ad-hoc selector list (element selectors only).
 fn compile_list(list: &[Selector]) -> Vec<CompiledSelector> {
-	let mut deps = AncestorDeps::default();
 	list
 		.iter()
 		.filter(|s| {
 			s.pseudo_element.is_none() && !s.parts.iter().any(|(link, _)| *link == Combinator::Part)
 		})
-		.map(|s| CompiledSelector::new(s, &[], &mut deps))
+		.map(CompiledSelector::new)
 		.collect()
 }

@@ -748,6 +748,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Copilot and Antigravity chats lost startup flags such as `--sandbox` when Tern reopened them
+### Fixed
+
+#### Plugins
+
+- Disabling or reloading a plugin with stylesheets could leave scrolling and toggling slow until Tern restarted
 
 ## 1.0.6
 
