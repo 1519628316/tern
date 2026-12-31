@@ -1867,30 +1867,6 @@ pub const WEB_VIEWS: stencil_window::WebViewPolicy = stencil_window::WebViewPoli
 	inspectable:      true,
 };
 
-/// Joins any background `secrets-init` thread if [`boot`] exits early before
-/// constructing [`Tern`].
-struct BootCleanup {
-	secrets_init: Option<std::thread::JoinHandle<()>>,
-}
-
-impl BootCleanup {
-	fn join_secrets(&mut self, mode: Mode) {
-		if let Some(handle) = self.secrets_init.take()
-			&& handle.join().is_err()
-		{
-			stencil_secrets::boot(mode);
-		}
-	}
-}
-
-impl Drop for BootCleanup {
-	fn drop(&mut self) {
-		if let Some(handle) = self.secrets_init.take() {
-			let _ = handle.join();
-		}
-	}
-}
-
 /// Opens Tern with one tab in `--dir DIR` or the first positional.
 ///
 /// The directory defaults to the current one. Headless: default settings
@@ -1904,25 +1880,15 @@ impl Drop for BootCleanup {
 /// open does not open.
 pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let headless = mode == Mode::Headless;
-	// On macOS window boot, `stencil_secrets::boot` queries code-signing
-	// information to pick between the keychain and dev-secrets. Run it beside
-	// the rest of boot and join before constructing `Tern` (whose plugins and
-	// account setup may read secrets). Headless mode sets a thread-local
-	// in-memory store and non-macOS platforms have a constant identity, so both
-	// run inline on this thread.
-	let secrets_init = if headless || !cfg!(target_os = "macos") {
-		stencil_secrets::boot(mode);
-		None
-	} else if let Ok(handle) =
-		stencil_thread::Builder::new("secrets-init", stencil_thread::Qos::Interactive)
-			.spawn(move || stencil_secrets::boot(mode))
-	{
-		Some(handle)
+	// Picking a window's store reads this executable's code signature on
+	// macOS, some 10 ms: beside the boot, which waits for it below. Nothing
+	// before that may ask for the store.
+	if cfg!(target_os = "macos") && !headless {
+		let _ = stencil_thread::Builder::new("secrets", stencil_thread::Qos::Interactive)
+			.spawn(move || stencil_secrets::boot(mode));
 	} else {
 		stencil_secrets::boot(mode);
-		None
-	};
-	let mut cleanup = BootCleanup { secrets_init };
+	}
 	// Listing the installed font families is a round trip to the font
 	// server: beside the boot, before the first text layout needs it.
 	#[cfg(target_os = "macos")]
@@ -2025,10 +1991,11 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	if !headless {
 		session.remote_only();
 	}
-	cleanup.join_secrets(mode);
 	let mut app = if headless {
 		Tern::new(session)
 	} else {
+		// Waits for the thread above, and picks the store if that never ran.
+		stencil_secrets::boot(mode);
 		Tern::unrendered(session, installed)
 	};
 	// The view built: the kit, its fonts and the plugins loaded.
