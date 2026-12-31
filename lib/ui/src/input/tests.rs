@@ -8410,13 +8410,20 @@ fn a_middle_press_scrolls_only_where_the_host_the_content_and_its_handlers_allow
 }
 
 #[test]
-fn a_middle_scroll_ends_when_its_element_leaves_the_document() {
+fn a_middle_scroll_outlives_its_element_and_ends_when_its_scroller_leaves() {
 	let (mut app, s, item, mut t) = middle_app();
 	send(&mut app, middle_down(50.0), Some(item));
 	send(&mut app, middle_up(50.0), Some(item));
 	send(&mut app, mouse_to(110.0), Some(item));
 	play(&mut app, s, &mut t, 5);
+	// As a virtual list unmounts a row scrolled out of view.
 	app.ui.remove(item);
-	play(&mut app, s, &mut t, 2);
+	play(&mut app, s, &mut t, 1);
+	assert!(play(&mut app, s, &mut t, 5) > 0.0);
+	assert!(app.ui.middle_scrolling());
+	app.ui.remove(s);
+	t += 16.0;
+	app.ui.update(t);
+	app.ui.run_callbacks();
 	assert!(!app.ui.middle_scrolling());
 }

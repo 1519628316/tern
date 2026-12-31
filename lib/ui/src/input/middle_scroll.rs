@@ -7,8 +7,10 @@
 //! Travel goes to the pressed element through the Wheel path, as the
 //! momentum of a trackpad scroll does ([`super::kinetic`]): views that
 //! scroll themselves (terminal grids, code views) see Wheel events, and the
-//! scroll stays with the first box it moved. Hover rests meanwhile and the
-//! cursor shows the way it goes.
+//! scroll stays with the first box it moved. Virtual lists unmount the
+//! pressed element as it scrolls away: the travel then goes to the box
+//! around it that scrolls. Hover rests meanwhile and the cursor shows the way
+//! it goes.
 
 use super::{
 	Cursor, InputEvent, Key, Modifiers, PointerButton, PointerType, ScrollPhase,
@@ -32,6 +34,9 @@ const GROWTH: f32 = 2.2;
 pub(super) struct MiddleScroll {
 	/// The element its Wheel events go to.
 	target:            NodeId,
+	/// The nearest box around it that scrolls, down before sideways: takes
+	/// over once `target` leaves the document.
+	scroller:          Option<NodeId>,
 	/// The axes something there scrolls along.
 	axes:              [bool; 2],
 	/// Where it started (viewport CSS px).
@@ -90,8 +95,9 @@ fn heading(velocity: Vec2) -> Cursor {
 
 impl Document {
 	/// Starts a middle-button scroll of what is around `target`, from the
-	/// pointer: its Wheel events go to `target` until a press, a key or the
-	/// release of a button held while scrolling ends it. `own` are the `[x, y]`
+	/// pointer: its Wheel events go to `target` (to the scroll container
+	/// around it once `target` is gone) until a press, a key or the release of
+	/// a button held while scrolling ends it. `own` are the `[x, y]`
 	/// axes a view scrolls itself along; the scroll containers around `target`
 	/// add theirs.
 	///
@@ -107,10 +113,15 @@ impl Document {
 			return false;
 		};
 		let mut axes = own;
+		let mut scrollers = [None; 2];
 		for node in self.inclusive_ancestors(target) {
 			let scrolls = self.user_scrollable(node);
-			axes[0] |= scrolls[0];
-			axes[1] |= scrolls[1];
+			for axis in 0..2 {
+				if scrolls[axis] {
+					axes[axis] = true;
+					scrollers[axis].get_or_insert(node);
+				}
+			}
 		}
 		if axes == [false; 2] {
 			return false;
@@ -118,6 +129,7 @@ impl Document {
 		self.input.latch = None;
 		self.input.middle_scroll = Some(MiddleScroll {
 			target,
+			scroller: scrollers[1].or(scrollers[0]),
 			axes,
 			origin,
 			velocity: Vec2::ZERO,
@@ -197,11 +209,19 @@ pub(super) fn running(doc: &Document) -> bool {
 }
 
 /// Steps the scroll to the document time. One whose element left the
-/// document or went behind a modal ends. Returns whether a handler ran.
+/// document goes on with the box around it; it ends when that left too, or
+/// what it scrolls went behind a modal. Returns whether a handler ran.
 pub(super) fn run(doc: &mut Document) -> bool {
-	let Some(scroll) = doc.input.middle_scroll else {
+	let Some(mut scroll) = doc.input.middle_scroll else {
 		return false;
 	};
+	let shown = |node| doc.contains(node) && doc.is_attached(node);
+	if !shown(scroll.target)
+		&& let Some(scroller) = scroll.scroller.filter(|&node| shown(node))
+	{
+		scroll.target = scroller;
+		doc.input.middle_scroll = Some(scroll);
+	}
 	if !doc.contains(scroll.target)
 		|| !doc.is_attached(scroll.target)
 		|| !doc.layer_allows(scroll.target)

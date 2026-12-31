@@ -148,12 +148,13 @@ impl Grid {
 		Some(((visible, col), px))
 	}
 
-	/// Starts the host's middle-button scroll for press `ev` where the wheel
-	/// scrolls the view and there is something to scroll; whether it did.
-	fn middle_scroll(&self, ui: &mut Document, term: &Terminal, ev: &Event) -> bool {
+	/// Starts the host's middle-button scroll where the wheel scrolls the
+	/// view and there is something to scroll; whether it did. It scrolls the
+	/// grid, not the pressed block, which unmounts once it is far out of view.
+	fn middle_scroll(&self, ui: &mut Document, term: &Terminal) -> bool {
 		scrolls_view(term.screen(), false)
 			&& self.tail() > 0.0
-			&& ui.start_middle_scroll(ev.target, [false, true])
+			&& ui.start_middle_scroll(self.root, [false, true])
 	}
 
 	/// Whether `target` is surface content (a block, the dock, an overlay
@@ -360,7 +361,7 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 				ev.prevent();
 				if !term
 					.as_deref()
-					.is_some_and(|term| grid.middle_scroll(ui, term, ev))
+					.is_some_and(|term| grid.middle_scroll(ui, term))
 				{
 					ui.paste_primary();
 				}
@@ -575,7 +576,7 @@ fn grid_press(
 	}
 	// Ahead of mouse reporting: a `ConPTY` turns it on under a chat, whose
 	// view the wheel scrolls all the same ([`scrolls_view`]).
-	if ev.button == PointerButton::Auxiliary && grid.middle_scroll(ui, term, ev) {
+	if ev.button == PointerButton::Auxiliary && grid.middle_scroll(ui, term) {
 		return Pressed::Done;
 	}
 	let reporting = term.screen().mouse_reporting();
