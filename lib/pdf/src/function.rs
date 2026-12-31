@@ -105,6 +105,20 @@ impl PdfFunction {
 		Ok(Self { domain, range: None, out_dims, kind: FunctionKind::Composite(functions) })
 	}
 
+	/// Parses a shading `/Function` array. Its elements share one node budget,
+	/// so a long array cannot multiply the limit.
+	pub(crate) fn parse_array(objs: &[Object], xref: &XRef) -> Result<Self> {
+		let mut remaining = MAX_FUNCTION_NODES;
+		if objs.len() > remaining {
+			return Err(PdfError::InvalidPdf("too many PDF functions".into()));
+		}
+		let mut functions = Vec::with_capacity(objs.len());
+		for obj in objs {
+			functions.push(Self::parse_inner(obj, xref, 0, &mut remaining)?);
+		}
+		Self::from_array(functions)
+	}
+
 	fn parse_inner(obj: &Object, xref: &XRef, depth: usize, remaining: &mut usize) -> Result<Self> {
 		*remaining = remaining
 			.checked_sub(1)
