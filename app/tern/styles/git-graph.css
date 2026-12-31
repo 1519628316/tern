@@ -69,6 +69,7 @@
 		--kg-refs: 180px;
 		--kg-lanes: 60px;
 		--kg-msg: 420px;
+		--kg-msg-min: 160px;
 		--kg-author: 150px;
 		--kg-changes: 140px;
 		--kg-date: 96px;
@@ -479,7 +480,7 @@
 	}
 	.kg-msg {
 		flex: 0 1 var(--kg-msg);
-		min-width: 50px;
+		min-width: var(--kg-msg-min);
 	}
 	.kg-author {
 		width: var(--kg-author);

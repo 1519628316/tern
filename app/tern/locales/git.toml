@@ -47602,7 +47602,7 @@ en = "{count, plural, one {1 file conflict} other {{count} file conflicts}}"
 en = "Merge conflicts detected"
 
 [git.dialog.dont_save]
-en = "Don't Save"
+en = "Don't save"
 
 [git.dialog.external_modified_body]
 en = "This file was modified outside Tern. Reload from disk or overwrite with your changes?"
@@ -47614,7 +47614,7 @@ en = "File changed on disk"
 en = "Overwrite"
 
 [git.dialog.reload_from_disk]
-en = "Reload from Disk"
+en = "Reload from disk"
 
 [git.dialog.unsaved_changes_body]
 en = "You have unsaved changes in this file. Save before continuing?"
@@ -47626,10 +47626,10 @@ en = "Unsaved file changes"
 en = "File mode changed: {old} → {new}"
 
 [git.diff_body.open_implied_commit]
-en = "Open Implied Commit"
+en = "Open implied commit"
 
 [git.diff_body.open_submodule]
-en = "Open Submodule"
+en = "Open submodule"
 
 [git.diff_body.sparse_checkout_read_only]
 en = "Outside sparse-checkout cone — read-only"
@@ -47650,7 +47650,7 @@ en = "Dirty"
 en = "Unstage this line"
 
 [git.diff_body.use_current_head]
-en = "Use Current Head"
+en = "Use current HEAD"
 
 [git.diff_body.windows_filemode_note]
 en = "On Windows, mode changes require core.filemode = true."
@@ -47668,7 +47668,7 @@ en = "Inline full-file diff"
 en = "Open in external diff tool"
 
 [git.diff_head.save_changes]
-en = "Save Changes"
+en = "Save changes"
 
 [git.diff_head.syntax_highlighting]
 en = "Syntax highlighting"
@@ -47827,7 +47827,7 @@ en = "Enter SSH key passphrase"
 en = "SSH key passphrase"
 
 [git.dialog.trust_repository]
-en = "Trust Repository"
+en = "Trust repository"
 
 [git.dialog.trust_repository_body]
 en = "Git blocked access to {path} because it is owned by another user. Adding it to your global safe.directory configuration allows Git to open it."
@@ -47842,7 +47842,7 @@ en = "Username"
 en = "Username (optional for token)"
 
 [git.graph.create_initial_commit]
-en = "Create Initial Commit"
+en = "Create initial commit"
 
 [git.graph.empty_repo_body]
 en = "This repository has no commits yet. Create an initial commit to get started, or add files and commit them."
@@ -47854,7 +47854,7 @@ en = "Untrusted repository"
 en = "Optimizing repository objects and commit-graph caches"
 
 [git.palette.perform_repo_maintenance]
-en = "Perform Repo Maintenance"
+en = "Run repository maintenance"
 
 [git.palette.running_repo_maintenance]
 en = "Running repository maintenance…"
@@ -47986,10 +47986,10 @@ en = "Auto-stash"
 en = "Cancel"
 
 [git.rebase.cancel_cherry_pick]
-en = "Cancel Cherry-Pick"
+en = "Cancel cherry-pick"
 
 [git.rebase.cancel_rebase]
-en = "Cancel Rebase"
+en = "Cancel rebase"
 
 [git.rebase.cherry_picking_count_onto]
 en = "Cherry-picking {count, plural, one {# commit} other {# commits}} onto {base}"
@@ -48016,10 +48016,10 @@ en = "Squash commit"
 en = "Description (optional)"
 
 [git.rebase.interactive_cherry_pick]
-en = "Interactive Cherry-Pick…"
+en = "Interactive cherry-pick…"
 
 [git.rebase.interactive_rebase_onto]
-en = "Interactive Rebase {branch} onto {target}"
+en = "Interactive rebase {branch} onto {target}"
 
 [git.rebase.loading_commits]
 en = "Loading commits…"
@@ -48055,7 +48055,7 @@ en = "Rebasing {count, plural, one {# commit} other {# commits}} onto {base}"
 en = "Reset"
 
 [git.rebase.reword_commit]
-en = "Reword Commit"
+en = "Reword commit"
 
 [git.rebase.reword_downstream_warning]
 en = "Rebases {count, plural, one {# descendant commit} other {# descendant commits}}"
@@ -48064,25 +48064,25 @@ en = "Rebases {count, plural, one {# descendant commit} other {# descendant comm
 en = "Reword commit"
 
 [git.rebase.start_cherry_pick]
-en = "Start Cherry-Pick"
+en = "Start cherry-pick"
 
 [git.rebase.start_rebase]
-en = "Start Rebase"
+en = "Start rebase"
 
 [git.rebase.summary_placeholder]
 en = "Commit summary"
 
 [git.rebase.title_cherry_pick]
-en = "Interactive Cherry-Pick"
+en = "Interactive cherry-pick"
 
 [git.rebase.title_rebase]
-en = "Interactive Rebase"
+en = "Interactive rebase"
 
 [git.rebase.update_failed]
 en = "Could not update commit message"
 
 [git.rebase.update_message]
-en = "Update Message"
+en = "Update message"
 
 [git.merge.abort_merge]
 en = "Abort merge"
@@ -48898,10 +48898,10 @@ en = "Start pull request"
 en = "Stash {count} files"
 
 [git.prompt.force_push_lease]
-en = "Force Push (--force-with-lease)"
+en = "Force push (--force-with-lease)"
 
 [git.prompt.pull_and_retry]
-en = "Pull & Retry"
+en = "Pull and retry"
 
 [git.prompt.push_rejected]
 en = "Push rejected"

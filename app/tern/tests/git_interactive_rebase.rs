@@ -90,8 +90,8 @@ fn git_interactive_rebase_actions_squash_escape_and_phone_isolation() {
 		ui.query_all(".gb-menu button")
 			.expect("menu items")
 			.into_iter()
-			.find(|&n| ui.text_content(n).contains("Interactive Rebase"))
-			.expect("Interactive Rebase item in commit context menu")
+			.find(|&n| ui.text_content(n).contains("Interactive rebase"))
+			.expect("Interactive rebase item in commit context menu")
 	};
 	let r = session.app().ui.rect_now(rebase_item).raw();
 	run(&mut session, &format!("click {} {}", (r.x + r.w * 0.5).round(), (r.y + r.h * 0.5).round()));
@@ -237,8 +237,8 @@ fn git_interactive_rebase_actions_squash_escape_and_phone_isolation() {
 		ui.query_all(".gb-menu button")
 			.expect("menu items")
 			.into_iter()
-			.find(|&n| ui.text_content(n).contains("Interactive Rebase"))
-			.expect("Interactive Rebase item")
+			.find(|&n| ui.text_content(n).contains("Interactive rebase"))
+			.expect("Interactive rebase item")
 	};
 	let r = session.app().ui.rect_now(rebase_item).raw();
 	run(&mut session, &format!("click {} {}", (r.x + r.w * 0.5).round(), (r.y + r.h * 0.5).round()));

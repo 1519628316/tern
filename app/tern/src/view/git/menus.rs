@@ -5334,7 +5334,7 @@ mod tests {
 		assert!(
 			labels
 				.iter()
-				.any(|l| l.contains("Interactive Rebase main onto feat")),
+				.any(|l| l.contains("Interactive rebase main onto feat")),
 			"{labels:?}"
 		);
 
@@ -5351,7 +5351,7 @@ mod tests {
 		assert!(
 			labels
 				.iter()
-				.any(|l| l.contains("Interactive Rebase feat onto main")),
+				.any(|l| l.contains("Interactive rebase feat onto main")),
 			"{labels:?}"
 		);
 

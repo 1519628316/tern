@@ -1021,6 +1021,7 @@ impl Cols {
 			.map(|(i, (&col, &w))| {
 				if col == GraphColumn::Message && !self.message_explicit {
 					col.effective_min_width(i + 1 == n, self.graph_content_w, self.scrollbar_w)
+						.max(MSG_MIN)
 				} else {
 					w
 				}
@@ -3258,6 +3259,14 @@ fn sync_cols(app: &mut Tern, id: u64) {
 		.var("--kg-refs", Length::Px(next.width_of(GraphColumn::Ref)))
 		.var("--kg-lanes", Length::Px(next.width_of(GraphColumn::Graph)))
 		.var("--kg-msg", Length::Px(next.width_of(GraphColumn::Message)))
+		.var(
+			"--kg-msg-min",
+			Length::Px(if next.message_explicit {
+				GraphColumn::Message.meta().min_width
+			} else {
+				MSG_MIN
+			}),
+		)
 		.var("--kg-author", Length::Px(next.width_of(GraphColumn::Author)))
 		.var("--kg-changes", Length::Px(next.width_of(GraphColumn::Changes)))
 		.var("--kg-date", Length::Px(next.width_of(GraphColumn::Datetime)))
@@ -9961,9 +9970,9 @@ mod tests {
 			message_explicit: explicit,
 			density:          GraphDensity::Rich,
 		};
-		// Auto-fit Message contributes min_width (50px), not 420px.
+		// Auto-fit Message contributes its narrowest width, not 420px.
 		let fixed_sum = 180.0 + 60.0 + 96.0 + 78.0;
-		assert_eq!(mk(420.0, false).total(), fixed_sum + 50.0);
+		assert_eq!(mk(420.0, false).total(), fixed_sum + MSG_MIN);
 		// Explicit Message counts its exact width at every value (1:1 from 187px
 		// across 420px upward — zero dead zone, zero cliff).
 		for w in [120.0, 187.0, 250.0, 420.0, 421.0, 600.0] {

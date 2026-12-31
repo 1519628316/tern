@@ -119,6 +119,10 @@
 		&:active {
 			background: var(--ok-fill-press);
 		}
+		&[disabled] {
+			opacity: 0.45;
+			pointer-events: none;
+		}
 	}
 	.km-danger {
 		background: var(--bad-fill);

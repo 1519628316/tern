@@ -1561,7 +1561,7 @@ fn patch_resolver(
 	let doc = session.doc.as_ref();
 	let total_conflicts = doc.map_or(0, MergeDoc::conflict_count);
 	let unresolved = doc.map_or(0, |d| d.unresolved_count(session.binary_selection));
-	let count_text = if doc.is_some() && unresolved == 0 {
+	let count_text = if unresolved == 0 {
 		tr!("git.merge.all_resolved").into_owned()
 	} else if total_conflicts > 0 && unresolved < total_conflicts {
 		tr!("git.merge.n_of_total_unresolved", count = unresolved, total = total_conflicts)
@@ -1633,9 +1633,11 @@ fn patch_resolver(
 					<span class="km-path">
 						<span class="dir">{dir}</span><span class="nm">{name}</span>
 					</span>
-					<span class="km-count" class:resolved={unresolved == 0 && doc.is_some()}>
-						{format!("({count_text})")}
-					</span>
+					if doc.is_some() {
+						<span class="km-count" class:resolved={unresolved == 0}>
+							{format!("({count_text})")}
+						</span>
+					}
 					if edited {
 						<span class="km-note">{tr!("git.merge.edited_elsewhere")}</span>
 					}
