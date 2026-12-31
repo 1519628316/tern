@@ -396,6 +396,7 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Find in rendered Markdown could leave the match hidden behind the find bar
+- On iPhone and iPad, tapping a text field in a browser block could show no keyboard
 
 #### Windows
 

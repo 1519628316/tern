@@ -7,7 +7,7 @@
 //! [`Document`]), the row of keys above the keyboard, and it dispatches
 //! everything to the [`App`].
 //!
-//! The view stays first responder so hardware keys always arrive; the
+//! The view normally stays first responder for hardware keys. Its
 //! software keyboard shows only while a field is focused and the user
 //! tapped since with a finger, or with Apple Pencil while the system expects
 //! no handwriting (an empty `inputView` hides it otherwise): a pan or a long
@@ -1306,10 +1306,10 @@ impl StencilView {
 		self.ivars().text_fields.borrow().clone()
 	}
 
-	/// `inputView`: none (the system keyboard) while the keyboard is
-	/// wanted, else an empty view that hides it.
+	/// `inputView`: an empty view only to hide our own keyboard. UIKit
+	/// also walks the responder chain when a web view's field returns nil.
 	fn keyboard_input_view(&self) -> Option<Retained<UIView>> {
-		if self.ivars().keyboard.get() {
+		if !self.withholds_keyboard() {
 			return None;
 		}
 		let empty = self.ivars().no_keyboard.get_or_init(|| {
@@ -1320,10 +1320,10 @@ impl StencilView {
 		Some(empty.clone())
 	}
 
-	/// `inputAccessoryView`: the key row while the keyboard shows.
+	/// `inputAccessoryView`: the key row for our keyboard, never a subview's.
 	fn keyboard_accessory_view(&self) -> Option<Retained<UIView>> {
 		let iv = self.ivars();
-		if !iv.keyboard.get() {
+		if !(iv.keyboard.get() && self.is_first_responder()) {
 			return None;
 		}
 		iv.key_row
@@ -2395,14 +2395,16 @@ impl StencilView {
 		}
 	}
 
-	/// Whether the view, first responder, holds the software keyboard back
-	/// (its empty `inputView`): no keyboard of the app's is up then, whatever
-	/// frame UIKit last reported for one. A web view's keyboard (it is first
-	/// responder instead) and the system's own hiding stay UIKit's to report.
-	pub(crate) fn withholds_keyboard(&self) -> bool {
+	/// Whether this view itself is first responder, not a view inside it.
+	fn is_first_responder(&self) -> bool {
 		// SAFETY: `isFirstResponder` takes nothing and returns a BOOL.
-		let first: bool = unsafe { msg_send![self, isFirstResponder] };
-		first && !self.ivars().keyboard.get()
+		unsafe { msg_send![self, isFirstResponder] }
+	}
+
+	/// Whether the view hides the keyboard with its empty `inputView`.
+	/// Only then can layout ignore the keyboard frame UIKit last reported.
+	pub(crate) fn withholds_keyboard(&self) -> bool {
+		self.is_first_responder() && !self.ivars().keyboard.get()
 	}
 
 	/// Has UIKit fetch `inputView` and `inputAccessoryView` again.
