@@ -366,6 +366,8 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - iPhone: server-rendered React pages in a browser block no longer report a hydration mismatch, such as Next.js's "1 Issue" badge
+- Long chats whose replies name many files that are not there could freeze the window
+- Web addresses in chats and Markdown no longer take in the full-width punctuation and text after them, as in `https://example.com，然后`
 
 ## 1.0.7
 
