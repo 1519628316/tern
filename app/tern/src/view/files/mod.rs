@@ -1165,6 +1165,11 @@ fn sync_width(app: &mut Tern, open: bool) {
 	// ([`ride`]).
 	glide(app, shows || hides);
 	make_room(app, want);
+	if crosses {
+		// The stage moves without changing size, and its observer places the
+		// window corners by where it stands.
+		app.ui.renotify_sizes();
+	}
 	if shows {
 		slide_in(app, was, shown);
 	} else if let Some(from) = from {

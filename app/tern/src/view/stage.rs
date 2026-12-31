@@ -1328,7 +1328,8 @@ pub fn mount(app: &mut Tern) {
 /// the window's rounded corner, and a card there is square in a square one
 /// (`style.css`). A stage of cards reaches past the window's edges by their
 /// padding. Each layout places the stage in its own rules (bars, tab column,
-/// widget bar, dock); its edges move only with its size.
+/// widget bar, dock); its edges move only with its size, but for a Files
+/// pane changing sides (`files::sync_width` asks again).
 fn window_corners(doc: &mut Document, stage: NodeId, size: gfx::Size) {
 	let at = doc.offset_in(stage, doc.root());
 	let left = at.x < 0.5;
