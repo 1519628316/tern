@@ -201,6 +201,8 @@ versions (`src/changelog.rs`).
 - Clicking into a web page while editing its address sends typing to the page instead of the address bar
 ### Fixed
 
+- Settings' title, search and version line stay in place while the list of pages scrolls, in omp's settings too
+
 #### omp & agent chats
 
 - **Hibernate idle panes** could stop an omp helper or background job that was still working after the chat's last turn failed

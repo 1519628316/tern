@@ -6059,6 +6059,35 @@ mod tests {
 			assert_eq!(doc.focused(), find(&doc, prefs.groups(&doc), "on"));
 			key(&mut doc, Key::Up);
 			assert_eq!(prefs.page::<P>(&doc), Some(P::One), "↑ goes on from the open page");
+		#[test]
+		fn a_short_wide_sheet_scrolls_its_pages_between_a_still_header_and_foot() {
+			let (mut doc, prefs, ..) = open();
+			let groups = prefs.groups(&doc);
+			let nav = doc.parent(groups).expect("the nav");
+			let foot = doc.create(Tag::Div);
+			doc.append(nav, foot);
+			doc.set_style(foot, "flex:none;height:20px;margin-top:auto");
+			doc.set_viewport(900.0, 180.0, 1.0);
+			set_wide(&mut doc, prefs, true);
+			sync(&mut doc, prefs);
+			doc.update(0.0);
+			let still = [
+				find(&doc, nav, "pf-brand").expect("the header"),
+				find(&doc, nav, "pf-search").expect("the search field"),
+				foot,
+			];
+			let before = still.map(|n| doc.rect(n).raw());
+			assert!(before[2].y + before[2].h <= 180.0, "the foot shows without scrolling");
+
+			show(&mut doc, prefs, P::Two);
+			doc.update(0.0);
+			assert_eq!(still.map(|n| doc.rect(n).raw()), before, "header, search and foot stay put");
+			let row = find(&doc, groups, "on").expect("the open page's row");
+			let row = doc.rect(row).raw();
+			assert!(
+				row.y >= before[1].y + before[1].h && row.y + row.h <= before[2].y,
+				"the last page scrolls into view between them"
+			);
 		}
 
 		/// A stacked font row's size stepper steps the size alone; a tap on
