@@ -947,6 +947,10 @@ versions (`src/changelog.rs`).
 
 - Large windows use less GPU time for small updates such as a blinking cursor or animated progress indicators far apart, across all window materials
 
+#### Windows
+
+- Tapping a terminal or a chat's message box with a finger didn't open the on-screen keyboard
+
 ## 1.0.7
 
 ### Changed
