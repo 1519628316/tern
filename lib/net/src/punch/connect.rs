@@ -1702,7 +1702,7 @@ fn port_guess(ours: &Offer, theirs: &Offer, vouch: Vouch) -> Option<Guess> {
 	if !(ours.port_guess && theirs.port_guess) {
 		return None;
 	}
-	let easy = |nat: Nat| matches!(nat, Nat::Easy | Nat::Open);
+	let easy = |nat: Nat| matches!(nat, Nat::Easy | Nat::Open | Nat::Unknown);
 	if ours.nat == Nat::Hard && easy(theirs.nat) {
 		let target = reflexive_v4(
 			theirs
@@ -2056,6 +2056,42 @@ mod tests {
 		assert!(port_guess(&hard, &hard, Vouch::Relay(loopback)).is_none());
 		let no_guess = Offer { port_guess: false, ..easy };
 		assert!(port_guess(&no_guess, &hard, Vouch::Relay(loopback)).is_none());
+	}
+
+	#[test]
+	fn unknown_nat_with_reflexive_address_punches_and_guesses_against_hard() {
+		let unknown = offer(Nat::Unknown, "198.51.100.1:6000");
+		let unknown_no_addr = Offer { reflexive: None, ..unknown.clone() };
+		let other_unknown = offer(Nat::Unknown, "203.0.113.7:6000");
+		let hard = offer(Nat::Hard, "203.0.113.7:5000");
+		let seen_unknown = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1)));
+		let seen_hard = Vouch::Relay(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)));
+
+		let plan_vs_hard = plan(&unknown, &hard, seen_hard);
+		assert!(plan_vs_hard.inbound.is_empty() && plan_vs_hard.punch.is_empty());
+		assert!(matches!(
+			plan_vs_hard.guess,
+			Some(Guess::Easy { target }) if target == Ipv4Addr::new(203, 0, 113, 7)
+		));
+		assert!(matches!(
+			port_guess(&hard, &unknown, seen_unknown),
+			Some(Guess::Hard { target }) if target == addr("198.51.100.1:6000")
+		));
+
+		// Unknown without a reflexive address cannot act as the easy end.
+		assert!(port_guess(&unknown_no_addr, &hard, seen_hard).is_none());
+		assert!(port_guess(&hard, &unknown_no_addr, seen_unknown).is_none());
+
+		// Two Unknown ends punch when reflexive addresses exist, without guessing.
+		let plan_two_unknown = plan(&unknown, &other_unknown, seen_hard);
+		assert_eq!(plan_two_unknown.punch, [(addr("203.0.113.7:6000"), Method::UdpPunch)]);
+		assert!(plan_two_unknown.guess.is_none());
+		assert_eq!(knock_targets(&unknown, &other_unknown, seen_hard), [Target::Vouched(addr(
+			"203.0.113.7:6000"
+		))]);
+
+		let plan_no_addr = plan(&unknown, &unknown_no_addr, seen_unknown);
+		assert!(plan_no_addr.punch.is_empty() && plan_no_addr.guess.is_none());
 	}
 
 	#[test]
