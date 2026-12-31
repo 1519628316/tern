@@ -1548,6 +1548,17 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Moving an OpenCode chat to another folder showed an error; it now starts a new session there and says where the old one is
+### Breaking Changes
+
+#### omp & agent chats
+
+- `pi` is now the built-in Pi agent: before updating, rename a custom agent with that id in Settings › Agents › Custom agents
+
+### Added
+
+#### omp & agent chats
+
+- **Pi**: type `pi` in a Tern shell to chat with it in Tern, or pick it in the palette
 
 ## 1.0.2
 

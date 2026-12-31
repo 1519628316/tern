@@ -45,10 +45,11 @@ session in a new tab (`omp --resume`).
 
 With Settings › Agents › ACP chats › Open agent commands as ACP chats on,
 typing `claude`, `codex`, `copilot`, `agy` (Antigravity), `vibe` (Mistral
-Vibe, through the `vibe-acp` it installs) or `opencode` in a new Tern shell
+Vibe, through the `vibe-acp` it installs), `opencode` or `pi` (Pi, through the
+`pi-acp` adapter Tern installs) in a new Tern shell
 opens that agent in Tern's chat over ACP, even through an alias, a wrapper
-function, `env`, `command` or a full path (`vibe`'s and `opencode`'s run as
-typed); `tern plain claude` or `TERN_TSP=0 claude` runs its own interface. The chat
+function, `env`, `command` or a full path (`vibe`'s, `opencode`'s and `pi`'s run
+as typed); `tern plain claude` or `TERN_TSP=0 claude` runs its own interface. The chat
 takes the agent's interactive flags as typed: the session to open (`-c`,
 `--resume` with an id, a name to search for, or
 nothing for the session list, `codex resume`), a first prompt, the model,
@@ -59,7 +60,8 @@ itself (`claude --append-system-prompt` or `--allowedTools`, `codex -c`,
 commands, such as `claude -p` or `codex exec`, run the agent's own
 interface. Settings › Agents › Custom agents adds any command that
 speaks ACP over stdio, and Settings › Agents › MCP servers gives agents in
-Tern's chat more tools.
+Tern's chat more tools. Pi is an exception: `pi-acp` does not connect MCP
+servers to Pi, so Settings › Agents › MCP servers adds no tools to a Pi chat.
 
 To report a problem with Tern, or suggest something, from the chat where it
 came up, turn on Settings › Agents › MCP servers › Let agents draft feedback

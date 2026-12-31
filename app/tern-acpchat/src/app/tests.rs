@@ -778,6 +778,7 @@ fn a_custom_agent_without_a_name_takes_the_advertised_one() {
 		installed: None,
 		available: true,
 		typed: false,
+		host_tools: true,
 	};
 	let info = acp::Implementation::new("fast-agent", "0.3").title("Fast Agent".to_owned());
 	assert_eq!(
@@ -1040,21 +1041,22 @@ impl Chat {
 		let cwd = tempfile::tempdir().expect("cwd");
 		let dir = cwd.path();
 		let agent = stencil_acp::catalog::Agent {
-			id:        "agy".to_owned(),
-			name:      "Antigravity".to_owned(),
-			cli:       None,
-			cli_path:  None,
-			launch:    Via::Command {
+			id:         "agy".to_owned(),
+			name:       "Antigravity".to_owned(),
+			cli:        None,
+			cli_path:   None,
+			launch:     Via::Command {
 				program: "agy".to_owned(),
 				args:    vec!["acp".to_owned()],
 				env:     Vec::new(),
 			},
-			source:    Source::BuiltIn,
-			version:   None,
-			icon:      stencil_acp::catalog::AgentIcon::None,
-			installed: None,
-			available: true,
-			typed:     false,
+			source:     Source::BuiltIn,
+			version:    None,
+			icon:       stencil_acp::catalog::AgentIcon::None,
+			installed:  None,
+			available:  true,
+			typed:      false,
+			host_tools: true,
 		};
 		let launch = Launch {
 			agent,
@@ -2167,6 +2169,97 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 
 	// An older agy sends no ids to cut at.
 	assert_eq!(rewound(false).wire(3)[2]["method"], "session/new");
+}
+
+#[test]
+fn a_launch_model_switches_with_its_effort_after_the_model_is_agreed() {
+	let config = |current_model: &str, current_level: &str, levels: &[&str]| {
+		let levels: Vec<_> = levels
+			.iter()
+			.map(|level| json!({"value": level, "name": level}))
+			.collect();
+		serde_json::from_value::<Vec<acp::SessionConfigOption>>(json!([
+			{"id": "model", "name": "Model", "category": "model", "type": "select",
+				"currentValue": current_model, "options": [
+					{"value": "ocgo/default", "name": "ocgo/default"},
+					{"value": "other/model", "name": "other/model"}]},
+			{"id": "thought_level", "name": "Thinking", "category": "thought_level", "type": "select",
+				"currentValue": current_level, "options": levels}
+		]))
+		.expect("options")
+	};
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentInfo": {"name": "pi-acp", "title": "pi ACP adapter", "version": "0.0.36"},
+	}));
+	chat.app.launch.model = Some("other/model".to_owned());
+	chat.app.launch.effort = Some("high".to_owned());
+	chat.app.launch.prompt = Some("hi".to_owned());
+	let id = acp::SessionId::new("s1");
+	chat
+		.app
+		.adopt(
+			&mut chat.ui,
+			id,
+			None,
+			Some(config("ocgo/default", "low", &["low"])),
+			Preset::default(),
+		);
+	// The model goes first; the effort waits for the model it belongs to,
+	// and the prompt waits for both.
+	assert_eq!(chat.sent(1), ["session/set_config_option"]);
+	let model = &chat.wire(1)[0]["params"];
+	assert_eq!((&model["configId"], &model["value"]), (&json!("model"), &json!("other/model")));
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	let new_config = config("other/model", "low", &["low", "high"]);
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { effort: Some(_), .. }),
+		Ok(json!({"configOptions": new_config})),
+	);
+	// Now `high` is matched against the new model's levels.
+	let level = &chat.wire(2)[1]["params"];
+	assert_eq!((&level["configId"], &level["value"]), (&json!("thought_level"), &json!("high")));
+	assert_eq!(texts(&chat.app.prompts.queue), ["hi"]);
+	let final_config = config("other/model", "high", &["low", "high"]);
+	chat.reply(
+		|p| matches!(p, Pending::SetConfig { effort: None, .. }),
+		Ok(json!({"configOptions": final_config})),
+	);
+	assert_eq!(chat.prompted(1), ["hi"]);
+}
+
+#[test]
+fn a_launch_model_pattern_resolves_uniquely_or_holds_the_prompt() {
+	let config: Vec<acp::SessionConfigOption> = serde_json::from_value(json!([
+		{"id": "model", "name": "Model", "category": "model", "type": "select",
+			"currentValue": "openai/gpt-5", "options": [
+				{"value": "openai/gpt-5", "name": "OpenAI GPT-5"},
+				{"value": "anthropic/claude-sonnet-4-5", "name": "Claude Sonnet 4.5"}]},
+	]))
+	.expect("options");
+	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.transcript.session.config = config.clone();
+	assert!(chat.app.apply_model("anthropic/sonnet", None, By::User));
+	let picked = &chat.wire(1)[0]["params"];
+	assert_eq!(
+		(&picked["configId"], &picked["value"]),
+		(&json!("model"), &json!("anthropic/claude-sonnet-4-5"))
+	);
+
+	let mut chat = Chat::with(json!({"protocolVersion": 1, "agentInfo": {"name": "pi-acp"}}));
+	chat.app.launch.model = Some("no-such-model".to_owned());
+	chat.app.launch.prompt = Some("hi".to_owned());
+	let id = acp::SessionId::new("s1");
+	chat
+		.app
+		.adopt(&mut chat.ui, id, None, Some(config), Preset::default());
+	assert!(chat.app.requests.ids(|_| true).is_empty(), "no model change");
+	assert_eq!(chat.app.draft.composer.text, "hi");
+	assert!(chat.app.prompts.queue.is_empty());
+	let warned = chat.app.transcript.items().iter().any(|item| {
+		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("no-such-model"))
+	});
+	assert!(warned);
 }
 
 #[test]

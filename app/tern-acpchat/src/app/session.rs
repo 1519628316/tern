@@ -203,6 +203,38 @@ fn pick_of(
 	}
 }
 
+/// The model option's single value whose id or name contains `wanted`
+/// (case-insensitively): Pi's `--model` also takes a fuzzy pattern. `None`
+/// when nothing or more than one matches.
+pub(super) fn config_model_pick(
+	config: &[acp::SessionConfigOption],
+	wanted: &str,
+) -> Option<(acp::SessionConfigId, acp::SessionConfigValueId, bool)> {
+	let (option, select) = select_of(config, &acp::SessionConfigOptionCategory::Model)?;
+	let wanted = wanted.to_ascii_lowercase();
+	let mut hits = choices(select).into_iter().filter(|choice| {
+		let value = choice.value.0.to_ascii_lowercase();
+		let name = choice.name.to_ascii_lowercase();
+		if value.contains(&wanted) || name.contains(&wanted) {
+			return true;
+		}
+		// `provider/pattern`: the provider names the option's prefix and the
+		// pattern matches anywhere in its id or name (`anthropic/sonnet`).
+		let Some((provider, pattern)) = wanted.split_once('/') else {
+			return false;
+		};
+		let prefix = format!("{provider}/");
+		!pattern.is_empty()
+			&& (value.starts_with(&prefix) || name.starts_with(&prefix))
+			&& (value.contains(pattern) || name.contains(pattern))
+	});
+	let hit = hits.next()?;
+	if hits.next().is_some() {
+		return None;
+	}
+	Some((option.id.clone(), hit.value.clone(), hit.value == select.current_value))
+}
+
 /// Resolve an Antigravity selection against this session, not a hardcoded
 /// model catalog. Newer agents split `Gemini … (High)` into two options;
 /// an exact match (including `Orchestrator (Neon)`) always wins.
@@ -844,8 +876,9 @@ impl App {
 			.effort
 			.take()
 			.map(|level| Effort { level: acp::SessionConfigValueId::new(level), by: By::Flag });
+		let mut model_found = true;
 		if let Some(model) = self.launch.model.take() {
-			self.apply_model(&model, effort, By::Flag);
+			model_found = self.apply_model(&model, effort, By::Flag);
 		} else if let Some(saved) = selection {
 			self.restore_selection(saved, effort);
 		} else {
@@ -864,12 +897,18 @@ impl App {
 				self.apply_mode(&mode);
 			}
 			if let Some(text) = self.launch.prompt.take() {
-				self.prompts.queue.insert(0, Queued {
-					text,
-					attachments: Vec::new(),
-					delivery: Delivery::Interrupt,
-					held: false,
-				});
+				if model_found {
+					self.prompts.queue.insert(0, Queued {
+						text,
+						attachments: Vec::new(),
+						delivery: Delivery::Interrupt,
+						held: false,
+					});
+				} else {
+					// The requested model isn't the chat's: hold the prompt
+					// in the composer instead of running it on another model.
+					self.draft.composer.set(text, None);
+				}
 			}
 		}
 		self.drain_queue(ui);
@@ -1012,11 +1051,21 @@ impl App {
 		Some((overlay::ModelChoice::Legacy(hit.id.clone()), current))
 	}
 
-	/// `--model` and `/model`: the model [`Self::find_model`] finds, with a
-	/// warning when there is none, then thought level `effort`.
-	pub(super) fn apply_model(&mut self, model: &str, effort: Option<Effort>, by: By) {
-		match self.find_model(model) {
-			Some((choice, false)) => return self.switch_model(choice, effort, by),
+	/// `--model` and `/model`: the model [`Self::find_model`] finds, else the
+	/// single fuzzy match ([`config_model_pick`]), with a warning when there
+	/// is none, then thought level `effort`. Whether a model was found.
+	pub(super) fn apply_model(&mut self, model: &str, effort: Option<Effort>, by: By) -> bool {
+		let found = self.find_model(model).or_else(|| {
+			let (id, value, current) =
+				config_model_pick(&self.transcript.session.config, model)?;
+			Some((overlay::ModelChoice::Config(id, value), current))
+		});
+		let known = found.is_some();
+		match found {
+			Some((choice, false)) => {
+				self.switch_model(choice, effort, by);
+				return true;
+			},
 			Some((choice, true)) => {
 				if by == By::User {
 					self.keep_pick(match choice {
@@ -1039,6 +1088,7 @@ impl App {
 		if let Some(effort) = effort {
 			self.apply_effort(&effort);
 		}
+		known
 	}
 
 	/// `--effort`, or the level that goes with a model: match the thought
