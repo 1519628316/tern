@@ -116,6 +116,22 @@ Give it a label, `ui.shortcut(key, "cmd+k", "clear", { label = "Clear", category
 and the command palette and Settings › Keyboard list it with its keys while
 focus is inside that node; choosing it there sends the same event. Nothing
 is claimed outside that scope.
+
+For fixed-height rows from a `CapView`, use `ui.vlist` or `ui.vgrid`. They
+place the rows and request the window of data around the viewport for you.
+
+For a plugin's own data or variable-height rows, `ui.bind(key, "scroll", "frame")`
+reports the latest offset and sizes after layout, at most once per frame.
+Keep some extra rows around the viewport, especially in a browser where
+updates take a round trip to the daemon. With `kit.view`, call the raw
+`ui.bind(node.key, "scroll", "frame")` after declaring the scroll handler
+with `on` or `kit.on`, including when you recreate the node.
+
+Call `ui.bind(key, "scroll")` to restore the default burst delivery for
+future scrolls. A queued frame report still arrives. By default, `scroll`
+reports the first and final offsets of a burst, and `wheel` reports the
+first delta and the remaining accumulated delta.
+
 `ui.follow(key)` keeps a scrolling log at its end as it grows until the user
 scrolls back, and resumes once they return to the end (`ev.ev == "follow"`,
 `value` `"1"` or `"0"`, reports each change); `ui.scroll_into_view(key,

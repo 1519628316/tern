@@ -488,6 +488,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Title-bar buttons grow when you fold a 2-in-1 into tablet posture and return to their usual size in laptop posture
+#### Plugins
+
+- Plugin panes can update visible rows while you scroll instead of waiting for you to stop
 
 ## 1.0.6
 

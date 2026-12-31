@@ -13,7 +13,7 @@
 -- resume. A native call that never returns hangs its thread: in the window half, the window.
 
 --- API supplied to a pure pane UI program. Keys are per instance; "" is its mount root.
---- All callbacks are discrete, not animation/scroll callbacks. A browser receives the same
+--- Callbacks are discrete by default. A browser receives the same
 --- native operations from a connection-private UI VM. No I/O, clock or process APIs exist;
 --- `require(name)` loads only its `[ui.<name>]` entry's `modules` (by file stem, once per instance;
 --- a cycle or a failing module faults only this instance) and `tern.i18n.t(key, args)` reads only
@@ -29,13 +29,17 @@ export type PaneUI = {
 	--- Forward a native event as `event(ui, ev)`. `contextmenu` is a secondary press (⌃-click, a
 	--- touch long press) and claims it; `keydown`/`keyup` observe without claiming and never fire
 	--- while an IME composes; `wheel` and `scroll` arrive once as a burst starts and once as it
-	--- settles. `pointermove` arrives at most once a frame per pointer, folding the moves between
+	--- settles. Prefer `ui.vlist` or `ui.vgrid` for fixed-height rows from a `CapView`. For other
+	--- data or variable heights, `ui.bind(key,"scroll","frame")` reports the latest offset and sizes
+	--- after layout, at most once per frame. Rebinding changes the cadence for future scrolls.
+	--- Allow extra rows for the round trip in a browser. `pointermove` arrives at most once a frame
+	--- per pointer, folding the moves between
 	--- (`ev.coalesced` counts them), never while the node is hidden; a `pointerup` (bound anywhere or
 	--- not) delivers the pending move first, a `pointercancel` drops it. Over a `canvas`, pointer and
 	--- wheel events carry the hit region under the pointer as `value`.
 	bind: (key:string,event:"click"|"dblclick"|"contextmenu"|"pointerdown"|"pointerup"|"pointermove"
 		|"pointercancel"|"pointerenter"|"pointerleave"|"wheel"|"scroll"|"focus"|"blur"|"focusin"
-		|"focusout"|"keydown"|"keyup"|"input"|"submit"|"drop"|"dismiss")->(),
+		|"focusout"|"keydown"|"keyup"|"input"|"submit"|"drop"|"dismiss",cadence:"frame"?)->(),
 	--- Claim a keymap chord (`"escape"`, `"shift+down"`, `"cmd+a"`) while focus is inside the node; it
 	--- arrives as `{ev="shortcut", value=action}`. In a text field only chords that do not edit
 	--- (escape, up/down, page up/down, an input's enter, ⌘/⌃ chords) are taken; Tab is never
