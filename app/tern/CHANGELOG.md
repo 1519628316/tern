@@ -224,6 +224,10 @@ versions (`src/changelog.rs`).
 
 - A pane kept open with `tern keep-open` closed after its next exit once you restarted it with Enter
 
+### Fixed
+
+- Project search could show duplicate result lines for end-of-line regex matches or falsely match inside non-ASCII words when matching whole words
+
 ## 1.0.7
 
 ### Changed
