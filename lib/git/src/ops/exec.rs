@@ -3747,7 +3747,11 @@ static AUTH_SCRIPT_SEQ: AtomicU64 = AtomicU64::new(0);
 /// inside [`execute_with_auth`].
 struct ActiveAuth {
 	kind:            AuthPromptKind,
-	script:          PathBuf,
+	/// What ssh or git runs to ask for the passphrase; credentials go through
+	/// a credential helper instead.
+	script:          Option<PathBuf>,
+	/// The credential helper setting (`key=value`) that answers with them.
+	helper:          Option<String>,
 	passphrase_file: Option<PathBuf>,
 	username:        String,
 	secret:          String,
@@ -3756,14 +3760,43 @@ struct ActiveAuth {
 /// Inline git credential helper that answers `get` with username and password
 /// from environment variables and ignores `store`/`erase`.
 const CREDENTIAL_HELPER_USER_PASS: &str =
-	"credential.helper=!f() { if [ \"$1\" = get ]; then printf 'username=%s\\npassword=%s\\n' \
+	"!f() { if [ \"$1\" = get ]; then printf 'username=%s\\npassword=%s\\n' \
 	 \"$STENCIL_GIT_ASKPASS_USER\" \"$STENCIL_GIT_ASKPASS_SECRET\"; fi; }; f";
 
 /// Inline git credential helper that answers `get` with password only from
 /// environment variables and ignores `store`/`erase`.
-const CREDENTIAL_HELPER_PASS_ONLY: &str = "credential.helper=!f() { if [ \"$1\" = get ]; then \
-                                           printf 'password=%s\\n' \
-                                           \"$STENCIL_GIT_ASKPASS_SECRET\"; fi; }; f";
+const CREDENTIAL_HELPER_PASS_ONLY: &str = "!f() { if [ \"$1\" = get ]; then printf \
+                                           'password=%s\\n' \"$STENCIL_GIT_ASKPASS_SECRET\"; fi; \
+                                           }; f";
+
+/// The helper setting that gives `auth` to the server `host` asked for it
+/// (`https://example.com/…`) and to no other one the same command talks to:
+/// another remote of `fetch --all`, a submodule's.
+fn credential_helper(host: Option<&str>, auth: &AuthInput) -> Result<String, GitError> {
+	let AuthPromptKind::Credentials { password_only, .. } = auth.kind else {
+		return Err(GitError::Invalid(tr!("error.invalid-auth-input").into_owned()));
+	};
+	let helper = if password_only {
+		CREDENTIAL_HELPER_PASS_ONLY
+	} else {
+		CREDENTIAL_HELPER_USER_PASS
+	};
+	let Some(host) = host else {
+		return Ok(format!("credential.helper={helper}"));
+	};
+	let server = host.split_once("://").and_then(|(scheme, rest)| {
+		let server = rest.split('/').next()?;
+		let plain = !server.is_empty()
+			&& server.bytes().all(|b| {
+				b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b':' | b'[' | b']')
+			});
+		(plain && matches!(scheme, "http" | "https")).then(|| format!("{scheme}://{server}"))
+	});
+	match server {
+		Some(server) => Ok(format!("credential.{server}.helper={helper}")),
+		None => Err(GitError::Invalid(tr!("error.invalid-auth-input").into_owned())),
+	}
+}
 
 impl Drop for ActiveAuth {
 	fn drop(&mut self) {
@@ -3772,7 +3805,9 @@ impl Drop for ActiveAuth {
 		if let Some(path) = self.passphrase_file.take() {
 			wipe_and_remove_file(&path);
 		}
-		let _ = std::fs::remove_file(&self.script);
+		if let Some(script) = self.script.take() {
+			let _ = std::fs::remove_file(script);
+		}
 	}
 }
 
@@ -3791,39 +3826,23 @@ impl ScopedAuth {
 		if auth.username.contains(['\r', '\n', '\0']) || auth.secret.contains(['\r', '\n', '\0']) {
 			return Err(GitError::Invalid(tr!("error.invalid-auth-input").into_owned()));
 		}
-		let (name, body) = match auth.kind {
+		let (name, body) = match &auth.kind {
+			AuthPromptKind::Credentials { host, .. } => {
+				let helper = credential_helper(host.as_deref(), auth)?;
+				return Ok(Self::activate(auth, None, Some(helper), None));
+			},
 			AuthPromptKind::SshPassphrase { .. } => {
+				// Only passphrases: ssh asks a host key question again until it
+				// likes the answer, and sends one to a password prompt to the
+				// server.
 				#[cfg(unix)]
-				let body = "#!/bin/sh\nprintf '%s\\n' \"$STENCIL_GIT_ASKPASS_SECRET\"\n";
+				let body = "#!/bin/sh\ncase \"$1\" in\n[Ee]nter\\ passphrase*) printf '%s\\n' \
+				            \"$STENCIL_GIT_ASKPASS_SECRET\" ;;\n*) exit 1 ;;\nesac\n";
 				#[cfg(windows)]
 				let body = "@echo off\r\nsetlocal \
 				            EnableDelayedExpansion\r\necho(!STENCIL_GIT_ASKPASS_SECRET!\r\n";
 				#[cfg(not(any(unix, windows)))]
 				let body = "";
-				("askpass", body)
-			},
-			AuthPromptKind::Credentials { password_only, .. } => {
-				#[cfg(unix)]
-				let body = if password_only || auth.username.is_empty() {
-					"#!/bin/sh\nprintf '%s\\n' \"$STENCIL_GIT_ASKPASS_SECRET\"\n"
-				} else {
-					"#!/bin/sh\ncase \"$1\" in\n[Uu]sername*) printf '%s\\n' \
-					 \"$STENCIL_GIT_ASKPASS_USER\" ;;\n*) printf '%s\\n' \
-					 \"$STENCIL_GIT_ASKPASS_SECRET\" ;;\nesac\n"
-				};
-				#[cfg(windows)]
-				let body = {
-					let _ = password_only;
-					// Never expand %~1 or %VAR% in cmd.exe; username+password for
-					// Credentials are supplied via the ephemeral credential.helper.
-					"@echo off\r\nsetlocal \
-					 EnableDelayedExpansion\r\necho(!STENCIL_GIT_ASKPASS_SECRET!\r\n"
-				};
-				#[cfg(not(any(unix, windows)))]
-				let body = {
-					let _ = password_only;
-					""
-				};
 				("askpass", body)
 			},
 			AuthPromptKind::GpgPassphrase => {
@@ -3863,15 +3882,26 @@ impl ScopedAuth {
 				return Err(err);
 			},
 		};
+		Ok(Self::activate(auth, Some(script), None, passphrase_file))
+	}
+
+	/// Makes `auth` the active one of this thread.
+	fn activate(
+		auth: &AuthInput,
+		script: Option<PathBuf>,
+		helper: Option<String>,
+		passphrase_file: Option<PathBuf>,
+	) -> Self {
 		let active = ActiveAuth {
 			kind: auth.kind.clone(),
 			script,
+			helper,
 			passphrase_file,
 			username: auth.username.clone(),
 			secret: auth.secret.clone(),
 		};
 		let previous = ACTIVE_AUTH.with(|slot| slot.borrow_mut().replace(active));
-		Ok(Self { previous })
+		Self { previous }
 	}
 }
 
@@ -4054,34 +4084,30 @@ pub fn apply_active_auth(command: &mut Command, config: &GitConfig) {
 			return;
 		};
 		match active.kind {
-			AuthPromptKind::Credentials { password_only, .. } => {
-				let helper = if password_only || active.username.is_empty() {
-					CREDENTIAL_HELPER_PASS_ONLY
-				} else {
-					CREDENTIAL_HELPER_USER_PASS
-				};
+			AuthPromptKind::Credentials { .. } => {
 				// Clear any configured credential helpers so stale helpers are
 				// bypassed and persistent helpers (e.g. `store`) never save
 				// this ephemeral secret, then supply our in-memory env helper.
-				// Git skips GIT_ASKPASS when GIT_TERMINAL_PROMPT=0; stdin stays
-				// /dev/null so git still cannot block on a terminal prompt.
-				command
-					.args(["-c", "credential.helper=", "-c", helper])
-					.env("GIT_TERMINAL_PROMPT", "1")
-					.env("GIT_ASKPASS", &active.script)
-					.env("SSH_ASKPASS", &active.script)
-					.env("SSH_ASKPASS_REQUIRE", "force")
-					.env("STENCIL_GIT_ASKPASS_USER", &active.username)
-					.env("STENCIL_GIT_ASKPASS_SECRET", &active.secret);
-				if std::env::var_os("DISPLAY").is_none() {
-					command.env("DISPLAY", "stencil:0");
+				// It is always asked before git would prompt, so prompts stay off.
+				command.args(["-c", "credential.helper="]);
+				if let Some(helper) = &active.helper {
+					command.args(["-c", helper]);
 				}
+				// Servers that take a token alone accept any user name with it.
+				let user = if active.username.is_empty() {
+					"git"
+				} else {
+					active.username.as_str()
+				};
+				command
+					.env("STENCIL_GIT_ASKPASS_USER", user)
+					.env("STENCIL_GIT_ASKPASS_SECRET", &active.secret);
 			},
 			AuthPromptKind::SshPassphrase { .. } => {
+				if let Some(script) = &active.script {
+					command.env("SSH_ASKPASS", script);
+				}
 				command
-					.env("GIT_TERMINAL_PROMPT", "1")
-					.env("GIT_ASKPASS", &active.script)
-					.env("SSH_ASKPASS", &active.script)
 					.env("SSH_ASKPASS_REQUIRE", "force")
 					.env("STENCIL_GIT_ASKPASS_SECRET", &active.secret);
 				if std::env::var_os("DISPLAY").is_none() {
@@ -4094,10 +4120,10 @@ pub fn apply_active_auth(command: &mut Command, config: &GitConfig) {
 				} else {
 					config.gpg_program.trim()
 				};
-				let program = git_config_path(&active.script);
-				command
-					.args(["-c", &format!("gpg.program={program}")])
-					.env("STENCIL_GIT_GPG_PROGRAM", gpg);
+				if let Some(script) = &active.script {
+					command.args(["-c", &format!("gpg.program={}", git_config_path(script))]);
+				}
+				command.env("STENCIL_GIT_GPG_PROGRAM", gpg);
 				if let Some(passphrase_file) = &active.passphrase_file {
 					command.env("STENCIL_GIT_GPG_PASSPHRASE_FILE", passphrase_file);
 				} else {
@@ -5975,32 +6001,48 @@ pub mod tests {
 		assert!(!debug.contains("ghp_super_secret_token"), "debug must not leak secret: {debug}");
 
 		let script_path = {
-			let _guard = ScopedAuth::install(&input).expect("install scoped auth");
+			let credentials = ScopedAuth::install(&input).expect("install scoped auth");
 			let config =
 				GitConfig { program: String::from("/usr/local/bin/git"), ..GitConfig::default() };
 			let cmd = base_command(&config).expect("command");
-			let mut askpass = None;
-			let mut has_secret_env = false;
-			let mut terminal_prompt = None;
-			for (k, v) in cmd.get_envs() {
-				if k == "GIT_ASKPASS" {
-					askpass = v.map(PathBuf::from);
-				} else if k == "STENCIL_GIT_ASKPASS_SECRET" {
-					has_secret_env = v.and_then(|s| s.to_str()) == Some("ghp_super_secret_token");
-				} else if k == "GIT_TERMINAL_PROMPT" {
-					terminal_prompt = v.and_then(|s| s.to_str()).map(str::to_owned);
-				}
-			}
-			let script = askpass.expect("GIT_ASKPASS set");
-			assert!(has_secret_env, "secret passed via child env only");
-			assert_eq!(terminal_prompt.as_deref(), Some("1"));
+			let env = |name: &str| {
+				cmd.get_envs()
+					.find(|(k, _)| *k == name)
+					.and_then(|(_, v)| v?.to_str())
+			};
+			assert_eq!(env("STENCIL_GIT_ASKPASS_SECRET"), Some("ghp_super_secret_token"));
+			assert_eq!(env("GIT_TERMINAL_PROMPT"), Some("0"), "git must never wait for a terminal");
 			let args: Vec<&str> = cmd.get_args().filter_map(std::ffi::OsStr::to_str).collect();
+			assert!(
+				args
+					.iter()
+					.any(|arg| arg.starts_with("credential.https://github.com.helper=")),
+				"only the server that asked gets the credentials: {args:?}"
+			);
+			assert!(
+				!args
+					.iter()
+					.any(|arg| arg.contains("ghp_super_secret_token"))
+			);
 			assert!(
 				args
 					.windows(2)
 					.any(|pair| pair == ["-c", "credential.helper="]),
 				"credentials auth must clear configured credential helpers: {args:?}"
 			);
+			drop(credentials);
+			let ssh = AuthInput {
+				kind:     AuthPromptKind::SshPassphrase { key: None },
+				username: String::from("octocat"),
+				secret:   String::from("ghp_super_secret_token"),
+			};
+			let _guard = ScopedAuth::install(&ssh).expect("install ssh auth");
+			let cmd = base_command(&config).expect("command");
+			let script = cmd
+				.get_envs()
+				.find(|(k, _)| *k == "SSH_ASKPASS")
+				.and_then(|(_, v)| v.map(PathBuf::from))
+				.expect("SSH_ASKPASS set");
 			let on_disk = std::fs::read_to_string(&script).expect("script exists");
 			assert!(
 				!on_disk.contains("ghp_super_secret_token"),
@@ -6050,8 +6092,8 @@ pub mod tests {
 
 	#[cfg(unix)]
 	#[test]
-	fn askpass_script_distinguishes_username_from_paths_and_passwords() {
-		let run_askpass = |input: &AuthInput, prompt: &str| -> String {
+	fn askpass_script_answers_passphrase_prompts_only() {
+		let run_askpass = |input: &AuthInput, prompt: &str| -> Option<String> {
 			let _guard = ScopedAuth::install(input).expect("install scoped auth");
 			let config =
 				GitConfig { program: String::from("/usr/local/bin/git"), ..GitConfig::default() };
@@ -6060,23 +6102,24 @@ pub mod tests {
 			let mut envs = Vec::new();
 			for (k, v) in cmd.get_envs() {
 				if let Some(val) = v {
-					if k == "GIT_ASKPASS" {
+					if k == "SSH_ASKPASS" {
 						script = Some(PathBuf::from(val));
 					}
 					envs.push((k.to_os_string(), val.to_os_string()));
 				}
 			}
-			let script = script.expect("GIT_ASKPASS set");
+			let script = script.expect("SSH_ASKPASS set");
 			let mut child = Command::new(&script);
 			child.arg(prompt);
 			for (k, v) in envs {
 				child.env(k, v);
 			}
 			let out = child.output().expect("run askpass");
-			assert!(out.status.success(), "askpass exited with {:?}", out.status);
-			String::from_utf8_lossy(&out.stdout)
-				.trim_end_matches('\n')
-				.to_owned()
+			out.status.success().then(|| {
+				String::from_utf8_lossy(&out.stdout)
+					.trim_end_matches('\n')
+					.to_owned()
+			})
 		};
 
 		let ssh = AuthInput {
@@ -6087,34 +6130,15 @@ pub mod tests {
 			secret:   String::from("ssh-passphrase"),
 		};
 		assert_eq!(
-			run_askpass(&ssh, "Enter passphrase for key '/Users/alice/.ssh/id_ed25519':"),
-			"ssh-passphrase"
+			run_askpass(&ssh, "Enter passphrase for key '/Users/alice/.ssh/id_ed25519':").as_deref(),
+			Some("ssh-passphrase")
 		);
-
-		let creds = AuthInput {
-			kind:     AuthPromptKind::Credentials {
-				host:          Some(String::from("https://github.com")),
-				password_only: false,
-			},
-			username: String::from("octocat"),
-			secret:   String::from("ghp_secret"),
-		};
+		// ssh repeats this question until it gets a yes or no.
 		assert_eq!(
-			run_askpass(&creds, "Enter passphrase for key '/Users/alice/.ssh/id_ed25519':"),
-			"ghp_secret"
+			run_askpass(&ssh, "Are you sure you want to continue connecting (yes/no/[fingerprint])?"),
+			None
 		);
-		assert_eq!(run_askpass(&creds, "Password for 'https://myuser@github.com':"), "ghp_secret");
-		assert_eq!(run_askpass(&creds, "Username for 'https://github.com':"), "octocat");
-
-		let pw_only = AuthInput {
-			kind:     AuthPromptKind::Credentials {
-				host:          Some(String::from("https://github.com")),
-				password_only: true,
-			},
-			username: String::from("octocat"),
-			secret:   String::from("ghp_secret"),
-		};
-		assert_eq!(run_askpass(&pw_only, "Username for 'https://github.com':"), "ghp_secret");
+		assert_eq!(run_askpass(&ssh, "alice@example.com's password:"), None);
 	}
 
 	#[test]
