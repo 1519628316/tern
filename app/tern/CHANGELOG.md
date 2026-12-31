@@ -263,6 +263,8 @@ versions (`src/changelog.rs`).
 - In Claude Code ACP chats, `/resume` opens the session list when the agent has no command of its own by that name
 ### Fixed
 
+- Validating JSON could hang when several parts of a schema kept referring to the same rules
+
 #### omp & agent chats
 
 - The Copied hint after clicking inline code appeared at the edge of the paragraph, often cut off, instead of above the code
