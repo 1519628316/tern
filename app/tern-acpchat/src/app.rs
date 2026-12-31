@@ -515,7 +515,7 @@ fn params(value: &impl Serialize) -> Value {
 impl App {
 	/// The chat for `launch`, its welcome card on screen.
 	fn new(launch: Launch, options: Options, ui: &mut Ui) -> Self {
-		let history = History::path().map_or_default(History::load);
+		let history = History::open(&launch.state_dir);
 		let logo = view::welcome::logo_svg(&launch.agent.icon).and_then(|bytes| {
 			let id = ui
 				.tern

@@ -218,6 +218,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - Reopening, forking or rewinding an Antigravity chat could reset its model and thinking level
+### Fixed
+
+#### omp & agent chats
+
+- With `TERN_CONFIG_DIR` set, installed agent adapters and chat prompt history now live in that folder too
 
 ## 1.0.8
 

@@ -20,8 +20,6 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use stencil_os::user::Env;
-
 /// The log's name in the state directory.
 const FILE: &str = "crash.log";
 
@@ -31,7 +29,7 @@ const CAP: u64 = 512 << 10;
 
 /// Where [`install`]'s entries go (`None` without a state directory).
 pub fn path() -> Option<PathBuf> {
-	Env::current().state_dir("Tern").map(|dir| dir.join(FILE))
+	crate::daemon::state_dir().map(|dir| dir.join(FILE))
 }
 
 /// Makes every panic of this process append an entry to [`path`].
