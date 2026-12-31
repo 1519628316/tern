@@ -110,7 +110,8 @@ impl Window {
 			panic!("expected one Raw terminal, got {mini:?}");
 		};
 		let r = ui.rect(*mini).raw();
-		format!("{} {}", r.x + 5.0, r.y + r.h / 2.0)
+		// In the first row: the output's newline leaves an empty one below.
+		format!("{} {}", r.x + 5.0, r.y + 5.0)
 	}
 
 	/// Host event `event`, as the window hands it over: to the extensions,

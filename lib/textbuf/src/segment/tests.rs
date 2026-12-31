@@ -256,11 +256,16 @@ mod apple_cjk {
 	#[test]
 	fn chinese_with_punctuation_skips_separators() {
 		let s = "你好，世界！";
-		assert_eq!(word_right(s, 0), 6);
-		assert_eq!(word_right(s, 6), 15);
-		assert_eq!(word_left(s, s.len()), 9);
-		assert_eq!(word_left(s, 9), 0);
-		assert_eq!(word_starts(s), [0, 9]);
+		// Whether 你好 is one word or two depends on the system's dictionary.
+		let starts = word_starts(s);
+		assert!(starts.contains(&0) && starts.contains(&9), "{starts:?}");
+		assert!(
+			!starts.contains(&6) && !starts.contains(&15),
+			"punctuation starts no word: {starts:?}"
+		);
+		assert!(word_right(s, 6) > 9, "the comma is skipped with the word after it");
+		assert!(word_left(s, s.len()) < 15, "and the mark with the one before it");
+		assert!(word_left(s, 9) < 6);
 	}
 
 	#[test]

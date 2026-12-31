@@ -140,6 +140,7 @@ fn a_discarded_machine_is_forgotten_only_by_the_attempt_that_still_counts() {
 		settings::{
 			CONFIG_DIR_ENV, Settings,
 			cloud::{API_KEY_ACCOUNT, Provider},
+			secret,
 		},
 	};
 
@@ -158,15 +159,16 @@ fn a_discarded_machine_is_forgotten_only_by_the_attempt_that_still_counts() {
 	// SAFETY: nextest runs each test in a process of its own; nothing
 	// else reads the environment here.
 	unsafe { std::env::set_var(CONFIG_DIR_ENV, dir.path()) };
-	stencil_secrets::secrets()
-		.set(API_KEY_ACCOUNT, b"key")
-		.expect("the provider's key");
 	let provider = TcpListener::bind("127.0.0.1:0").expect("a port");
 	provider.set_nonblocking(true).expect("nonblocking");
 	let api = format!("http://{}", provider.local_addr().expect("its address"));
 	let mut settings = Settings::default();
 	settings.cloud.provider = Provider::SelfHosted;
 	settings.cloud.self_hosted.api_url.clone_from(&api);
+	let entered_for = settings.cloud.self_hosted.api().expect("its address");
+	stencil_secrets::secrets()
+		.set(API_KEY_ACCOUNT, secret::bind(&entered_for, "key").as_bytes())
+		.expect("the provider's key");
 	settings
 		.save_now(crate::settings::Preferences::from(&Settings::default()))
 		.expect("settings");

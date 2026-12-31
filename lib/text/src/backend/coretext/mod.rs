@@ -1319,7 +1319,9 @@ mod tests {
 	}
 
 	/// Han text falls back to a face of its own weight, though a variable
-	/// primary face (the system UI font, an app's own) draws every weight.
+	/// primary face draws every weight. The system UI font's cascade may pick
+	/// a family it hides from lookups by name, whose bold face stays out of
+	/// reach: then its regular one serves.
 	#[test]
 	fn fallback_faces_follow_the_weight_of_the_text() {
 		let mut fonts = FontSystem::new();
@@ -1335,7 +1337,10 @@ mod tests {
 			};
 			let (light, regular, bold) = (drawn(300.0), drawn(400.0), drawn(700.0));
 			assert!(light <= regular, "{families:?}: {light} under {regular}");
-			assert!(bold >= 600.0 && regular < 600.0, "{families:?}: {bold} over {regular}");
+			assert!(regular < 600.0 && regular <= bold, "{families:?}: {bold} over {regular}");
+			if families != [Family::SystemUi] {
+				assert!(bold >= 600.0, "{families:?}: {bold}");
+			}
 		}
 	}
 

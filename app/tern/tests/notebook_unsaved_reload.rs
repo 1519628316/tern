@@ -25,19 +25,23 @@ const THEIRS: &str = r#"{"cells":[{"cell_type":"code","execution_count":null,"id
 /// A window, and a folder to save into.
 struct Desk {
 	session: Session<Tern>,
-	dir:     tempfile::TempDir,
+	root:    PathBuf,
+	_dir:    tempfile::TempDir,
 }
 
 impl Desk {
 	fn open(name: &str) -> Self {
 		let dir = tempfile::tempdir().expect("a folder");
-		let args = vec![String::from("--dir"), dir.path().to_string_lossy().into_owned()];
+		// macOS reaches its temporary folder through a symlink; the hub names
+		// files by their real path.
+		let root = dunce::canonicalize(dir.path()).expect("its real path");
+		let args = vec![String::from("--dir"), root.to_string_lossy().into_owned()];
 		let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 		let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
 		session
-			.open(name, dir.path().join("shots"), viewport, false, "")
+			.open(name, root.join("shots"), viewport, false, "")
 			.expect("tern boots");
-		let mut desk = Self { session, dir };
+		let mut desk = Self { session, root, _dir: dir };
 		desk.run("ready");
 		desk
 	}
@@ -48,7 +52,7 @@ impl Desk {
 	fn asked(name: &str, theirs: impl AsRef<[u8]>) -> (Self, PathBuf) {
 		let mut desk = Self::open(name);
 		// A name a file block opens as text.
-		let path = desk.dir.path().join("a.json");
+		let path = desk.root.join("a.json");
 		std::fs::write(&path, "{}\n").expect("a file");
 		desk.run(&format!("file open {}", path.display()));
 		desk.run("type x");
@@ -64,7 +68,7 @@ impl Desk {
 	/// a change on disk is open too, behind the overwrite question.
 	fn asked_twice(name: &str) -> (Self, PathBuf) {
 		let mut desk = Self::open(name);
-		let path = desk.dir.path().join("a.json");
+		let path = desk.root.join("a.json");
 		std::fs::write(&path, "{}\n").expect("a file");
 		desk.run(&format!("file open {}", path.display()));
 		desk.run("file disk []");
@@ -154,7 +158,7 @@ impl Desk {
 	/// Saving again asks where, and the cells get there.
 	#[track_caller]
 	fn saves_elsewhere(&mut self) {
-		let path = self.dir.path().join("b.ipynb");
+		let path = self.root.join("b.ipynb");
 		self.run("notebook save");
 		self.answer(0, DialogResult::Save(Some(path.clone())));
 		self.lands(&path, "mine = 1");

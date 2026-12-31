@@ -15,25 +15,29 @@ const CANCEL: usize = 2;
 /// A window, and a folder to save into.
 struct Desk {
 	session: Session<Tern>,
-	dir:     tempfile::TempDir,
+	root:    PathBuf,
+	_dir:    tempfile::TempDir,
 }
 
 impl Desk {
 	fn open(name: &str) -> Self {
 		let dir = tempfile::tempdir().expect("a folder");
-		let args = vec![String::from("--dir"), dir.path().to_string_lossy().into_owned()];
+		// macOS reaches its temporary folder through a symlink; the hub names
+		// files by their real path.
+		let root = dunce::canonicalize(dir.path()).expect("its real path");
+		let args = vec![String::from("--dir"), root.to_string_lossy().into_owned()];
 		let mut session = Session::<Tern>::new(args).expect("a GPU and a boot");
 		let viewport = Viewport { width: 1280.0, height: 800.0, scale: 1.0 };
 		session
-			.open(name, dir.path().join("shots"), viewport, false, "")
+			.open(name, root.join("shots"), viewport, false, "")
 			.expect("tern boots");
-		let mut desk = Self { session, dir };
+		let mut desk = Self { session, root, _dir: dir };
 		desk.run("ready");
 		desk
 	}
 
 	fn path(&self, name: &str) -> PathBuf {
-		self.dir.path().join(name)
+		self.root.join(name)
 	}
 
 	fn run(&mut self, line: &str) -> Option<Json> {
