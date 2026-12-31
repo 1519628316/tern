@@ -670,6 +670,28 @@ pub fn press_unfocused(doc: &mut Document, root: NodeId, pressed: &KeyPress) -> 
 	used
 }
 
+/// Sends `key` to grid `root`'s program past the host's shortcuts and
+/// [`TermPolicy::take_text`]: for a host standing it in for what was typed. No
+/// physical key is down, so the program hears of no release.
+pub fn press_key(doc: &mut Document, root: NodeId, key: TermKey) {
+	let held = Held::Key { key, mods: Mods::EMPTY, base: None };
+	if hold(doc, root, held.sending()) {
+		show_held(doc, root);
+		return;
+	}
+	if policy(doc, root)
+		.queue_input
+		.as_ref()
+		.is_some_and(|f| f(doc, root, held.sending()))
+	{
+		return;
+	}
+	if send_held(doc, root, &held) {
+		sent_held(doc, root);
+		doc.emit(root, TermAction::Typed);
+	}
+}
+
 /// What key press `pressed` (`repeat`: held down) does in grid `root`
 /// ([`press`]), `None` when the host keeps it, no program runs or the
 /// program heard of a key that types nothing. Notes a press left to the text

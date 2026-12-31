@@ -236,7 +236,7 @@ pub use self::{
 	rail::Scrub,
 	surfaces::Cover,
 	track::bar_down,
-	typing::{keydown, keyup, press_unfocused, release_held, release_ready},
+	typing::{keydown, keyup, press_key, press_unfocused, release_held, release_ready},
 	wheel::coasting,
 };
 use self::{

@@ -38,6 +38,10 @@
 //!   a phone breaks a line; the shell's `^L clear` leaves, so `←` keeps its
 //!   face and goes with Control ([`CHAT_CHORDS`]).
 //!
+//! - In omp's empty composer showing a suggestion (its guess at the next
+//!   message), the keyboard's Space accepts it as `→` does
+//!   (`accept_suggestion`).
+//!
 //! - Keys of your own (Settings › Keyboard › Your keys, `extra_keys`), each a
 //!   chord or a sequence spelled as `keybinds` spell keys, ride a second row
 //!   over the built-ins, named by their keycaps (`⌃B %`, on PCs `Ctrl+B %`): a
@@ -618,6 +622,12 @@ pub fn text(app: &mut Tern, text: &str) -> bool {
 	true
 }
 
+/// Whether the row shows ([`shown`]), over a phone's software keyboard: read
+/// during dispatch.
+pub(super) fn row_shown(doc: &Document) -> bool {
+	doc.state::<HeldMods>(doc.body()).is_some_and(|h| h.shown)
+}
+
 /// Presses and releases `key` in the focused pane's input as a cap of the
 /// row does.
 ///
@@ -1120,6 +1130,112 @@ mod tests {
 			(Some(Key::PageDown), false),
 			(Some(Key::End), true),
 		]);
+	}
+
+	/// The software keyboard's Space accepts the suggestion omp's empty
+	/// composer shows, as `→` and past the user's shortcuts, once until omp
+	/// answers; anywhere else it types.
+	#[test]
+	#[cfg(native)]
+	fn space_accepts_a_suggestion_once_and_only_in_omps_empty_composer_on_a_phone() {
+		use std::path::PathBuf;
+
+		use crate::{
+			session::{Session, tests::heard_pane},
+			settings::Settings,
+		};
+
+		struct Case {
+			phone: bool,
+			app:   &'static str,
+			role:  &'static str,
+			draft: &'static str,
+			ghost: &'static str,
+		}
+		const OMP: Case =
+			Case { phone: true, app: "omp", role: "omp.editor", draft: "", ghost: "open a PR" };
+
+		// What the program gets for each of `commits`, showing `answer` (its
+		// text and ghost) once it has them, then for one more Space.
+		let typed = |case: Case, commits: &[&str], answer: Option<(&str, &str)>| {
+			let keybinds = json!({"right": "split_right", "space": "split_right"});
+			let settings = Settings {
+				keybinds: serde_json::from_value(keybinds).expect("binds"),
+				..Settings::default()
+			};
+			let mut app = Tern::new(Session::new(settings, PathBuf::from("/tmp"), true));
+			app.ui.set_viewport(390.0, 844.0, 1.0);
+			if case.phone {
+				phone::Script::Phone(None).run(&mut app).expect("phone");
+			}
+			let id = app.session.focus_id().expect("a pane");
+			let (_inbox, written) = heard_pane(&mut app.session, id);
+			let feed = |app: &mut Tern, bytes: String| {
+				let term = app.session.pane_mut(id).expect("the pane").term.as_mut();
+				let term = term.expect("its terminal");
+				term.screen_mut().feed(bytes.as_bytes());
+				app.render();
+				app.drain_deferred();
+			};
+			let hello = json!({"q": "hello", "v": [1], "app": case.app, "features": ["edit", "send"]});
+			let open = json!({"id": "s1", "mode": "inline", "chat": true});
+			let frame = json!({"sf": "s1", "s": 1, "ops": [
+				["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+					{"id": "composer", "k": "col", "p": {"role": case.role}, "c": [
+						{"id": "ed", "k": "editor", "p": {
+							"text": case.draft, "cursor": case.draft.len(), "ghost": case.ghost,
+						}},
+					]},
+				]}],
+				["focus", "ed"],
+			]});
+			feed(
+				&mut app,
+				format!("\x1b_tsp;q;{hello}\x1b\\\x1b_tsp;o;{open}\x1b\\\x1b_tsp;f;{frame}\x1b\\"),
+			);
+			let input = app.stage.grid(&app.ui, id).expect("its grid").input();
+			app.ui.focus(input);
+			if case.phone {
+				super::super::softkeys::resume(&mut app, true);
+			}
+			app.render();
+			app.drain_deferred();
+			assert_eq!(app.phone_ui.softkeys.extra.shown, case.phone);
+			written.lock().clear();
+			let commit = |app: &mut Tern, commits: &[&str]| {
+				super::super::keys::publish(app);
+				app.stage.lend_terms(&mut app.session);
+				for &text in commits {
+					app.ui.handle_input(InputEvent::Text(text.into()));
+				}
+				app.stage.reclaim_terms(&mut app.session);
+				app.drain_deferred();
+			};
+			commit(&mut app, commits);
+			if let Some((text, ghost)) = answer {
+				let frame = json!({"sf": "s1", "s": 2, "ops": [
+					["set", "ed", {"text": text, "cursor": text.len(), "ghost": ghost}],
+				]});
+				feed(&mut app, format!("\x1b_tsp;f;{frame}\x1b\\"));
+				commit(&mut app, &[" "]);
+			}
+			assert_eq!(app.session.panes.len(), 1, "no shortcut ran");
+			String::from_utf8(std::mem::take(&mut *written.lock())).expect("text")
+		};
+		assert_eq!(typed(OMP, &[" "], None), "\x1b[C", "accepted");
+		// Both before omp's next frame, as over a slow link.
+		assert_eq!(typed(OMP, &[" ", " ", "x"], None), "\x1b[C x", "accepted once, in order");
+		assert_eq!(typed(OMP, &[" "], Some(("open a PR", ""))), "\x1b[C ", "goes on typing");
+		assert_eq!(typed(OMP, &[" "], Some(("", "run CI"))), "\x1b[C\x1b[C", "a new suggestion");
+		assert_eq!(
+			typed(Case { draft: "open", ghost: " a PR", ..OMP }, &[" "], None),
+			" ",
+			"a draft"
+		);
+		assert_eq!(typed(Case { ghost: "", ..OMP }, &[" "], None), " ", "no suggestion");
+		assert_eq!(typed(Case { app: "chat", ..OMP }, &[" "], None), " ", "another program's");
+		assert_eq!(typed(Case { role: "form", ..OMP }, &[" "], None), " ", "another field of omp's");
+		assert_eq!(typed(Case { phone: false, ..OMP }, &[" "], None), " ", "a computer");
 	}
 
 	/// The character a key types where no shortcut takes it: none under

@@ -222,6 +222,10 @@ versions (`src/changelog.rs`).
 
 - Browser blocks and web pages in agent replies now open inside Tern on Android
 
+#### iOS & Android
+
+- In an empty omp composer, Space on the on-screen keyboard accepts the suggested next message
+
 ### Changed
 
 - **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)

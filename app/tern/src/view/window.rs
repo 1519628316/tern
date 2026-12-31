@@ -1260,6 +1260,12 @@ fn wait_for_read(app: &mut Tern, pane: u64) -> u64 {
 	id
 }
 
+/// Whether input for pane `pane` waits behind a paste that has not landed
+/// ([`queue_grid_input`]).
+pub(super) fn input_waits(doc: &mut Document, pane: u64) -> bool {
+	Pastes::queue(doc, pane).is_some()
+}
+
 /// Accepts input already routed to this pane if an earlier paste has not
 /// landed.
 pub(super) fn queue_grid_input(doc: &mut Document, pane: u64, input: Sending<'_>) -> bool {

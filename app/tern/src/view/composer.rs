@@ -685,6 +685,17 @@ fn submits_prompt(pane: &Pane, key: TermKey, mods: Mods) -> bool {
 			})
 }
 
+/// The live chat surface of omp's on `screen` while its prompt has the focus.
+pub(super) fn omp_prompt(screen: &stencil_term::Screen) -> Option<&stencil_term::surface::Surface> {
+	let surfaces = screen.surfaces();
+	let live = surfaces
+		.live()
+		.filter(|live| surfaces.app() == Some("omp") && live.chat())?;
+	let doc = live.doc();
+	let field = doc.focus().and_then(|id| doc.get(id))?;
+	part::in_prompt_composer(doc, field).then_some(live)
+}
+
 /// Pane `id`'s program is about to get `sent` at its composer's caret:
 /// while the composer is published, the prediction of its text follows
 /// ([`tern_surface::View::sent`]), the composer draws it, and the host
