@@ -3243,7 +3243,9 @@ fn inline_size_containment_applies_to_shrink_to_fit_widths() {
 		".p{width:400px}.c{contain:inline-size;padding:0 2px;white-space:nowrap}
 		 .rel{position:relative}.abs{position:absolute}
 		 .col{display:flex;flex-direction:column;align-items:flex-start}
-		 .grid{display:grid;justify-items:start}.min{min-width:30px}",
+		 .grid{display:grid;justify-items:start}.min{min-width:30px}
+		 .wrap{min-width:200px;white-space:normal}.block{width:200px;padding:0 2px}
+		 .contained{contain:inline-size}",
 	);
 	let body = d.body();
 	for (parent, own, width) in [
@@ -3260,6 +3262,26 @@ fn inline_size_containment_applies_to_shrink_to_fit_widths() {
 		assert_eq!(rect(&d, c).w, width, "{own:?} in {parent:?}");
 		assert!(rect(&d, c).h > 0.0, "{own:?} in {parent:?}: its height follows content");
 	}
+
+	// Wrapping text is as tall as in a block of the item's min-width.
+	let text = "a caption long enough to wrap onto several lines at two hundred pixels";
+	let p = el(&mut d, body, Tag::Div, "p col");
+	let item = el(&mut d, p, Tag::Div, "c wrap");
+	d.append_text(item, text);
+	let block = el(&mut d, body, Tag::Div, "block");
+	d.append_text(block, text);
+	// Size containment has no effect on tables.
+	let [plain, contained] = ["", "contained"].map(|class| {
+		let table = el(&mut d, body, Tag::Table, class);
+		let tr = el(&mut d, table, Tag::Tr, "");
+		let td = el(&mut d, tr, Tag::Td, "");
+		d.append_text(td, "a cell of words");
+		table
+	});
+	d.flush();
+	assert_eq!(rect(&d, item).w, 200.0);
+	assert_eq!(rect(&d, item).h, rect(&d, block).h);
+	assert_eq!(rect(&d, contained).w, rect(&d, plain).w);
 }
 
 /// `contain: size` also sizes the block axis as if empty.

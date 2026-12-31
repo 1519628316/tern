@@ -781,10 +781,11 @@ impl<'a> Tree<'a> {
 	/// under its sizing properties), imposed as a known size so its contents
 	/// lay out inside it. An axis is contained whenever its size is not
 	/// imposed: a definite available inline size only caps a shrink-to-fit
-	/// width, which comes from the content all the same.
+	/// width, which comes from the content all the same. Size containment has
+	/// no effect on tables.
 	fn size_contained(&self, n: NodeId, mut inputs: LayoutInput) -> LayoutInput {
 		let node = &self.doc.nodes[n];
-		if node.layout.data.kind == Kind::Skipped {
+		if matches!(node.layout.data.kind, Kind::Skipped | Kind::Table) {
 			return inputs;
 		}
 		let cs = &node.style.computed;
@@ -801,18 +802,27 @@ impl<'a> Tree<'a> {
 		let style = node.layout.data.style.clone();
 		let viewport = self.doc.viewport;
 		let calcs = &self.doc.layout.calcs;
-		let empty = engine::leaf::layout(
-			LayoutInput { run_mode: RunMode::ComputeSize, ..inputs },
-			&style,
-			|c, basis| convert::resolve_calc(calcs.get(c), basis, viewport),
-			|known, _| Size {
-				width:  known.width.unwrap_or(natural.w),
-				height: known.height.unwrap_or(natural.h),
-			},
-		);
-		let empty = axes.size(empty.size);
+		let measure = |sizing_mode| {
+			let output = engine::leaf::layout(
+				LayoutInput { run_mode: RunMode::ComputeSize, sizing_mode, ..inputs },
+				&style,
+				|c, basis| convert::resolve_calc(calcs.get(c), basis, viewport),
+				|known, _| Size {
+					width:  known.width.unwrap_or(natural.w),
+					height: known.height.unwrap_or(natural.h),
+				},
+			);
+			axes.size(output.size)
+		};
+		let empty = measure(inputs.sizing_mode);
 		if inline {
-			logical_known.width = Some(empty.width);
+			// A content-size request leaves out min- and max-width, yet in a
+			// definite space the height it asks for is the one at the used width.
+			let width = match axes.size(inputs.available_space).width {
+				AvailableSpace::Definite(_) => measure(SizingMode::InherentSize).width,
+				_ => empty.width,
+			};
+			logical_known.width = Some(width);
 		}
 		if block {
 			logical_known.height = Some(empty.height);
