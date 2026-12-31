@@ -21203,6 +21203,25 @@ fn prefs_switch_rows_mark_the_query_as_it_is_typed() {
 }
 
 #[test]
+fn prefs_search_marks_original_characters_when_lowercase_shifts_byte_offsets() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "pf", "k": "prefs", "p": {
+		"title": "Settings", "page": "a", "pages": [{"id": "a", "label": "A"}],
+		"query": "k", "sections": [{"id": "s", "page": "a", "rows": [{
+			"id": "units", "label": "\u{212a}İİ", "hint": "İX", "control": {"k": "switch", "on": false},
+		}]}],
+	}})]);
+	// The label and its lowercase form use seven bytes apiece.
+	assert_eq!(only_text(&pane, "mark.pf-hit"), "\u{212a}");
+	pane.frame(json!([["set", "pf", {"query": "i\u{307}i"}]]));
+	pane.sync();
+	assert_eq!(only_text(&pane, "mark.pf-hit"), "İİ");
+	pane.frame(json!([["set", "pf", {"query": "x"}]]));
+	pane.sync();
+	assert_eq!(only_text(&pane, "mark.pf-hit"), "X");
+}
+
+#[test]
 fn prefs_children_go_where_their_slot_says_over_their_omp_role() {
 	let mut pane = Pane::new();
 	let row = |id: &str| json!({"id": id, "label": id, "control": {"k": "switch", "value": false}});

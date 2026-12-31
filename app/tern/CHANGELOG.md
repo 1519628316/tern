@@ -146,6 +146,9 @@ versions (`src/changelog.rs`).
 - A PDF could freeze while drawing a character from an embedded Type 1 font
 - On a phone, the question before deleting, discarding, quitting or forgetting something could cut a long name: it now wraps, and scrolls when it is taller than the screen
 - Laying out content beside a floating element in a very tall page could freeze Tern
+- Empty or non-English headings in `dig` or `helm status` output could crash Tern
+- Searching a program's settings could crash Tern or miss highlights on labels with characters such as İ or K
+- The Timewarrior prompt could crash on an incomplete interval starting with a non-ASCII character
 
 #### omp & agent chats
 

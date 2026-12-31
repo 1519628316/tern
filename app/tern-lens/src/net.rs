@@ -1480,8 +1480,7 @@ fn dig_view(texts: &[&str]) -> Option<Node> {
 		.iter()
 		.filter(|(t, r)| *t != "QUESTION" && !r.is_empty())
 	{
-		let mut name = title.to_ascii_lowercase();
-		name[..1].make_ascii_uppercase();
+		let name = build::sentence_case(title);
 		let mut rows = vec![records_table(recs, true)];
 		if recs.len() > MAX_ROWS {
 			rows.push(build::overflow(recs.len() - MAX_ROWS));
@@ -2398,6 +2397,16 @@ mod tests {
 		assert_eq!(style(&v, 0, "type"), "info");
 		assert_eq!(kv(&v, "Query time").unwrap().0, "89 msec");
 		assert_eq!(kv(&v, "Server").unwrap().0, "192.168.10.1#53(192.168.10.1)");
+	}
+
+	#[test]
+	fn dig_keeps_records_under_empty_and_non_ascii_headings() {
+		for (title, label) in [("", ""), ("éTAT", "état"), ("ANSWER", "Answer")] {
+			let output = format!(";; {title} SECTION:\nexample.com. 60 IN A 192.0.2.1\n");
+			let v = view("dig example.com", &output);
+			assert_eq!(testing::find(&v, "section")[0]["p"]["head"][0]["t"], label);
+			assert_eq!(column(&v, "value"), ["192.0.2.1"]);
+		}
 	}
 
 	#[test]
