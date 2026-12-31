@@ -158,8 +158,8 @@ fn another_agents_btw_goes_to_the_agent() {
 	chat.app.transcript.session.commands = vec![acp::AvailableCommand::new("btw", "Theirs")];
 	let listed = |chat: &Chat| {
 		let commands = chat.app.all_commands();
-		let btw = commands.into_iter().filter(|(name, _)| name == "btw");
-		btw.map(|(_, about)| about).collect::<Vec<_>>()
+		let btw = commands.into_iter().filter(|c| c.name == "btw");
+		btw.map(|c| c.about).collect::<Vec<_>>()
 	};
 	assert_eq!(listed(&chat), ["Theirs"]);
 	chat.submit("/btw why?", Delivery::Interrupt);

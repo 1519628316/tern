@@ -2476,7 +2476,7 @@ fn claude_resume_loads_a_locally_indexed_session() {
 	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s2"})));
 
 	let commands = chat.app.all_commands();
-	assert!(commands.iter().any(|(name, _)| name == "resume"));
+	assert!(commands.iter().any(|c| c.name == "resume"));
 	chat.submit("/resume", Delivery::Interrupt);
 	chat
 		.app
@@ -2497,8 +2497,8 @@ fn an_agent_keeps_its_own_resume() {
 		}),
 	);
 	let commands = chat.app.all_commands();
-	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "resume").collect();
-	assert!(matches!(own[..], [(_, about)] if about == "Agent resume"));
+	let own: Vec<_> = commands.iter().filter(|c| c.name == "resume").collect();
+	assert!(matches!(own[..], [own] if own.about == "Agent resume"));
 	chat.submit("/resume", Delivery::Interrupt);
 	assert_eq!(chat.wire(1)[0]["params"]["prompt"][0]["text"], "/resume");
 }
@@ -2512,7 +2512,7 @@ fn resume_requires_claude_and_a_session_list() {
 
 	for mut chat in [other, no_list] {
 		let commands = chat.app.all_commands();
-		assert!(!commands.iter().any(|(name, _)| name == "resume"));
+		assert!(!commands.iter().any(|c| c.name == "resume"));
 		chat.submit("/resume", Delivery::Interrupt);
 		assert_eq!(chat.sent(1), ["session/prompt"]);
 	}
@@ -2874,8 +2874,8 @@ fn an_agent_keeps_its_own_clear() {
 	chat.app.transcript.session.commands =
 		vec![acp::AvailableCommand::new("clear", "The agent's own")];
 	let commands = chat.app.all_commands();
-	let own: Vec<_> = commands.iter().filter(|(n, _)| n == "clear").collect();
-	assert!(matches!(own[..], [(_, about)] if about == "The agent's own"));
+	let own: Vec<_> = commands.iter().filter(|c| c.name == "clear").collect();
+	assert!(matches!(own[..], [own] if own.about == "The agent's own"));
 	chat.submit("/clear", Delivery::Interrupt);
 	assert_eq!(chat.prompted(1), ["/clear"]);
 }
@@ -3391,4 +3391,34 @@ fn open_config_picker_refreshes_on_select_change_response_update_and_adopt() {
 	assert_eq!(config_value(&chat, "mode").as_deref(), Some("Full access"));
 	assert_eq!(config_value(&chat, "effort").as_deref(), Some("Max"));
 	assert_eq!(config_value(&chat, "fast").as_deref(), Some("on"));
+}
+
+#[test]
+fn the_command_list_shows_each_commands_own_icon() {
+	let mut chat = Chat::opened(json!({"protocolVersion": 1}));
+	chat.update_in(
+		"s1",
+		json!({
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": [{"name": "review", "description": "Review changes"}],
+		}),
+	);
+	/// The icon of the item reading `label` under `node`.
+	fn icon<'a>(node: &'a Value, label: &str) -> Option<&'a Value> {
+		if node["k"] == "item" && node["p"]["label"] == label {
+			return Some(&node["p"]["icon"]);
+		}
+		node["c"].as_array()?.iter().find_map(|c| icon(c, label))
+	}
+	let [new, rewind, review] = ["new", "rewind", "review"].map(|name| {
+		chat.app.draft.composer.set(format!("/{name}"), None);
+		chat.app.render(&mut chat.ui);
+		let list = chat.app.draft.completion.node("dock.composer.editor");
+		let list = list.expect("the open list").to_json();
+		icon(&list, name).expect("the command's row").clone()
+	});
+	assert_eq!(review, "action", "an agent's command");
+	assert_ne!(new, "slash");
+	assert_ne!(rewind, "slash");
+	assert_ne!(new, rewind);
 }

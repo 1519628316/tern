@@ -844,6 +844,7 @@ versions (`src/changelog.rs`).
 
 - omp's questions rise out of the composer, like approvals, instead of sitting at the end of the chat (needs the latest omp)
 - Claude Code's context meter fills toward the point where Claude auto-compacts, once its ACP adapter reports it
+- Commands in an agent chat's / list have their own icons
 
 ### Fixed
 
