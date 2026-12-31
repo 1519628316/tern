@@ -36,7 +36,10 @@ use crate::gpu::{
 	types::{Bind, BufferDesc, LayoutDesc, PipelineDesc, Source},
 };
 
-/// Qualcomm's PCI vendor id: its compiler mislinks labeled varyings.
+/// Qualcomm's PCI vendor id: its compiler mislinks labeled varyings, and
+/// like [`APPLE`] its Vulkan driver can report wrong storage-buffer lengths
+/// (`OpArrayLength`) after a pipeline whose fragment stage reads no storage
+/// buffer.
 const QUALCOMM: u32 = 0x5143;
 
 /// Apple's PCI vendor id, which MoltenVK reports (under the Android emulator
@@ -1419,10 +1422,32 @@ fn compile_module(
 		.map_err(|e| core.error(&format!("shader module `{entry}`"), e))
 }
 
+/// Whether this device runs Qualcomm's proprietary Adreno Vulkan driver
+/// (`QUALCOMM_PROPRIETARY`, or a Vulkan 1.1 driver that reports no driver ID).
+/// Alternate drivers sharing Qualcomm's vendor ID (such as Mesa Turnip) return
+/// `false`.
+pub(super) fn is_qualcomm_proprietary(vendor: u32, driver_id: Option<vk::DriverId>) -> bool {
+	vendor == QUALCOMM && matches!(driver_id, None | Some(vk::DriverId::QUALCOMM_PROPRIETARY))
+}
+
+/// Whether Naga's runtime buffer bounds check (`OpArrayLength`) should be left
+/// off on this device: MoltenVK (`APPLE`) and Qualcomm's proprietary Adreno
+/// Vulkan driver can return wrong buffer lengths after a pipeline whose
+/// fragment stage reads no storage buffer. On Qualcomm (`robust == true`, only
+/// enabled for [`is_qualcomm_proprietary`]), core hardware `robustBufferAccess`
+/// keeps out-of-range reads within the buffer's memory (though they may return
+/// zero or other bindings' data in the suballocated stream ring) without
+/// emitting `OpArrayLength`; Mesa Turnip and devices without hardware
+/// robustness keep `Restrict`.
+fn unclamped_buffers(vendor: u32, robust: bool) -> bool {
+	vendor == APPLE || robust
+}
+
 /// The options SPIR-V is written with for `core`'s device, wgpu's on
 /// Vulkan: out-of-range indices read the last element (`Restrict`), loops
-/// are bounded, the y flip is the viewport's. Indices into buffers are
-/// unchecked on MoltenVK, whose lengths ([`APPLE`]) would move valid ones.
+/// are bounded, the y flip is the viewport's. Software buffer bounds checks
+/// are omitted on MoltenVK and on Qualcomm's proprietary Adreno driver when
+/// hardware `robustBufferAccess` is enabled ([`unclamped_buffers`]).
 fn spv_options(core: &Core) -> spv::Options<'static> {
 	let mut flags = spv::WriterFlags::FORCE_POINT_SIZE;
 	if core.vendor != QUALCOMM {
@@ -1441,7 +1466,7 @@ fn spv_options(core: &Core) -> spv::Options<'static> {
 		flags,
 		bounds_check_policies: BoundsCheckPolicies {
 			index:         BoundsCheckPolicy::Restrict,
-			buffer:        if core.vendor == APPLE {
+			buffer:        if unclamped_buffers(core.vendor, core.robust) {
 				BoundsCheckPolicy::Unchecked
 			} else {
 				BoundsCheckPolicy::Restrict
@@ -2105,5 +2130,20 @@ mod tests {
 		// Empty vec misses cleanly.
 		let mut empty: Vec<i32> = Vec::new();
 		assert!(!promote_mru(&mut empty, |&x| x == 1));
+	}
+
+	#[test]
+	fn qualcomm_proprietary_driver_and_unclamped_buffers_policy() {
+		use super::{APPLE, QUALCOMM, is_qualcomm_proprietary, unclamped_buffers, vk};
+		assert!(is_qualcomm_proprietary(QUALCOMM, None));
+		assert!(is_qualcomm_proprietary(QUALCOMM, Some(vk::DriverId::QUALCOMM_PROPRIETARY)));
+		assert!(!is_qualcomm_proprietary(QUALCOMM, Some(vk::DriverId::MESA_TURNIP)));
+		assert!(!is_qualcomm_proprietary(0x10de, None));
+		assert!(!is_qualcomm_proprietary(APPLE, Some(vk::DriverId::MOLTENVK)));
+
+		assert!(unclamped_buffers(APPLE, false));
+		assert!(unclamped_buffers(QUALCOMM, true));
+		assert!(!unclamped_buffers(QUALCOMM, false));
+		assert!(!unclamped_buffers(0x10de, false));
 	}
 }

@@ -140,6 +140,9 @@ versions (`src/changelog.rs`).
 - Opening a Debian package with duplicate or heavily padded archives could use far more memory than the files inside it
 - Searching settings for a shortcut preset by name, such as `kitty` or `tmux`, did not find the Shortcuts setting
 - Repeated options in pickers could overlap other rows, including `off` and `low` in omp's `/effort` menu
+#### iOS & Android
+
+- Icons, borders and scrolled Settings text could disappear or glitch on Qualcomm Adreno GPUs, most visibly with anti-aliasing off
 
 #### omp & agent chats
 
