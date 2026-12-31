@@ -502,6 +502,12 @@ versions (`src/changelog.rs`).
 
 - Remote panes reconnect and resync if their output stream fails instead of staying frozen while input still works
 
+### Fixed
+
+#### iOS & Android
+
+- Choosing Rename on a host, tab or session now raises the keyboard right away and keeps the field above it
+
 ## 1.0.7
 
 ### Changed
