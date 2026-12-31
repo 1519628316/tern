@@ -263,13 +263,16 @@ use opening::*;
 #[cfg(native)]
 pub use opening::{Held, open_held};
 pub use opening::{associations, goto, moved, open, open_files, open_from, removed};
-pub(super) use opening::{open_found, open_linked, open_resolved, open_source};
+pub(super) use opening::{
+	glimpsed, open_found, open_linked, open_resolved, open_source, show_source, source_target,
+	toggles_page,
+};
 use paste::*;
 pub use paste::{paste_markdown_image, pasted_markdown, takes_image, takes_markdown};
 #[cfg(desktop)]
 pub(crate) use paths::resolve_job;
 pub(super) use paths::{HubPath, linked_file, look_up};
-pub use paths::{file_url, link_path, pane_dir};
+pub use paths::{file_url, link_path, page_url, pane_dir};
 pub(crate) use paths::{normalize, resolve, resolve_at};
 pub use phone::{Return, keep_as_tab, open_page, phone_crumbs, phone_pop};
 pub(super) use preview::{PreviewData, TEXT_BYTES, preview_file, preview_text};
@@ -1029,6 +1032,11 @@ struct Mine {
 }
 
 impl Doc {
+	/// Whether its hub said what it holds: its text is on the way, or why not.
+	const fn answered(&self) -> bool {
+		self.text.is_some() || self.error.is_some()
+	}
+
 	/// A Save As of this note to `to` was sent to its hub.
 	fn save_as_sent(&mut self, to: PathBuf) {
 		self.save_as = SaveAs::Pending(to);
@@ -1343,16 +1351,33 @@ impl Files {
 		}
 	}
 
-	/// Closes the documents no block shows and no handle binds.
+	/// Whether document `d` holds text its file on disk does not.
+	fn unsaved(&self, d: &Doc) -> bool {
+		d.edited || d.restored || (d.answered() && self.client.dirty(d.id))
+	}
+
+	/// Closes the documents no block shows, no handle binds and no route to a
+	/// page waits for.
 	fn close_unused(&mut self) {
 		let Self {
-			client, lsp, blocks, handles, docs, doc_index, peeked, blame, editorconfigs, ..
+			client,
+			lsp,
+			routes,
+			blocks,
+			handles,
+			docs,
+			doc_index,
+			peeked,
+			blame,
+			editorconfigs,
+			..
 		} = self;
 		let before = docs.len();
 		docs.retain(|d| {
 			let used = blocks.iter().any(|s| s.doc == d.id)
 				|| handles.iter().any(|b| b.doc == Some(d.id))
-				|| *peeked == Some(d.id);
+				|| *peeked == Some(d.id)
+				|| routes.values().any(|r| r.doc == Some(d.id));
 			if !used {
 				client.close(d.id);
 				lsp.forget_doc(d.id);

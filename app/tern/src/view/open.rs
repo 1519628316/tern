@@ -124,7 +124,7 @@ pub fn poll(app: &mut Tern) {
 /// Answers one `tern open` from a pane of host `host`: the blocks it
 /// opened (none for files a plugin's route handled), then with `--wait`
 /// their closing; or why nothing opened.
-fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incoming) {
+pub(super) fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incoming) {
 	if let Some(transfer) = request.transfer {
 		start_transfer(app, host, transfer, reply);
 		return;
@@ -379,6 +379,13 @@ pub fn sync(app: &mut Tern) {
 			let shown = pane.and_then(Pane::file).filter(|b| w.shows(&b.file.path));
 			if let Some(block) = shown {
 				w.saw(block.dirty);
+				true
+			} else if session
+				.page_file(w.block)
+				.is_some_and(|file| w.shows(&file.path))
+			{
+				// The block went to the file's page, or opened as it.
+				w.saw(false);
 				true
 			} else {
 				*discarded |= w.discarded();

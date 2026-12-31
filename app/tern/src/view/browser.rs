@@ -48,6 +48,7 @@ use std::time::Duration;
 
 #[cfg(native)]
 use flume::{Receiver, Sender};
+use stencil_code::Mode;
 #[cfg(native)]
 use stencil_harness::{CommandError, Settle};
 #[cfg(desktop)]
@@ -57,8 +58,12 @@ use stencil_i18n::tr;
 use stencil_kit::ToastLevel;
 #[cfg(native)]
 use stencil_kit::browser::predictions;
-use stencil_kit::browser::{
-	BROWSER_HOST, Browser, BrowserAction, BrowserPolicy, BrowserView, Page, TabEdit, Tabs, address,
+use stencil_kit::{
+	SegmentedAction,
+	browser::{
+		BROWSER_HOST, Browser, BrowserAction, BrowserPolicy, BrowserView, Page, TabEdit, Tabs,
+		address,
+	},
 };
 use stencil_platform::ShareData;
 #[cfg(native)]
@@ -540,6 +545,7 @@ fn sync_page(app: &mut Tern, id: u64) {
 	// Its host's files and `localhost` load from there.
 	#[cfg(native)]
 	let served = super::file::served::addresses(session, id);
+	sync_source(ui, web, id, session.page_file(id).is_some());
 	web.with(ui, |ui, view| {
 		view.show(ui, tabs);
 		// The phone's address capsule names the shown page's site.
@@ -552,6 +558,35 @@ fn sync_page(app: &mut Tern, id: u64) {
 		for (_, page) in view.pages() {
 			ui.set_web_addresses(page, served.as_ref());
 		}
+	});
+}
+
+/// Offers the file view's Rendered and Source in browser block `id`'s toolbar
+/// while it shows an HTML `file`'s page ([`super::file::show_source`]).
+fn sync_source(ui: &mut Document, web: Browser, id: u64, file: bool) {
+	let slot = web.view_slot();
+	let mounted = ui.children(slot).first().copied();
+	if mounted.is_some() == file {
+		return;
+	}
+	if let Some(control) = mounted {
+		ui.remove(control);
+		return;
+	}
+	let keys = super::file::editor_host::mode_keys();
+	let control = stencil_editor::file::mount_page_control(ui, slot, &keys);
+	ui.on_event(control.root, EventKind::PointerDown, |_, ev| ev.stop());
+	ui.on_action::<SegmentedAction>(control.root, move |doc, SegmentedAction::Select(mode)| {
+		if Mode::parse(mode) == Some(Mode::Text) {
+			super::defer(doc, move |app| {
+				super::file::show_source(app, id);
+				// The page stays while its source opens beside it.
+				if app.ui.contains(control.root) {
+					control.set_value(&mut app.ui, Mode::Rendered.name());
+				}
+			});
+		}
+		true
 	});
 }
 

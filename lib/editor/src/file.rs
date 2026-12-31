@@ -381,6 +381,8 @@ pub struct FileView {
 	rendered:          bool,
 	/// The host shows the file as a table too ([`Self::set_table`]).
 	table:             bool,
+	/// The host shows the file as a page too ([`Self::set_page`]).
+	page:              bool,
 	/// The views that show the file.
 	views:             Views,
 	/// What the views were last fed.
@@ -837,6 +839,7 @@ impl FileView {
 			mode,
 			rendered,
 			table: false,
+			page: false,
 			views: Views {
 				media:    MediaView::new(body, tools).without_external_card(),
 				code:     None,
@@ -1917,8 +1920,21 @@ impl FileView {
 		self.apply_chrome(ui);
 	}
 
+	/// Offers the host's page of an HTML file in the mode control, as
+	/// Markdown's: Rendered beside the text, which is its Source. The host
+	/// carries out [`Mode::Rendered`] via [`EditorAction::Mode`].
+	pub fn set_page(&mut self, ui: &mut UiDocument, page: bool) {
+		if self.page == page {
+			return;
+		}
+		self.page = page;
+		self.head.chrome = None;
+		self.apply_chrome(ui);
+	}
+
 	/// Puts the mode control back on the mode shown, after a choice the
-	/// host did not carry out (yet): Table asks about unsaved text first.
+	/// host did not carry out (yet): Table asks about unsaved text first, a
+	/// page opens beside it.
 	pub fn reset_mode_control(&self, ui: &mut UiDocument) {
 		if let Some(seg) = self.head.seg {
 			seg.set_value(ui, self.mode.name());
@@ -2121,7 +2137,71 @@ struct Chrome {
 	modes: &'static [Mode],
 	/// The shown view's own tools (the image's zoom menu and `ⓘ`) show.
 	tools: bool,
+	/// The text is a page's source ([`FileView::set_page`]).
+	page:  bool,
 }
+
+impl Chrome {
+	/// What the control calls and draws `mode` as: a page's text is its
+	/// Source.
+	fn named(self, mode: Mode) -> Mode {
+		if self.page && mode == Mode::Text {
+			Mode::Source
+		} else {
+			mode
+		}
+	}
+}
+
+/// Mounts `spec`'s mode control into `parent`.
+///
+/// Each mode is an icon with its name and the toggle's `keys` as tooltip;
+/// under a finger (`touch`) its word. The control emits
+/// [`stencil_kit::SegmentedAction`] with the chosen mode's [`Mode::name`].
+fn mount_mode_control(
+	ui: &mut UiDocument,
+	parent: NodeId,
+	spec: Chrome,
+	touch: bool,
+	keys: &str,
+) -> SegmentedHandle {
+	let kind = spec.kind;
+	let mut seg = Segmented::<()>::default().value(spec.mode.name());
+	for &mode in spec.modes {
+		let named = spec.named(mode);
+		seg = if touch {
+			// A thumb reads words: Preview | Source, Picture | Source.
+			seg.option(mode.name(), touch_label(kind, named))
+		} else {
+			let title = shortcut_title(&mode_label(kind, named), keys);
+			seg.icon_option(mode.name(), mode_icon(kind, named), title)
+		};
+	}
+	let root = ui.mount_component::<Segmented<()>>(parent, seg);
+	let thumb = ui.children(root)[0];
+	ui.add_class(root, "mode-seg");
+	ui.set_attr(root, "aria-label", tr!("file_toolbar.view"));
+	SegmentedHandle { root, thumb }
+}
+
+/// Mounts an HTML file's mode control into the toolbar of the view a host
+/// shows its page in.
+///
+/// It offers Rendered (chosen) and Source as the file's own block does
+/// ([`FileView::set_page`]); `keys` is the toggle's shortcut.
+pub fn mount_page_control(ui: &mut UiDocument, parent: NodeId, keys: &str) -> SegmentedHandle {
+	let spec = Chrome {
+		kind:  Kind::Code,
+		mode:  Mode::Rendered,
+		modes: PAGE_MODES,
+		tools: false,
+		page:  true,
+	};
+	mount_mode_control(ui, parent, spec, false, keys)
+}
+
+/// The mode control of an HTML file: its page and its text.
+const PAGE_MODES: &[Mode] = &[Mode::Rendered, Mode::Text];
 
 /// The toolbar spec for `kind` shown in `mode` (`rendered`: Markdown lists
 /// Rendered first). The mode control offers only the kind's everyday
@@ -2164,6 +2244,7 @@ const fn chrome(kind: Kind, mode: Mode, rendered: bool) -> Chrome {
 		mode,
 		modes: if offered { modes } else { &[] },
 		tools: matches!(mode, Mode::Image | Mode::Model | Mode::Pdf | Mode::Slides),
+		page: false,
 	}
 }
 
@@ -2581,7 +2662,7 @@ impl FileView {
 		if let Some(spec) = self.head.chrome.filter(|c| !c.modes.is_empty()) {
 			for &mode in spec.modes {
 				rows.push(
-					MenuEntry::new(mode_label(spec.kind, mode), FileAction::Show(mode))
+					MenuEntry::new(mode_label(spec.kind, spec.named(mode)), FileAction::Show(mode))
 						.radio(mode == spec.mode),
 				);
 			}

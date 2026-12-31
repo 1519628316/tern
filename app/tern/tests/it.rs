@@ -34,6 +34,7 @@ mod document_comments;
 mod draft;
 mod files_delete;
 mod files_drag;
+mod files_html;
 mod files_open_folder;
 mod files_quicklook;
 mod files_width;

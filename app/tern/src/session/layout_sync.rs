@@ -17,7 +17,7 @@ use std::collections::{HashSet, VecDeque};
 
 use serde::Serialize;
 
-use super::attach::{SavedTab, Structure};
+use super::attach::{SavedPane, SavedTab, Structure};
 use crate::layout::{Axis, Dir, Node, Sheet, Split};
 
 /// What a window knows of the structure its daemon keeps for it.
@@ -111,9 +111,11 @@ impl LayoutSync {
 /// stays closed, and one theirs closed does not come back. A session or
 /// tab only the window changed is the window's; one both changed is
 /// theirs, with the window's blocks opened and closed in it. The Files
-/// width merges separately: theirs wins only if they resized it. Each
-/// block ends up in one tab at most. What the window shows (its session,
-/// tab and size) stays its own as it adopts the result.
+/// width merges separately: theirs wins only if they resized it. So does
+/// what a block shows: the window's where only the window changed it (a file
+/// block that became a notebook), else theirs. Each block ends up in one tab
+/// at most. What the window shows (its session, tab and size) stays its own
+/// as it adopts the result.
 pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) -> Structure {
 	let ids = |s: &Structure| -> HashSet<u64> { s.panes.iter().map(|p| p.id).collect() };
 	let (before, now, there) = (ids(base), ids(mine), ids(&theirs));
@@ -180,6 +182,16 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		.tabs
 		.retain_mut(|tab| keep_blocks(tab, |id| live.contains(&id) && placed.insert(id)));
 	theirs.panes.retain(|p| !closed.contains(&p.id));
+	for pane in &mut theirs.panes {
+		if let Some(shown) = mine.panes.iter().find(|p| p.id == pane.id)
+			&& let Some(was) = base.panes.iter().find(|p| p.id == pane.id)
+			// Only the window changed it; or it made a viewer or page of the
+			// file, where the other one merely moved its caret or scrolled.
+			&& (same(was, pane) || (shown.file.is_none() && same_file(was, pane)))
+		{
+			*pane = shown.clone();
+		}
+	}
 	theirs.panes.extend(
 		mine
 			.panes
@@ -212,6 +224,11 @@ pub(super) fn rebase(base: &Structure, mine: &Structure, mut theirs: Structure) 
 		}
 	}
 	theirs
+}
+
+/// Whether `a` and `b` are file blocks of one file.
+fn same_file(a: &SavedPane, b: &SavedPane) -> bool {
+	matches!((&a.file, &b.file), (Some(a), Some(b)) if a.path == b.path)
 }
 
 /// Whether `a` and `b` say the same.

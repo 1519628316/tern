@@ -225,9 +225,18 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 		}
 		return;
 	}
-	let Some(id) = focused(app) else {
+	let target = if command == Command::ToggleSource {
+		opening::source_target(app)
+	} else {
+		focused(app)
+	};
+	let Some(id) = target else {
 		return;
 	};
+	if command == Command::ToggleSource && app.session.page_file(id).is_some() {
+		opening::show_source(app, id);
+		return;
+	}
 	match command {
 		Command::Save => save(app, id),
 		Command::SaveAs => action(app, id, FileAction::SaveAs),
@@ -375,6 +384,7 @@ pub fn command(app: &mut Tern, command: crate::view::commands::Command) {
 					Mode::Outline | Mode::Form | Mode::Packages | Mode::Rules,
 				)) => Mode::Source,
 				Some((_, Mode::Source)) => Mode::Rendered,
+				Some((Kind::Code, Mode::Text)) if opening::toggles_page(app, id) => Mode::Rendered,
 				_ => return,
 			};
 			super::editor_host::mode(app, id, next);

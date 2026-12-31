@@ -67,6 +67,11 @@
 		}
 	}
 
+	/* another view in a card already open */
+	:scope .tn-pane.glimpse.swapped {
+		animation: none;
+	}
+
 	:scope .tn-pane.glimpse {
 		z-index: 29;
 		/* dragged by its header: a little smaller and under the drop overlay

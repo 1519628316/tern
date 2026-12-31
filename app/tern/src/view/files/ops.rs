@@ -1299,19 +1299,17 @@ pub fn toggle_glimpse(app: &mut Tern, row: usize) {
 		return;
 	}
 	let file = FileRef { host, path };
-	let shown = app
-		.session
-		.glimpse()
-		.and_then(|g| app.session.pane(g.pane))
-		.and_then(|p| p.file())
-		.is_some_and(|b| b.file == file);
+	// The glimpse names the file its row links to.
+	let shown = file::glimpsed(app).is_some_and(|shown| {
+		shown.host == file.host
+			&& (shown.path == file.path || shown.path == file::resolve(app, &file))
+	});
 	if shown {
 		crate::view::glimpse::escape(app);
+		super::focus_rows(app);
 	} else {
-		crate::view::glimpse::set_invoker(app, app.tree.root);
-		file::open(app, file::Open::new(file, file::Where::Glimpse));
+		super::activate(app, row, file::Where::Glimpse, false);
 	}
-	super::focus_rows(app);
 }
 
 #[cfg(test)]

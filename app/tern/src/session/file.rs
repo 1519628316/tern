@@ -21,12 +21,16 @@
 //! rendered, is never taken over by another open, and is called by its
 //! first heading or line ([`note_title`]).
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::atomic::{AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 use stencil_code::{Kind, LineRange, Mode};
 use stencil_encoding::hex;
 use stencil_filetype::{Class, FileType};
+use stencil_webview::WebProfile;
 
 use super::{
 	Body, Pane, Session,
@@ -323,10 +327,14 @@ pub struct FileBlock {
 	pub forward:    Vec<FileRef>,
 	/// When it last had focus ([`Session::note_file_focus`]'s clock).
 	pub focused_at: u64,
-	/// Bumped whenever it starts showing another file, so views reload.
+	/// Another whenever it starts showing another file, so views reload
+	/// ([`next_epoch`]).
 	pub epoch:      u64,
 	/// A note's title ([`note_title`]; `None`: no words yet).
 	pub title:      Option<String>,
+	/// The website data store and zoom of the file's page this block showed
+	/// before its text, for when it shows it again.
+	pub page:       Option<(WebProfile, f32)>,
 }
 
 /// Where a file block's view starts once its text is in
@@ -417,8 +425,9 @@ impl FileBlock {
 			back: Vec::new(),
 			forward: Vec::new(),
 			focused_at: 0,
-			epoch: 0,
+			epoch: next_epoch(),
 			title: None,
+			page: None,
 		}
 	}
 
@@ -543,6 +552,7 @@ impl FileBlock {
 	fn reset(&mut self, rendered: bool) {
 		(self.kind, self.mode) = kind_of(&self.file, rendered);
 		self.title = None;
+		self.page = None;
 		self.dirty = false;
 		self.restored = false;
 		self.view = ViewState::default();
@@ -550,7 +560,7 @@ impl FileBlock {
 		self.goto = None;
 		self.viewpoint = None;
 		self.heading = None;
-		self.epoch += 1;
+		self.epoch = next_epoch();
 	}
 
 	/// Whether another file may take its place: it is clean (a preview's
@@ -851,6 +861,14 @@ pub(crate) fn line_mode(kind: Kind, path: &Path, mode: Mode, line: LineRange) ->
 	}
 }
 
+/// An epoch no block had before ([`FileBlock::epoch`]): a pane going from its
+/// file's page back to its text takes a new block under the same id, which an
+/// answer still on its way to the one before must not pass for.
+fn next_epoch() -> u64 {
+	static NEXT: AtomicU64 = AtomicU64::new(1);
+	NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// What [`Session::open_file`] did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opened {
@@ -903,10 +921,12 @@ impl Session {
 			Where::Glimpse => {
 				let clean = glimpse.filter(|&id| {
 					hosts::host_of(id) == file.host
-						&& self
-							.pane(id)
-							.and_then(Pane::file)
-							.is_some_and(FileBlock::replaceable)
+						&& self.pane(id).is_some_and(|p| match p.file() {
+							Some(block) => block.replaceable(),
+							// A look at an HTML file's page goes on to the next
+							// file in the same card.
+							None => p.tabs().is_some_and(|t| t.len() == 1) && self.page_file(id).is_some(),
+						})
 				});
 				if let Some(id) = glimpse.filter(|&id| self.shows(id, file)) {
 					Opened { id, fresh: false }
@@ -1262,6 +1282,23 @@ impl Session {
 		moved
 	}
 
+	/// A rename or move on disk: pages of `from` (or of a file under it, when
+	/// it was a directory) load from its new path; whether there were any.
+	pub fn pages_moved(&mut self, from: &FileRef, to: &FileRef) -> bool {
+		let mut any = false;
+		for pane in &mut self.panes {
+			if hosts::host_of(pane.id) == from.host
+				&& let Some(tabs) = pane.tabs_mut()
+			{
+				any |= super::web::move_pages(tabs, from, to);
+			}
+		}
+		if any {
+			self.touch();
+		}
+		any
+	}
+
 	/// What in-process pane `pane`'s programs get for `tern open` to reach
 	/// this window ([`crate::daemon::open`]): its socket (started with the
 	/// first such pane) and the pane's id. Nothing when the socket cannot
@@ -1385,15 +1422,31 @@ impl Session {
 			.map(|&(id, _)| id)
 	}
 
-	/// File block `id` starts showing `file`.
+	/// Block `id` starts showing `file`; one showing a page becomes a file
+	/// block, the pane staying where it is.
 	fn retarget(&mut self, id: u64, file: FileRef, rendered: bool) {
 		let Some(pane) = self.pane_mut(id) else {
 			return;
 		};
 		pane.dir.path = file.dir();
-		if let Body::File(block) = &mut pane.body {
-			block.show(file, rendered);
+		match &mut pane.body {
+			Body::File(block) => block.show(file, rendered),
+			body => *body = Body::File(Box::new(FileBlock::new(file, rendered))),
 		}
+	}
+
+	/// Source: browser block `id` shows the text of `file`, whose page it
+	/// showed ([`Self::page_file`]), in the page's place.
+	pub fn show_page_source(&mut self, id: u64, file: FileRef) {
+		let look = self
+			.pane(id)
+			.and_then(Pane::page)
+			.map(|page| (page.profile.clone(), page.zoom));
+		self.retarget(id, file, self.settings.files.markdown_rendered);
+		if let Some(block) = self.pane_mut(id).and_then(Pane::file_mut) {
+			block.page = look;
+		}
+		self.touch();
 	}
 
 	/// Text (a CSV file's Table / Text switch): a new file block on SQLite
@@ -1803,6 +1856,21 @@ mod tests {
 		let moved = s.file_moved(&FileRef::local("/tmp/src"), &FileRef::local("/tmp/lib"));
 		assert_eq!(moved, [a.id, b.id]);
 		assert_eq!(s.blocks_showing(&FileRef::local("/tmp/lib/deep/b.rs")), [b.id]);
+
+		// Pages go along, in every tab, where they stood in the page.
+		let page = s.new_browser("file:///tmp/lib/a%20b.html?x=1#top", Where::Beside);
+		assert!(s.open_web_tab(page, "file:///tmp/lib/deep/c.html", 0));
+		let web = s.new_browser("https://example.com/tmp/lib/a.html", Where::Beside);
+		let urls = |s: &Session, id| -> Vec<String> {
+			let tabs = s.pane(id).and_then(Pane::tabs).expect("a browser block");
+			tabs.iter().map(|(_, page)| page.url.clone()).collect()
+		};
+		assert!(s.pages_moved(&FileRef::local("/tmp/lib"), &FileRef::local("/tmp/new")));
+		assert!(
+			s.pages_moved(&FileRef::local("/tmp/new/a b.html"), &FileRef::local("/tmp/new/d.html"))
+		);
+		assert_eq!(urls(&s, page), ["file:///tmp/new/d.html?x=1#top", "file:///tmp/new/deep/c.html"]);
+		assert_eq!(urls(&s, web), ["https://example.com/tmp/lib/a.html"]);
 	}
 
 	#[test]

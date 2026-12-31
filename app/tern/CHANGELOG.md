@@ -426,6 +426,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - `focus = true` on a pane in a `cx.layout:tab` spec gives that pane the focus, instead of the last one opened
+- **HTML pages**: a click on an HTML file in Files shows its page, and Source in the toolbar (⌘E, Ctrl+E) switches to its text and back in place
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - **Tern for localhost**: Settings › General › Links › Open web links in can open `localhost` links in Tern and every other site in your default browser
 - With Background profiling on, Settings › Advanced › Digest endpoint sends a summary of where Tern spends its time to a URL of yours every 12 hours
@@ -455,6 +456,7 @@ versions (`src/changelog.rs`).
 - A third block in a tab now stacks below the right one and leaves the left one at full height, instead of taking a row across the bottom
 - In many themes, running dots, timers and progress are blue or cyan instead of orange, so they no longer look like warnings
 - With side tabs in Rail and Studio, Restart to update and Send to cloud progress sit above the tab filter, and Studio's bell next to the Settings gear
+- ⌘E in an HTML file's source shows its page; Use selection for find stays in the context menu
 
 #### iOS & Android
 #### omp & agent chats
@@ -478,6 +480,7 @@ versions (`src/changelog.rs`).
 
 - The Load average widget confused load per logical CPU with CPU usage and could report saturation while CPUs were idle
 - Persian, Arabic and Hebrew showed letters in reverse order in terminals; each row now reads in the right order, and copying it still gives the text as printed
+- Double-clicking an HTML file in Files kept its source open instead of the page
 - Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
 - A window could freeze for seconds when very many animated labels or indicators showed in one place
 - Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it

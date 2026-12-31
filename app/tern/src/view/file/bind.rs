@@ -185,6 +185,7 @@ impl Reaction for FilePane {
 		} else {
 			record::offers_table(doc)
 		};
+		let page = opening::has_page(doc);
 		let trail = if block.is_note() {
 			Vec::new()
 		} else {
@@ -217,6 +218,7 @@ impl Reaction for FilePane {
 				view.set_mode(ui, text_borrow.as_deref(), block.mode);
 			}
 			view.set_table(ui, table);
+			view.set_page(ui, page);
 			view.set_touch(ui, phone_on);
 			view.status(ui, &status, now);
 			view.set_prefs(ui, text_borrow.as_deref(), prefs);
@@ -450,6 +452,7 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 	});
 	files.retain_handles(|b| session.pane(b.block).is_some());
 	files.arrived.retain(|(b, ..)| session.pane(*b).is_some());
+	let mut unsaved = Vec::new();
 	for pane in &session.panes {
 		let Some(block) = pane.file() else { continue };
 		let (id, epoch, file) = (pane.id, block.epoch, &block.file);
@@ -490,7 +493,21 @@ pub(super) fn bind_blocks(app: &mut Tern) {
 				.entry(doc)
 				.or_insert_with(|| editorconfig::EditorConfig::read(file.path.clone(), waker.clone()));
 		}
+		let shared = files
+			.blocks
+			.iter()
+			.filter(|s| s.doc == doc)
+			.filter_map(|s| session.pane(s.id).and_then(Pane::file))
+			.any(|b| b.dirty);
+		if shared {
+			unsaved.push(id);
+		}
 		files.upsert_block(DocumentBinding { id, epoch, doc });
+	}
+	// A second block on unsaved text answers for it too: the last of them to
+	// close asks.
+	for id in unsaved {
+		session.set_file_dirty(id, true);
 	}
 	files.bind_handles();
 	files.close_unused();

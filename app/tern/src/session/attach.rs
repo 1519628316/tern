@@ -2484,6 +2484,12 @@ impl Session {
 			})
 			.collect();
 		self.spaces.splice(at..at, spaces);
+		let glimpsed: Vec<u64> = self
+			.tabs
+			.iter()
+			.filter(|t| host_of(t.id) == host)
+			.filter_map(|t| t.glimpse.map(|g| g.pane))
+			.collect();
 		let mut return_focus = HashMap::new();
 		self.tabs.retain(|t| {
 			if host_of(t.id) != host {
@@ -2530,6 +2536,10 @@ impl Session {
 				return_focus: return_focus.remove(&id),
 			}
 		}));
+		// One holding work came back as a lasting block.
+		for id in glimpsed {
+			self.leave_private(id);
+		}
 		let closed = self.drop_missing_leaves(host);
 		self.settle_parks(host);
 		self.rescue_orphans(host, s.active.map(tag));
@@ -4319,7 +4329,16 @@ fn restore_pane(
 	let found = old.iter().position(|p| p.id == id);
 	let mut pane = match found {
 		None => saved.pane(host, id),
-		Some(at) if old[at].file().is_some() && saved.file.is_none() => {
+		// It turned from a file block into the file's viewer or page (never
+		// over text typed here since), or from the page back into its source;
+		// a viewer never turns back under its block's id.
+		Some(at)
+			if match (old[at].file(), &saved.file) {
+				(Some(block), None) => !block.dirty,
+				(None, Some(_)) => old[at].page().is_some(),
+				_ => false,
+			} =>
+		{
 			old.swap_remove(at);
 			saved.pane(host, id)
 		},

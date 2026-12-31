@@ -38,6 +38,8 @@ use crate::layout::Rect;
 pub const RECT: Rect = Rect { x: 0.06, y: 0.045, w: 0.88, h: 0.91 };
 /// How long a glimpse takes to grow out of a hover card (ms).
 pub const GROW_MS: f64 = 200.0;
+/// How long a glimpse takes to arrive (ms, glimpse.css `tnGlIn`).
+const ARRIVE_MS: f64 = 220.0;
 /// The share of the pointer's travel a dragged glimpse follows at first.
 const PULL_GAIN: f32 = 0.18;
 /// The farthest (px at the default font size) a dragged glimpse leans.
@@ -56,6 +58,8 @@ pub struct Glimpses {
 	scrim:   NodeId,
 	/// The glimpse light dismiss closes: its block, view root and invoker.
 	armed:   Option<(u64, NodeId, Option<NodeId>, stencil_kit::AttachedPopover)>,
+	/// The glimpse last shown and when it opened.
+	opened:  Option<(u64, f64)>,
 	/// Where the next glimpse opens from ([`set_invoker`]).
 	invoker: Option<NodeId>,
 	/// The viewport box the next glimpse grows out of ([`grow_from`]).
@@ -185,6 +189,17 @@ pub fn sync(app: &mut Tern) {
 	let pending = app.glimpse.invoker.take();
 	let pending = if terminal { Some(scrim) } else { pending };
 	let armed = app.glimpse.armed;
+	let now = app.ui.now;
+	match (shown, app.glimpse.opened) {
+		// Another view in the same card (an HTML file's page and its source):
+		// it stands where the one before did, not arriving again.
+		(Some((id, root)), Some((was, at))) if was == id => {
+			if now - at > ARRIVE_MS && armed.is_some_and(|a| a.1 != root) {
+				app.ui.add_class(root, "swapped");
+			}
+		},
+		(shown, _) => app.glimpse.opened = shown.map(|(id, _)| (id, now)),
+	}
 	if let (Some((id, root)), Some(from)) = (shown, app.glimpse.grow.take())
 		&& armed.is_none_or(|a| a.0 != id)
 	{

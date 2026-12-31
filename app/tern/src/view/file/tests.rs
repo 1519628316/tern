@@ -434,6 +434,409 @@ fn a_local_page_from_the_files_pane_opens_in_a_browser_block() {
 	assert!(app.session.pane(source).and_then(Pane::file).is_some());
 }
 
+const HTML: &str = "<!doctype html>\n<h1>hi</h1>\n";
+
+/// Opens `file` as the Files pane does.
+fn open_row(app: &mut Tern, file: &FileRef, how: Where) -> u64 {
+	open_from(app, Open::new(file.clone(), how), plugins::Origin::Files)
+		.block()
+		.expect("a block")
+}
+
+/// Polls until block `id` shows `file`'s page.
+fn until_page(app: &mut Tern, id: u64, file: &FileRef) {
+	until(app, "the page", |app| app.session.page_file(id).as_ref() == Some(file));
+}
+
+/// Polls until block `id` shows `text` in its editor.
+fn until_text(app: &mut Tern, id: u64, want: &str) {
+	until(app, "the text", |app| {
+		app.files
+			.doc_of_block(id)
+			.is_some_and(|d| d.load == Load::Ready)
+			&& text(app, id).as_deref() == Some(want)
+	});
+}
+
+/// ⌘E on the focused block.
+fn toggle_source(app: &mut Tern) {
+	command(app, crate::view::commands::Command::ToggleSource);
+	app.render();
+}
+
+/// A click glimpses an HTML file's page; opened to stay before the page came
+/// or after, the glimpse is kept as that page, not as source (#731) and not a
+/// second time.
+#[test]
+fn a_glimpsed_page_opened_to_stay_is_kept_as_the_page() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	for (name, settle, how) in [
+		("quick.html", false, Where::Default),
+		("slow.html", true, Where::Default),
+		("tab.xhtml", true, Where::Tab),
+	] {
+		let file = file_in(dir.path(), name, HTML);
+		let glimpse = open_row(&mut app, &file, Where::Glimpse);
+		if settle {
+			until_page(&mut app, glimpse, &file);
+			assert!(app.session.is_glimpse(glimpse));
+		}
+		if how == Where::Tab {
+			assert_eq!(open_row(&mut app, &file, Where::Glimpse), glimpse, "another look");
+			assert_eq!(app.session.page_file(glimpse), Some(file.clone()), "leaves the page be");
+		}
+		let kept = open_row(&mut app, &file, how);
+		assert_eq!(kept, glimpse, "{name}");
+		until_page(&mut app, kept, &file);
+		assert!(!app.session.is_glimpse(kept));
+		assert_eq!(app.session.focus_id(), Some(kept));
+	}
+}
+
+/// Source and Rendered swap the text and the page in one block, which stays
+/// the glimpse, and a glimpse switched to its source is kept as that.
+#[test]
+fn a_page_and_its_source_take_each_others_place() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let id = open_row(&mut app, &file, Where::Glimpse);
+	until_page(&mut app, id, &file);
+	let blocks = app.session.panes.len();
+	app.session.focus(id);
+	for _ in 0..2 {
+		toggle_source(&mut app);
+		until_text(&mut app, id, HTML);
+		toggle_source(&mut app);
+		until_page(&mut app, id, &file);
+	}
+	assert!(app.session.is_glimpse(id));
+	assert_eq!(app.session.panes.len(), blocks);
+
+	show_source(&mut app, id);
+	until_text(&mut app, id, HTML);
+	assert_eq!(open_row(&mut app, &file, Where::Default), id);
+	app.render();
+	until_text(&mut app, id, HTML);
+	assert!(!app.session.is_glimpse(id));
+}
+
+/// A block's other tabs stay when it is asked for its page's source.
+#[test]
+fn the_source_of_a_page_among_tabs_opens_beside_them() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let page = open_row(&mut app, &file, Where::Tab);
+	until_page(&mut app, page, &file);
+	assert!(app.session.open_web_tab(page, "https://example.com/", 0));
+	app.session
+		.edit_tabs(page, stencil_kit::browser::TabEdit::Select(0));
+	let blocks = app.session.panes.len();
+	show_source(&mut app, page);
+	until(&mut app, "the source", |app| app.session.panes.len() > blocks);
+	let source = app.session.focus_id().expect("focus");
+	assert_ne!(source, page);
+	until_text(&mut app, source, HTML);
+	let tabs = app.session.pane(page).and_then(Pane::tabs);
+	assert_eq!(tabs.map(stencil_kit::browser::Tabs::len), Some(2));
+}
+
+/// Rendered never takes the place of unsaved text: the page opens beside it,
+/// once, and a glimpse stays as a block to show both.
+#[test]
+fn unsaved_source_stays_and_its_page_opens_beside() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let source = open_row(&mut app, &file, Where::Glimpse);
+	until_page(&mut app, source, &file);
+	show_source(&mut app, source);
+	until_text(&mut app, source, HTML);
+	let h = open_document(&mut app, source, &file, false);
+	replace_document(&mut app, h, "<p>mine</p>\n");
+
+	let mut pages = Vec::new();
+	for _ in 0..2 {
+		app.session.focus(source);
+		toggle_source(&mut app);
+		pages.push(app.session.focus_id().expect("focus"));
+	}
+	assert_ne!(pages[0], source);
+	assert_eq!(pages[1], pages[0], "the page already open beside it");
+	assert_eq!(app.session.page_file(pages[0]), Some(file.clone()));
+	assert!(!app.session.is_glimpse(source));
+	until_text(&mut app, source, "<p>mine</p>\n");
+	assert!(loses_text(&app, source), "still unsaved, still this block's");
+	assert_eq!(std::fs::read_to_string(&file.path).expect("the file"), HTML);
+}
+
+/// Unsaved text a restart kept for an HTML file shows in the editor, not under
+/// the page on disk, and stays when the look goes on to another file, be it
+/// before the hub answered.
+#[test]
+fn a_look_at_an_html_file_shows_the_text_restored_for_it() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (file, hub) = restored_in(dir.path(), "page.html", HTML);
+	let other = file_in(dir.path(), "other.txt", "other\n");
+	let typed = format!("typed {HTML}");
+	let (mut app, _) = window_on(&hub, dir.path());
+	for heard in [false, true] {
+		let look = open_row(&mut app, &file, Where::Glimpse);
+		app.render();
+		if heard {
+			until_text(&mut app, look, &typed);
+		}
+		let next = open_row(&mut app, &other, Where::Glimpse);
+		until_text(&mut app, next, "other\n");
+		assert_eq!(left_by(&app, &hub, &file), typed, "heard: {heard}");
+	}
+}
+
+/// Two source blocks can come to share one unsaved text (Rendered beside it,
+/// then Source there): the first to close goes quietly, the last one asks,
+/// whichever knew of the changes.
+#[test]
+fn the_last_block_on_unsaved_source_asks_before_it_closes() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let first = open_row(&mut app, &file, Where::Beside);
+	until_page(&mut app, first, &file);
+	show_source(&mut app, first);
+	until_text(&mut app, first, HTML);
+	let h = open_document(&mut app, first, &file, false);
+	replace_document(&mut app, h, "mine\n");
+	close_document(&mut app, h);
+
+	app.session.focus(first);
+	toggle_source(&mut app);
+	let twin = app.session.focus_id().expect("the page");
+	assert_ne!(twin, first);
+	until_page(&mut app, twin, &file);
+	toggle_source(&mut app);
+	until_text(&mut app, twin, "mine\n");
+
+	assert!(close_pane(&mut app, first), "the text still shows in the other");
+	app.render();
+	assert!(!close_pane(&mut app, twin), "the last one asks");
+	assert_eq!(app.system.dialogs().count(), 1);
+	until_text(&mut app, twin, "mine\n");
+}
+
+/// A glimpsed page loads in the private store, its source and back and the
+/// next page in the card too; kept, it goes to the store new pages start in,
+/// where one opened to stay starts.
+#[test]
+fn a_glimpsed_page_is_private_until_it_is_kept() {
+	use stencil_webview::WebProfile;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	app.session.settings.browser_data = crate::settings::BrowserData::Profile(String::from("Work"));
+	let work = app.session.new_page_profile(dir.path(), LOCAL);
+	let store = |app: &Tern, id: u64| {
+		let page = app.session.pane(id).and_then(Pane::page);
+		page.map(|page| page.profile.clone())
+	};
+	let file = |name: &str| file_in(dir.path(), name, HTML);
+	let (one, two) = (file("one.html"), file("two.html"));
+
+	let look = open_row(&mut app, &one, Where::Glimpse);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(WebProfile::Private));
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_text(&mut app, look, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(WebProfile::Private), "back from its source");
+	assert_eq!(open_row(&mut app, &two, Where::Glimpse), look);
+	until_page(&mut app, look, &two);
+	assert_eq!(store(&app, look), Some(WebProfile::Private), "the next look");
+	assert_eq!(open_row(&mut app, &two, Where::Default), look);
+	assert_eq!(store(&app, look), Some(work.clone()), "kept");
+
+	// Kept as source, the page it goes back to is no look either.
+	let look = open_row(&mut app, &one, Where::Glimpse);
+	until_page(&mut app, look, &one);
+	show_source(&mut app, look);
+	until_text(&mut app, look, HTML);
+	assert_eq!(open_row(&mut app, &one, Where::Default), look);
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &one);
+	assert_eq!(store(&app, look), Some(work.clone()), "kept as source");
+
+	// The user's own pick stays, through the source too.
+	let three = file("three.html");
+	let look = open_row(&mut app, &three, Where::Glimpse);
+	until_page(&mut app, look, &three);
+	let mine = WebProfile::Named(String::from("mine"));
+	crate::view::webdata::switch(&mut app, look, mine.clone());
+	app.session.focus(look);
+	toggle_source(&mut app);
+	until_text(&mut app, look, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, look, &three);
+	crate::view::glimpse::keep(&mut app, Where::Tab);
+	assert_eq!(store(&app, look), Some(mine), "picked");
+
+	// Opened to stay, or kept before its page came.
+	let four = file("four.html");
+	let direct = open_row(&mut app, &four, Where::Tab);
+	until_page(&mut app, direct, &four);
+	assert_eq!(store(&app, direct), Some(work.clone()));
+	let five = file("five.html");
+	let quick = open_row(&mut app, &five, Where::Glimpse);
+	assert_eq!(open_row(&mut app, &five, Where::Default), quick);
+	until_page(&mut app, quick, &five);
+	assert_eq!(store(&app, quick), Some(work));
+}
+
+/// Save As moves the text to another file, not the page of the first.
+#[test]
+fn save_as_leaves_the_page_of_the_file_it_was() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let hub = hub();
+	let file = file_in(dir.path(), "page.html", HTML);
+	let copy = file.path.with_file_name("copy.html");
+	let (mut app, block) = window_on(&hub, dir.path());
+	let (mut other, other_block) = window_on(&hub, dir.path());
+	let page = open_row(&mut app, &file, Where::Beside);
+	until_page(&mut app, page, &file);
+	let there = open_row(&mut other, &file, Where::Beside);
+	until_page(&mut other, there, &file);
+	let theirs = open_document(&mut other, other_block, &file, false);
+	until(&mut other, "the text", |app| loaded(app, theirs));
+
+	let h = open_document(&mut app, block, &file, false);
+	until(&mut app, "the text", |app| loaded(app, h));
+	save_document(&mut app, h, Some(copy.clone()), None, false);
+	until(&mut app, "the copy", |_| copy.exists());
+	until(&mut other, "the other window to follow", |app| {
+		app.files
+			.doc_of_handle(theirs)
+			.is_some_and(|d| d.file.path == copy)
+	});
+	assert_eq!(app.session.page_file(page), Some(file.clone()));
+	assert_eq!(other.session.page_file(there), Some(file));
+}
+
+/// A page goes where its file, or a folder around it, is moved, so its source
+/// is the same file's; the source of a deleted one opens no new file.
+#[test]
+fn a_page_follows_its_file_and_a_deleted_one_has_no_source() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	std::fs::create_dir(dir.path().join("old")).expect("a folder");
+	let file = file_in(&dir.path().join("old"), "page.html", HTML);
+	let id = open_row(&mut app, &file, Where::Beside);
+	until_page(&mut app, id, &file);
+
+	let root = file
+		.path
+		.parent()
+		.and_then(Path::parent)
+		.expect("the folder")
+		.to_path_buf();
+	let mut at = file;
+	for (from, to) in [("old", "new"), ("new/page.html", "new/renamed.html")] {
+		let (from, to) = (FileRef::local(root.join(from)), FileRef::local(root.join(to)));
+		std::fs::rename(&from.path, &to.path).expect("moved");
+		super::moved(&mut app, &from, &to);
+		at = app.session.page_file(id).expect("still a page");
+		assert!(at.path.starts_with(&to.path), "{} under {}", at.path.display(), to.path.display());
+	}
+	show_source(&mut app, id);
+	until_text(&mut app, id, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, id, &at);
+
+	std::fs::remove_file(&at.path).expect("deleted");
+	removed(&mut app, &at);
+	show_source(&mut app, id);
+	until(&mut app, "the lookup", |app| !looking_up(app));
+	assert_eq!(app.session.page_file(id), Some(at), "the page stays");
+}
+
+/// A page's zoom and website data store outlast a look at its source.
+#[test]
+fn a_page_comes_back_from_its_source_as_it_was() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let id = open_row(&mut app, &file, Where::Beside);
+	until_page(&mut app, id, &file);
+	let work = stencil_webview::WebProfile::Named(String::from("work"));
+	let page = app
+		.session
+		.pane_mut(id)
+		.and_then(Pane::page_mut)
+		.expect("a page");
+	(page.zoom, page.profile) = (1.5, work.clone());
+	app.session.focus(id);
+	toggle_source(&mut app);
+	until_text(&mut app, id, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, id, &file);
+	let page = app.session.pane(id).and_then(Pane::page).expect("a page");
+	assert_eq!((page.zoom, &page.profile), (1.5, &work));
+}
+
+/// `tern open --wait` waits while its block goes between the file's text and
+/// its page, until the block closes.
+#[cfg(unix)]
+#[test]
+fn a_waited_on_file_may_show_as_its_page() {
+	use crate::daemon::open::{self as cli, Listener, Place, Request, Target};
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let (mut app, _) = window_on(&hub(), dir.path());
+	let file = file_in(dir.path(), "page.html", HTML);
+	let request = Request {
+		files:            vec![Target {
+			path: file.path.to_string_lossy().into_owned(),
+			line: None,
+			col:  None,
+		}],
+		place:            Place::Default,
+		pane:             None,
+		wait:             true,
+		database:         None,
+		crash:            None,
+		transfer:         None,
+		activation_token: None,
+	};
+	let listener = Listener::start(stencil_thread::Wake::Noop).expect("listener");
+	let socket = listener.socket().to_path_buf();
+	let command = stencil_thread::Builder::new("test-tern-open", stencil_thread::Qos::User)
+		.spawn(move || cli::in_window(&socket, &request))
+		.expect("spawn");
+	let deadline = Instant::now() + Duration::from_secs(10);
+	let incoming = loop {
+		if let Some(incoming) = listener.take().into_iter().next() {
+			break incoming;
+		}
+		assert!(Instant::now() < deadline, "the request reaches the window");
+		thread::sleep(Duration::from_millis(5));
+	};
+	crate::view::open::answer(&mut app, LOCAL, incoming);
+	let id = app.session.focus_id().expect("the block");
+	until_page(&mut app, id, &file);
+	toggle_source(&mut app);
+	until_text(&mut app, id, HTML);
+	toggle_source(&mut app);
+	until_page(&mut app, id, &file);
+	thread::sleep(Duration::from_millis(100));
+	assert!(!command.is_finished(), "still waiting on the page");
+	assert!(close_pane(&mut app, id));
+	app.render();
+	let opened = command.join().expect("the command").expect("an answer");
+	assert_eq!((opened.blocks, opened.discarded), (vec![id], false));
+}
+
 #[test]
 fn owning_hub_routes_the_contents_not_the_suffix_and_never_promotes_markup() {
 	let dir = tempfile::tempdir().expect("tmp");
@@ -475,8 +878,13 @@ fn owning_hub_routes_the_contents_not_the_suffix_and_never_promotes_markup() {
 		let id = open_from(&mut app, Open::new(file, Where::Tab), plugins::Origin::Files)
 			.block()
 			.expect("block");
-		until(&mut app, "markup stays in a file block", |app| app.files.doc_of_block(id).is_some());
+		until(&mut app, "markup stays in a file block", |app| {
+			app.files
+				.doc_of_block(id)
+				.is_some_and(|d| d.load == Load::Ready)
+		});
 		assert!(app.session.pane(id).and_then(Pane::file).is_some());
+		assert!(!toggles_page(&app, id), "{name} has no page to switch to");
 	}
 }
 
@@ -4938,18 +5346,18 @@ fn in_flight_prediction_is_dropped_after_switching_to_rendered() {
 	assert!(code.view(&app.ui).is_some_and(|view| !view.has_ghost()));
 }
 
-/// A file in `dir` holding "saved", and a restarted hub that kept "typed "
+/// File `name` in `dir` holding `saved`, and a restarted hub that kept "typed "
 /// before it, unsaved.
-fn restored_in(dir: &Path) -> (FileRef, Arc<crate::files::hub::Hub>) {
+fn restored_in(dir: &Path, name: &str, saved: &str) -> (FileRef, Arc<crate::files::hub::Hub>) {
 	let journals = dir.join("buffers");
-	let file = file_in(dir, "a.txt", "saved\n");
+	let file = file_in(dir, name, saved);
 	let start = || Arc::new(crate::files::hub::Hub::start(Some(journals.clone())).expect("hub"));
 	let old = start();
 	let mut before = client::Files::new();
 	before.in_process(LOCAL, &old);
 	let doc = before.open(&file, true);
 	hear(&mut before, "the load", |e| matches!(e, FileEvent::Loaded { .. }));
-	before.edit(doc, &ChangeSet::insert(6, 0, "typed "));
+	before.edit(doc, &ChangeSet::insert(saved.len(), 0, "typed "));
 	drop(before);
 	drop(old);
 	(file, start())
@@ -4959,7 +5367,7 @@ fn restored_in(dir: &Path) -> (FileRef, Arc<crate::files::hub::Hub>) {
 #[test]
 fn a_forced_vim_quit_discards_restored_text() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let (file, hub) = restored_in(dir.path());
+	let (file, hub) = restored_in(dir.path(), "a.txt", "saved\n");
 	let (mut app, _) = window_on(&hub, dir.path());
 	for shown in ["typed saved\n", "saved\n"] {
 		let block = open(&mut app, Open::new(file.clone(), Where::Beside)).expect("a block");
@@ -4982,7 +5390,7 @@ fn a_forced_vim_quit_keeps_restored_text_it_never_showed() {
 	until(&mut app, "the text", |app| load(app, block) == Some(Load::Ready));
 	app.files.client.disconnect(LOCAL);
 
-	let (file, hub) = restored_in(dir.path());
+	let (file, hub) = restored_in(dir.path(), "a.txt", "saved\n");
 	app.files.client.in_process(LOCAL, &hub);
 	assert_eq!(text(&app, block).as_deref(), Some("saved\n"));
 	code_host::vim_ex(&mut app, block, stencil_vim::ExCommand::Quit { force: true });
@@ -4997,7 +5405,7 @@ fn a_forced_vim_quit_keeps_restored_text_it_never_showed() {
 #[test]
 fn a_file_block_keeps_no_text_another_window_discards() {
 	let dir = tempfile::tempdir().expect("tmp");
-	let (file, hub) = restored_in(dir.path());
+	let (file, hub) = restored_in(dir.path(), "a.txt", "saved\n");
 	let show = |app: &mut Tern, file: &FileRef| {
 		let block = open(app, Open::new(file.clone(), Where::Beside)).expect("a block");
 		until(app, "the text", |app| load(app, block) == Some(Load::Ready));

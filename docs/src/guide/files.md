@@ -23,6 +23,14 @@ as a file block. Settings › Files & Editor › Files pane › Open on click
 turns the glimpse off, so a click only selects (double-click or Space
 opens).
 
+An HTML file shows as its page when you open it from Files, a link or
+`tern open`, on a remote host too. **Source** in the page's toolbar, or ⌘E
+(Ctrl+E), shows its text in the same place, and **Rendered** goes back to the
+page. The page is the file as saved: with unsaved edits, **Rendered** opens it
+beside the text. A link to a line opens the source, and so does a file with
+unsaved text. In the card, the page loads in a private profile, away from your
+sign-ins, until you keep it open.
+
 Settings › Files & Editor › Files pane also sets:
 
 - **Side of the window**: Files stands left of your blocks, or right of
@@ -119,7 +127,8 @@ A file block is an editor. Open one with:
 Markdown files open as formatted text you edit in place. Turn off **Settings ›
 Files & Editor › Edit rendered Markdown** to read without editing and open
 links, including `[[wikilinks]]`, with a single click. Use **Toggle Markdown
-source** to edit the file. Notes and drafts stay editable in Rendered.
+source** to edit the file; it shows an HTML page's source too. Notes and
+drafts stay editable in Rendered.
 **Revert to saved**, **Reopen with encoding…** and **Convert line endings…**
 are in the palette.
 

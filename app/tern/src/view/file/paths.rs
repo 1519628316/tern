@@ -53,7 +53,7 @@ pub fn file_url(
 /// `None` where a page there could not load it: a `~` path, which only the
 /// host's hub expands, and a file on a remote Windows host's server share
 /// (its pages load the host's own files, `crate::daemon::remote`'s `origin`).
-pub(super) fn page_url(file: &FileRef) -> Option<String> {
+pub fn page_url(file: &FileRef) -> Option<String> {
 	use stencil_os::path::{PathStyle, file_url_of};
 	if crate::session::hosts::on_this_machine(file.host) {
 		return stencil_os::path::file_url(&file.path);
