@@ -31994,6 +31994,9 @@ vi = "Đã chờ {minutes} phút"
 zh-Hans = "已等待 {minutes} 分钟"
 zh-Hant = "已等待 {minutes} 分鐘"
 
+[stage.open.review_has_no_session]
+en = "the window has no session on the checkout's host to open the review in"
+
 [stage.open.a_preview_shows_one_file]
 en = "a preview shows one file"
 ar = "تعرض المعاينة ملفًا واحدًا"
