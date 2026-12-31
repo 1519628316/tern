@@ -251,7 +251,10 @@
 //! without echoing it) comes as
 //! [`Reply::PasswordInput`](wire::Reply::PasswordInput) after the
 //! histories and whenever it changes, so windows protect the keystrokes
-//! typed into it.
+//! typed into it. A window at [`wire::FOREGROUND_LEVEL`] also hears which
+//! program is in front of a pane's terminal
+//! ([`Reply::Foreground`](wire::Reply::Foreground)) with the pane's sync and
+//! whenever it changes, for its plugins.
 //!
 //! A window at [`wire::PULL_LEVEL`] (42) pulls the screens instead, so the
 //! one the user looks at comes first and a reconnect costs only what it

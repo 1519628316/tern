@@ -837,6 +837,9 @@ pub enum Update {
 		/// It is pinned awake.
 		keep_awake: bool,
 	},
+	/// Another program came in front of a pane's terminal: views reading
+	/// [`Client::foreground`] draw again.
+	Foreground,
 	/// The connection is gone for good: the local daemon died, or a remote
 	/// link gave up (after [`LinkState::Failed`]).
 	Lost,
@@ -1602,6 +1605,12 @@ impl Client {
 		self.shared.panes.lock().map.get(&pane)?.child_pid
 	}
 
+	/// The program in front of pane `pane`'s terminal as its daemon last
+	/// said ([`wire::Reply::Foreground`]).
+	pub fn foreground(&self, pane: u64) -> Option<String> {
+		self.shared.panes.lock().map.get(&pane)?.foreground.clone()
+	}
+
 	/// Pane `pane`'s recording as the daemon last said; `None` while it is
 	/// not recorded.
 	pub fn recording(&self, pane: u64) -> Option<Recording> {
@@ -1684,6 +1693,7 @@ impl Client {
 			let state = panes.map.entry(pane).or_default();
 			state.gone = false;
 			state.child_pid = None;
+			state.foreground = None;
 			state.inbox = Some(inbox.clone());
 			let cold = state.cold_inbox.take();
 			state.told = Some((spawn.cols, spawn.rows));

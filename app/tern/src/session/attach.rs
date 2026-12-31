@@ -3193,6 +3193,7 @@ impl Session {
 					Update::SurfaceChunk { .. } => "surface_chunk",
 					Update::SurfaceSearch { .. } => "surface_search",
 					Update::SleepState { .. } => "sleep_state",
+					Update::Foreground => "foreground",
 					Update::SleepAnswer { .. } => "sleep_answer",
 				},
 				"daemon message received"
@@ -3483,6 +3484,9 @@ impl Session {
 				Update::SleepState { pane, can_sleep, keep_awake } => {
 					self.hear_sleep_state(host, pane, can_sleep, keep_awake);
 				},
+				// Read from the client ([`Session::foreground_program`]);
+				// hearing it only redraws.
+				Update::Foreground => {},
 				// Only the daemon's SleepState changes the checkmark, including
 				// when another window or a script was the requester.
 				Update::SleepAnswer { pane, error, input } => {
@@ -4506,6 +4510,26 @@ impl Session {
 	/// A browser window has no local PTY.
 	#[cfg(wasm)]
 	pub(crate) const fn local_child_pid(&self, _pane: &Pane) -> Option<u32> {
+		None
+	}
+
+	/// The program in front of `pane`'s terminal, looked up past a shell
+	/// waiting on it: as its daemon last said, or read here for a pane this
+	/// window runs itself. `None` when it cannot be told, for a block
+	/// without a program, and once its program exited.
+	pub(crate) fn foreground_program(&self, pane: &Pane) -> Option<String> {
+		if !pane.body.is_program() || pane.plugin.is_some() || pane.exited.is_some() {
+			return None;
+		}
+		if let Some(client) = self.client_of(pane.id) {
+			return client.foreground(native(pane.id));
+		}
+		#[cfg(native)]
+		return pane
+			.term
+			.as_ref()
+			.and_then(crate::daemon::process::foreground);
+		#[cfg(wasm)]
 		None
 	}
 

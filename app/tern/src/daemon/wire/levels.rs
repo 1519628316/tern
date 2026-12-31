@@ -243,13 +243,19 @@ use super::*;
 /// 109: hosted Carly takes realtime voice calls whose microphone and
 /// speaker are the window's (`tern_carly::remote::Request::VoiceConnect`,
 /// [`CARLY_VOICE_LEVEL`]).
+/// 113: windows hear which program is in front of each pane's terminal
+/// ([`Reply::Foreground`], [`FOREGROUND_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 110;
+pub const VERSION: u32 = 113;
+
+/// The first level whose windows hear which program is in front of a pane's
+/// terminal ([`Reply::Foreground`]).
+pub const FOREGROUND_LEVEL: u32 = 113;
 
 /// The first level whose daemons connect a hosted Carly's realtime voice to
 /// a window's own microphone and speaker
