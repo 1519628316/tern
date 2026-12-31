@@ -237,6 +237,8 @@ versions (`src/changelog.rs`).
 
 ### Fixed
 
+- Disassembler blocks have a close button when pane headers are hidden
+
 #### omp & agent chats
 
 - omp in a tmux pane sometimes started in plain text instead of drawing natively
