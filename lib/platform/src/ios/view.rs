@@ -1306,10 +1306,11 @@ impl StencilView {
 		self.ivars().text_fields.borrow().clone()
 	}
 
-	/// `inputView`: an empty view only to hide our own keyboard. UIKit
-	/// also walks the responder chain when a web view's field returns nil.
+	/// `inputView`: an empty view that hides the keyboard, unless it is
+	/// wanted or a page inside holds first responder (UIKit walks up the
+	/// responder chain to here when its field has none).
 	fn keyboard_input_view(&self) -> Option<Retained<UIView>> {
-		if !self.withholds_keyboard() {
+		if self.ivars().keyboard.get() || self.page_is_first_responder() {
 			return None;
 		}
 		let empty = self.ivars().no_keyboard.get_or_init(|| {
@@ -1323,7 +1324,7 @@ impl StencilView {
 	/// `inputAccessoryView`: the key row for our keyboard, never a subview's.
 	fn keyboard_accessory_view(&self) -> Option<Retained<UIView>> {
 		let iv = self.ivars();
-		if !(iv.keyboard.get() && self.is_first_responder()) {
+		if !iv.keyboard.get() || self.page_is_first_responder() {
 			return None;
 		}
 		iv.key_row
@@ -2399,6 +2400,13 @@ impl StencilView {
 	fn is_first_responder(&self) -> bool {
 		// SAFETY: `isFirstResponder` takes nothing and returns a BOOL.
 		unsafe { msg_send![self, isFirstResponder] }
+	}
+
+	/// Whether a view inside this one (a web view's page) is first responder.
+	/// UIKit looks for input views up the responder chain, so ours would
+	/// replace the page's.
+	fn page_is_first_responder(&self) -> bool {
+		!self.is_first_responder() && super::webview::holds_first_responder(self)
 	}
 
 	/// Whether the view hides the keyboard with its empty `inputView`.
