@@ -52,6 +52,21 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On Android, scrolling and dragging follow your finger more closely
+- Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+
+### Fixed
+
+- The Load average widget confused load per logical CPU with CPU usage and could report saturation while CPUs were idle
+- Reconnecting or waking panes whose programs bring many stylesheets could freeze the window when a lot was open
+- A window could freeze for seconds when very many animated labels or indicators showed in one place
+- Chats and surfaces that give an element `display: contents` or `inline` could freeze the window or miss updates inside it
+- With MSAA on in Settings › Advanced › Rendering, windows could freeze for several seconds as they opened, above all after an update
+- Turning on MSAA or changing its level in Settings › Advanced › Rendering could freeze Tern for several seconds when it draws with OpenGL
+- On Linux and Windows, Tern could freeze when its window changed size while a slow graphics driver was still showing a frame
+- Opening the first browser block could freeze Tern on Linux for several seconds on a busy machine
+- Closing or switching away from a video or audio file could freeze the window
+- A plugin reading its saved values while the disk was slow to answer could freeze the window
+- A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 
 #### omp & agent chats
 
