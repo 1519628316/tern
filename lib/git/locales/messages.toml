@@ -2023,6 +2023,9 @@ vi = "không có commit {id}"
 zh-Hans = "找不到提交 {id}"
 zh-Hant = "找不到提交 {id}"
 
+[error.review-detached-head]
+en = "cannot review a branch: HEAD is detached"
+
 [error.no-compare-branch]
 en = "no branch to compare {tip} with"
 ar = "لا يوجد فرع لمقارنته بـ {tip}"

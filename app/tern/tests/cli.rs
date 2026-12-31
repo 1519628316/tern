@@ -949,6 +949,34 @@ fn review_asks_a_window_that_takes_opens() {
 	let why = String::from_utf8_lossy(&done.stderr);
 	assert!(why.contains("too old for reviews"), "{why}");
 
+	// `--window` names the window, whichever one's pane asks and whatever
+	// socket that window gave it.
+	let (other, _) =
+		Client::connect_as(&d.socket, ClientKind::Window, "2").expect("a second window");
+	other.take_opens();
+	other.inspect().expect("the daemon answers");
+	let named = command(&d.socket, &["review", "--window", "2", path_text.as_str()])
+		.env("TERN_WINDOW_SOCKET", tmp.path().join("nobody.sock"))
+		.env("TERN_WINDOW_PANE", "7")
+		.env("TERN_PANE_SOCKET", &d.socket)
+		.env("TERN_PANE", "7")
+		.stdout(Stdio::piped())
+		.stderr(Stdio::piped())
+		.spawn()
+		.expect("tern review runs");
+	let (call, asked) = eventually("the named window's review open call", || {
+		other.updates().into_iter().find_map(|u| match u {
+			Update::OpenCall { call, request } => Some((call, request)),
+			_ => None,
+		})
+	});
+	let request: Value = serde_json::from_str(&asked).expect("the request is JSON");
+	assert_eq!(request["pane"], Value::Null, "a pane would send it to the window showing that");
+	other.answer_open(call, json!({"reply": "opened", "blocks": [43]}).to_string());
+	let done = named.wait_with_output().expect("tern review ends");
+	assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+	other.detach();
+
 	// With no window taking opens, it fails at once.
 	window.detach();
 	let alone = tern(&d.socket, &["review", path_text.as_str()]);

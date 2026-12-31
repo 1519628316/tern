@@ -17,7 +17,10 @@
 
 use std::path::PathBuf;
 
-use stencil_git::repos::{Opening, Place as RepoPlace};
+use stencil_git::{
+	model::ReviewSource,
+	repos::{Opening, Place as RepoPlace},
+};
 use stencil_i18n::tr;
 use stencil_ui::NodeId;
 
@@ -27,9 +30,7 @@ use super::{
 	services::Capability,
 };
 use crate::{
-	daemon::open::{
-		Feedback, Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch,
-	},
+	daemon::open::{Feedback, Incoming, Place, Replier, Reply, Request, Review, Transfer, Watch},
 	plugins::Origin,
 	session::{
 		Pane,
@@ -43,8 +44,15 @@ use crate::{
 pub struct Opens {
 	/// Each command's blocks.
 	waits:   Vec<Wait>,
-	/// Each `tern review` waiting for its checkout and branch to load.
+	/// Each `tern review` waiting for its branch and base to be read.
 	reviews: Vec<PendingReview>,
+}
+
+impl Opens {
+	/// The checkouts `tern review` commands wait on, kept open for them.
+	pub(in crate::view) fn reviewing(&self) -> impl Iterator<Item = &RepoPlace> {
+		self.reviews.iter().map(|pending| &pending.place)
+	}
 }
 
 /// One `tern open --wait`.
@@ -59,18 +67,21 @@ struct Wait {
 	discarded: bool,
 }
 
-/// One `tern review` waiting for its checkout's repository and branch.
+/// One `tern review` waiting for its branch and base to be read.
 struct PendingReview {
 	/// Its connection.
-	reply:    Replier,
+	reply:      Replier,
 	/// What was asked.
-	review:   Review,
-	/// The checkout's place on its host, as `repos.open` resolved it.
-	place:    RepoPlace,
+	review:     Review,
+	/// The directory asked about on its host, then the checkout holding it.
+	place:      RepoPlace,
+	/// The comparison asked for (`RepoSession::compare_branch`), once the
+	/// checkout was found.
+	comparison: Option<u64>,
 	/// The pane the command ran in, whose session the tab opens in.
-	near:     Option<u64>,
+	near:       Option<u64>,
 	/// The launcher's token when `--focus` asks the window to come forward.
-	activate: Option<String>,
+	activate:   Option<String>,
 }
 
 /// The installer the shell calls once, after the mounts and before the
@@ -118,8 +129,8 @@ fn answer(app: &mut Tern, host: HostId, Incoming { request, mut reply }: Incomin
 		start_transfer(app, host, transfer, reply);
 		return;
 	}
-	if let Some(review) = &request.review {
-		start_review(app, host, &request, review.clone(), reply);
+	if let Some(review) = request.review {
+		start_review(app, host, request.pane, request.activation_token, review, reply);
 		return;
 	}
 	if let Some(feedback) = request.feedback {
@@ -189,67 +200,69 @@ fn start_transfer(app: &mut Tern, host: HostId, transfer: Transfer, mut reply: R
 	}
 }
 
-/// Starts a `tern review`: once `review`'s checkout is found and read, opens
-/// its branch review in a new tab of the command pane's session and answers
-/// with its block.
-fn start_review(app: &mut Tern, host: HostId, request: &Request, review: Review, reply: Replier) {
+/// Starts a `tern review` asked for in pane `near`: once `review`'s checkout
+/// is found, its branch and base read, its review opens in a tab and `reply`
+/// hears its block, or why there is none ([`advance_review`]).
+fn start_review(
+	app: &mut Tern,
+	host: HostId,
+	near: Option<u64>,
+	token: Option<String>,
+	review: Review,
+	reply: Replier,
+) {
 	let place = RepoPlace::new(host, PathBuf::from(&review.path));
-	let near = request
-		.pane
-		.filter(|&pane| app.session.pane(pane).is_some());
-	let activate = request
-		.activation_token
-		.clone()
-		.filter(|_| review.focus && hosts::on_this_machine(host));
-	let mut pending = PendingReview { reply, review, place, near, activate };
+	let activate = token.filter(|_| review.focus && hosts::on_this_machine(host));
+	let mut pending = PendingReview { reply, review, place, comparison: None, near, activate };
 	if !advance_review(app, &mut pending) {
 		app.opens.reviews.push(pending);
 	}
 }
 
-/// Advances `pending` once its checkout and branch are ready, answering its
-/// command then; says whether it is done.
+/// Opens `pending`'s review once its comparison is read, answering its
+/// command; says whether it is done. One that fails changes no review.
 fn advance_review(app: &mut Tern, pending: &mut PendingReview) -> bool {
-	let place = match app.session.repos.open(&pending.place) {
-		Opening::Failed(error) => {
-			pending.reply.send(&Reply::Failed { error });
-			return true;
+	let opened = match compared(app, pending) {
+		None => return false,
+		Some(Err(error)) => Err(error),
+		Some(Ok(source)) => {
+			let Review { name, focus, .. } = &pending.review;
+			let root = pending.place.clone();
+			super::git::review::open_in_tab(app, root, source, pending.near, name.as_deref(), *focus)
+				.ok_or_else(|| tr!("stage.open.review_has_no_session").into_owned())
 		},
-		Opening::Finding => return false,
-		Opening::Open(root) => root,
 	};
-	pending.place = place;
-	let tip = {
-		let Some(repo) = app
-			.session
-			.repos
-			.get(&pending.place)
-			.filter(|repo| repo.ready)
-		else {
-			return false;
-		};
-		repo.snap.head.branch().map(str::to_owned)
-	};
-	let Some(tip) = tip else {
-		pending
-			.reply
-			.send(&Reply::Failed { error: tr!("stage.open.review_head_is_detached").into_owned() });
-		return true;
-	};
-	let id = super::git::review::open_branch_in_tab(
-		app,
-		pending.place.clone(),
-		tip,
-		pending.review.base.clone(),
-		pending.near,
-		pending.review.name.as_deref(),
-		pending.review.focus,
-	);
-	if let Some(token) = pending.activate.take() {
-		app.system.activate_app_with_token(token);
-	}
-	pending.reply.send(&Reply::Opened { blocks: vec![id] });
+	pending.reply.send(&match opened {
+		Ok(id) => {
+			if let Some(token) = pending.activate.take() {
+				app.system.activate_app_with_token(token);
+			}
+			Reply::Opened { blocks: vec![id] }
+		},
+		Err(error) => Reply::Failed { error },
+	});
 	true
+}
+
+/// The branch checked out in `pending`'s checkout now, compared with its
+/// base, or why it cannot be; `None` while that is read.
+fn compared(app: &mut Tern, pending: &mut PendingReview) -> Option<Result<ReviewSource, String>> {
+	let repos = &mut app.session.repos;
+	if let Some(ticket) = pending.comparison
+		&& let (Some(repo), _) = repos.split(&pending.place)
+	{
+		return repo.take_comparison(ticket);
+	}
+	// Not asked yet, or the repository closed since (its host's link was
+	// replaced).
+	match repos.open(&pending.place) {
+		Opening::Failed(error) => return Some(Err(error)),
+		Opening::Finding => return None,
+		Opening::Open(root) => pending.place = root,
+	}
+	let base = pending.review.base.clone();
+	repos.with(&pending.place, |repo, _| pending.comparison = Some(repo.compare_branch(base)));
+	None
 }
 
 /// Opens the feedback an agent drafted in the report dialog, which only a
@@ -627,6 +640,7 @@ mod tests {
 			database:         None,
 			crash:            None,
 			transfer:         None,
+			feedback:         None,
 			review:           Some(Review {
 				path: path.to_string_lossy().into_owned(),
 				base: base.map(str::to_owned),
@@ -729,24 +743,99 @@ mod tests {
 		assert_eq!(app.session.tabs[at].name.as_deref(), Some("Two"), "no name keeps it");
 	}
 
-	/// `tern review` opens in the asking pane's session even while another
-	/// tab is shown, without revealing its new tab.
+	/// `tern review` opens in the asking pane's session while the window shows
+	/// another, and a glimpse open over what it shows stays.
 	#[test]
-	fn a_review_opens_in_the_asking_panes_session_without_showing_it() {
+	fn a_review_from_another_session_leaves_the_shown_one_and_its_glimpse_alone() {
 		let (mut app, root, _dir) = review_window();
 		let user = app.session.focus_id().expect("a focused pane");
-		let user_space = app.session.pane_space(user).expect("a space");
-		app.session.new_tab();
-		let shown = app.session.tab().map(|tab| tab.id);
-		let shown_focus = app.session.focus_id().expect("the new tab's pane");
-		let opened = review_send(&mut app, &root, Some("develop"), None, false, Some(user))
+		let asking = app.session.pane_space(user).expect("a session");
+		let shown = app.session.new_space(None);
+		assert_ne!(asking, shown);
+		let (_other, elsewhere) = review_repo();
+		app.session.review_git(RepoPlace::local(root), None);
+		let glimpse = app.session.glimpse().expect("the review glimpses");
+		let tab = app.session.tab().map(|tab| tab.id);
+
+		// A checkout no block shows.
+		let opened = review_send(&mut app, &elsewhere, Some("develop"), None, false, Some(user))
+			.expect("the review opens");
+		let at = app.session.tab_of(opened.blocks[0]).expect("a review tab");
+		assert_eq!(app.session.tabs[at].space, asking);
+		assert_eq!(app.session.tab().map(|tab| tab.id), tab, "the shown tab stays");
+		assert_eq!(app.session.glimpse(), Some(glimpse), "the glimpse stays open");
+		assert_eq!(app.session.focus_id(), Some(glimpse.pane), "and focused");
+	}
+
+	/// What review `id` reads.
+	fn review_source(app: &Tern, id: u64) -> Option<ReviewSource> {
+		app.session.pane(id).and_then(Pane::git)?.source.clone()
+	}
+
+	/// Branch `tip` against `develop`, as a review's source.
+	fn since_develop(tip: &str) -> ReviewSource {
+		ReviewSource::Branch { tip: tip.to_owned(), base: Some(String::from("develop")) }
+	}
+
+	/// A base Git cannot compare with fails the command: no tab opens, and an
+	/// open review of the branch keeps its own base and name.
+	#[test]
+	fn a_review_against_an_unknown_base_fails_and_changes_no_review() {
+		let (mut app, root, _dir) = review_window();
+		let user = app.session.focus_id();
+		let tabs = app.session.tabs.len();
+		let error =
+			review_send(&mut app, &root, Some("typo"), None, false, user).expect_err("no such base");
+		assert!(error.to_string().contains("typo"), "{error}");
+		assert_eq!(app.session.tabs.len(), tabs);
+
+		let opened = review_send(&mut app, &root, Some("develop"), Some("Good"), false, user)
 			.expect("the review opens");
 		let id = opened.blocks[0];
+		review_send(&mut app, &root, Some("typo"), Some("Bad"), true, user)
+			.expect_err("no such base");
+		assert_eq!(review_source(&app, id), Some(since_develop("feature")));
 		let at = app.session.tab_of(id).expect("a review tab");
-		assert_eq!(app.session.tabs[at].space, user_space);
-		assert_ne!(app.session.tabs[at].id, shown.expect("the shown tab"));
-		assert_eq!(app.session.focus_id(), Some(shown_focus));
-		assert_eq!(app.session.tab().map(|tab| tab.id), shown);
+		assert_eq!(app.session.tabs[at].name.as_deref(), Some("Good"));
+		assert_eq!(app.session.focus_id(), user);
+	}
+
+	/// A review asked for right after `git switch` reads the new branch from
+	/// a repository open already, and both branches' reviews keep their files
+	/// however the user goes between their tabs.
+	#[test]
+	fn a_review_after_a_branch_switch_reads_the_new_branch_beside_the_old_review() {
+		let (mut app, root, _dir) = review_window();
+		let user = app.session.focus_id();
+		let open = |app: &mut Tern| {
+			review_send(app, &root, Some("develop"), None, false, user)
+				.expect("the review opens")
+				.blocks[0]
+		};
+		let first = open(&mut app);
+		review_git(&root, &["checkout", "-q", "-b", "other"]);
+		let second = open(&mut app);
+		assert_ne!(first, second, "another branch, another review");
+		assert_eq!(review_source(&app, first), Some(since_develop("feature")));
+		assert_eq!(review_source(&app, second), Some(since_develop("other")));
+
+		let place = RepoPlace::local(root);
+		for id in [first, second, first] {
+			app.session.focus(id);
+			app.render();
+			let source = review_source(&app, id).expect("a branch");
+			let deadline = Instant::now() + Duration::from_secs(15);
+			let read = |app: &Tern| {
+				let repo = app.session.repos.get(&place)?;
+				repo.review(&source)?.detail.clone()
+			};
+			while read(&app).is_none() {
+				assert!(Instant::now() < deadline, "review {id} reads its files");
+				std::thread::sleep(Duration::from_millis(5));
+				app.poll();
+				app.render();
+			}
+		}
 	}
 
 	/// A detached HEAD cannot be reviewed as a branch; the request names why.

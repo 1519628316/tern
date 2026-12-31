@@ -694,7 +694,8 @@ pub fn open(
 /// Unlike [`open`], a review lives in a window's git view, so there is no
 /// daemon fallback: no window taking opens is an error. The request carries
 /// [`Request::review`] and the window replies with the review's block once
-/// the checkout and branch are ready.
+/// the branch and its base were read. `window` names another window by its
+/// key: the review opens in the session that one shows.
 ///
 /// # Errors
 /// Outside a Tern window, when the window is too old for reviews, or when the
@@ -716,11 +717,21 @@ pub fn open_review(review: &Review, window: Option<&str>) -> io::Result<Opened> 
 		feedback: None,
 		activation_token: token.clone(),
 	};
-	let opened = if let Some(socket) = set(WINDOW_SOCKET_ENV) {
+	let opened = if window.is_none()
+		&& let Some(socket) = set(WINDOW_SOCKET_ENV)
+	{
 		let pane = set(WINDOW_PANE_ENV).and_then(|p| p.to_str()?.parse().ok());
 		in_window(Path::new(&socket), &request(pane))?
 	} else {
-		let (script, near) = daemon(window)?;
+		let socket = script::socket().ok_or_else(|| {
+			io::Error::other(stencil_i18n::tr!("daemon.open.runs_pane_only").into_owned())
+		})?;
+		// The daemon sends a request naming a pane to the window showing it,
+		// whatever window was asked for: one asked for hears of no pane.
+		let (script, near) = match window {
+			Some(key) => (Script::connect_cli_in(&socket, key)?, None),
+			None => (Script::connect_cli_here_in(&socket)?, script::pane_here(&socket)),
+		};
 		relayed(&script, &request(near))?.ok_or_else(|| {
 			io::Error::other(
 				stencil_i18n::tr!("daemon.open.no_window_takes_review_requests").into_owned(),
@@ -858,7 +869,6 @@ pub fn transfer(transfer: Transfer) -> io::Result<Vec<String>> {
 		wait: false,
 		database: None,
 		crash: None,
-		transfer: Some(transfer.clone()),
 		review: None,
 		transfer: Some(transfer),
 		feedback: None,

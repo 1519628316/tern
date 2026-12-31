@@ -721,7 +721,7 @@ zh-Hans = "`tern open` 在运行命令的块旁打开文件块（若无该块，
 zh-Hant = "`tern open` 在執行命令的區塊旁開啟檔案區塊（若無該區塊，則在\n目前聚焦的區塊旁開啟），並將游標移到 LINE 行、COL 列。若檔案已開啟，\n則聚焦現有檔案區塊，除非用 --split 或 --tab 新增區塊。--preview\n在分頁的預覽區塊中開啟一個檔案，不改變焦點。如果\nTern 未執行，則會啟動 Tern。--wait 會等到開啟的所有區塊\n都關閉（或最後一個視窗關閉）後返回：所有檔案均已儲存或無變更時返回 0，\n有未儲存的變更被丟棄時返回 1。因此，EDITOR='tern open --wait' 可在 Shell 旁編輯 Git\n提交訊息。"
 
 [daemon.cli.review_details]
-en = "`tern review` opens a branch review of the checkout holding DIR (default the current directory) against REF, in a new tab of the session showing the command. Without --base it uses the branch's default base branch, as the Branch widget does. --name names the tab and --focus shows and focuses it; otherwise the tab stays in the background and the shown session, tab and focus stay as they are. An open review of the same branch in this window is reused: its base and name change instead of opening another tab. DIR must be in a checkout on a branch, not a detached HEAD, and a Tern window must be showing the command."
+en = "`tern review` opens a branch review of the checkout holding DIR (default\nthe current directory) against REF, in a new tab of the session showing\nthe command, or of the one the window named by --window shows. Without\n--base it uses the branch's default base branch, as the Branch widget\ndoes. --name names the tab and --focus shows and focuses it; otherwise\nwhat the window shows stays as it is. An open review of the same branch\nin a tab is reused: its base and name change. A base Git cannot compare\nthe branch with, or a detached HEAD, fails and changes no review."
 
 [daemon.cli.review_takes_a_directory]
 en = "`tern review` takes a directory, not {dir}"
