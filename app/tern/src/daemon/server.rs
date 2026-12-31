@@ -139,6 +139,7 @@ mod carly;
 mod cast;
 mod cc;
 mod client;
+mod completion;
 #[cfg(unix)]
 mod demo;
 mod every;
@@ -529,7 +530,7 @@ struct Daemon {
 	/// What the clients following the panes' attention were told
 	/// ([`Daemon::attention_due`]).
 	feed:         Feed,
-	/// The panes' remote live audio: their typists, endpoints and calls
+	/// The panes' remote live audio: their endpoints and calls
 	/// ([`live`]).
 	live:         live::Lives,
 	/// The grants phones gave this host and what they were pushed
@@ -2492,6 +2493,11 @@ impl Daemon {
 				if self.windows.focused == Some(id) {
 					self.windows.focused = None;
 				}
+				if window_left {
+					for pane in self.panes.values_mut() {
+						pane.viewer_left(id);
+					}
+				}
 				self.live_left(id);
 				self.sizes_left(id);
 				if window_left {
@@ -2592,6 +2598,26 @@ impl Daemon {
 		}
 	}
 
+	/// Remember the viewer for the next shell completion and as the
+	/// default endpoint for live audio. Scripts have no viewer.
+	fn note_typing(&mut self, from: u64, pane: u64) {
+		let Some(p) = self.panes.get_mut(&pane) else {
+			return;
+		};
+		// A key that reaches the open widget ends its wait. Don't let
+		// a concurrent pick or a disconnect write past that key.
+		p.completion.take_if(|pending| pending.opened);
+		let viewer = self
+			.clients
+			.get(&from)
+			.filter(|c| c.conn.kind.is_window())
+			.map(|_| from);
+		if p.typist != viewer {
+			p.typist = viewer;
+			self.live_endpoints(pane);
+		}
+	}
+
 	/// Applies client `from`'s request.
 	fn request(&mut self, from: u64, request: Request) {
 		let _span = tracing::trace_span!(
@@ -2622,6 +2648,17 @@ impl Daemon {
 		if !greeted && !matches!(request, Request::Hello { .. } | Request::Whoami { .. }) {
 			tracing::warn!(id = from, "daemon request before hello");
 			self.note(Note::Gone(from));
+			return;
+		}
+		// Native completion replies are separate writes. Drop a late or
+		// competing reply before it can wake a pane or count as user input.
+		if let Request::Input { pane, bytes } = &request
+			&& let Some(reply) = stencil_term::completion::Reply::parse(bytes)
+			&& !self
+				.panes
+				.get_mut(pane)
+				.is_some_and(|p| p.accepts_completion(from, reply))
+		{
 			return;
 		}
 		// A window acknowledges each frame it draws. This is the live chat's
@@ -2655,11 +2692,10 @@ impl Daemon {
 		if let Some(p) = attention::acted_in(&request).and_then(|pane| self.panes.get_mut(&pane)) {
 			p.attention.acted(Instant::now());
 		}
-		// Its user, not its view (TSP events, reports), is the pane's last
-		// typist, whose viewer hosts the program's live audio by default.
+		// Only user input changes the pane's last typist.
 		match &request {
-			Request::Input { pane, bytes } if live::typed(bytes) => self.live_typed(from, *pane),
-			Request::Key { pane, .. } | Request::Paste { pane, .. } => self.live_typed(from, *pane),
+			Request::Input { pane, bytes } if live::typed(bytes) => self.note_typing(from, *pane),
+			Request::Key { pane, .. } | Request::Paste { pane, .. } => self.note_typing(from, *pane),
 			_ => {},
 		}
 		// A phone that speaks may have handed the gateway the token its
@@ -4405,6 +4441,8 @@ impl Daemon {
 			prompt: spawn.prompt,
 			wrote_at: now,
 			last_input_at: now,
+			typist: None,
+			completion: None,
 			window,
 			handles: HandleTracker::new(),
 			resume: Vec::new(),
@@ -4828,6 +4866,7 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 				}
 			},
 			ShellEvent::CommandStarted { cmdline, cwd } => {
+				pane.completion = None;
 				if pane.handles.handle.is_some() {
 					sleep_changed = true;
 				}
@@ -4908,6 +4947,10 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 				asked = true;
 			},
 			ShellEvent::SurfaceChanged(_) => asked = true,
+			ShellEvent::Other(stencil_term::Event::Completion(request)) => pane.completing(request),
+			ShellEvent::Other(stencil_term::Event::CompletionEnded(id)) => {
+				pane.completion.take_if(|pending| pending.id == id);
+			},
 			ShellEvent::Other(_) => {},
 		}
 	}

@@ -3053,6 +3053,8 @@ impl Daemon {
 			prompt:        saved.prompt,
 			wrote_at:      now,
 			last_input_at: now,
+			typist:        None,
+			completion:    None,
 			window:        window.to_owned(),
 			handles:       HandleTracker::new(),
 			resume:        Vec::new(),

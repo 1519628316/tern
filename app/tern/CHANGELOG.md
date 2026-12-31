@@ -519,6 +519,9 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Choosing Rename on a host, tab or session now raises the keyboard right away and keeps the field above it
+### Fixed
+
+- Tab completion could insert stray text on the command line in Git Bash or when a phone and computer shared a terminal
 
 ## 1.0.7
 
