@@ -35,9 +35,9 @@ use crate::{
 	},
 	merge::{BinarySelection, ConflictKind, MergeDoc, MergeHunk, SaveChoice},
 	model::{
-		Change, Commit, CommitDetail, DiffDoc, DiffRequest, FileDoc, LineSel, Oid, OperationKind,
-		Progress, RangeDetail, Record, RefVisibility, RepoPrefs, Rev, ReviewDetail, ReviewSource,
-		RowKind, Scope, Signature, Snapshot, UntrustedRepo, Update, Whitespace, Working, WorkingFile,
+		Change, Commit, CommitDetail, DiffDoc, DiffRequest, DiffRow, FileDoc, LineSel, Oid, Progress,
+		RangeDetail, Record, RefVisibility, RepoPrefs, Rev, ReviewDetail, ReviewSource, RowKind,
+		Scope, Signature, Snapshot, UntrustedRepo, Update, Whitespace, Working, WorkingFile,
 	},
 	notes::{Level, Notes},
 	ops::{AuthInput, AuthPromptKind, Op, Outcome},
@@ -768,10 +768,7 @@ impl Open {
 			.iter()
 			.filter_map(|&i| doc.rows.get(i))
 			.filter(|row| matches!(row.kind, RowKind::Added | RowKind::Deleted | RowKind::Changed))
-			.map(|row| LineSel {
-				old: row.old.as_ref().map(|l| l.no),
-				new: row.new.as_ref().map(|l| l.no),
-			})
+			.map(DiffRow::pick)
 			.collect()
 	}
 }
@@ -5483,10 +5480,7 @@ impl RepoSession {
 		if !matches!(diff_row.kind, RowKind::Added | RowKind::Deleted | RowKind::Changed) {
 			return;
 		}
-		let lines = vec![LineSel {
-			old: diff_row.old.as_ref().map(|l| l.no),
-			new: diff_row.new.as_ref().map(|l| l.no),
-		}];
+		let lines = vec![diff_row.pick()];
 		let path = open.request.path.clone();
 		let op = match action {
 			RowAction::Stage => Op::StageLines { path, lines },

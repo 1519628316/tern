@@ -286,10 +286,10 @@ mod tests {
 	/// An op with nested data.
 	fn op() -> Op {
 		Op::StageSelection {
-			lines: vec![("a.rs".into(), vec![LineSel { old: Some(3), new: None }, LineSel {
-				old: None,
-				new: Some(4),
-			}])],
+			lines: vec![("a.rs".into(), vec![
+				LineSel { old: Some(3), new: None, text: None },
+				LineSel { old: None, new: Some(4), text: Some("four".into()) },
+			])],
 			files: vec!["b.rs".into()],
 		}
 	}
@@ -522,7 +522,7 @@ mod tests {
 			Event::StageUnits(Ok(Units {
 				units: vec![Unit {
 					path:      "a.rs".into(),
-					lines:     Some(vec![LineSel { old: None, new: Some(2) }]),
+					lines:     Some(vec![LineSel { old: None, new: Some(2), text: None }]),
 					untracked: false,
 					kind:      UnitKind::Hunk,
 					change:    Some("+b".into()),

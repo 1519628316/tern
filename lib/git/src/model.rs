@@ -1205,6 +1205,21 @@ pub enum RowKind {
 	Hunk,
 }
 
+impl DiffRow {
+	/// The pick of this row's lines for line staging.
+	pub fn pick(&self) -> LineSel {
+		LineSel {
+			old:  self.old.as_ref().map(|l| l.no),
+			new:  self.new.as_ref().map(|l| l.no),
+			text: self
+				.new
+				.as_ref()
+				.or(self.old.as_ref())
+				.map(|l| l.source().to_owned()),
+		}
+	}
+}
+
 /// One side's line in a [`DiffRow`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
@@ -1263,9 +1278,14 @@ pub struct Hunk {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LineSel {
 	/// The removed line, if any.
-	pub old: Option<u32>,
+	pub old:  Option<u32>,
 	/// The added line, if any.
-	pub new: Option<u32>,
+	pub new:  Option<u32>,
+	/// The line as it was shown (the added one, else the removed one),
+	/// without its line ending: numbers alone name another line once the file
+	/// changed. `None` checks nothing.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub text: Option<String>,
 }
 
 /// A revision of a file for the file view.
