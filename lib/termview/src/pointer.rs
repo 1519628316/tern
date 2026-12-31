@@ -743,6 +743,10 @@ pub fn pointermove(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		// What the finger landed on drags with it (a sheet by its grabber): it
 		// pans nothing and flicks nothing off.
 		if ev.is_prevented() && grid.fingers.touch.take().is_some() {
+			// Nor does it select: text selected at the lift was before it.
+			if !ui.input().selecting_text() {
+				grid.mouse.surface_press = false;
+			}
 			return;
 		}
 		if let Some(touch) = &mut grid.fingers.touch {
