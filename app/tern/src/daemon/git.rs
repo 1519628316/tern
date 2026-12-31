@@ -16,7 +16,7 @@
 
 use serde::{Deserialize, Serialize};
 use stencil_git::{
-	GitConfig,
+	Encoding, GitConfig,
 	model::RefVisibility,
 	worker::{Event, Job},
 };
@@ -48,8 +48,8 @@ pub enum GitRequest {
 		/// Commits its snapshots read until a `Job::Snapshot` says
 		/// otherwise (a reopened engine keeps the history paged in).
 		limit:      usize,
-		/// Initial graph ref visibility and pinned-branch state
-		/// ([`super::wire::GIT_VISIBILITY_LEVEL`]).
+		/// The refs the graph shows and the branch it pins (daemons below
+		/// [`super::wire::GIT_DESKTOP_LEVEL`] ignore it).
 		#[serde(default, skip_serializing_if = "RefVisibility::is_default")]
 		visibility: RefVisibility,
 	},
@@ -90,6 +90,35 @@ pub enum GitRequest {
 	Remotes(Vec<String>),
 }
 
+impl GitRequest {
+	/// `self` as daemons below [`super::wire::GIT_DESKTOP_LEVEL`] read it, when
+	/// they do not read it as it is: they know two text encodings, and drop
+	/// a request whose settings name another.
+	pub fn for_early(&self) -> Option<Self> {
+		let (Self::Find { config, .. }
+		| Self::Open { config, .. }
+		| Self::Create { config, .. }
+		| Self::Job { job: Job::Configure(config), .. }) = self
+		else {
+			return None;
+		};
+		let known = match config.encoding {
+			Encoding::Utf8 | Encoding::Latin1 => return None,
+			Encoding::Windows1252 => Encoding::Latin1,
+			Encoding::Utf16Le | Encoding::Utf16Be => Encoding::Utf8,
+		};
+		let mut request = self.clone();
+		if let Self::Find { config, .. }
+		| Self::Open { config, .. }
+		| Self::Create { config, .. }
+		| Self::Job { job: Job::Configure(config), .. } = &mut request
+		{
+			config.encoding = known;
+		}
+		Some(request)
+	}
+}
+
 /// A repository to create on the host ([`GitRequest::Create`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Create {
@@ -106,7 +135,8 @@ pub enum Create {
 		url:   String,
 		/// Where to, as the host spells it.
 		dest:  String,
-		/// Optional shallow clone depth.
+		/// How many commits of history to fetch (all when `None`), from
+		/// [`super::wire::GIT_DESKTOP_LEVEL`] on.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		depth: Option<u32>,
 	},

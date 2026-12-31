@@ -5,9 +5,12 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use stencil_git::{
 	avatars::Avatar,
+	model::{PullMode, Record},
+	ops::Op,
 	worker::{Event, Job},
 };
 use stencil_hash::{HashMap, HashSet};
+use stencil_i18n::tr;
 
 use super::*;
 use crate::{
@@ -50,58 +53,125 @@ fn git_too_old(host: &str, to: &str) -> String {
 	format!("{}. {}", old.title, old.detail)
 }
 
-/// Whether `op` requires [`crate::daemon::wire::GIT_EXTENDED_OPS_LEVEL`].
-const fn is_extended_op(op: &stencil_git::ops::Op) -> bool {
-	use stencil_git::{model::PullMode, ops::Op};
-	matches!(
-		op,
-		Op::Pull(PullMode::Merge)
-			| Op::StashFiles { .. }
-			| Op::Deepen(_)
-			| Op::Unshallow
-			| Op::SubmoduleAdd { .. }
-			| Op::SubmoduleInit(_)
-			| Op::SubmoduleUpdate { .. }
-			| Op::SubmoduleSync(_)
-			| Op::WorktreeAdd { .. }
-			| Op::WorktreeLock { .. }
-			| Op::WorktreeUnlock(_)
-			| Op::WorktreePrune
-			| Op::WorktreeRemove { .. }
-	)
+/// Whether daemons below [`crate::daemon::wire::GIT_DESKTOP_LEVEL`] run `op`
+/// as asked.
+///
+/// Names the operations they know: they drop any other unanswered, so one
+/// not named here is refused in their place.
+fn early_op(op: &Op) -> bool {
+	match op {
+		// They would run the hooks, or sign as the repository is configured.
+		Op::Commit { no_verify, gpg_sign, .. } => !no_verify && gpg_sign.is_none(),
+		Op::Pull(mode) => *mode != PullMode::Merge,
+		Op::Undo(record) | Op::Redo(record) => !matches!(record, Record::Discard { .. }),
+		Op::Stage(_)
+		| Op::Unstage(_)
+		| Op::StageAll
+		| Op::UnstageAll
+		| Op::StageLines { .. }
+		| Op::UnstageLines { .. }
+		| Op::StageHunk { .. }
+		| Op::DiscardLines { .. }
+		| Op::StageSelection { .. }
+		| Op::Discard(_)
+		| Op::DeleteFile(_)
+		| Op::StashFile(_)
+		| Op::Ignore(_)
+		| Op::Reword { .. }
+		| Op::Checkout(_)
+		| Op::CheckoutDetached(_)
+		| Op::CreateBranch { .. }
+		| Op::RenameBranch { .. }
+		| Op::DeleteBranches(_)
+		| Op::DeleteRemoteBranch { .. }
+		| Op::FastForward(_)
+		| Op::FastForwardTo { .. }
+		| Op::Merge(_)
+		| Op::Rebase(_)
+		| Op::RebaseOnto { .. }
+		| Op::CherryPick(_)
+		| Op::Revert(_)
+		| Op::Reset { .. }
+		| Op::CreateTag { .. }
+		| Op::DeleteTag(_)
+		| Op::PushTag { .. }
+		| Op::Stash(_)
+		| Op::StashPop(_)
+		| Op::StashApply(_)
+		| Op::StashDrop(_)
+		| Op::Fetch { .. }
+		| Op::Push { .. }
+		| Op::AddRemote { .. }
+		| Op::RemoveRemote(_)
+		| Op::SavePatch { .. }
+		| Op::SaveChanges { .. }
+		| Op::Continue
+		| Op::Abort
+		| Op::Lfs(_)
+		| Op::LfsTrack(_)
+		| Op::LfsUntrack(_)
+		| Op::Untrack(_)
+		| Op::SparseSet(_)
+		| Op::SparseDisable => true,
+		_ => false,
+	}
 }
 
-/// Whether `op` requires [`crate::daemon::wire::GIT_PARITY_OPS_LEVEL`].
-const fn is_parity_op(op: &stencil_git::ops::Op) -> bool {
-	use stencil_git::ops::Op;
-	matches!(
-		op,
-		Op::WorktreeRemoveWithBranch { .. }
-			| Op::FetchRemote(_)
-			| Op::EditRemote { .. }
-			| Op::SetUpstream { .. }
-			| Op::DeleteBranchBoth { .. }
-			| Op::PushTagAll(_)
-			| Op::DeleteTagRemote { .. }
-			| Op::DeleteTagAllRemotes(_)
-			| Op::AnnotateTag { .. }
-			| Op::EditStashMessage { .. }
-			| Op::CreateBranchFromStash { .. }
-			| Op::DropCommits(_)
-			| Op::SubmoduleDiscard(_)
-			| Op::SubmoduleRemove(_)
-			| Op::ApplyPatch(_)
-			| Op::DeleteFiles(_)
-			| Op::IgnoreMany(_)
-			| Op::MergeInto { .. }
-			| Op::RestoreFilesFromCommit { .. }
-			| Op::UnstageAndDiscard(_)
-			| Op::MarkConflicted(_)
-			| Op::SubmoduleEditUrl { .. }
-			| Op::SubmoduleCommit { .. }
-			| Op::Undo(stencil_git::model::Record::Discard { .. })
-			| Op::Redo(stencil_git::model::Record::Discard { .. })
-	)
+/// The answer to `job` of a daemon below
+/// [`crate::daemon::wire::GIT_DESKTOP_LEVEL`] on `host`, which would drop it
+/// unanswered (`None`: such a daemon runs it).
+fn early_refusal(host: &str, job: &Job) -> Option<Event> {
+	let failed = |what: &'static str, to: &str| Event::Failed {
+		what:  what.into(),
+		error: git_too_old(host, to),
+	};
+	Some(match job {
+		Job::Op(op) if early_op(op) => return None,
+		Job::Op(op) | Job::OpWithAuth { op, .. } => {
+			let to = match op {
+				_ if matches!(job, Job::OpWithAuth { .. }) && early_op(op) => {
+					tr!("daemon.client_git_link.retry_with_a_password_there")
+				},
+				Op::RewordCommit { .. }
+				| Op::InteractiveRebase { .. }
+				| Op::InteractiveCherryPick { .. } => {
+					tr!("daemon.client_git_link.use_interactive_rebase_there")
+				},
+				Op::Skip
+				| Op::SaveConflictResolution { .. }
+				| Op::TakeConflictSide { .. }
+				| Op::MarkAllResolved
+				| Op::MarkConflicted(_) => {
+					tr!("daemon.client_git_link.resolve_conflicts_there")
+				},
+				_ => tr!("daemon.client_git_link.use_this_action_there"),
+			};
+			Event::Done { op: op.clone(), result: Err(git_too_old(host, &to)) }
+		},
+		Job::RebasePlan { .. } => {
+			let to = tr!("daemon.client_git_link.use_interactive_rebase_there");
+			Event::RebasePlan(Err(git_too_old(host, &to)))
+		},
+		Job::VerifySignature { id } => Event::Signature { id: id.clone(), signature: None },
+		// Read for every commit in view: the changes column stays empty.
+		Job::CommitStats { .. } => {
+			Event::Failed { what: "commit stats".into(), error: String::from("unsupported") }
+		},
+		Job::SetVisibility(_) => {
+			failed("visibility", &tr!("daemon.client_git_link.filter_the_graph_there"))
+		},
+		Job::MergeConflict { .. } => {
+			failed("merge conflict", &tr!("daemon.client_git_link.resolve_conflicts_there"))
+		},
+		Job::Blame { .. } => failed("blame", &tr!("daemon.client_git_link.show_blame_there")),
+		Job::Batch { .. } => {
+			failed("range", &tr!("daemon.client_git_link.show_picked_commits_there"))
+		},
+		Job::SetFileEncoding { .. } => {
+			failed("file encoding", &tr!("daemon.client_git_link.choose_a_file_encoding_there"))
+		},
+		_ => return None,
+	})
 }
 
 /// What a [`GitSession`] shares with the reader.
@@ -131,7 +201,7 @@ pub(super) struct GitTrackState {
 	/// reconnect).
 	opened:           Option<u64>,
 	/// Mutations in flight by ticket.
-	ops:              HashMap<u64, stencil_git::ops::Op>,
+	ops:              HashMap<u64, Op>,
 	/// Per-file text encoding overrides applied on this engine (re-sent on
 	/// reopen; `Job::SetFileEncoding` produces no reply event so it must not
 	/// accumulate in `reads`).
@@ -144,27 +214,21 @@ pub(super) struct GitTrackState {
 
 impl GitTrack {
 	/// The request that (re)starts its engine from `state`, once opened.
-	/// `visibility` is included only when the daemon supports
-	/// [`wire::GIT_VISIBILITY_LEVEL`].
-	pub(super) fn open(&self, state: &GitTrackState, visibility: bool) -> Option<GitRequest> {
+	pub(super) fn open(&self, state: &GitTrackState) -> Option<GitRequest> {
 		let ticket = state.opened?;
 		Some(GitRequest::Open {
 			root: self.root.clone(),
 			config: state.config.clone(),
 			ticket,
 			limit: state.limit,
-			visibility: if visibility {
-				state.visibility.clone()
-			} else {
-				stencil_git::model::RefVisibility::default()
-			},
+			visibility: state.visibility.clone(),
 		})
 	}
 
 	/// The answer to `job` when the daemon runs it not (`runs` tells whether
 	/// the daemon passes a [`Shared`] level check): staging units, stored
-	/// files, review sources and ref visibility filters are "too old" (it
-	/// would drop them unanswered), diff previews unsupported (the asker
+	/// files, review sources and what [`early_refusal`] names are "too old"
+	/// (it would drop them unanswered), diff previews unsupported (the asker
 	/// shows what it knows, with no error).
 	fn refusal(&self, job: &Job, runs: impl Fn(fn(&Shared) -> bool) -> bool) -> Option<Event> {
 		match job {
@@ -185,98 +249,7 @@ impl GitTrack {
 				let what = std::borrow::Cow::Borrowed("review");
 				Some(Event::Failed { what, error })
 			},
-			Job::OpWithAuth { op, .. } if !runs(Shared::runs_git_safety_ops) => {
-				let why = git_too_old(&self.host, "retry git operations with credentials there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_safety_ops)
-					&& matches!(op, stencil_git::ops::Op::InitialCommit { .. }) =>
-			{
-				let why = git_too_old(&self.host, "create an initial commit there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_safety_ops)
-					&& matches!(op, stencil_git::ops::Op::Maintenance) =>
-			{
-				let why = git_too_old(&self.host, "run repository maintenance there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::SetVisibility(_) if !runs(Shared::runs_git_visibility) => {
-				let error = git_too_old(&self.host, "filter or pin refs in the git graph there");
-				let what = std::borrow::Cow::Borrowed("visibility");
-				Some(Event::Failed { what, error })
-			},
-			Job::CommitStats { .. } if !runs(Shared::runs_git_commit_stats) => {
-				let error = git_too_old(&self.host, "read commit diffstats there");
-				let what = std::borrow::Cow::Borrowed("commit stats");
-				Some(Event::Failed { what, error })
-			},
-			Job::RebasePlan { .. } if !runs(Shared::runs_git_rebase) => {
-				let why = git_too_old(&self.host, "use interactive rebase there");
-				Some(Event::RebasePlan(Err(why)))
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_rebase)
-					&& matches!(
-						op,
-						stencil_git::ops::Op::RewordCommit { .. }
-							| stencil_git::ops::Op::InteractiveRebase { .. }
-							| stencil_git::ops::Op::InteractiveCherryPick { .. }
-					) =>
-			{
-				let why = git_too_old(&self.host, "use interactive rebase there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::MergeConflict { .. } if !runs(Shared::runs_git_merge) => {
-				let error = git_too_old(&self.host, "resolve merge conflicts there");
-				let what = std::borrow::Cow::Borrowed("merge conflict");
-				Some(Event::Failed { what, error })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_merge)
-					&& matches!(
-						op,
-						stencil_git::ops::Op::Skip
-							| stencil_git::ops::Op::SaveConflictResolution { .. }
-							| stencil_git::ops::Op::TakeConflictSide { .. }
-							| stencil_git::ops::Op::MarkAllResolved
-					) =>
-			{
-				let why = git_too_old(&self.host, "resolve merge conflicts there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_refs)
-					&& matches!(
-						op,
-						stencil_git::ops::Op::StashDropMany(_) | stencil_git::ops::Op::PushBranch { .. }
-					) =>
-			{
-				let to = match op {
-					stencil_git::ops::Op::StashDropMany(_) => "drop multiple stashes there",
-					stencil_git::ops::Op::PushBranch { .. } => "push a branch to another remote there",
-					_ => "run this git operation there",
-				};
-				let result = Err(git_too_old(&self.host, to));
-				Some(Event::Done { op: op.clone(), result })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_extended_ops) && is_extended_op(op) =>
-			{
-				let why = git_too_old(&self.host, "run that git operation there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::Op(op) | Job::OpWithAuth { op, .. }
-				if !runs(Shared::runs_git_parity_ops) && is_parity_op(op) =>
-			{
-				let why = git_too_old(&self.host, "run that git operation there");
-				Some(Event::Done { op: op.clone(), result: Err(why) })
-			},
-			Job::VerifySignature { id } if !runs(Shared::runs_git_parity_ops) => {
-				Some(Event::Signature { id: id.clone(), signature: None })
-			},
+			job if !runs(Shared::runs_git_desktop) => early_refusal(&self.host, job),
 			_ => None,
 		}
 	}
@@ -423,7 +396,12 @@ impl GitLine {
 		let Some(shared) = state.conn.upgrade() else {
 			return;
 		};
-		match serde_json::to_string(request) {
+		let early = if shared.runs_git_desktop() {
+			None
+		} else {
+			request.for_early()
+		};
+		match serde_json::to_string(early.as_ref().unwrap_or(request)) {
 			Ok(json) => {
 				let epoch = self.epoch.load(Ordering::Relaxed);
 				shared.send_git(&Request::Git { id, json }, epoch);
@@ -558,18 +536,19 @@ impl GitLine {
 		if !shared.runs_git() {
 			return;
 		}
-		let runs_vis = shared.runs_git_visibility();
 		for (&id, track) in &state.tracks {
 			let mut kept = track.state.lock();
-			let Some(open) = track.open(&kept, runs_vis) else {
+			let Some(open) = track.open(&kept) else {
 				continue;
 			};
 			self.send(&state, id, &open);
-			for (path, &encoding) in &kept.file_encodings {
-				self.send(&state, id, &GitRequest::Job {
-					ticket: 0,
-					job:    Job::SetFileEncoding { path: path.clone(), encoding: Some(encoding) },
-				});
+			if shared.runs_git_desktop() {
+				for (path, &encoding) in &kept.file_encodings {
+					self.send(&state, id, &GitRequest::Job {
+						ticket: 0,
+						job:    Job::SetFileEncoding { path: path.clone(), encoding: Some(encoding) },
+					});
+				}
 			}
 			for (ticket, job) in kept.replay() {
 				// A daemon of an older build now may read no staging units,
@@ -725,7 +704,7 @@ impl GitLink {
 			.is_some_and(|shared| shared.names_github_repos())
 		{
 			drop(state);
-			done(Err(git_too_old(&self.host, &stencil_i18n::tr!("github.open_its_lists_here"))));
+			done(Err(git_too_old(&self.host, &tr!("github.open_its_lists_here"))));
 			return;
 		}
 		let id = self.line.id();
@@ -844,10 +823,13 @@ impl stencil_git::repos::Link for GitLink {
 			&& !state
 				.conn
 				.upgrade()
-				.is_some_and(|shared| shared.runs_git_extended_ops())
+				.is_some_and(|shared| shared.runs_git_desktop())
 		{
 			drop(state);
-			done(Err(git_too_old(&self.host, "create shallow clones there")));
+			done(Err(git_too_old(
+				&self.host,
+				&tr!("daemon.client_git_link.create_shallow_clones_there"),
+			)));
 			return;
 		}
 		let id = self.line.id();
@@ -917,7 +899,7 @@ impl stencil_git::ai::Gateway for OmpGateway {
 			.into_iter()
 			.map(|(ticket, answer)| {
 				let answer = answer.map_err(|failure| match failure {
-					OmpFailure::Missing => stencil_i18n::tr!(
+					OmpFailure::Missing => tr!(
 						"daemon.client_git_link.omp_found_ai_help_runs_through",
 						host = stencil_i18n::Arg::display(&self.host),
 					),
@@ -957,11 +939,7 @@ impl stencil_git::worker::Engine for GitSession {
 			match job {
 				Job::Open => {
 					track.opened = Some(ticket);
-					let runs_vis = line
-						.conn
-						.upgrade()
-						.is_some_and(|shared| shared.runs_git_visibility());
-					match self.track.open(&track, runs_vis) {
+					match self.track.open(&track) {
 						Some(open) => open,
 						None => return ticket,
 					}

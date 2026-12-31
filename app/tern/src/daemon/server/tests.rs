@@ -4332,10 +4332,9 @@ fn a_git_result_too_large_for_a_frame_fails_under_its_ticket() {
 		ticket: 9,
 		event:  GitEvent::Done {
 			op:     Op::SaveConflictResolution {
-				path:        String::from("big.txt"),
-				content:     vec![b'a'; 4096],
-				stage:       true,
-				delete_orig: false,
+				path:    String::from("big.txt"),
+				content: vec![b'a'; 4096],
+				stage:   true,
 			},
 			result: Err(String::from("ok")),
 		},
@@ -4348,7 +4347,7 @@ fn a_git_result_too_large_for_a_frame_fails_under_its_ticket() {
 		matches!(
 			&event,
 			GitEvent::Done {
-				op:     Op::SaveConflictResolution { path, content, stage: true, delete_orig: false },
+				op:     Op::SaveConflictResolution { path, content, stage: true },
 				result: Err(e),
 			} if path == "big.txt" && content.is_empty() && e.len() < 100
 		),
