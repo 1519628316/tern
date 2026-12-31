@@ -4,14 +4,16 @@
 //! (compose with AI), the Amend glyph toggle, the GPG sign toggle, and the
 //! Commit split button with its options menu (Commit, Stage all and commit,
 //! Commit and push, Skip hooks `--no-verify`, Sign commit GPG, and Add
-//! co-author; ⌘⏎ commits staged changes, ⇧⌘⏎ stages all and commits). An
-//! empty form's Commit writes the message first. The summary is one line: a
-//! long one ends in an ellipsis at rest and scrolls sideways under the caret
-//! while focused. The description grows with its text to ten lines and
-//! scrolls past that. When the form keeps Commit off, the note under the
-//! fields says why: nothing staged in a changed tree, or no summary. A
-//! running Write it spins on the control that started it, never on both:
-//! Commit when it generates an empty form's message, else Write it.
+//! co-author; ⌘⏎ commits staged changes, ⇧⌘⏎ commits and pushes, from the
+//! fields and from the file lists). An empty form's Commit writes the message
+//! first. The summary is one line: a long one ends in an ellipsis at rest and
+//! scrolls sideways under the caret while focused. The description grows with
+//! its text to ten lines and scrolls past that. When the form keeps Commit
+//! off, the note under the fields says why: nothing staged in a changed tree,
+//! or no summary. A running Write it spins on the control that started it,
+//! never on both: Commit when it generates an empty form's message, else
+//! Write it. While git stopped in an operation, its own buttons ([`OpButton`])
+//! stand above the row, or in its place for a merge.
 //!
 //! The fields share a draft across sheets. Prefill, AI and commit completion
 //! start a new draft; ordinary model echoes leave the field's edit state alone.
@@ -27,9 +29,8 @@
 //! toast offers Push.
 
 use stencil_git::{
-	merge::{BottomConflictButton, OperationKind as ConflictOpKind, bottom_conflict_buttons},
 	model::{
-		Change, CoAuthor, OperationKind, append_co_author_trailer, apply_co_author_completion,
+		CoAuthor, OperationKind, append_co_author_trailer, apply_co_author_completion,
 		co_author_query, has_co_author, recent_authors,
 	},
 	ops::Op,
@@ -259,10 +260,6 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 	let Some(repo) = app.session.repos.get(&place) else {
 		return;
 	};
-	if repo.snap.is_unsupported_rebase() {
-		unmount(app, sheet);
-		return;
-	}
 	let doc = &mut app.ui;
 	let root = mounted.unwrap_or_else(|| {
 		let root = doc.create(Tag::Div);
@@ -286,13 +283,8 @@ pub fn sync(app: &mut Tern, sheet: Sheet) {
 				ev.prevent();
 				ev.stop();
 				crate::view::defer(doc, move |app| {
-					if !super::shows_wip(app, sheet) {
-						return;
-					}
-					if shift {
-						commit_all(app, sheet);
-					} else {
-						commit(app, sheet, false);
+					if super::shows_wip(app, sheet) {
+						submit(app, sheet, shift);
 					}
 				});
 			});
@@ -482,13 +474,79 @@ fn compose_task(repo: &RepoSession) -> Option<&AiState> {
 		.map(|a| &a.state)
 }
 
-/// Current mode (`Commit` vs `Stash`) of `sheet`'s composer.
+/// Current mode (`Commit` vs `Stash`) of `sheet`'s composer. While git
+/// stopped in an operation there is only Commit.
 fn current_mode(app: &Tern, sheet: Sheet) -> ComposerMode {
+	if sheet
+		.repo(app)
+		.is_some_and(|repo| repo.snap.operation.is_some())
+	{
+		return ComposerMode::Commit;
+	}
 	sheet
 		.panel(app)
 		.and_then(|p| p.composer)
 		.and_then(|root| app.ui.state::<Editing>(root))
 		.map_or(ComposerMode::Commit, |e| e.mode)
+}
+
+/// A button that ends or goes on with the operation git stopped in.
+struct OpButton {
+	/// What it says.
+	label:  String,
+	/// What it does.
+	action: ComposerAction,
+	/// It waits for the conflicts to be resolved.
+	off:    bool,
+	/// It throws the operation's work away.
+	danger: bool,
+}
+
+/// The buttons of the operation `repo` stopped in.
+fn op_buttons(repo: &RepoSession, sheet: Sheet) -> Option<Vec<OpButton>> {
+	let op = repo.snap.operation.as_ref()?;
+	let conflicts = !op.conflicts.is_empty();
+	let run = |op| ComposerAction::RunOp(sheet, op);
+	let go_on = |label, action| OpButton { label, action, off: conflicts, danger: false };
+	let abort = |label| OpButton { label, action: run(Op::Abort), off: false, danger: true };
+	Some(match op.kind {
+		OperationKind::Merge => {
+			let c = &repo.composer;
+			// Continue takes git's own message, never the one written here.
+			let commit = if c.amend || c.summary.trim().is_empty() {
+				run(Op::Continue)
+			} else {
+				ComposerAction::Commit(sheet)
+			};
+			vec![
+				go_on(tr!("git.merge.commit_and_merge").into_owned(), commit),
+				abort(tr!("git.merge.abort_merge").into_owned()),
+			]
+		},
+		OperationKind::Rebase => {
+			let mut buttons =
+				vec![go_on(tr!("git.merge.continue_rebase").into_owned(), run(Op::Continue))];
+			// Skip resets the worktree: not over what was edited where the
+			// rebase stopped for just that.
+			if conflicts || !repo.snap.working.is_dirty() {
+				buttons.push(OpButton {
+					label:  tr!("git.merge.skip_commit").into_owned(),
+					action: run(Op::Skip),
+					off:    false,
+					danger: false,
+				});
+			}
+			buttons.push(abort(tr!("git.merge.abort_rebase").into_owned()));
+			buttons
+		},
+		OperationKind::CherryPick | OperationKind::Revert => {
+			let label = op.kind.label();
+			vec![
+				go_on(tr!("git.merge.continue_op", op = &label), run(Op::Continue)),
+				abort(tr!("git.merge.abort_op", op = &label)),
+			]
+		},
+	})
 }
 
 /// Patch directly from the repository. Neither the message nor the working
@@ -512,66 +570,16 @@ fn patch(
 	let task = compose_task(repo);
 	let c = &repo.composer;
 	let phone = spread.is_some();
-	let op_bar: Option<Vec<(String, Op, bool, bool)>> = (!phone)
-		.then(|| {
-			let op = repo.snap.operation.as_ref()?;
-			let has_conflicts = !op.conflicts.is_empty();
-			let has_staged = repo
-				.snap
-				.working
-				.files
-				.iter()
-				.any(|f| f.staged.is_some_and(|c| c != Change::Conflicted));
-			let mut btns = Vec::new();
-			match op.kind {
-				OperationKind::Merge | OperationKind::Rebase => {
-					let kind = if op.kind == OperationKind::Merge {
-						ConflictOpKind::Merge
-					} else {
-						ConflictOpKind::Rebase
-					};
-					for btn in bottom_conflict_buttons(kind, has_staged) {
-						let entry = match btn {
-							BottomConflictButton::CommitAndMerge => (
-								tr!("git.merge.commit_and_merge").into_owned(),
-								Op::Continue,
-								has_conflicts,
-								false,
-							),
-							BottomConflictButton::AbortMerge => {
-								(tr!("git.merge.abort_merge").into_owned(), Op::Abort, false, true)
-							},
-							BottomConflictButton::ContinueRebase => (
-								tr!("git.merge.continue_rebase").into_owned(),
-								Op::Continue,
-								has_conflicts,
-								false,
-							),
-							BottomConflictButton::SkipCommit => {
-								(tr!("git.merge.skip_commit").into_owned(), Op::Skip, false, false)
-							},
-							BottomConflictButton::AbortRebase => {
-								(tr!("git.merge.abort_rebase").into_owned(), Op::Abort, false, true)
-							},
-						};
-						btns.push(entry);
-					}
-				},
-				OperationKind::CherryPick | OperationKind::Revert => {
-					let label = op.kind.label();
-					btns.push((
-						tr!("git.merge.continue_op", op = &label),
-						Op::Continue,
-						has_conflicts,
-						false,
-					));
-					btns.push((tr!("git.merge.abort_op", op = &label), Op::Abort, false, true));
-				},
-			}
-			Some(btns)
-		})
-		.flatten();
+	let op_bar = (!phone).then(|| op_buttons(repo, sheet)).flatten();
 	let in_conflict_op = op_bar.is_some();
+	// A merge's own button commits it; a stopped rebase, cherry-pick or
+	// revert can also take a commit of its own.
+	let merging = in_conflict_op
+		&& repo
+			.snap
+			.operation
+			.as_ref()
+			.is_some_and(|op| op.kind == OperationKind::Merge);
 	let stashing = !phone && !in_conflict_op && mode == ComposerMode::Stash;
 	let summary = c.summary.trim();
 	let len = c.summary.trim_end().chars().count();
@@ -817,15 +825,16 @@ fn patch(
 		</div>
 		if let Some(btns) = op_bar {
 			<div class="ki-op-bar">
-				for (idx, (btn_label, btn_op, disabled, danger)) in btns.into_iter().enumerate(), key = idx {
-					<button class="btn sm ki-op-btn" class:primary={!danger} class:danger={danger}
-						disabled={disabled}
-						on:click={ComposerAction::RunOp(sheet, btn_op)}>
-						{btn_label}
+				for (idx, btn) in btns.into_iter().enumerate(), key = idx {
+					<button class="btn sm ki-op-btn" class:primary={!btn.danger} class:danger={btn.danger}
+						disabled={btn.off || busy}
+						on:click={btn.action}>
+						{btn.label}
 					</button>
 				}
 			</div>
-		} else {
+		}
+		if !merging {
 			<div class="ki-cm-act">
 				<button class="ki-cm-t ai" class:busy={ai && !by_commit} disabled={ai_off}
 					title={if stashing {
@@ -876,8 +885,8 @@ fn patch(
 }
 
 /// Bind the two native editor inputs once. Enter targets the description
-/// directly; `Cmd+Enter` commits staged changes, `Cmd+Shift+Enter` stages all
-/// and commits; right-click opens the editable text context menu; arrow keys,
+/// directly; `Cmd+Enter` commits staged changes, `Cmd+Shift+Enter` commits
+/// and pushes; right-click opens the editable text context menu; arrow keys,
 /// Tab, Enter and Escape drive inline `Co-authored-by:` completion in the
 /// description.
 fn bind_fields(
@@ -960,15 +969,7 @@ fn bind_fields(
 				ev.prevent();
 				ev.stop();
 				if cmd {
-					crate::view::defer(doc, move |app| {
-						if current_mode(app, sheet) == ComposerMode::Stash {
-							stash(app, sheet);
-						} else if shift {
-							commit_all(app, sheet);
-						} else {
-							commit(app, sheet, false);
-						}
-					});
+					crate::view::defer(doc, move |app| submit(app, sheet, shift));
 				} else {
 					crate::view::defer(doc, move |app| {
 						if current_mode(app, sheet) == ComposerMode::Stash {
@@ -1069,8 +1070,8 @@ fn open_field_menu(app: &mut Tern, node: NodeId, x: f32, y: f32) {
 /// The commit button's title: its field keys for the keyboard in effect.
 fn commit_title() -> String {
 	let commit = keymap::chord_label("cmd+enter");
-	let all = keymap::chord_label("shift+cmd+enter");
-	tr!("git.changes_composer.commit_and_stage_all_shortcuts", commit = &commit, all = &all)
+	let push = keymap::chord_label("shift+cmd+enter");
+	tr!("git.changes_composer.commit_commit_commit_and_push_push", commit = &commit, push = &push)
 }
 
 /// The summary typed into `sheet`'s composer (one line: the field takes a
@@ -1331,6 +1332,15 @@ fn insert_co_author(app: &mut Tern, sheet: Sheet, author: &CoAuthor) {
 	}
 }
 
+/// ⌘⏎ in `sheet`'s fields and lists, and ⇧⌘⏎ (`push`).
+fn submit(app: &mut Tern, sheet: Sheet, push: bool) {
+	if current_mode(app, sheet) == ComposerMode::Stash {
+		stash(app, sheet);
+	} else {
+		commit(app, sheet, push);
+	}
+}
+
 /// Commits (and pushes when `push`); an empty form instead generates the
 /// message (`omp git`'s empty commit form).
 fn commit(app: &mut Tern, sheet: Sheet, push: bool) {
@@ -1374,7 +1384,8 @@ fn commit_all(app: &mut Tern, sheet: Sheet) {
 }
 
 /// Stashes either the checked unstaged files (partial stash) or every change,
-/// using the composer summary as the optional stash message.
+/// using the composer summary as the optional stash message (which the
+/// repository clears once the stash is made).
 fn stash(app: &mut Tern, sheet: Sheet) {
 	let Some(origin) = sheet.origin(app) else {
 		return;
@@ -1393,10 +1404,6 @@ fn stash(app: &mut Tern, sheet: Sheet) {
 	} else {
 		Op::StashFiles { paths, message }
 	};
-	app.session.repos.with(&origin.root, |repo, _| {
-		repo.set_summary("");
-		repo.composer.stamp += 1;
-	});
 	git::run(app, &origin, op);
 	app.render();
 }
@@ -1415,7 +1422,8 @@ fn options(app: &mut Tern, sheet: Sheet, anchor: NodeId) {
 	};
 	let phone = crate::view::phone::on(app);
 	let can = repo.can_commit();
-	let can_all = repo.can_commit_all();
+	// Staging everything would commit the markers of files in conflict.
+	let can_all = repo.can_commit_all() && repo.snap.conflict_count() == 0;
 	if phone && !can {
 		return;
 	}
@@ -1471,11 +1479,11 @@ fn options(app: &mut Tern, sheet: Sheet, anchor: NodeId) {
 				.on_click(move |doc| crate::view::defer(doc, move |app| commit(app, sheet, false))),
 			MenuItem::new(tr!("git.changes_composer.stage_all_and_commit"))
 				.lead(Icon::Plus)
-				.sub(crate::view::menus::spelled("shift+cmd+enter"))
 				.disabled(!can_all)
 				.on_click(move |doc| crate::view::defer(doc, move |app| commit_all(app, sheet))),
 			MenuItem::new(tr!("git.changes_composer.commit_and_push"))
 				.lead(Icon::Push)
+				.sub(crate::view::menus::spelled("shift+cmd+enter"))
 				.disabled(!can)
 				.on_click(move |doc| crate::view::defer(doc, move |app| commit(app, sheet, true))),
 		]

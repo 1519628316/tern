@@ -1575,6 +1575,51 @@ vi = "Đang sửa đổi {sha} · chưa push"
 zh-Hans = "正在修订 {sha} · 原提交尚未推送"
 zh-Hant = "正在修訂 {sha} · 原提交尚未推送"
 
+[git.changes_composer.commit_commit_commit_and_push_push]
+en = "Commit  {commit} · Commit and push  {push}"
+ar = "إيداع  {commit} · إيداع ودفع  {push}"
+bg = "Създай комит  {commit} · Създай и изпрати комита  {push}"
+bn = "কমিট  {commit} · কমিট ও পুশ  {push}"
+cs = "Vytvořit commit  {commit} · Vytvořit a odeslat commit  {push}"
+da = "Commit  {commit} · Commit og push  {push}"
+de = "Committen  {commit} · Committen und pushen  {push}"
+el = "Υποβολή  {commit} · Υποβολή και push  {push}"
+es = "Confirmar  {commit} · Confirmar y subir  {push}"
+et = "Kinnita muudatused  {commit} · Kinnita muudatused ja saada  {push}"
+fa = "کامیت  {commit} · کامیت و ارسال  {push}"
+fi = "Commit  {commit} · Commit ja push  {push}"
+fil = "I-commit  {commit} · I-commit at i-push  {push}"
+fr = "Committer  {commit} · Committer et pousser  {push}"
+he = "קומיט  {commit} · קומיט ודחיפה  {push}"
+hi = "कमिट करें  {commit} · कमिट और पुश करें  {push}"
+hr = "Zabilježi promjene  {commit} · Zabilježi i pošalji promjene  {push}"
+hu = "Commit  {commit} · Commit és feltöltés  {push}"
+id = "Commit  {commit} · Commit dan push  {push}"
+it = "Eseguire il commit  {commit} · Eseguire commit e push  {push}"
+ja = "コミット  {commit} · コミットしてプッシュ  {push}"
+kk = "Коммит жасау  {commit} · Коммит жасап, жіберу  {push}"
+ko = "커밋  {commit} · 커밋 후 푸시  {push}"
+lt = "Fiksuoti  {commit} · Fiksuoti ir išsiųsti  {push}"
+ms = "Buat komit  {commit} · Buat komit dan tolak  {push}"
+nb = "Opprett commit  {commit} · Opprett commit og send  {push}"
+nl = "Commit  {commit} · Committen en pushen  {push}"
+pl = "Zatwierdź  {commit} · Zatwierdź i wypchnij  {push}"
+pt-BR = "Commit  {commit} · Commit e push  {push}"
+pt-PT = "Commit  {commit} · Commit e push  {push}"
+ro = "Înregistrează  {commit} · Înregistrează și trimite  {push}"
+ru = "Создать коммит  {commit} · Создать и отправить коммит  {push}"
+si = "කමිට් කරන්න  {commit} · කමිට් කර පුෂ් කරන්න  {push}"
+sk = "Vytvoriť commit  {commit} · Vytvoriť a odoslať commit  {push}"
+sr = "Направи комит  {commit} · Направи комит и пошаљи  {push}"
+sv = "Checka in  {commit} · Checka in och skicka  {push}"
+th = "คอมมิต  {commit} · คอมมิตและพุช  {push}"
+tr = "Commit  {commit} · Commit et ve gönder  {push}"
+uk = "Створити коміт  {commit} · Створити й надіслати коміт  {push}"
+ur = "کمٹ کریں  {commit} · کمٹ اور پش کریں  {push}"
+vi = "Commit  {commit} · Commit và push  {push}"
+zh-Hans = "提交  {commit} · 提交并推送  {push}"
+zh-Hant = "提交  {commit} · 提交並推送  {push}"
+
 [git.changes_composer.amended]
 en = "Amended"
 ar = "تم التعديل"
@@ -47658,9 +47703,6 @@ en = "Add co-author"
 [git.changes_composer.co_authors]
 en = "Co-authors"
 
-[git.changes_composer.commit_and_stage_all_shortcuts]
-en = "Commit  {commit} · Stage all and commit  {all}"
-
 [git.changes_composer.summary_characters_remaining]
 en = "Characters remaining (72-character summary limit)"
 
@@ -47690,15 +47732,6 @@ en = "{count, plural, one {1 file conflict when merging into {branch}} other {{c
 
 [git.graph.file_conflict_count]
 en = "{count, plural, one {1 file conflict} other {{count} file conflicts}}"
-
-[git.changes_wip.external_rebase_in_progress]
-en = "External rebase in progress"
-
-[git.changes_wip.external_interactive_rebase_body]
-en = "An interactive rebase was started outside Tern. Continue or abort it in your terminal to resume repository actions."
-
-[git.changes_wip.unsupported_rebase_body]
-en = "This rebase mode cannot be resumed in Tern. Continue or abort it in your terminal to resume repository actions."
 
 [git.changes_wip.merge_conflicts_detected]
 en = "Merge conflicts detected"

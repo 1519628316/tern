@@ -56,17 +56,7 @@ fn on_wip_action(doc: &mut Document, node: NodeId) {
 
 fn handle_action(app: &mut Tern, act: &WipAction) -> bool {
 	match act {
-		WipAction::OpenStash(origin) => {
-			if app
-				.session
-				.repos
-				.get(&origin.root)
-				.is_some_and(|r| r.snap.is_unsupported_rebase())
-			{
-				return true;
-			}
-			dialog::open(app, origin, Form::Stash);
-		},
+		WipAction::OpenStash(origin) => dialog::open(app, origin, Form::Stash),
 		WipAction::OpenAiStage(origin) => dialog::open(app, origin, Form::AiStage),
 		WipAction::CreateBranch(origin, at) => {
 			dialog::open(app, origin, Form::CreateBranch { at: Some(at.clone()) });
@@ -274,7 +264,6 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 	let conflicted_n = conflicted_all.len();
 	let unstaged_n = unstaged_all.len();
 	let staged_n = staged_all.len();
-	let unsupported_rebase = f.op.as_ref().is_some_and(|op| op.unsupported_rebase);
 	let show_op = f.op.is_some() || f.conflicts > 0;
 	let has_conflict_mode = !phone && (conflicted_n > 0 || f.op.is_some());
 	let unstaged_folded = !phone && f.folded.0;
@@ -311,9 +300,9 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		if staged_n > 0 && !staged_folded {
 			specs.push(("staged_list", Tag::Div));
 		}
-	} else if phone && !unsupported_rebase {
+	} else if phone {
 		specs.push(("clean", Tag::Div));
-	} else if !compact_clean && !unsupported_rebase {
+	} else if !compact_clean {
 		specs.push(("empty", Tag::Div));
 	}
 	if f.checkouts.is_some() {
@@ -337,8 +326,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		let stash_btn = act_slots[1];
 		on_wip_action(&mut app.ui, stash_btn);
 		ui!(patch &mut app.ui, stash_btn =>
-			<button class="icon-btn" disabled={unsupported_rebase}
-				title={tr!("git.changes_wip.stash_changes")}
+			<button class="icon-btn" title={tr!("git.changes_wip.stash_changes")}
 				aria-label={tr!("git.changes_wip.stash_changes_2")}
 				on:click={WipAction::OpenStash(origin.clone())}><i:stash/></button>
 		);
@@ -373,13 +361,13 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 			panel.staging = Some(card);
 		}
 	}
-	if !dirty && phone && !unsupported_rebase {
+	if !dirty && phone {
 		let s = next_slot();
 		super::phone::clean(app, sheet, s, f.next);
 		return;
 	}
 	if !dirty {
-		if compact_clean || unsupported_rebase {
+		if compact_clean {
 			return;
 		}
 		let s = next_slot();
@@ -483,6 +471,12 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 		} else {
 			files::line_totals(&unstaged_all)
 		};
+		// Staging everything would mark the files still in conflict resolved.
+		let stage_all = if conflicted_n > 0 {
+			Op::Stage(unstaged_all.iter().map(|e| e.path.clone()).collect())
+		} else {
+			Op::StageAll
+		};
 		let mut unstaged_lines = None;
 		let mut unstaged_counts = None;
 		let checked_k = f.checked;
@@ -520,7 +514,7 @@ pub fn mount(app: &mut Tern, sheet: Sheet, acts: NodeId, f: &WipFrame) {
 							<i:revert/>
 						</button>
 					} else if !phone && unstaged_n > 0 {
-						<button class="btn sm ki-stage-all" on:click={WipAction::Run(origin.clone(), Op::StageAll)}>
+						<button class="btn sm ki-stage-all" on:click={WipAction::Run(origin.clone(), stage_all)}>
 							{tr!("git.changes_wip.stage_all")}
 						</button>
 					}
@@ -760,21 +754,6 @@ pub fn sync_staging(app: &mut Tern, sheet: Sheet) {
 
 /// The in-progress operation banner.
 fn mount_operation(app: &mut Tern, slot: NodeId, op: &Operation) {
-	if op.unsupported_rebase {
-		let title = tr!("git.changes_wip.external_rebase_in_progress");
-		let text = if op.interactive_rebase {
-			tr!("git.changes_wip.external_interactive_rebase_body")
-		} else {
-			tr!("git.changes_wip.unsupported_rebase_body")
-		};
-		ui!(patch &mut app.ui, slot =>
-			<section class="ki-sec ki-conf ki-op bad">
-				<div class="ttl"><i:warn/>{title}</div>
-				<div class="sub">{text}</div>
-			</section>
-		);
-		return;
-	}
 	let title = tr!("git.changes_wip.value_in_progress", value = fmt::capitalize(&op.kind.label()));
 	let text = if op.conflicts.is_empty() {
 		tr!("git.changes_wip.all_conflicts_resolved_commit_to_finish").into_owned()
