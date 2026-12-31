@@ -919,9 +919,16 @@ fn menu_items(copy: &Rc<Copyable>, dir: &Path) -> Vec<MenuItem> {
 					.on_click(move |doc: &mut Document| {
 						let p = p.clone();
 						crate::view::defer(doc, move |app| {
-							if let Some(bytes) = p.bytes() {
-								copy_image(app, bytes);
+							let Some(bytes) = p.bytes() else {
+								return;
+							};
+							// Unrecognized bytes are taken for markup, whose error
+							// says nothing about a raster.
+							if file != FileType::Svg && stencil_image::Format::sniff(&bytes).is_none() {
+								copy_failed(app, &tr!("blocks.notebook.unknown_image_format"));
+								return;
 							}
+							copy_image(app, bytes);
 						});
 					}),
 			);
