@@ -19,8 +19,6 @@ use std::{
 	rc::{Rc, Weak},
 	sync::Arc,
 };
-#[cfg(windows)]
-use std::path::Path;
 
 use serde_json::{Map, Value as Json, json};
 use stencil_i18n::tr;
