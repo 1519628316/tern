@@ -125,6 +125,13 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A login shell that printed a lot of text could delay startup or leave programs without the expected `PATH`
+- Tern could run out of memory and close on a phone when the computer had many tabs open
+- iPhone and iPad: the first tap in a text field left the cursor where it was instead of moving it to where you tapped
+
+#### macOS
+
+- After an update, Tern could hold on to a second copy of terminal history until the programs it started ended
+- Update checks and tool downloads ignored the web proxies and bypass list in System Settings when Tern was opened from Finder or the Dock
 
 #### Windows
 
