@@ -223,6 +223,10 @@ versions (`src/changelog.rs`).
 
 - Native Windows builds of tmux work in a pane as on macOS and Linux: its status line, programs such as omp and new panes' directories are Tern's own
 
+#### omp & agent chats
+
+- Chat width (Settings › Appearance › Programs) now applies to the Console chat style too
+
 ### Fixed
 
 #### omp & agent chats
