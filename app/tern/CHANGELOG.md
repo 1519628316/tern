@@ -805,6 +805,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - Tern could freeze when you closed a read-only database while another program was writing to it
+### Fixed
+
+#### macOS
+
+- On a Mac whose graphics driver can't run Tern, it stayed in the Dock with no window instead of saying why in a dialog
 
 ## 1.0.4
 
