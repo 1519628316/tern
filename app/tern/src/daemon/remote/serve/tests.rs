@@ -1127,6 +1127,14 @@ fn a_window_updates_a_users_service_over_its_link_from_the_build_index() {
 		std::thread::sleep(Duration::from_millis(20));
 	}
 	assert_eq!(server.updates.restart.exe.lock().as_deref(), Some(install.exe()));
+
+	// The old service is still running until its restart. Another client
+	// must hear the refusal rather than losing the final frame on close.
+	let second = client::update_service(&spec, &options, &Build::from(&offer), &mut |_, _| {
+		panic!("a second download started");
+	});
+	assert_eq!(second, Err(String::from("Another update of this host is under way.")));
+	assert_eq!(downloads.load(Ordering::SeqCst), 1);
 }
 
 /// The system service installs as root no build a client names: it takes

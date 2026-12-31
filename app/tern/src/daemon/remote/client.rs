@@ -792,6 +792,11 @@ pub(super) fn update_service(
 ) -> Result<bool, String> {
 	update_login(spec, options, async |login: &mut Login| {
 		let service = login.service.clone().unwrap_or_default();
+		// Another window may have updated the service since we resolved the
+		// build.
+		if !service.commit.is_empty() && service.commit == build.commit {
+			return Ok(false);
+		}
 		let asked = if service.updates {
 			ClientMsg::Update(build.clone())
 		} else if service.fetches {
