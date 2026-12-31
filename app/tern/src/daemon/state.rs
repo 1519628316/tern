@@ -1014,6 +1014,8 @@ pub(super) fn resume_argv(argv: &[String]) -> Cow<'_, [String]> {
 /// `argv` with the program of the running Tern, `exe`, when it is a Tern
 /// launcher's `acp`. A chat reports the path of the Tern it ran in: after an
 /// update that installs to a new path that is the previous version, or gone.
+/// A package's wrapped binary (Nix's `.tern-wrapped`) counts as a launcher:
+/// it is named as `exe` is.
 ///
 /// Windows shells neither wait for the GUI-subsystem `tern.exe` nor hand it
 /// their console, so where `exe` is that, the `tern.com` console launcher
@@ -1027,7 +1029,8 @@ fn own_argv<'a>(argv: &'a [String], exe: Option<&str>) -> Cow<'a, [String]> {
 	let (Some(exe), [recorded, command, ..]) = (exe, argv) else {
 		return Cow::Borrowed(argv);
 	};
-	if command != "acp" || !named(recorded, &["tern", "tern.exe", "tern.com"]) {
+	let same_name = Path::new(recorded).file_name() == Path::new(exe).file_name();
+	if command != "acp" || !(same_name || named(recorded, &["tern", "tern.exe", "tern.com"])) {
 		return Cow::Borrowed(argv);
 	}
 	let console = Some(Path::new(recorded).with_file_name("tern.com"))
@@ -2615,6 +2618,8 @@ mod tests {
 		let own = "/opt/tern-1.0.6/tern";
 		assert_eq!(program("/opt/tern-1.0.5/tern", own), own);
 		assert_eq!(program("/opt/tern-1.0.5/Tern", own), own);
+		let wrapped = "/nix/store/1-tern-1.0.6/bin/.tern-wrapped";
+		assert_eq!(program("/nix/store/0-tern-1.0.5/bin/.tern-wrapped", wrapped), wrapped);
 		for other in ["/opt/bin/other", "/opt/bin/tern.sh", "/opt/bin/tern-dev"] {
 			assert_eq!(program(other, own), other);
 		}
