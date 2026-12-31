@@ -27,7 +27,10 @@ use super::engine::{Clock, Tick};
 #[cfg(target_os = "linux")]
 use super::wpe::gpu_disabled;
 use super::{
-	engine::{Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, WheelStep},
+	engine::{
+		Buttons, Caps, Dmabuf, Format, Frame, Input, Plane, Shm, Sink, TouchPhase, WheelStep,
+		second_end,
+	},
 	glib::{self, GError, Glib, ObjectClass},
 	now,
 	wpe::ObjectNew,
@@ -1302,10 +1305,19 @@ impl Surface {
 
 	/// Feeds `input` (device px) to the page (CSS px).
 	pub fn input(&self, input: &Input) {
+		let time = (now() * 1000.0) as u64 as u32;
+		self.dispatch(input, time);
+		if let Input::Scroll { x, y, held, step: step @ WheelStep::End, .. } = *input {
+			let held = second_end(held);
+			self.dispatch(&Input::Scroll { x, y, dx: 0.0, dy: 0.0, held, step }, time);
+		}
+	}
+
+	/// Hands the view the event `input` makes at `time` (ms).
+	fn dispatch(&self, input: &Input, time: u32) {
 		let api = &self.state.shared.api;
 		let view = self.state.view;
 		let scale = self.scale.get();
-		let time = (now() * 1000.0) as u64 as u32;
 		// SAFETY: every constructor takes the live view and plain values,
 		// and returns a new event, handed to the view and released below.
 		let event = unsafe {

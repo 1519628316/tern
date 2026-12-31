@@ -255,6 +255,12 @@ versions (`src/changelog.rs`).
 
 - Project search could show duplicate result lines for end-of-line regex matches or falsely match inside non-ASCII words when matching whole words
 
+### Fixed
+
+#### Browser blocks
+
+- On macOS, a page kept sliding after you put your fingers back on the trackpad to catch it, and jumped ahead when you lifted them
+
 ## 1.0.7
 
 ### Changed
