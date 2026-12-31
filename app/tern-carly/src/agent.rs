@@ -128,6 +128,10 @@ struct Child {
 	turn:     Option<Turn>,
 	/// The id of a `live_start` or `live_connect` waiting for its response.
 	live:     Option<String>,
+	/// The id of the `live_stop` ending a window's call. omp reports the end
+	/// (`live_end`) before it can take another call, and answers this once it
+	/// can.
+	hangup:   Option<String>,
 	/// The selector this child was launched with.
 	model:    String,
 	/// The host's guide or tools changed since it launched
@@ -145,7 +149,7 @@ struct Child {
 struct WindowCall {
 	/// The window's name for it.
 	id:      String,
-	/// Why a call Carly is stopping failed.
+	/// Why it failed, once omp said so and until it has let go of it.
 	error:   Option<String>,
 	/// Its window let go of it ([`Agent::voice_drop`]).
 	dropped: bool,
@@ -568,8 +572,21 @@ impl Agent {
 			return;
 		}
 		self.voice_quit = true;
-		if let Some(child) = &self.child {
+		if self.voice_call.is_some() {
+			self.hang_up();
+		} else if let Some(child) = &self.child {
 			child.process.send(&json!({ "type": "live_stop" }));
+		}
+	}
+
+	/// Asks omp to let go of the window's call, which ends with the answer.
+	fn hang_up(&mut self) {
+		let id = self.id();
+		if let Some(child) = self.child.as_mut().filter(|child| child.hangup.is_none()) {
+			child
+				.process
+				.send(&json!({ "id": id, "type": "live_stop" }));
+			child.hangup = Some(id);
 		}
 	}
 
@@ -957,6 +974,7 @@ impl Agent {
 			job: None,
 			turn: None,
 			live: None,
+			hangup: None,
 			model: self.config.model.clone(),
 			stale: false,
 			stopping: None,
@@ -1039,7 +1057,12 @@ impl Agent {
 					.and_then(Value::as_str)
 					.filter(|_| !self.voice_quit)
 					.map(str::to_owned);
-				self.voice_ended(error);
+				if let Some(call) = &mut self.voice_call {
+					call.error = call.error.take().or(error);
+					self.hang_up();
+				} else {
+					self.voice_ended(error);
+				}
 			},
 			_ => {},
 		}
@@ -1109,6 +1132,11 @@ impl Agent {
 			}
 			return;
 		}
+		if child.hangup.as_deref() == Some(id) {
+			child.hangup = None;
+			self.voice_ended(None);
+			return;
+		}
 		if child.live.as_deref() == Some(id) {
 			child.live = None;
 			// A start that ended before its answer (`live_end` came first)
@@ -1126,12 +1154,10 @@ impl Agent {
 					let answer = Voice::Answer { call: call.id.clone(), sdp: sdp.to_owned() };
 					self.events.push(Event::Voice(answer));
 				} else {
-					// The voice stays on until omp's `live_end`, so that end is
-					// never taken for the next call's.
 					call.error = Some(stencil_i18n::tr!("error.voice_connect").into());
-					child.process.send(&json!({ "type": "live_stop" }));
+					self.hang_up();
 				}
-			} else if self.voice {
+			} else if child.hangup.is_none() {
 				let error = error();
 				let error = if error.starts_with("Unknown command") {
 					String::from(stencil_i18n::tr!("status.voice_update"))
@@ -2535,7 +2561,6 @@ done
 			matches!(voices(&events)[..], [Voice::CallEnded { error: Some(_), .. }]),
 			"{events:?}"
 		);
-		// The end came with omp's `live_end`, so none is left to end this one.
 		fake
 			.carly
 			.voice_connect(String::from("c-2"), "v=0 good", "");
@@ -2624,6 +2649,30 @@ done
 		events.extend(rest);
 		assert_eq!(voices(&events), [&ended("c-1")]);
 		assert_eq!(log.matches(r#""type":"live_stop""#).count(), 1, "{log}");
+	}
+
+	#[test]
+	fn a_failed_call_ends_once_omp_can_take_another() {
+		let mut fake = Fake::new();
+		fake
+			.carly
+			.voice_connect(String::from("c-1"), "v=0 offer", "");
+		fake.until(talking);
+		// omp says it ended while still letting go of it.
+		fake
+			.carly
+			.frame(json!({"type": "live_end", "error": "The connection dropped"}));
+		assert!(fake.carly.voice());
+		let events = fake.until(|agent, _| !agent.voice());
+		assert_eq!(voices(&events), [&Voice::CallEnded {
+			call:  String::from("c-1"),
+			error: Some(String::from("The connection dropped")),
+		}]);
+		fake
+			.carly
+			.voice_connect(String::from("c-2"), "v=0 next", "");
+		let events = fake.until(talking);
+		assert_eq!(voices(&events)[0], &answer("c-2"));
 	}
 
 	#[test]

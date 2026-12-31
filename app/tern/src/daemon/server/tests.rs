@@ -1162,7 +1162,8 @@ while IFS= read -r line; do
 	*'"type":"live_connect"'*)
 		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_connect\",\"success\":true,\"data\":{\"sdpAnswer\":\"v=0 answer\"}}" ;;
 	*'"type":"live_stop"'*)
-		echo '{"type":"live_end"}' ;;
+		echo '{"type":"live_end"}'
+		echo "{\"id\":\"$id\",\"type\":\"response\",\"command\":\"live_stop\",\"success\":true}" ;;
 	*)
 		[ -n "$id" ] && echo "{\"id\":\"$id\",\"type\":\"response\",\"success\":true}" ;;
 	esac
