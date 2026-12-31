@@ -229,7 +229,10 @@ fn launches_racing_the_daemons_start_open_windows_of_their_own() {
 	let launches = [(); 2].map(|()| {
 		let socket = socket.clone();
 		stencil_thread::Builder::new("test-launch", stencil_thread::Qos::User)
-			.spawn(move || Client::await_daemon(&socket, "", DaemonStart::Launch, Attach::Fresh))
+			.spawn(move || {
+				let start = DaemonStart::Restart(Restart::Restored);
+				Client::await_daemon(&socket, "", start, Attach::Fresh)
+			})
 			.expect("spawn")
 	});
 	stencil_thread::Builder::new("test-daemon", stencil_thread::Qos::User)
