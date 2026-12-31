@@ -276,6 +276,10 @@ versions (`src/changelog.rs`).
 - Picking a font in Settings lists every family you have instead of the first 40, and says you can type a name to filter
 - With one browser page focused, ⌘T now opens a browser tab instead of a Tern tab on Mac; Ctrl+T opens a browser tab on Windows and Linux
 
+#### Tabs
+
+- Your account picture now sits at the far right of the tab bar, after Inbox
+
 ### Fixed
 
 - Connections to remote hosts stayed on the relay when one side used IPv6 or sat behind a strict router, or the computer had just woken or changed networks
