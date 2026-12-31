@@ -336,7 +336,9 @@ pub enum HostRequest {
 	HidePointer,
 	/// The app committed the focused field's composition itself
 	/// ([`Document::commit_composition`]): the input method drops its own,
-	/// committing nothing, and composes afresh from the next key.
+	/// committing nothing, and composes afresh from the next key. Also sent
+	/// by [`Document::restart_input_method`], maybe with no composition under
+	/// way: the input method still forgets the text it typed.
 	EndComposition,
 	/// Start the drag out of the window requested with
 	/// [`Document::start_drag`] (hosts that drag nothing out of the window

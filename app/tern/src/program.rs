@@ -354,12 +354,12 @@ impl Program {
 		let reported = || {
 			pane.with_screen_summary(|s| {
 				s.status_app
-					.is_some_and(|app| Self::named(&app.to_lowercase()).is_agent())
+					.is_some_and(|app| Self::named(&app.to_lowercase()).is_agent_cli())
 			})
 		};
 		match pane.front_program() {
 			Some(Self::Ssh | Self::Tmux | Self::Other) => reported(),
-			Some(front) => front.is_agent(),
+			Some(front) => front.is_agent_cli(),
 			None => {
 				reported()
 					|| pane
@@ -404,24 +404,7 @@ impl Program {
 	fn runs_agent(line: &str) -> bool {
 		let words = words(line);
 		display_command(words.iter().map(String::as_str))
-			.is_some_and(|name| Self::named(&base(name).to_lowercase()).is_agent())
-	}
-
-	/// A coding agent.
-	const fn is_agent(self) -> bool {
-		matches!(
-			self,
-			Self::Claude
-				| Self::Codex
-				| Self::Omp
-				| Self::Hermes
-				| Self::Gemini
-				| Self::Copilot
-				| Self::CursorAgent
-				| Self::Opencode
-				| Self::Antigravity
-				| Self::Agent
-		)
+			.is_some_and(|name| Self::named(&base(name).to_lowercase()).is_agent_cli())
 	}
 
 	/// Its full-color app icon (`tile-*`): an app's own, else its family's;
@@ -1017,7 +1000,7 @@ mod tests {
 			("node", &["node", "server.js", "claude"]),
 			("ssh", &["ssh", "claude"]),
 		] {
-			assert!(!front(name, argv).is_agent(), "{argv:?}");
+			assert!(!front(name, argv).is_agent_cli(), "{argv:?}");
 		}
 	}
 

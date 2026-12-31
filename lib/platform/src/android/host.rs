@@ -347,13 +347,12 @@ impl Host {
 
 	/// Drops the composition the keyboard holds, committing nothing: the
 	/// app committed it itself. The input connection starts again, the old
-	/// one's composition going nowhere.
+	/// one's composition going nowhere. So does the text it committed letter
+	/// by letter, without a composition: a correction would replace whatever
+	/// is before the cursor now.
 	pub fn end_composition(&mut self) {
-		// A focus change already replaced the old input connection.
-		if self.state.ime.composing.get() {
-			self.state.ime.restart();
-			self.state.sync_keyboard(false);
-		}
+		self.state.ime.restart();
+		self.state.sync_keyboard(false);
 	}
 
 	/// Keeps system-bar icons legible over the document's background.
