@@ -30,6 +30,8 @@ versions (`src/changelog.rs`).
 #### Carly
 
 - Her voice follows your preferences in `USER.md`, talks about one task at a time, and passes on your yes or no instead of answering for you
+- On Android, scrolling and dragging follow your finger more closely
+- Sessions in the phone drawer keep their order; opening a tab no longer moves its session to the top
 
 #### omp & agent chats
 
