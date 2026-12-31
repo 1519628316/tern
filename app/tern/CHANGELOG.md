@@ -17,6 +17,10 @@ versions (`src/changelog.rs`).
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 
+#### Windows
+
+- Processes shows native Windows application icons for running local executables
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
