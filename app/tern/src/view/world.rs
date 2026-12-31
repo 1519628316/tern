@@ -2032,7 +2032,7 @@ pub fn boot(args: &[String], mode: Mode) -> Result<Tern, String> {
 	let mut app = if headless {
 		Tern::new(session)
 	} else {
-		Tern::new_for_window(session, boot_installed)
+		Tern::unrendered(session, boot_installed)
 	};
 	// The view built: the kit, its fonts and the plugins loaded.
 	stencil_window::perf::launch_mark("ui");

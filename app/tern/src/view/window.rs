@@ -2140,9 +2140,6 @@ impl Doc for Tern {
 		super::csd::set_tablet_posture(self, host.tablet_posture());
 		#[cfg(desktop)]
 		self.ui.set_state(self.ui.root(), VimPuts::default());
-		if self.pending_initial_render {
-			self.render();
-		}
 		if self.is_quick() {
 			// No controls at all: the app's chrome, which draws none here.
 			stencil_kit::chrome::controls::WindowControls::request(host, false);
@@ -2215,7 +2212,8 @@ impl Doc for Tern {
 	/// (`Tern::apply_theme`).
 	fn preferences(&mut self, system: Preferences) -> Preferences {
 		let changed = (self.dark, self.system_motion) != (system.dark, system.reduce_motion);
-		if changed || self.pending_initial_render {
+		// Every window asks once as it attaches: the first render of a launch's.
+		if changed || self.unrendered {
 			self.dark = system.dark;
 			self.system_motion = system.reduce_motion;
 			self.render();
@@ -2438,9 +2436,6 @@ impl Doc for Tern {
 
 	fn tick(&mut self, now_ms: f64) -> bool {
 		let _span = tracing::trace_span!("view_tick").entered();
-		if self.pending_initial_render {
-			self.render();
-		}
 		let waiting_for_interactive = maybe_run_post_interactive(self);
 		#[cfg(native)]
 		poll_changelog(self);
@@ -3746,21 +3741,14 @@ mod tests {
 
 	#[cfg(native)]
 	#[test]
-	fn window_boot_skips_pre_window_render_until_first_preferences() {
+	fn a_launch_opens_in_the_system_appearance_at_once() {
 		for dark in [false, true] {
-			let mut app = Tern::new_for_window(
-				Session::new(Settings::default(), std::env::temp_dir(), true),
-				None,
-			);
-			assert!(app.pending_initial_render, "new_for_window must defer initial render");
-			assert!(app.tint.is_none(), "no pre-window render should tint before preferences");
-
+			let session = Session::new(Settings::default(), std::env::temp_dir(), true);
+			let mut app = Tern::unrendered(session, None);
 			let applied = Doc::preferences(&mut app, Preferences { dark, ..Preferences::default() });
-			let expected_theme = if dark { Theme::Dark } else { Theme::Light };
-			assert!(!app.pending_initial_render, "first preferences call must perform initial render");
-			assert!(app.tint.is_some());
-			assert_eq!(app.dark, dark);
-			assert_eq!(app.theme, expected_theme);
+			// Not behind the cross-fade of a later change of appearance.
+			assert_eq!(app.theme, if dark { Theme::Dark } else { Theme::Light });
+			assert!(app.tint.is_some(), "rendered");
 			assert_eq!(applied.dark, dark);
 			assert_eq!(app.ui.preferences().dark, dark);
 		}
