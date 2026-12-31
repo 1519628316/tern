@@ -142,6 +142,9 @@ impl App {
 				{
 					self.observe_launch(&note.session_id, call, now);
 				}
+				if effect == transcript::Effect::Config {
+					self.save_told_selection(&note.session_id);
+				}
 				if effect == transcript::Effect::Title
 					&& let Some(title) = self.transcript.session.title.clone()
 				{

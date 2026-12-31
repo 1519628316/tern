@@ -10,11 +10,13 @@ use std::{
 
 use flume::{Receiver, Sender};
 use rusqlite::{Connection, OpenFlags};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use stencil_acp::{acp, registry};
+use stencil_encoding::hex;
 use stencil_hash::HashMap;
 use stencil_thread::{Builder, Qos, Wake};
 
-use crate::model::ToolStatus;
+use crate::{config::select_of, model::ToolStatus};
 
 pub(crate) mod quota;
 mod steps;
@@ -41,6 +43,49 @@ pub(crate) fn default_model(home: &Path) -> Option<String> {
 	let settings: Settings = serde_json::from_slice(&bytes).ok()?;
 	let model = settings.model.trim();
 	(!model.is_empty()).then(|| model.to_owned())
+}
+
+/// `agy` can reopen a chat on its defaults. Remember only its model and
+/// thinking level, never an approval mode or other agent configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Selection {
+	pub(crate) model:  acp::SessionConfigValueId,
+	pub(crate) effort: Option<acp::SessionConfigValueId>,
+}
+
+impl Selection {
+	pub(crate) fn current(config: &[acp::SessionConfigOption]) -> Option<Self> {
+		use acp::SessionConfigOptionCategory::{Model, ThoughtLevel};
+		let value = |category| select_of(config, &category).map(|(_, s)| s.current_value.clone());
+		Some(Self { model: value(Model)?, effort: value(ThoughtLevel) })
+	}
+
+	/// Encode the opaque session id so it stays one file even on Windows.
+	fn path(state: &Path, id: &acp::SessionId) -> PathBuf {
+		let name = hex::encode(id.0.as_bytes());
+		state.join("agy").join(format!("{name}.json"))
+	}
+
+	pub(crate) fn load(state: &Path, id: &acp::SessionId) -> Option<Self> {
+		let bytes = std::fs::read(Self::path(state, id)).ok()?;
+		serde_json::from_slice(&bytes).ok()
+	}
+
+	pub(crate) fn save(&self, state: &Path, id: &acp::SessionId) {
+		let path = Self::path(state, id);
+		let bytes = serde_json::to_vec(self).expect("model and effort ids are strings");
+		if let Err(error) = registry::write_atomic(&path, &bytes) {
+			tracing::warn!(%error, "cannot save the Antigravity chat's model and thinking level");
+		}
+	}
+
+	pub(crate) fn remove(state: &Path, id: &acp::SessionId) {
+		if let Err(error) = std::fs::remove_file(Self::path(state, id))
+			&& error.kind() != io::ErrorKind::NotFound
+		{
+			tracing::warn!(%error, "cannot remove the Antigravity chat's saved model");
+		}
+	}
 }
 
 /// One batch of new records and the child's current state (`Pending` if

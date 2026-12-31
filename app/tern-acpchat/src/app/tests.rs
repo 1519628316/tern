@@ -39,6 +39,7 @@ use crate::{
 };
 
 mod news;
+mod selection;
 
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
@@ -1063,6 +1064,8 @@ impl Chat {
 			.expect("the surface");
 		let mut ui = Ui { tern, sf, focus: None };
 		let mut app = App::new(launch, Options::new().record(None), &mut ui);
+		// Not whatever Antigravity settings this machine has.
+		app.home = None;
 		let mut command = Command::new(std::env::current_exe().expect("this test binary"));
 		command
 			.args(["--exact", "app::tests::silent_agent_main", "--nocapture"])
@@ -2143,7 +2146,7 @@ fn rewinding_an_antigravity_chat_forks_it_after_the_answer_before_the_prompt() {
 fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	let mut agy = Chat::agy();
 	agy.app.session.legacy = legacy::Models::from_response(&agy_session());
-	agy.app.apply_model("Gemini 4 Neon (XHigh)");
+	agy.app.apply_model("Gemini 4 Neon (XHigh)", None);
 	assert_eq!(agy.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
 	// Grok lists `grok-4` as `Grok 4`: `grok/4` names neither.
 	let mut grok = Chat::agy();
@@ -2151,7 +2154,7 @@ fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	grok.app.session.legacy = legacy::Models::from_response(&json!({"sessionId": "s1", "models": {
 		"currentModelId": "grok-3", "availableModels": [
 			{"modelId": "grok-3", "name": "Grok 3"}, {"modelId": "grok-4", "name": "Grok 4"}]}}));
-	grok.app.apply_model("grok/4");
+	grok.app.apply_model("grok/4", None);
 	assert!(grok.app.requests.ids(|_| true).is_empty(), "no model change");
 	let warned = grok.app.transcript.items().iter().any(|item| {
 		matches!(&item.entry, Entry::Notice { tone: Tone::Warning, text, .. } if text.contains("grok/4"))

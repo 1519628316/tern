@@ -14,7 +14,10 @@
 //! Windows) wakes the loop the same way and quits it as the user would
 //! ([`stencil_os::hangup`]): `session/close`, then the agent stopped.
 
-use std::time::{Duration, Instant};
+use std::{
+	path::PathBuf,
+	time::{Duration, Instant},
+};
 
 use flume::Receiver;
 use serde::Serialize;
@@ -241,6 +244,8 @@ impl Ui {
 struct App {
 	/// How the chat was launched.
 	launch:       Launch,
+	/// The user's home folder, where Antigravity keeps its settings.
+	home:         Option<PathBuf>,
 	/// The TSP connection's settings and waker.
 	tsp:          Tsp,
 	/// The agent: its install, its process and what it said about itself.
@@ -562,6 +567,7 @@ impl App {
 			screen: Screen { main: Main::new(), child: None, logo, dirty: true },
 			news: News::new(&launch.tern_version),
 			leave: Leave::default(),
+			home: std::env::home_dir().filter(|home| home.is_absolute()),
 			launch,
 		}
 	}
