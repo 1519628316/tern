@@ -45,6 +45,10 @@ versions (`src/changelog.rs`).
 - Diagrams with a very large grid could hang Tern or run it out of memory
 - Interrupting an animated terminal image frame upload with a new image upload no longer freezes the pane in an animation loop
 - Opening a PDF with a malformed fax-compressed image could crash Tern or run out of memory
+- The + and drag grip beside rendered Markdown blocks could sit too high or too low at non-default text sizes
+- The Laravel version prompt reads the installed framework version without running project code, and prompt segments skip special files
+- Toggling, resizing or moving the Files sidebar, side tab bar, widget bar, Agent Inspector or parked pile in one window changed every other window; each window now keeps its own, also after a relaunch
+- On a shared computer, another user could run code in your account when you opened a binary with IDA, Ghidra or Binary Ninja
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
