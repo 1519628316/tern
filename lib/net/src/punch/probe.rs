@@ -881,8 +881,9 @@ mod tests {
 		let probes = Probes::new(&tag);
 		let wrong = Probes::new(&attempt_tag("wrong-tag", Method::UdpPunch));
 		let inbox = host.demux.register(tag);
-		let deadline =
-			Instant::now() + UNVOUCHED_INTERVAL * u32::from(UNVOUCHED_PINGS) + Duration::from_millis(600);
+		let deadline = Instant::now()
+			+ UNVOUCHED_INTERVAL * u32::from(UNVOUCHED_PINGS)
+			+ Duration::from_millis(600);
 		let (done_tx, mut done_rx) = tokio::sync::oneshot::channel();
 		let collector = tokio::spawn(async move {
 			let mut got = Vec::new();
@@ -923,7 +924,8 @@ mod tests {
 	async fn punch_shared_promotes_unvouched_target_after_tagged_probe() {
 		let (host, client) = (node(), node());
 		let tag = attempt_tag("unvouched-promote", Method::UdpPunch);
-		let (host_inbox, client_inbox) = (host.demux.register(tag.clone()), client.demux.register(tag));
+		let (host_inbox, client_inbox) =
+			(host.demux.register(tag.clone()), client.demux.register(tag));
 		let deadline = Instant::now() + WAIT;
 		let (to_client, to_host) = tokio::join!(
 			punch_shared(

@@ -24,10 +24,8 @@ const STUN_SERVERS: [(&str, u16); 4] = [
 	("global.stun.twilio.com", 3478),
 	("stun.nextcloud.com", 443),
 ];
-const FALLBACK_STUN_SERVERS: [(&str, u16); 2] = [
-	("stun.miwifi.com", 3478),
-	("stun.chat.bilibili.com", 3478),
-];
+const FALLBACK_STUN_SERVERS: [(&str, u16); 2] =
+	[("stun.miwifi.com", 3478), ("stun.chat.bilibili.com", 3478)];
 const STUN_TIMEOUT: Duration = Duration::from_millis(1500);
 const STUN_GRACE: Duration = Duration::from_millis(200);
 const RETRY_INTERVAL: Duration = Duration::from_millis(300);
@@ -517,7 +515,9 @@ mod tests {
 				crate::live::bind_udp(SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0))).ok()?;
 			let (mux, udp) = Mux::new(socket, None, None).unwrap();
 			let a = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-			let b = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await.unwrap();
+			let b = UdpSocket::bind((std::net::Ipv6Addr::LOCALHOST, 0))
+				.await
+				.unwrap();
 			Some((mux, udp, a, b))
 		}
 	}
@@ -544,7 +544,10 @@ mod tests {
 			assert!(stun::is_stun(&buf[..len]));
 			let txn = buf[8..20].try_into().unwrap();
 			tokio::time::sleep(Duration::from_millis(50)).await;
-			late.send_to(&stun::response(txn, third), from).await.unwrap();
+			late
+				.send_to(&stun::response(txn, third), from)
+				.await
+				.unwrap();
 		};
 		let started = Instant::now();
 		let mut buf = [0; 2048];

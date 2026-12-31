@@ -23,7 +23,7 @@ use std::{
 use parking_lot::{Mutex, RwLock};
 use stencil_encoding::hex;
 use tokio::{
-	sync::{OwnedSemaphorePermit, Semaphore, broadcast::error::RecvError, watch},
+	sync::{Notify, OwnedSemaphorePermit, Semaphore, broadcast::error::RecvError, watch},
 	task::{AbortHandle, JoinSet},
 	time::{Instant, sleep, sleep_until, timeout_at},
 };
@@ -58,10 +58,23 @@ const ATTEMPT: usize = 16;
 const HEADER: usize = 1 + ATTEMPT;
 /// How long STUN servers have to answer.
 const STUN_TIMEOUT: Duration = Duration::from_millis(1500);
-/// How often the NAT mapping is kept warm.
+/// How often the NAT mapping is kept warm and local interfaces are checked.
 const KEEPALIVE: Duration = Duration::from_secs(15);
-/// Keepalives between two discoveries: one every five minutes.
-const KEEPALIVES: u32 = 20;
+/// Normal interval between two STUN discoveries: five minutes.
+const DISCOVER_INTERVAL: Duration = Duration::from_secs(300);
+/// Retry delays after consecutive STUN rounds without answers before
+/// falling back to [`DISCOVER_INTERVAL`].
+const DISCOVER_BACKOFF: [Duration; 6] = [
+	Duration::from_secs(1),
+	Duration::from_secs(2),
+	Duration::from_secs(5),
+	Duration::from_secs(15),
+	Duration::from_secs(30),
+	Duration::from_secs(60),
+];
+/// Minimum time between two discovery rounds when [`Puncher::refresh`] is
+/// called repeatedly.
+const REFRESH_FLOOR: Duration = Duration::from_secs(1);
 /// How often a router mapping is renewed at most.
 const RENEW: Duration = Duration::from_secs(450);
 /// How often a router mapping is renewed at least.
@@ -190,6 +203,8 @@ pub fn bind(
 		serving,
 		host: RwLock::new(host),
 		ready: watch::channel(false).0,
+		refresh: watch::channel(0).0,
+		map_wake: Notify::new(),
 		extra,
 		direct: direct.clone(),
 		pending: Mutex::default(),
@@ -354,6 +369,13 @@ impl Puncher {
 		*self.shared.filter.write() = filter;
 	}
 
+	/// Asks discovery and router mapping to run again soon (after a wake or
+	/// network change), coalescing repeated calls.
+	pub fn refresh(&self) {
+		self.shared.refresh.send_modify(|n| *n = n.wrapping_add(1));
+		self.shared.map_wake.notify_one();
+	}
+
 	/// Stops discovery, router mapping and answering knocks.
 	pub fn stop(&self) {
 		self.tasks.abort();
@@ -398,6 +420,10 @@ struct Shared {
 	host:            RwLock<HostInfo>,
 	/// Whether the first discovery is done.
 	ready:           watch::Sender<bool>,
+	/// Generation bumped by [`Puncher::refresh`] to wake discovery.
+	refresh:         watch::Sender<u64>,
+	/// Wakes router mapping on a refresh or gateway/LAN change.
+	map_wake:        Notify,
 	/// External addresses for [`Direct`]'s candidates.
 	extra:           Arc<RwLock<Vec<SocketAddr>>>,
 	/// Direct-path coordinator notified when external candidates change.
@@ -578,68 +604,144 @@ enum Lost {
 }
 
 impl Shared {
-	/// Discovers this host's addresses now and every five minutes, keeping
-	/// the NAT mapping warm in between.
+	/// Discovers this host's addresses now and every five minutes (or
+	/// sooner on failure, interface change, or [`Puncher::refresh`]),
+	/// keeping the NAT mapping warm in between.
 	async fn discover(&self) {
+		let mut refresh = self.refresh.subscribe();
+		let mut servers: Vec<SocketAddr> = Vec::new();
+		let mut failures: usize = 0;
 		loop {
-			let mut info = discover::local_host_info();
-			let custom = self.config.stun_servers.as_deref();
-			let sightings = discover::reflect_default(&self.udp, custom, STUN_TIMEOUT).await;
-			(info.public_v4, info.reflexive_v4, info.nat) =
-				discover::classify_nat(info.local_v4, &sightings);
-			if let Some(nat) = self.config.force_nat {
-				info.nat = nat;
+			let _ = *refresh.borrow_and_update();
+			let local_before = discover::local_host_info();
+			let previous = self.host.read().clone();
+			if !same_network(&previous, &local_before) {
+				let (cleared, _) =
+					merge_discovery(&previous, local_before.clone(), &[], self.config.force_nat);
+				self.set_host(cleared);
+				failures = 0;
+				servers.clear();
 			}
+
+			let custom = self.config.stun_servers.as_deref();
+			let mut sightings = discover::reflect_default(&self.udp, custom, STUN_TIMEOUT).await;
+			let local = discover::local_host_info();
+			// The network changed under the round: its answers may name an
+			// address of the old one, so it counts as unanswered.
+			if !same_network(&local_before, &local) {
+				sightings.clear();
+			}
+			let last_local = LocalInterfaces::of(&local);
+			let previous = self.host.read().clone();
+			let network_changed = !same_network(&previous, &local);
+			let (info, answered) =
+				merge_discovery(&previous, local, &sightings, self.config.force_nat);
 			self.set_host(info);
-			self.ready.send_replace(true);
-			let servers: Vec<SocketAddr> = sightings.into_iter().map(|(server, _)| server).collect();
-			for _ in 0..KEEPALIVES {
-				sleep(KEEPALIVE).await;
-				discover::send_keepalive(&self.udp, &servers).await;
+			self
+				.ready
+				.send_if_modified(|ready| !std::mem::replace(ready, true));
+
+			if answered {
+				failures = 0;
+				servers = sightings.into_iter().map(|(server, _)| server).collect();
+			} else if network_changed {
+				failures = 1;
+				servers.clear();
+			} else {
+				failures = failures.saturating_add(1);
+			}
+
+			let now = Instant::now();
+			let earliest = now + REFRESH_FLOOR;
+			let next_round = now + discover_delay(failures);
+			let mut next_keepalive = now + KEEPALIVE;
+			loop {
+				let step = next_round.min(next_keepalive);
+				tokio::select! {
+					() = sleep_until(step) => {
+						if step >= next_round {
+							break;
+						}
+						let current = discover::local_host_info();
+						if LocalInterfaces::of(&current) != last_local {
+							failures = 0;
+							break;
+						}
+						discover::send_keepalive(&self.udp, &servers).await;
+						next_keepalive = Instant::now() + KEEPALIVE;
+					},
+					changed = refresh.changed() => {
+						if changed.is_err() {
+							return;
+						}
+						failures = 0;
+						if Instant::now() < earliest {
+							sleep_until(earliest).await;
+						}
+						break;
+					},
+				}
 			}
 		}
 	}
 
 	/// Keeps a router mapping for the socket, renewing it and mapping
-	/// afresh when renewal fails.
+	/// afresh when renewal fails or the gateway or LAN address changes.
 	async fn keep_mapped(&self) {
 		let mut mapping: Option<Mapping> = None;
+		let mut mapped_router = (None, None);
 		loop {
-			let renewed = if let Some(mapping) = mapping.as_mut() {
-				mapping.renew().await.is_ok()
+			let router = router_of(&discover::local_host_info());
+			let renewed = if let Some(active) = mapping.as_mut()
+				&& router == mapped_router
+			{
+				active.renew().await.is_ok()
 			} else {
 				false
 			};
 			if !renewed {
-				// Deleted before mapping again, so its cleanup cannot remove
-				// the new mapping.
+				// Deleted before mapping again on the same router, so its
+				// cleanup cannot remove the new mapping; on a different
+				// router drop it for best-effort cleanup without blocking
+				// on the old gateway.
 				if let Some(stale) = mapping.take() {
-					let _ = stale.delete().await;
+					if router == mapped_router {
+						let _ = stale.delete().await;
+					} else {
+						self.set_mapped(None);
+					}
 				}
-				let (gateway, lan) = {
-					let host = self.host.read();
-					(host.gateway, host.lan.or(host.local_v4))
-				};
-				if let (Some(gateway), Some(lan)) = (gateway, lan) {
+				mapped_router = router;
+				if let (Some(gateway), Some(lan)) = router {
 					let port = self.udp.local_addr().port();
 					mapping = portmap::map_any(gateway, lan, port).await.ok();
 				}
 			}
 			self.set_mapped(mapping.as_ref());
-			sleep(
-				mapping
+			let renew_at = Instant::now()
+				+ mapping
 					.as_ref()
-					.map_or(RENEW, |mapping| renew_after(mapping.lifetime)),
-			)
-			.await;
+					.map_or(RENEW, |mapping| renew_after(mapping.lifetime));
+			loop {
+				tokio::select! {
+					() = sleep_until(renew_at) => break,
+					() = self.map_wake.notified() => {
+						if router_of(&discover::local_host_info()) != mapped_router {
+							break;
+						}
+					},
+				}
+			}
 		}
 	}
 
-	/// Takes a fresh discovery, keeping the router mapping.
+	/// Takes a fresh discovery, keeping the router mapping while the
+	/// gateway and LAN address are unchanged.
 	fn set_host(&self, mut info: HostInfo) {
-		let changed = {
+		let (changed, router_changed) = {
 			let mut host = self.host.write();
-			info.mapped = host.mapped;
+			let router_changed = router_of(&host) != router_of(&info);
+			info.mapped = if router_changed { None } else { host.mapped };
 			let old_local = (host.lan, host.local_v4, host.ipv6);
 			let new_local = (info.lan, info.local_v4, info.ipv6);
 			*host = info;
@@ -647,8 +749,11 @@ impl Shared {
 			let mut extra = self.extra.write();
 			let extra_changed = *extra != next_extra;
 			*extra = next_extra;
-			extra_changed || new_local != old_local
+			(extra_changed || new_local != old_local, router_changed)
 		};
+		if router_changed {
+			self.map_wake.notify_one();
+		}
 		if changed {
 			self.direct.notify_candidates_changed();
 		}
@@ -1458,6 +1563,89 @@ fn external(host: &HostInfo) -> Vec<SocketAddr> {
 	out
 }
 
+/// The interface-derived fields of a [`HostInfo`], used to spot a change
+/// between keepalives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LocalInterfaces {
+	/// A private IPv4 address for LAN connections.
+	lan:      Option<Ipv4Addr>,
+	/// The outbound IPv4 interface address.
+	local_v4: Option<Ipv4Addr>,
+	/// A routable local IPv6 address.
+	ipv6:     Option<Ipv6Addr>,
+	/// The IPv4 default gateway.
+	gateway:  Option<Ipv4Addr>,
+}
+
+impl LocalInterfaces {
+	/// Extracts the interface-derived fields from `host`.
+	const fn of(host: &HostInfo) -> Self {
+		Self {
+			lan:      host.lan,
+			local_v4: host.local_v4,
+			ipv6:     host.ipv6,
+			gateway:  host.gateway,
+		}
+	}
+}
+
+/// Whether two host snapshots belong to the same IPv4 network.
+fn same_network(a: &HostInfo, b: &HostInfo) -> bool {
+	a.local_v4 == b.local_v4 && a.gateway == b.gateway
+}
+
+/// The gateway and LAN address a router mapping belongs to.
+fn router_of(host: &HostInfo) -> (Option<Ipv4Addr>, Option<Ipv4Addr>) {
+	(host.gateway, host.lan.or(host.local_v4))
+}
+
+/// Delay before the next discovery round after `failures` consecutive
+/// rounds without STUN answers (`0` means the last round answered).
+fn discover_delay(failures: usize) -> Duration {
+	let Some(index) = failures.checked_sub(1) else {
+		return DISCOVER_INTERVAL;
+	};
+	DISCOVER_BACKOFF
+		.get(index)
+		.copied()
+		.unwrap_or(DISCOVER_INTERVAL)
+}
+
+/// Merges a fresh local-interface snapshot and STUN sightings with the
+/// previous discovery, returning the updated host info and whether STUN
+/// answered.
+///
+/// LAN and IPv6 addresses always follow `local`. When STUN did not answer,
+/// the previous public address, reflexive address and NAT kind are kept
+/// only while the IPv4 network (`local_v4` and `gateway`) is unchanged. So
+/// is the kind when too few servers answered to tell it and the public
+/// address is the same.
+fn merge_discovery(
+	previous: &HostInfo,
+	mut local: HostInfo,
+	sightings: &[(SocketAddr, SocketAddr)],
+	force_nat: Option<Nat>,
+) -> (HostInfo, bool) {
+	let (public_v4, reflexive_v4, nat) = discover::classify_nat(local.local_v4, sightings);
+	let answered = public_v4.is_some() || reflexive_v4.is_some();
+	if answered {
+		local.public_v4 = public_v4;
+		local.reflexive_v4 = reflexive_v4;
+		let known =
+			nat == Nat::Unknown && previous.public_v4 == public_v4 && same_network(previous, &local);
+		local.nat = force_nat.unwrap_or(if known { previous.nat } else { nat });
+	} else if same_network(previous, &local) {
+		local.public_v4 = previous.public_v4;
+		local.reflexive_v4 = previous.reflexive_v4;
+		local.nat = force_nat.unwrap_or(previous.nat);
+	} else {
+		local.public_v4 = None;
+		local.reflexive_v4 = None;
+		local.nat = force_nat.unwrap_or(Nat::Unknown);
+	}
+	(local, answered)
+}
+
 /// When a mapping granted for `lifetime` is renewed (zero: permanent).
 fn renew_after(lifetime: Duration) -> Duration {
 	if lifetime.is_zero() {
@@ -1658,11 +1846,13 @@ fn reach_offered(
 ) -> Result<Vec<Target>, &'static str> {
 	let ours_v4 = ours.public_v4();
 	let theirs_v4 = public_seen(theirs, vouch);
-	let reflexive = theirs.reflexive.and_then(|addr| match seen_at(addr.ip(), vouch) {
-		Claim::Vouched => Some(Target::Vouched(addr)),
-		Claim::Unvouched => Some(Target::Unvouched(addr)),
-		Claim::Refused => None,
-	});
+	let reflexive = theirs
+		.reflexive
+		.and_then(|addr| match seen_at(addr.ip(), vouch) {
+			Claim::Vouched => Some(Target::Vouched(addr)),
+			Claim::Unvouched => Some(Target::Unvouched(addr)),
+			Claim::Refused => None,
+		});
 	let no_reflexive = "the peer offers no public address";
 	match method {
 		Method::Lan => match (ours_v4, theirs_v4) {
@@ -1948,20 +2138,16 @@ mod tests {
 	#[test]
 	fn client_plans_udp_punch_and_hairpin_when_host_relays_over_ipv6() {
 		let client = offer(Nat::Easy, "198.51.100.1:5000");
-		let host = Offer {
-			lan: vec![addr("192.168.1.20:4000")],
-			..offer(Nat::Easy, "203.0.113.7:6000")
-		};
+		let host =
+			Offer { lan: vec![addr("192.168.1.20:4000")], ..offer(Nat::Easy, "203.0.113.7:6000") };
 		let host_v6 = Vouch::Key("2001:db8::1".parse().unwrap());
 		let planned = plan(&client, &host, host_v6);
 		assert_eq!(planned.punch, [(addr("203.0.113.7:6000"), Method::UdpPunch)]);
 
 		// Same NAT behind an IPv6 relay link: compares offered public IPv4s
 		// and plans LAN + hairpin.
-		let same_nat = Offer {
-			lan: vec![addr("192.168.1.20:4000")],
-			..offer(Nat::Easy, "198.51.100.1:6000")
-		};
+		let same_nat =
+			Offer { lan: vec![addr("192.168.1.20:4000")], ..offer(Nat::Easy, "198.51.100.1:6000") };
 		let planned = plan(&client, &same_nat, host_v6);
 		assert_eq!(planned.punch, [
 			(addr("192.168.1.20:4000"), Method::Lan),
@@ -1990,10 +2176,8 @@ mod tests {
 	#[test]
 	fn host_budgets_cross_family_claims_and_refuses_unvouched_port_guess() {
 		let host = offer(Nat::Easy, "198.51.100.1:5000");
-		let client = Offer {
-			lan: vec![addr("192.168.1.20:4000")],
-			..offer(Nat::Easy, "203.0.113.7:6000")
-		};
+		let client =
+			Offer { lan: vec![addr("192.168.1.20:4000")], ..offer(Nat::Easy, "203.0.113.7:6000") };
 		let client_v6 = Vouch::Relay("2001:db8::2".parse().unwrap());
 		// Different offered public IPv4s: skips LAN, budgets reflexive IPv4.
 		assert_eq!(knock_targets(&host, &client, client_v6), [Target::Unvouched(addr(
@@ -2009,10 +2193,8 @@ mod tests {
 
 		// Same NAT over IPv6 relay: compares offered public IPv4s for LAN and
 		// budgets the hairpin target.
-		let neighbour = Offer {
-			lan: vec![addr("192.168.1.20:4000")],
-			..offer(Nat::Easy, "198.51.100.1:6000")
-		};
+		let neighbour =
+			Offer { lan: vec![addr("192.168.1.20:4000")], ..offer(Nat::Easy, "198.51.100.1:6000") };
 		assert_eq!(knock_targets(&host, &neighbour, client_v6), [
 			Target::Vouched(addr("192.168.1.20:4000")),
 			Target::Unvouched(addr("198.51.100.1:6000")),
@@ -2082,7 +2264,8 @@ mod tests {
 		assert!(port_guess(&unknown_no_addr, &hard, seen_hard).is_none());
 		assert!(port_guess(&hard, &unknown_no_addr, seen_unknown).is_none());
 
-		// Two Unknown ends punch when reflexive addresses exist, without guessing.
+		// Two Unknown ends punch when reflexive addresses exist, without
+		// guessing.
 		let plan_two_unknown = plan(&unknown, &other_unknown, seen_hard);
 		assert_eq!(plan_two_unknown.punch, [(addr("203.0.113.7:6000"), Method::UdpPunch)]);
 		assert!(plan_two_unknown.guess.is_none());
@@ -2146,5 +2329,304 @@ mod tests {
 		let _ = *rx.borrow_and_update();
 		bound.punch.shared.set_router_mapping(Some(mapped));
 		assert!(!rx.has_changed().expect("watch open"));
+	}
+
+	#[test]
+	fn merge_discovery_keeps_or_drops_reflexive_by_network() {
+		let previous = HostInfo {
+			lan:          Some(Ipv4Addr::new(192, 168, 1, 10)),
+			local_v4:     Some(Ipv4Addr::new(192, 168, 1, 10)),
+			gateway:      Some(Ipv4Addr::new(192, 168, 1, 1)),
+			ipv6:         Some("2001:db8::1".parse().unwrap()),
+			public_v4:    Some(Ipv4Addr::new(198, 51, 100, 1)),
+			reflexive_v4: Some(addr("198.51.100.1:5000")),
+			nat:          Nat::Easy,
+			mapped:       None,
+		};
+
+		// Failed round on the same network keeps public/reflexive/NAT while
+		// taking fresh LAN and IPv6 addresses.
+		let same_net = HostInfo {
+			lan: Some(Ipv4Addr::new(192, 168, 1, 11)),
+			local_v4: previous.local_v4,
+			gateway: previous.gateway,
+			ipv6: Some("2001:db8::2".parse().unwrap()),
+			..HostInfo::default()
+		};
+		let (kept, answered) = merge_discovery(&previous, same_net, &[], None);
+		assert!(!answered);
+		assert_eq!(kept.public_v4, previous.public_v4);
+		assert_eq!(kept.reflexive_v4, previous.reflexive_v4);
+		assert_eq!(kept.nat, Nat::Easy);
+		assert_eq!(kept.lan, Some(Ipv4Addr::new(192, 168, 1, 11)));
+		assert_eq!(kept.ipv6, Some("2001:db8::2".parse().unwrap()));
+
+		// Failed round after local IPv4 changed drops stale external info.
+		let moved_ip = HostInfo {
+			lan: Some(Ipv4Addr::new(10, 0, 0, 5)),
+			local_v4: Some(Ipv4Addr::new(10, 0, 0, 5)),
+			gateway: previous.gateway,
+			ipv6: Some("2001:db8::3".parse().unwrap()),
+			..HostInfo::default()
+		};
+		let (dropped, answered) = merge_discovery(&previous, moved_ip, &[], None);
+		assert!(!answered);
+		assert_eq!(dropped.public_v4, None);
+		assert_eq!(dropped.reflexive_v4, None);
+		assert_eq!(dropped.nat, Nat::Unknown);
+		assert_eq!(dropped.lan, Some(Ipv4Addr::new(10, 0, 0, 5)));
+		assert_eq!(dropped.ipv6, Some("2001:db8::3".parse().unwrap()));
+
+		// Failed round after gateway changed also drops stale external info.
+		let moved_gw = HostInfo {
+			lan: previous.lan,
+			local_v4: previous.local_v4,
+			gateway: Some(Ipv4Addr::new(192, 168, 1, 254)),
+			..HostInfo::default()
+		};
+		let (dropped_gw, answered) = merge_discovery(&previous, moved_gw, &[], Some(Nat::Hard));
+		assert!(!answered);
+		assert_eq!(dropped_gw.public_v4, None);
+		assert_eq!(dropped_gw.reflexive_v4, None);
+		assert_eq!(dropped_gw.nat, Nat::Hard);
+
+		// A fresh STUN answer replaces the previous observation.
+		let fresh_net = HostInfo {
+			local_v4: Some(Ipv4Addr::new(10, 0, 0, 5)),
+			gateway: Some(Ipv4Addr::new(10, 0, 0, 1)),
+			..HostInfo::default()
+		};
+		let one = [(addr("192.0.2.1:3478"), addr("203.0.113.9:6000"))];
+		let two = [one[0], (addr("192.0.2.2:3478"), addr("203.0.113.9:6000"))];
+		let (fresh, answered) = merge_discovery(&previous, fresh_net, &two, None);
+		assert!(answered);
+		assert_eq!(fresh.public_v4, Some(Ipv4Addr::new(203, 0, 113, 9)));
+		assert_eq!(fresh.reflexive_v4, Some(addr("203.0.113.9:6000")));
+		assert_eq!(fresh.nat, Nat::Easy);
+
+		// One answer cannot tell the kind: a known one stays, but only for
+		// the same network and public address.
+		let hard = HostInfo { nat: Nat::Hard, ..fresh.clone() };
+		assert_eq!(merge_discovery(&hard, fresh.clone(), &one, None).0.nat, Nat::Hard);
+		let elsewhere = HostInfo { gateway: Some(Ipv4Addr::new(10, 0, 0, 2)), ..fresh };
+		assert_eq!(merge_discovery(&hard, elsewhere, &one, None).0.nat, Nat::Unknown);
+	}
+
+	#[test]
+	fn discover_delay_backs_off_to_normal_interval() {
+		assert_eq!(discover_delay(0), DISCOVER_INTERVAL);
+		let mut prev = Duration::ZERO;
+		for failures in 1..=DISCOVER_BACKOFF.len() {
+			let delay = discover_delay(failures);
+			assert!(delay > prev && delay < DISCOVER_INTERVAL);
+			prev = delay;
+		}
+		assert_eq!(discover_delay(DISCOVER_BACKOFF.len() + 1), DISCOVER_INTERVAL);
+		assert_eq!(discover_delay(usize::MAX), DISCOVER_INTERVAL);
+	}
+
+	#[tokio::test]
+	async fn set_host_drops_router_mapping_when_router_changes() {
+		let bound = punch::bind(
+			std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("udp"),
+			noq::EndpointConfig::default(),
+			None,
+			None,
+			Candidates::Interfaces,
+			PunchConfig {
+				stun_servers: Some(Vec::new()),
+				portmap: false,
+				..PunchConfig::for_client()
+			},
+		)
+		.expect("bind");
+		let net_a = HostInfo {
+			lan: Some(Ipv4Addr::new(192, 168, 1, 10)),
+			local_v4: Some(Ipv4Addr::new(192, 168, 1, 10)),
+			gateway: Some(Ipv4Addr::new(192, 168, 1, 1)),
+			..HostInfo::default()
+		};
+		bound.punch.shared.set_host(net_a.clone());
+		let mapped = RouterMapping {
+			protocol:    Protocol::Upnp,
+			external:    SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 6), 6000),
+			private_wan: false,
+		};
+		bound.punch.shared.set_router_mapping(Some(mapped));
+
+		// Same router keeps the mapping.
+		let mut same_router = net_a;
+		same_router.ipv6 = Some("2001:db8::9".parse().unwrap());
+		bound.punch.shared.set_host(same_router);
+		assert_eq!(bound.punch.host_info().mapped, Some(mapped));
+
+		// Moving to another gateway drops the stale mapping at once.
+		let mut rx = bound.direct.subscribe_candidates();
+		let _ = *rx.borrow_and_update();
+		let net_b = HostInfo {
+			lan: Some(Ipv4Addr::new(10, 0, 0, 5)),
+			local_v4: Some(Ipv4Addr::new(10, 0, 0, 5)),
+			gateway: Some(Ipv4Addr::new(10, 0, 0, 1)),
+			..HostInfo::default()
+		};
+		bound.punch.shared.set_host(net_b);
+		assert_eq!(bound.punch.host_info().mapped, None);
+		assert!(rx.has_changed().expect("watch open"));
+	}
+
+	/// Spawns a local STUN responder whose reflected address can be swapped
+	/// or silenced (`None`), counting distinct discovery rounds by
+	/// transaction id.
+	async fn fake_stun(
+		reply: Arc<Mutex<Option<SocketAddr>>>,
+		rounds: Arc<std::sync::atomic::AtomicUsize>,
+	) -> (SocketAddr, AbortHandle) {
+		let socket = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
+			.await
+			.expect("fake STUN socket");
+		let at = socket.local_addr().expect("fake STUN addr");
+		let task = tokio::spawn(async move {
+			let mut buf = [0u8; 128];
+			let mut last_txn: Option<[u8; 12]> = None;
+			loop {
+				let Ok((len, from)) = socket.recv_from(&mut buf).await else {
+					break;
+				};
+				if len < 20 || !punch::stun::is_stun(&buf[..len]) {
+					continue;
+				}
+				let txn: [u8; 12] = buf[8..20].try_into().expect("STUN txn");
+				if last_txn != Some(txn) {
+					last_txn = Some(txn);
+					rounds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+				}
+				if let Some(mapped) = *reply.lock() {
+					let _ = socket
+						.send_to(&punch::stun::response(txn, mapped), from)
+						.await;
+				}
+			}
+		});
+		(at, task.abort_handle())
+	}
+
+	#[tokio::test]
+	async fn discover_retries_failed_round_and_keeps_reflexive_on_failure() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		let reply = Arc::new(Mutex::new(None));
+		let rounds = Arc::new(AtomicUsize::new(0));
+		let (stun_addr, stun_task) = fake_stun(Arc::clone(&reply), Arc::clone(&rounds)).await;
+
+		let bound = punch::bind(
+			std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("udp"),
+			noq::EndpointConfig::default(),
+			None,
+			None,
+			Candidates::Interfaces,
+			PunchConfig {
+				stun_servers: Some(vec![stun_addr]),
+				portmap: false,
+				..PunchConfig::for_client()
+			},
+		)
+		.expect("bind");
+
+		// Wait for the initial failed round to complete.
+		let mut ready = bound.punch.shared.ready.subscribe();
+		tokio::time::timeout(Duration::from_secs(5), ready.wait_for(|r| *r))
+			.await
+			.expect("initial round finishes")
+			.expect("watch open");
+		assert_eq!(bound.punch.host_info().reflexive_v4, None);
+
+		// Start answering; the retry backoff picks it up well before 5 min.
+		let first = addr("198.51.100.1:5000");
+		*reply.lock() = Some(first);
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while bound.punch.host_info().reflexive_v4 != Some(first) {
+				sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.expect("failed round retried promptly");
+
+		// Silence STUN again and trigger a refresh: on the same network,
+		// the last good reflexive address is kept and `ready` stays true.
+		let before = rounds.load(Ordering::SeqCst);
+		*reply.lock() = None;
+		bound.punch.refresh();
+		assert!(*ready.borrow());
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while rounds.load(Ordering::SeqCst) <= before {
+				sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.expect("refresh starts a round");
+		// Let that silent round time out and commit its result.
+		sleep(STUN_TIMEOUT + Duration::from_millis(250)).await;
+		assert_eq!(bound.punch.host_info().reflexive_v4, Some(first));
+		assert!(*ready.borrow());
+
+		bound.punch.stop();
+		stun_task.abort();
+	}
+
+	#[tokio::test]
+	async fn refresh_triggers_round_and_coalesces_bursts() {
+		use std::sync::atomic::{AtomicUsize, Ordering};
+
+		let first = addr("198.51.100.1:5000");
+		let second = addr("198.51.100.2:6000");
+		let reply = Arc::new(Mutex::new(Some(first)));
+		let rounds = Arc::new(AtomicUsize::new(0));
+		let (stun_addr, stun_task) = fake_stun(Arc::clone(&reply), Arc::clone(&rounds)).await;
+
+		let bound = punch::bind(
+			std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("udp"),
+			noq::EndpointConfig::default(),
+			None,
+			None,
+			Candidates::Interfaces,
+			PunchConfig {
+				stun_servers: Some(vec![stun_addr]),
+				portmap: false,
+				..PunchConfig::for_client()
+			},
+		)
+		.expect("bind");
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while bound.punch.host_info().reflexive_v4 != Some(first) {
+				sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.expect("initial discovery");
+		assert_eq!(rounds.load(Ordering::SeqCst), 1);
+
+		// A burst of refresh calls coalesces into a single new round after
+		// the refresh floor and never resets `ready`.
+		*reply.lock() = Some(second);
+		let ready = bound.punch.shared.ready.subscribe();
+		for _ in 0..10 {
+			bound.punch.refresh();
+		}
+		assert!(*ready.borrow());
+
+		tokio::time::timeout(Duration::from_secs(5), async {
+			while bound.punch.host_info().reflexive_v4 != Some(second) {
+				sleep(Duration::from_millis(20)).await;
+			}
+		})
+		.await
+		.expect("refresh updated reflexive address");
+		sleep(REFRESH_FLOOR + Duration::from_millis(150)).await;
+		assert_eq!(rounds.load(Ordering::SeqCst), 2);
+		assert!(*ready.borrow());
+
+		bound.punch.stop();
+		stun_task.abort();
 	}
 }
