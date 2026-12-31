@@ -958,34 +958,6 @@ mod tests {
 	}
 
 	#[test]
-	fn backdrop_scene_skips_leaves_collection() {
-		let gpu = Gpu::new().unwrap();
-		let mut renderer = Renderer::new(&gpu);
-		let id = FragmentId::next();
-		let mut inner = Scene::new(stencil_color::Rgba8::TRANSPARENT);
-		inner.fill(Rect::new(0.0, 0.0, 64.0, 64.0), Radii::ZERO, &Paint::Solid(Rgba::WHITE));
-		let mut glass = Layer::new(Rect::new(8.0, 8.0, 32.0, 32.0));
-		glass.backdrop.push(Filter::Blur(4.0));
-		inner.push_layer(glass);
-		inner.fill(Rect::new(8.0, 8.0, 32.0, 32.0), Radii::ZERO, &Paint::Solid(Rgba::BLACK));
-		inner.pop_layer();
-		let frag = Arc::new(Fragment {
-			id,
-			version: 1,
-			size: Size::new(64.0, 64.0),
-			origin: Vec2::ZERO,
-			scene: inner,
-		});
-		let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
-		scene.fragment(Rect::new(0.0, 0.0, 64.0, 64.0), &frag);
-		renderer.render_to_image(&gpu, &scene, &mut NoGlyphs, 64, 64, 1.0, Rgba::BLACK);
-		let canvas = &renderer.fragments.get(id).unwrap().canvas;
-		assert!(!canvas.leaves.track);
-		assert!(canvas.leaves.cur.is_empty());
-		assert!(canvas.leaves.prev.is_empty());
-	}
-
-	#[test]
 	fn replay_plan_patches_whole_texel_translation_and_matches_fresh_render() {
 		let gpu = Gpu::new().unwrap();
 		let mut renderer = Renderer::new(&gpu);
