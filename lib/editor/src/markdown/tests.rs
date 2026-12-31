@@ -574,6 +574,51 @@ fn raw_html_is_text_the_caret_goes_into() {
 	assert_eq!(doc.child(1).text_content(), "<setXtings>");
 }
 
+/// Numbered and bulleted items read down one text column, and numbers of
+/// several digits widen their list instead of leaving its box, also when
+/// typing brings the second digit.
+#[test]
+fn numbered_and_bulleted_lists_share_a_text_column() {
+	let left = |app: &mut App, node| app.ui.rect(node).raw().x;
+	let texts = |app: &mut App| -> Vec<f32> {
+		let items = app.ui.query_all(".mde .li-t").expect("selector");
+		items.into_iter().map(|t| left(app, t)).collect()
+	};
+	let marker = |app: &mut App, item: usize| {
+		let li = app.ui.query_all(".mde ol > li").expect("selector")[item];
+		let marker = app.ui.children(li)[0];
+		left(app, marker)
+	};
+	let list = |app: &mut App| {
+		let ol = app.ui.query_all(".mde ol").expect("selector")[0];
+		left(app, ol)
+	};
+
+	let mut short = app("1. one\n2. two\n\n- one\n- two\n");
+	let columns = texts(&mut short);
+	assert_eq!(columns.len(), 4);
+	assert!(columns.iter().all(|&x| x == columns[0]), "{columns:?}");
+	assert!(marker(&mut short, 0) >= list(&mut short), "a single digit stays in the list");
+
+	for (text, last) in
+		[("9. nine\n10. ten\n", 1), ("99. a\n100. b\n", 1), ("9999. a\n10000. b\n", 1)]
+	{
+		let mut wide = app(text);
+		assert!(marker(&mut wide, last) >= list(&mut wide), "{text:?} leaves its list");
+	}
+
+	let text = "8. eight\n9. nine\n";
+	let mut grown = app(text);
+	let narrow = texts(&mut grown)[0];
+	goto(&mut grown, text.trim_end().len());
+	grown.key(Key::Enter);
+	grown.type_text("ten");
+	frame(&mut grown, 16.0);
+	assert_eq!(grown.text(), "8. eight\n9. nine\n10. ten\n");
+	assert!(texts(&mut grown)[0] > narrow, "the new digit widens the list");
+	assert!(marker(&mut grown, 2) >= list(&mut grown), "10 stays in the list");
+}
+
 #[test]
 fn a_finger_pans_taps_the_caret_and_holds_to_select_a_word() {
 	let finger = Pointer { kind: PointerType::Touch, id: 2, primary: true, ..Pointer::MOUSE };

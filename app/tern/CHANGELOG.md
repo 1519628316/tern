@@ -172,6 +172,7 @@ versions (`src/changelog.rs`).
 - Opening a JSON or JSONL table with different keys on every row could run out of memory
 - Rendering a PDF with complex shading or spot colors could freeze or crash Tern
 - Some PDFs could hang when opened or searched because a page kept including the same drawing inside itself
+- Numbered and bulleted lists line up in rendered Markdown files
 
 #### omp & agent chats
 

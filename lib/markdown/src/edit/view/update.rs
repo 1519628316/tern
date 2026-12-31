@@ -29,7 +29,7 @@ use crate::{
 		model::{Attrs, Fragment, Mark, MarkSet, MarkType, Node, NodeType},
 		source,
 	},
-	html_tokens,
+	extra_digits, html_tokens,
 };
 
 /// Positions a section of top-level blocks aims for (about its bytes).
@@ -427,9 +427,10 @@ impl Renderer<'_> {
 	}
 
 	/// What a default-drawn node's DOM takes from its children and
-	/// position: a list's `tasks` and `rtl` classes and item numbers
-	/// (stencil-ui numbers markers from 1 and ignores `start`), a tight item's
-	/// leading paragraph margin, table cells' alignment.
+	/// position: a list's `tasks` and `rtl` classes, item numbers
+	/// (stencil-ui numbers markers from 1 and ignores `start`) and room for
+	/// numbers of several digits, a tight item's leading paragraph margin,
+	/// table cells' alignment.
 	fn patch(&mut self, id: DescId, node: &Node) {
 		let desc = self.tree.get(id);
 		if matches!(desc.kind, Kind::Node { custom: true, .. }) {
@@ -447,10 +448,25 @@ impl Renderer<'_> {
 				self.ui.toggle_class(dom, "tasks", tasks);
 				let rtl = direction::node(node).unwrap_or(false);
 				self.ui.toggle_class(dom, "rtl", rtl);
-				let start = match node.attrs() {
-					Attrs::OrderedList { start, .. } if *start != 1 => Some(*start),
+				let first = match node.attrs() {
+					Attrs::OrderedList { start, .. } => Some(*start),
 					_ => None,
 				};
+				// Padding, not the reader's margin: the list's box, which a
+				// selected block shows, keeps holding its numbers. The sheet
+				// gives lists none of their own (theme-geist's doc.css).
+				match first.and_then(|n| extra_digits(u64::from(n), children.len())) {
+					Some(extra) => {
+						self
+							.ui
+							.style(dom)
+							.set(P::PaddingInlineStart, Length::Ch(extra as f32));
+					},
+					None => {
+						self.ui.style(dom).clear(P::PaddingInlineStart);
+					},
+				}
+				let start = first.filter(|&n| n != 1);
 				for (k, &li) in children.iter().enumerate() {
 					if matches!(self.tree.get(li).kind, Kind::Node { custom: true, .. }) {
 						continue;
