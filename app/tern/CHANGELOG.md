@@ -391,6 +391,10 @@ versions (`src/changelog.rs`).
 
 - Holding a letter key in a terminal repeats it instead of opening the accent menu (vim's `j`/`k`)
 
+### Fixed
+
+- On macOS and X11, a window no longer jumps from its default position when its saved position is ready at launch
+
 ## 1.0.7
 
 ### Changed
