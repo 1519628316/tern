@@ -77,7 +77,7 @@ versions (`src/changelog.rs`).
 - **Graph**: choose, order and resize its columns, filter by author, pin, solo or hide branches, and drag a branch onto another to merge or rebase
 - **Commit messages**: skip hooks, sign, add co-authors and start from your commit template
 - **More from menus**: worktrees, submodules, tags, upstreams, stash messages, patches, shallow clones, branch cleanup and repository maintenance
-- **Stash changes around Git operations**: pull, checkout, merge and rebase can set your uncommitted changes aside and put them back (off by default, Settings › Git)
+- **Stash changes around Git operations**: pull, checkout, merge and rebase set your uncommitted changes aside when needed and put them back, and Undo brings back discarded files (Settings › Git turns it off)
 - Git asks for a missing password or passphrase in Tern, explains a repository it does not trust, and offers Pull and retry when a push is rejected
 - Draft a prompt for your agent from a pull request's review threads or failing checks, to read and send yourself
 - More keys in Git blocks: H goes to HEAD, ⇧H to the upstream, ⌘L (Ctrl+L) fetches, ⌥H (Alt+H) shows a file's history

@@ -27,7 +27,7 @@ use stencil_ui::{EventKind, NodeId, Tag, ui};
 use super::files::{ListKind, Sheet};
 use crate::view::{
 	Tern,
-	git::{self, Origin, editor, fmt, menus},
+	git::{self, Origin, dialog, editor, fmt, menus},
 	phone_sheet::{self, Dismiss, Row, Spec},
 	touch::{self, Haptic},
 };
@@ -98,14 +98,15 @@ pub fn discard_files(app: &mut Tern, origin: &Origin, paths: &[String]) {
 	} else {
 		tr!("git.changes_sheets.discard_changes_to_count", count = paths.len())
 	};
+	let mut body = tr!("git.changes_sheets.discard_files_warning").into_owned();
+	if dialog::discard_is_final(app, origin) {
+		body.push(' ');
+		body.push_str(&tr!("git.dialog.no_undo"));
+	}
 	let (o, paths) = (origin.clone(), paths.to_vec());
-	confirm(
-		app,
-		&title,
-		&tr!("git.changes_sheets.discard_files_warning"),
-		&tr!("git.changes_sheets.discard"),
-		move |app| git::run(app, &o, Op::Discard(paths.clone())),
-	);
+	confirm(app, &title, &body, &tr!("git.changes_sheets.discard"), move |app| {
+		git::run(app, &o, Op::Discard(paths.clone()))
+	});
 }
 
 /// Asks before discarding the lines picked in git block `id`'s diff.

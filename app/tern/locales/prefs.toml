@@ -70248,7 +70248,7 @@ en = "Working tree"
 en = "Stash changes around Git operations"
 
 [prefs.git.auto_stash_hint]
-en = "Checkout, pull, merge, rebase, cherry-pick and revert set uncommitted changes aside and put them back after. Discarded changes can be undone."
+en = "Checkout, pull, merge, rebase, cherry-pick and revert set uncommitted changes aside when needed and put them back after. Undo brings back discarded files."
 
 [prefs.git.auto_stash_on_rebase]
 en = "Stash changes for interactive rebase"

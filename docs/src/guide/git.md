@@ -108,11 +108,12 @@ Large file storage and Sparse checkout apply to the repository in focus.
 **Open in external editor** uses the [external editor](files.md#external-editor)
 set in Settings › Files & Editor.
 
-**Stash changes around Git operations** (Settings › Git, off by default) sets
-uncommitted changes aside before a checkout, pull, merge, rebase, cherry-pick
-or revert and puts them back after it. When they conflict with what came in,
-they stay in the stash list. While it is on, ⌘Z also brings back discarded
-changes.
+**Stash changes around Git operations** (Settings › Git, on by default) sets
+uncommitted changes aside before a merge, rebase, cherry-pick or revert and
+puts them back after it; a checkout or fast-forward pull does so only when they
+are in the way. When they conflict with what came in, they stay in the stash
+list. While it is on, ⌘Z also brings back discarded files, but not discarded
+lines or deleted files.
 
 **Fast-forward the default branch** (Settings › Git, off by default) keeps
 the checkouts your panes and git blocks work in current: after each

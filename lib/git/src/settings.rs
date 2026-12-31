@@ -141,10 +141,10 @@ pub struct GitSettings {
 	pub lazy_load_commits:    bool = true,
 	/// Automatically stash uncommitted changes before pull, checkout, merge,
 	/// rebase, cherry-pick, revert and squash, then pop them afterward.
-	pub auto_stash:           bool = false,
+	pub auto_stash:           bool = true,
 	/// Stash uncommitted worktree changes before interactive rebase and pop
 	/// afterwards.
-	pub auto_stash_on_rebase: bool = false,
+	pub auto_stash_on_rebase: bool = true,
 
 	// Profiles.
 	/// Commit identities.
@@ -834,10 +834,9 @@ mod tests {
 	#[test]
 	fn git_config_maps_preferences() {
 		let defaults = GitSettings::default();
-		assert!(!defaults.auto_stash);
-		assert!(!defaults.auto_stash_on_rebase);
-		assert!(!GitConfig::default().auto_stash);
-		assert_eq!(defaults.git_config(), GitConfig::default());
+		assert!(defaults.auto_stash);
+		assert!(defaults.auto_stash_on_rebase);
+		assert_eq!(defaults.git_config(), GitConfig { auto_stash: true, ..GitConfig::default() });
 
 		let mut settings = configured();
 		settings.gpg_key_id = String::from(" ABC123 ");

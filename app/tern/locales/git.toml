@@ -136,7 +136,7 @@ zh-Hans = "要丢弃对 {count, plural, other {{count} 个文件}}的更改吗�
 zh-Hant = "要丟棄對 {count, plural, other {{count} 個檔案}}的更改嗎？"
 
 [git.changes.discard_warning]
-en = "The files return to their staged state; untracked files are deleted. This cannot be undone."
+en = "The files return to their staged state; untracked files are deleted."
 ar = "تعود الملفات إلى حالتها عند التجهيز، وتُحذف الملفات غير المتتبَّعة. لا يمكن التراجع عن ذلك."
 bg = "Файловете се връщат в състоянието си от подготовката, а непроследяваните файлове се изтриват. Това действие не може да се отмени."
 bn = "ফাইলগুলো তাদের স্টেজড অবস্থায় ফিরে যায়; আনট্র্যাকড ফাইলগুলো মুছে যায়। এটি পূর্বাবস্থায় ফেরানো যাবে না।"
@@ -4996,7 +4996,7 @@ zh-Hans = "此差异块中还有 {count, plural, other {{count} 行}}"
 zh-Hant = "此差異區塊中還有 {count, plural, other {{count} 行}}"
 
 [git.changes_sheets.discard_files_warning]
-en = "The files go back to their staged state, and untracked files are deleted. Discarded changes can't be recovered."
+en = "The files go back to their staged state, and untracked files are deleted."
 ar = "تعود الملفات إلى حالتها المجهّزة، وتُحذف الملفات غير المتتبَّعة. لا يمكن استعادة التغييرات المستبعَدة."
 bg = "Файловете се връщат към подготвеното си състояние, а непроследяваните файлове се изтриват. Отхвърлените промени не могат да се възстановят."
 bn = "ফাইলগুলি তাদের স্টেজড অবস্থায় ফিরে যায়, এবং আনট্র্যাকড ফাইলগুলি মুছে ফেলা হয়। বাতিল করা পরিবর্তনগুলি পুনরুদ্ধার করা যায় না।"

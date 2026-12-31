@@ -1156,7 +1156,7 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 			Spec {
 				danger: true,
 				body: Some(tr!("git.dialog.the_picked_lines_are_reverted_in").into_owned()),
-				note: (!app.session.settings.git.auto_stash).then(no_undo_note),
+				note: Some(no_undo_note()),
 				..base(
 					Icon::Trash,
 					&tr!("git.dialog.discard_count", count = n),
@@ -1338,18 +1338,31 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 	}
 }
 
-/// Whether confirming `op` loses uncommitted work without an Undo: with
-/// auto-stash off no backup is taken.
-fn no_undo(app: &Tern, op: &Op) -> bool {
+/// Whether discarding files in `origin`'s repository keeps no backup for Undo:
+/// it does with auto-stash on, once there is a commit and outside a merge or
+/// another operation.
+pub(super) fn discard_is_final(app: &Tern, origin: &Origin) -> bool {
 	!app.session.settings.git.auto_stash
-		&& matches!(
-			op,
-			Op::Discard(_)
-				| Op::DiscardLines { .. }
-				| Op::UnstageAndDiscard(_)
-				| Op::RestoreFilesFromCommit { .. }
-				| Op::DeleteFiles(_)
-		)
+		|| app
+			.session
+			.repos
+			.get(&origin.root)
+			.is_none_or(|r| r.snap.operation.is_some() || r.snap.is_unborn())
+}
+
+/// Whether confirming `op` loses uncommitted work without an Undo. Discarded
+/// lines and deleted files never have a backup.
+fn no_undo(app: &Tern, op: &Op) -> bool {
+	match op {
+		Op::Discard(_) | Op::UnstageAndDiscard(_) => app
+			.git
+			.dialog
+			.origin
+			.as_ref()
+			.is_none_or(|origin| discard_is_final(app, origin)),
+		Op::DiscardLines { .. } | Op::DeleteFile(_) | Op::DeleteFiles(_) => true,
+		_ => false,
+	}
 }
 
 /// The note under a confirmation nothing undoes.

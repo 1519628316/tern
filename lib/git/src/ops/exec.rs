@@ -112,7 +112,7 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		},
 		Op::FastForward(to) => {
 			let to = operand(to)?;
-			with_auto_stash(repo, "fast-forward", || {
+			stash_if_blocked(repo, "fast-forward", || {
 				head_move(
 					repo,
 					&["merge", "--ff-only", "--", to],
@@ -994,6 +994,21 @@ where
 		f()
 	};
 	with_note(result, stale)
+}
+
+/// Runs `f`, a git command that changes nothing when uncommitted changes are
+/// in its way: plainly first, so files it leaves alone stay where they are,
+/// then under [`with_auto_stash`] once git refuses because of them.
+fn stash_if_blocked<F>(repo: &Repo, label: &str, f: F) -> Result<Outcome, GitError>
+where
+	F: Fn() -> Result<Outcome, GitError>,
+{
+	match f() {
+		Err(err) if repo.config.auto_stash && is_dirty_checkout_error(&err) => {
+			with_auto_stash(repo, label, f)
+		},
+		result => result,
+	}
 }
 
 /// [`with_auto_stash`] with the setting on and no operation in progress.
@@ -2488,6 +2503,11 @@ fn is_dirty_checkout_error(err: &GitError) -> bool {
 		|| lower.contains("uncommitted changes")
 }
 
+/// Whether a fast-forward failed because both sides have commits of their own.
+fn is_diverged_error(err: &GitError) -> bool {
+	matches!(err, GitError::Failed { message, .. } if message.contains("Not possible to fast-forward"))
+}
+
 /// Checks out a local branch, or the local branch tracking remote branch
 /// `name` (created when missing).
 fn checkout(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
@@ -2523,16 +2543,7 @@ fn checkout(repo: &Repo, name: &str) -> Result<Outcome, GitError> {
 			.map(|previous| Record::Checkout { previous, target });
 		Ok(Outcome { message, record, commit: None, unchanged: false })
 	};
-	// Try plain `git switch` first so clean or non-conflicting switches never
-	// sweep untracked files or churn the stash reflog; fall back to
-	// `with_auto_stash` only if dirty/untracked changes block checkout.
-	match run_switch() {
-		Ok(outcome) => Ok(outcome),
-		Err(err) if repo.config.auto_stash && is_dirty_checkout_error(&err) => {
-			with_auto_stash(repo, "checkout", run_switch)
-		},
-		Err(err) => Err(err),
-	}
+	stash_if_blocked(repo, "checkout", run_switch)
 }
 
 /// The local name for remote-tracking branch `name` (`origin/x` → `x`),
@@ -2564,13 +2575,7 @@ fn checkout_detached(repo: &Repo, rev_spec: &str) -> Result<Outcome, GitError> {
 			.map(|previous| Record::Checkout { previous, target });
 		Ok(Outcome { message, record, commit: None, unchanged: false })
 	};
-	match run_switch() {
-		Ok(outcome) => Ok(outcome),
-		Err(err) if repo.config.auto_stash && is_dirty_checkout_error(&err) => {
-			with_auto_stash(repo, "checkout", run_switch)
-		},
-		Err(err) => Err(err),
-	}
+	stash_if_blocked(repo, "checkout", run_switch)
 }
 
 /// Creates branch `name` at `at` (or `HEAD`) and checks it out, auto-stashing
@@ -2716,7 +2721,7 @@ fn fast_forward_to(repo: &Repo, source: &str, target: &str) -> Result<Outcome, G
 	let source = operand(required(source, "error.empty-source")?)?;
 	let target = operand(required(target, "error.empty-branch-name")?)?;
 	if current_branch(repo)?.as_deref() == Some(target) {
-		return with_auto_stash(repo, "fast-forward", || {
+		return stash_if_blocked(repo, "fast-forward", || {
 			head_move(
 				repo,
 				&["merge", "--ff-only", "--", source],
@@ -2882,6 +2887,19 @@ fn pull(repo: &Repo, mode: PullMode) -> Result<Outcome, GitError> {
 	args.extend_from_slice(flags);
 	if repo.config.sign_commits && mode != PullMode::FastForwardOnly {
 		args.push("-S");
+	}
+	// Most pulls only fast-forward: that leaves uncommitted files in place, and
+	// refuses before it changes anything when they are in the way.
+	if repo.config.auto_stash
+		&& matches!(mode, PullMode::FastForward | PullMode::FastForwardOnly)
+		&& has_stashable_changes(repo)?
+	{
+		let args = ["pull", "--no-rebase", "--ff-only"];
+		match head_move(repo, &args, HeadMove::Pull, ResetMode::Hard) {
+			Err(err) if is_dirty_checkout_error(&err) => {},
+			Err(err) if mode == PullMode::FastForward && is_diverged_error(&err) => {},
+			result => return result,
+		}
 	}
 	with_auto_stash(repo, "pull", || head_move(repo, &args, HeadMove::Pull, ResetMode::Hard))
 }
@@ -6820,6 +6838,43 @@ pub mod tests {
 			vec!["worktree", "add", "-b", "feat/wt", "--", "/tmp/wt", "abc1234"]
 		);
 		assert!(worktree_add_args(Path::new("/tmp/wt"), "-bad", None).is_err());
+	}
+
+	#[test]
+	fn a_fast_forward_pull_moves_uncommitted_files_only_when_they_are_in_the_way() {
+		let mut t = TempRepo::with_commit();
+		t.repo.config.auto_stash = true;
+		let origin = t.with_origin();
+		let other = t.other_clone(&origin);
+		let push = |path: &str, content: &str| {
+			other.write(path, content);
+			other.commit(path);
+			other.git(&["push", "-q", "origin", "main"]);
+		};
+		t.write("a.txt", "local\n");
+		t.write("scratch.txt", "mine\n");
+		let old = std::time::UNIX_EPOCH + std::time::Duration::from_hours(24);
+		let times = std::fs::FileTimes::new().set_modified(old);
+		let modified = |path: &str| {
+			let file = t.repo.root.join(path);
+			std::fs::metadata(file).unwrap().modified().unwrap()
+		};
+		for path in ["a.txt", "scratch.txt"] {
+			std::fs::set_times(t.repo.root.join(path), times).unwrap();
+		}
+
+		// Neither an up-to-date pull nor one of other files touches them.
+		t.exec(Op::Pull(PullMode::FastForward));
+		push("remote.txt", "theirs\n");
+		t.exec(Op::Pull(PullMode::FastForward));
+		assert_eq!(t.read("remote.txt").as_deref(), Some("theirs\n"));
+		assert_eq!([modified("a.txt"), modified("scratch.txt")], [old; 2]);
+
+		// In the way, they are set aside, and what conflicts stays stashed.
+		push("scratch.txt", "theirs\n");
+		t.exec(Op::Pull(PullMode::FastForward));
+		assert_eq!(t.git(&["show", "HEAD:scratch.txt"]), "theirs\n");
+		assert_eq!(t.git(&["show", "stash@{0}^3:scratch.txt"]), "mine\n");
 	}
 
 	#[test]
