@@ -665,7 +665,8 @@ fn editor_claim(mode: Mode, action: &Action) -> Option<bool> {
 			| Command::Copy
 			| Command::Paste
 			| Command::Find
-			| Command::ReplyStart,
+			| Command::ReplyStart
+			| Command::ReplyWithSelection,
 		) => false,
 		_ => return None,
 	})

@@ -820,6 +820,8 @@ pub fn release(app: &mut Tern) {
 
 /// A selection outside the dock and a composer in it. The keymap asks
 /// while a selection is being dragged, so don't copy the transcript here.
+/// It asks in plain shells too: the composer check comes first, as reading
+/// the screen locks its parser for the rest of the turn.
 pub(super) fn can_reply(app: &Tern, id: u64) -> bool {
 	let Some(term) = app.session.pane(id).and_then(|pane| pane.term.as_ref()) else {
 		return false;
@@ -828,19 +830,20 @@ pub(super) fn can_reply(app: &Tern, id: u64) -> bool {
 		return false;
 	};
 	let dock = grid.dock();
-	if let Some(s) = super::read::document_selection(app, id) {
-		// The composer's own text and its chips aren't transcript text.
-		if app.ui.ancestors(s.anchor.node).any(|a| a == dock) {
-			return false;
-		}
-	} else if !term.screen().has_selection() {
-		return false;
-	}
-	app.stage
+	let composing = app
+		.stage
 		.surfaces(id)
 		.and_then(|views| views.editing(term))
 		.and_then(|view| view.caret(&app.ui))
-		.is_some_and(|caret| app.ui.ancestors(caret).any(|a| a == dock))
+		.is_some_and(|caret| app.ui.ancestors(caret).any(|a| a == dock));
+	if !composing {
+		return false;
+	}
+	match super::read::document_selection(app, id) {
+		// The composer's own text and its chips aren't transcript text.
+		Some(s) => !app.ui.ancestors(s.anchor.node).any(|a| a == dock),
+		None => term.screen().has_selection(),
+	}
 }
 
 /// Pane `id`'s selected transcript text as a Markdown reply, unless blank.
