@@ -461,6 +461,9 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		// the menu" listener must not see it.
 		Pressed::Menu { selected, link, selection_url } => {
 			ev.stop();
+			// A Control-click is still a primary press. Its release must
+			// not activate the surface item under the menu.
+			doc.deny_click();
 			let hyperlink = link.as_ref().is_some_and(|l| l.hyperlink);
 			let link = link.map(|l| l.url);
 			doc.emit(

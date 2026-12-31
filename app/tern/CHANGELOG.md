@@ -311,6 +311,10 @@ versions (`src/changelog.rs`).
 - Close a GitHub block with the × at the right end of its toolbar
 - **Session colors**: pick a color for any session from its menu, the Rename session popover, or mobile session actions; the active session's color tints the top bar (and column head or dock capsule) across layouts
 
+#### omp & agent chats
+
+- Copy an image from the viewer’s toolbar or choose Copy Image from its context menu in an omp chat, even when the work is folded
+
 ### Changed
 
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
@@ -553,6 +557,10 @@ versions (`src/changelog.rs`).
 - Disassembler: a list kept showing an old filter's results after the filter was cleared in another list
 - Disassembler: a rename or other edit the database refuses now says why
 - Disassembler: jumping to a function not loaded in the list yet could leave the graph or pseudocode on the previous one
+
+#### omp & agent chats
+
+- On macOS, Control-clicking an image in an omp chat also opened the viewer over the context menu
 
 ## 1.0.8
 
