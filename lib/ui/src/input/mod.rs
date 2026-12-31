@@ -1145,6 +1145,8 @@ pub struct InputState {
 	focus_chain: Vec<NodeId>,
 	/// The pressed button, while down.
 	press: Option<Press>,
+	/// Custom completion of a mouse press transferred to a newly opened layer.
+	mouse_release: Option<pointer::MouseRelease>,
 	/// The selection or scrollbar drag in progress, while the primary
 	/// button is down.
 	drag: Option<Drag>,
@@ -1356,6 +1358,11 @@ impl InputState {
 	/// as a context menu or a window drag, swallows it).
 	pub fn pressed(&self) -> Option<PointerButton> {
 		self.press.map(|press| press.button)
+	}
+
+	/// The element the current press started on, before any capture transfer.
+	pub fn press_target(&self) -> Option<NodeId> {
+		self.press.map(|press| press.target)
 	}
 
 	/// Which text input, if any, owns the primary press. Containers that

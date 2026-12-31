@@ -3146,6 +3146,44 @@ mod tests {
 		assert_eq!(app.session.nav.active, active, "the open tab stays open");
 	}
 
+	#[test]
+	fn releasing_a_tab_context_press_on_rename_opens_the_field() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.ui.set_viewport(1024.0, 600.0, 1.0);
+		app.render();
+		app.ui.update(1000.0);
+		let id = app.session.tabs[0].id;
+		let tab = tab_nodes(&app)
+			.into_iter()
+			.find_map(|(t, n)| (t == id).then_some(n))
+			.expect("tab button");
+		let c = app.ui.rect(tab).raw().center();
+		let (pointer, mods, button) =
+			(Pointer::MOUSE, Modifiers::default(), PointerButton::Secondary);
+		app.ui.handle_input(InputEvent::PointerDown {
+			x: c.x,
+			y: c.y,
+			button,
+			clicks: 1,
+			pointer,
+			mods,
+		});
+		app.drain_deferred();
+		app.ui.update(1300.0);
+		let menu = app.menus.root().expect("menu opened with the button held");
+		// Rename is the first row of the tab menu.
+		let rename = app.ui.children(menu)[0];
+		let c = app.ui.rect(rename).raw().center();
+		app.ui
+			.handle_input(InputEvent::PointerMove { x: c.x, y: c.y, pointer, mods });
+		app.drain_deferred();
+		assert!(!menus::editing(&app), "hover does not rename");
+		app.ui
+			.handle_input(InputEvent::PointerUp { x: c.x, y: c.y, button, pointer, mods });
+		app.drain_deferred();
+		assert!(menus::editing(&app), "release opens the rename field");
+	}
+
 	/// Double-clicking a tab in the strip opens the inline rename popover.
 	#[test]
 	fn double_clicking_a_tab_opens_rename_popover() {
