@@ -335,6 +335,11 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - On iPhone and iPad, Photo Library, Take Photo and Choose Files in a chat's + menu did nothing once the message field had grown under them
+### Fixed
+
+#### iOS & Android
+
+- Scrolling an agent chat put the keyboard away, so you couldn't read back while writing a reply
 
 ## 1.0.6
 

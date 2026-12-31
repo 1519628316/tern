@@ -670,6 +670,121 @@ fn a_chats_scrollbar_never_raises_the_keyboard_and_its_composer_does() {
 	}
 }
 
+/// Where a finger reaches a message of the chat, clear of its scrollbar.
+fn transcript(session: &mut Session<Tern>) -> (f32, f32) {
+	let ui = &session.app().ui;
+	let pane = ui.rect_now(ui.query_all(".tv").unwrap()[0]).raw();
+	let x = pane.center().x;
+	let y = (0..40)
+		.map(|step| (step as f32).mul_add(4.0, pane.y + 60.0))
+		.find(|&y| {
+			ui.hit_test(x, y)
+				.is_some_and(|hit| ui.closest(hit, ".tv-block").is_some())
+		})
+		.expect("a message on screen");
+	(x, y)
+}
+
+/// The message of the chat at (`x`, `y`).
+fn message_at(session: &mut Session<Tern>, x: f32, y: f32) -> stencil_ui::NodeId {
+	let ui = &session.app().ui;
+	let hit = ui.hit_test(x, y).expect("the chat");
+	ui.closest(hit, ".tv-block").expect("a message")
+}
+
+/// Where `node`'s top edge is on screen.
+fn top(session: &mut Session<Tern>, node: stencil_ui::NodeId) -> f32 {
+	session.app().ui.rect_now(node).raw().y
+}
+
+#[test]
+fn a_chat_scrolls_under_the_keyboard_and_a_tap_on_it_puts_it_away() {
+	for (layout, size, shell) in LAYOUTS {
+		let dir = tempfile::tempdir().expect("shots");
+		let mut session = touch_layout(&dir, size, shell);
+		overflow(&mut session, &dir, true);
+		tap(&mut session, "[data-role='omp.editor']");
+		if shell {
+			keyboard_up(&mut session);
+		}
+		assert!(typing(&mut session) && engaged(&mut session), "{layout}: the composer types");
+
+		let (x, y) = transcript(&mut session);
+		let message = message_at(&mut session, x, y);
+		let before = top(&mut session, message);
+		run(&mut session, &format!("touch down 1 {x} {y}"));
+		run(&mut session, &format!("touch move 1 {x} {} steps 8", y + 130.0));
+		assert!(
+			typing(&mut session) && engaged(&mut session),
+			"{layout}: the keyboard stays while the finger scrolls"
+		);
+		run(&mut session, "wait 200");
+		run(&mut session, &format!("touch up 1 {x} {}", y + 130.0));
+		run(&mut session, "wait 300");
+		assert!(
+			typing(&mut session) && engaged(&mut session),
+			"{layout}: the keyboard stays once the finger lifts"
+		);
+		assert!(
+			top(&mut session, message) > before + 60.0,
+			"{layout}: the message follows the finger"
+		);
+
+		let (x, y) = transcript(&mut session);
+		tap_at(&mut session, x, y);
+		assert!(
+			!typing(&mut session) && !engaged(&mut session),
+			"{layout}: a tap on the chat puts the keyboard away"
+		);
+		let (x, y) = transcript(&mut session);
+		run(&mut session, &format!("touch down 1 {x} {y}"));
+		run(&mut session, &format!("touch move 1 {x} {} steps 8", y + 60.0));
+		run(&mut session, &format!("touch up 1 {x} {}", y + 60.0));
+		run(&mut session, "wait 300");
+		assert!(
+			!typing(&mut session) && !engaged(&mut session),
+			"{layout}: scrolling with the keyboard down leaves it down"
+		);
+	}
+}
+
+#[test]
+fn a_finger_catching_a_flicked_chat_keeps_the_keyboard() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = phone(&dir);
+	overflow(&mut session, &dir, true);
+	tap(&mut session, "[data-role='omp.editor']");
+	keyboard_up(&mut session);
+	let (x, y) = transcript(&mut session);
+	run(&mut session, &format!("touch down 1 {x} {y}"));
+	run(&mut session, &format!("touch move 1 {x} {} steps 5", y + 150.0));
+	run(&mut session, &format!("touch up 1 {x} {}", y + 150.0));
+	let message = message_at(&mut session, x, y);
+	let lifted = top(&mut session, message);
+	run(&mut session, "wait 50");
+	assert!(top(&mut session, message) > lifted, "the flick coasts on");
+	run(&mut session, &format!("touch tap 1 {x} {y}"));
+	assert!(typing(&mut session) && engaged(&mut session), "catching the flick is no tap");
+	run(&mut session, "wait 300");
+	tap_at(&mut session, x, y);
+	assert!(!typing(&mut session) && !engaged(&mut session), "a tap at rest puts it away");
+}
+
+#[test]
+fn pulling_the_drawer_in_puts_the_keyboard_away() {
+	let dir = tempfile::tempdir().expect("shots");
+	let mut session = phone(&dir);
+	overflow(&mut session, &dir, true);
+	tap(&mut session, "[data-role='omp.editor']");
+	keyboard_up(&mut session);
+	assert!(typing(&mut session) && engaged(&mut session));
+	run(&mut session, "touch down 1 4 200");
+	run(&mut session, "touch move 1 260 200 steps 8");
+	run(&mut session, "touch up 1 260 200");
+	run(&mut session, "wait 600");
+	assert!(!typing(&mut session) && !engaged(&mut session), "the drawer takes no typing");
+}
+
 #[test]
 fn a_terminals_scrollbar_neither_raises_the_keyboard_nor_puts_it_away() {
 	for (layout, size, shell) in LAYOUTS {

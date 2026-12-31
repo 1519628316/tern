@@ -237,6 +237,7 @@ pub use self::{
 	surfaces::Cover,
 	track::bar_down,
 	typing::{keydown, release_held, release_ready},
+	wheel::coasting,
 };
 use self::{
 	compose::Composition,
