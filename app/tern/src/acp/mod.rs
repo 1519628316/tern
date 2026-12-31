@@ -6,7 +6,8 @@
 //!   --sessions] [--model <model>] [--effort <level>] [--mode <mode>] [--prompt
 //!   <text>] [--add-dir <path>]…` opens agent `id`'s chat; `tern acp --resume
 //!   <id>:<session>` (or `--fork`, with `--handoff <token>` naming what the
-//!   fork handed over) is how the daemon reopens one.
+//!   fork handed over) is how the daemon reopens one, after the flags of the
+//!   agent's own it was typed with and may keep ([`Forward::resume`]).
 //! - Sessions get Settings › Agents' MCP servers for the agent
 //!   ([`mcp_servers`]), Tern's own feedback one ([`crate::mcp`]) among them
 //!   when it is on, and the `--add-dir` directories, which a `/fork` hands its

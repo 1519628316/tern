@@ -745,6 +745,9 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - A file path clicked in a terminal could still open after you chose a menu item, dropped something, swiped with three fingers or clicked a notification
+#### omp & agent chats
+
+- Copilot and Antigravity chats lost startup flags such as `--sandbox` when Tern reopened them
 
 ## 1.0.6
 

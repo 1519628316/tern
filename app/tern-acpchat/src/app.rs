@@ -552,9 +552,10 @@ impl App {
 			requests: Requests::default(),
 			prompts: Prompts::default(),
 			status: Status::default(),
+			// An elevated daemon takes no reports.
 			resume_token: std::env::var(osc::RESUME_TOKEN_ENV)
 				.ok()
-				.filter(|t| (22..=64).contains(&t.len())),
+				.filter(|t| (22..=64).contains(&t.len()) && !stencil_os::user::is_elevated()),
 			transcript,
 			overlays: Stack::default(),
 			draft: Draft {

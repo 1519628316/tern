@@ -870,6 +870,10 @@ pub(super) enum ResumePlan {
 	/// Start the interactive integrated login shell and hand `argv` via a
 	/// one-time `0600` file (`TERN_RESUME_FILE`) executed at its first prompt.
 	ShellFile { argv: Vec<String>, cwd: String },
+	/// Reopen `tern acp` chat `session` through the plugins' `reopen` filters.
+	/// Tern's command includes the record's `flags`, quoted for the pane's
+	/// shell.
+	Filtered { session: String, flags: String, cwd: String },
 	/// The selected record's explicit `cwd` key names `dir`, which is not
 	/// there now; per protocol, do not resume it anywhere else or fall back to
 	/// heuristics. A restored pane waits for it (`server::persist`).
@@ -939,19 +943,34 @@ pub(super) fn select_resume<'a>(
 /// With a plugin's `reopen` hook (`reopen_hooked`), a record of the pane's
 /// own agent chat (it reported an omp session file or a `tern acp` session)
 /// is left to the chat's reopening, which runs the hook (wrappers such as
-/// `sandbox -k omp`).
+/// `sandbox -k omp`); only the record knows the flags a chat's agent was
+/// given, so they go along ([`ResumePlan::Filtered`]).
 pub(super) fn plan_resume(
 	pane: &PaneState,
 	current_user: &str,
 	reopen_hooked: bool,
 ) -> Option<ResumePlan> {
 	let record = select_resume(pane, current_user)?;
-	if reopen_hooked
-		&& ((pane.omp_session_file.is_some() && runs_omp(&record.argv))
-			|| (pane.acp_session.is_some() && runs_acp(&record.argv)))
-	{
+	if reopen_hooked && pane.omp_session_file.is_some() && runs_omp(&record.argv) {
 		return None;
 	}
+	let filtered = if reopen_hooked && pane.acp_session.is_some() && runs_acp(&record.argv) {
+		let [_, _, flags @ .., option, session] = record.argv.as_slice() else {
+			return None;
+		};
+		if flags.is_empty() || option != Reopen::Resume.flag() {
+			return None;
+		}
+		let shell = Flavor::of(&pane.program)?;
+		let mut line = String::new();
+		for flag in flags {
+			line.push(' ');
+			shell.quoted_into(flag, &mut line);
+		}
+		Some((session.clone(), line))
+	} else {
+		None
+	};
 	let argv = resume_argv(&record.argv);
 	// Working directory priority: explicit `cwd` key (must be enterable or do
 	// not resume!), else OS process cwd at acceptance (if it still is), else
@@ -976,6 +995,9 @@ pub(super) fn plan_resume(
 	} else {
 		pane.cwd.clone()
 	};
+	if let Some((session, flags)) = filtered {
+		return Some(ResumePlan::Filtered { session, flags, cwd });
+	}
 
 	let is_c_pane = pane.args.iter().any(|a| a == "-c");
 	let direct =
@@ -2569,6 +2591,23 @@ mod tests {
 		p.acp_session = Some(String::from("claude:abc"));
 		p.resume = vec![rec(52, &["tern", "acp", "claude"], "uid:501")];
 		assert_eq!(plan_resume(&p, "uid:501", true), None);
+		p.resume = vec![rec(53, &["tern", "acp", "--resume", "copilot:abc"], "uid:501")];
+		assert_eq!(plan_resume(&p, "uid:501", true), None);
+		// The flags of the chat's agent go with the hook's command, for the
+		// session and in the folder the record names.
+		let argv =
+			["tern", "acp", "--sandbox", "--deny-tool", "shell(it's)", "--resume", "copilot:abc"];
+		p.resume = vec![rec(54, &argv, "uid:501")];
+		p.resume[0].cwd = Some(dir.path().to_string_lossy().into_owned());
+		p.program = String::from("pwsh");
+		assert_eq!(
+			plan_resume(&p, "uid:501", true),
+			Some(ResumePlan::Filtered {
+				session: String::from("copilot:abc"),
+				flags:   String::from(" '--sandbox' '--deny-tool' 'shell(it''s)'"),
+				cwd:     dir.path().to_string_lossy().into_owned(),
+			})
+		);
 	}
 
 	#[cfg(unix)]

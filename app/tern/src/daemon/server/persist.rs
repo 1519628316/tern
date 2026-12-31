@@ -835,39 +835,50 @@ impl Daemon {
 				resume_argv: None,
 				awaits:      Some(dir),
 			},
-			None => {
-				let handle = pane
-					.acp_session
-					.clone()
-					.map(Handle::Acp)
-					.or_else(|| pane.omp_session_file.clone().map(Handle::Omp));
+			plan @ (None | Some(state::ResumePlan::Filtered { .. })) => {
+				let (handle, flags, cwd) =
+					if let Some(state::ResumePlan::Filtered { session, flags, cwd }) = plan {
+						(Some(Handle::Acp(session)), flags, cwd)
+					} else {
+						let handle = pane
+							.acp_session
+							.clone()
+							.map(Handle::Acp)
+							.or_else(|| pane.omp_session_file.clone().map(Handle::Omp));
+						(handle, String::new(), pane.cwd.clone())
+					};
 				let handle = handle.as_ref();
 				let reopen = Reopen::Resume;
 				let filter = |opening: Opening<'_>| {
-					let line = pane.command.as_deref();
-					self.filter_reopen(pane.pane, &pane.cwd, &pane.program, line, opening)
+					// The flags belong to Tern's launcher, not to a replacement
+					// command.
+					let command = (!flags.is_empty()).then(|| [opening.command, &flags].concat());
+					let opening =
+						Opening { command: command.as_deref().unwrap_or(opening.command), ..opening };
+					self
+						.filter_reopen(pane.pane, &cwd, &pane.program, pane.command.as_deref(), opening)
+						.or(command)
 				};
-				let relaunch =
-					state::relaunch(&pane.program, &pane.args, &pane.cwd, handle, reopen, filter)
-						.or_else(|| {
-							pane
-								.exited
-								.is_none()
-								.then(|| state::rerun(&pane.program, &pane.args))
-								.flatten()
-						});
+				let relaunch = state::relaunch(&pane.program, &pane.args, &cwd, handle, reopen, filter)
+					.or_else(|| {
+						pane
+							.exited
+							.is_none()
+							.then(|| state::rerun(&pane.program, &pane.args))
+							.flatten()
+					});
 				let relaunched = relaunch.is_some();
 				let args = relaunch.unwrap_or_else(login);
 				let typed = (pane.cut_off || running)
 					.then(|| {
-						state::typed_reopen(&pane.program, &pane.args, &pane.cwd, handle, reopen, filter)
+						state::typed_reopen(&pane.program, &pane.args, &cwd, handle, reopen, filter)
 							.or_else(|| state::typed_rerun(&pane.args, pane.command.as_deref()))
 					})
 					.flatten();
 				Launch {
 					program: pane.program.clone(),
 					args,
-					cwd: pane.cwd.clone(),
+					cwd,
 					relaunched,
 					typed,
 					resume_argv: None,
