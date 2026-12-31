@@ -3701,6 +3701,72 @@ fn rerender(app: &mut App, node: NodeId) {
 	app.ui.append_text(node, &text);
 }
 
+#[test]
+fn a_drag_selection_follows_its_endpoints_when_paragraphs_trade_places() {
+	let (mut app, first, second) = paragraphs_app();
+	let body = app.ui.body();
+	let tail = el(&mut app, body, Tag::Div);
+	app.ui.set_copy_text(tail, Some("outside".into()));
+	app.ui.update(1.0);
+	let a = app.ui.children(first)[0];
+	let b = app.ui.children(second)[0];
+	let anchor = TextPos::new(&app.ui, a, 2);
+	let focus = TextPos::new(&app.ui, b, 3);
+	let start = app.ui.caret_rect(anchor).unwrap().center();
+	let end = app.ui.caret_rect(focus).unwrap().center();
+	send_real(&mut app, InputEvent::PointerDown {
+		x:       start.x,
+		y:       start.y,
+		button:  PointerButton::Primary,
+		clicks:  1,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	send_real(&mut app, move_at(end.x, end.y));
+	send_real(&mut app, InputEvent::PointerUp {
+		x:       end.x,
+		y:       end.y,
+		button:  PointerButton::Primary,
+		pointer: Pointer::MOUSE,
+		mods:    Modifiers::default(),
+	});
+	assert_eq!(selection_text(&app.ui), "rst\nsec");
+
+	app.ui.insert_before(body, first, Some(tail));
+	app.ui.update(16.0);
+	assert_eq!(app.ui.input.selection(), Some(Selection { anchor, focus }));
+	assert_eq!(selection_range(&app.ui, b), Some((3, 6)));
+	assert_eq!(selection_range(&app.ui, a), Some((0, 2)));
+	assert_eq!(selection_text(&app.ui), "ond\nfi");
+	assert_eq!(selection_source(&app.ui), "ond\nfi");
+	assert!(send_real(&mut app, InputEvent::Command(EditCommand::Copy)));
+	assert_eq!(app.ui.copied(), Some("ond\nfi"));
+
+	app.ui.lift(second);
+	assert!(selection_text(&app.ui).is_empty());
+	app.ui.insert_before(body, second, Some(tail));
+	app.ui.update(32.0);
+	assert_eq!(selection_text(&app.ui), "rst\nsec");
+}
+
+#[test]
+fn detaching_an_endpoint_clears_the_selection_even_if_the_subtree_returns() {
+	let (mut app, first, second) = paragraphs_app();
+	let body = app.ui.body();
+	let tail = el(&mut app, body, Tag::Div);
+	app.ui.set_copy_text(tail, Some("outside".into()));
+	select_between(&mut app, first, second);
+	assert_eq!(selection_text(&app.ui), "first\nsecond");
+	app.ui.detach(second);
+	assert_eq!(app.ui.input.selection(), None);
+	assert_eq!(selection_range(&app.ui, app.ui.children(first)[0]), None);
+	assert!(selection_text(&app.ui).is_empty());
+	assert!(selection_rects(&app.ui).is_empty());
+	app.ui.append(body, second);
+	app.ui.update(16.0);
+	assert!(selection_source(&app.ui).is_empty());
+}
+
 /// [`select::Bounds::excludes_subtree`]: a subtree wholly before the
 /// selection's start or after its end holds nothing selectable, while one
 /// containing an endpoint or lying between the endpoints does.

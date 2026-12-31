@@ -135,9 +135,9 @@ pub use host_text::{FieldLine, FieldLinesKey, HostText};
 pub use pointer::PressFocus;
 pub use scroll::{ScrollBehavior, ScrollBlock};
 pub(crate) use scroll::{align_axis, programmatic_scroller};
-pub(crate) use select::Bounds;
 #[cfg(test)]
 pub(crate) use select::set_selection;
+pub(crate) use select::{Bounds, selection_unlinking};
 pub use shortcut::{KeyPress, Shortcut, ShortcutError};
 use smallvec::SmallVec;
 use stencil_hash::{HashMap, HashSet};
@@ -1226,7 +1226,7 @@ pub struct InputState {
 	lanes: SmallVec<[touch::arena::Lane; 1]>,
 	/// The press-in of the element a held touch is on.
 	hold: hold::Hold,
-	/// The selection's endpoints in tree order.
+	/// The selection's endpoints in tree order, absent while an end is lifted.
 	ordered: Option<(TextPos, TextPos)>,
 	/// The text caret is not painted (screenshots).
 	caret_hidden: bool,
@@ -1703,6 +1703,7 @@ pub(crate) fn relinked(doc: &mut Document, root: NodeId) {
 		let active = doc.input.active_chain.first().copied();
 		set_chain(doc, ChainKind::Active, active);
 	}
+	select::relinked(doc, root);
 }
 
 /// The byte range of text node `text` covered by the document selection, if

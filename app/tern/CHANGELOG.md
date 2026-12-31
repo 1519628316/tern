@@ -212,6 +212,8 @@ versions (`src/changelog.rs`).
 - **Hibernate idle panes** could stop an omp helper or background job that was still working after the chat's last turn failed
 ### Fixed
 
+- Copy could include unselected text when a page reordered or removed selected paragraphs
+
 #### omp & agent chats
 
 - Reopening, forking or rewinding an Antigravity chat could reset its model and thinking level
