@@ -70,16 +70,19 @@ versions (`src/changelog.rs`).
 
 #### Git
 
-- Inline git blame in diff, file, and history views, plus File History with commit navigation and graph jump
-- **Commit composer**: GPG signing, skip-hooks, co-author completion, template prefill, and subject-length guidance
-- **Graph navigation & shortcuts**: branch-aware commit stepping, Undo/Redo with reflog previews, and a Keyboard Shortcuts modal
-- **Graph layout**: customizable columns, author and search filters, compact density, inline stashes, minimap, and ref drag-and-drop
-- **Diff & inline editing**: Hunk, Inline, and Split views, one-click line staging, regex find, external diff, and inline file editing
-- **Signatures & repo safety**: GPG/SSH signature badges, commit hover previews, trust and init prompts, auto-stash, and repo maintenance
-- **Visual interactive rebase**: drag-and-drop commit reordering, Pick/Reword/Squash/Drop actions, inline rewording, and cherry-pick
-- **3-way merge conflict resolver**: side-by-side Ours and Theirs panes over a live editable output, with external merge tool support
-- **Refs sidebar & desktop menus**: fuzzy ref filter, branch and stash multi-select, rich context menus, and bottom-docked inspector
-- **Agent & PR bridge**: send pull requests to an agent, view inline diff annotations, and query Git or GitHub from scripts
+- **Interactive rebase**: reorder, reword, squash or drop commits in a plan you review before it runs, or pick several onto another branch (computers only)
+- **Conflict resolver**: pick Ours, Theirs or single lines side by side and edit the result, or open your merge tool, then continue, skip or abort (computers only)
+- **Blame**: show who last changed each line beside a diff or file, and follow a file's history through renames with File History
+- **Edit in place**: change a file of the working tree inside a Git block, and stage single lines with a click
+- **Graph**: choose, order and resize its columns, filter by author, pin, solo or hide branches, and drag a branch onto another to merge or rebase
+- **Commit messages**: skip hooks, sign, add co-authors and start from your commit template
+- **More from menus**: worktrees, submodules, tags, upstreams, stash messages, patches, shallow clones, branch cleanup and repository maintenance
+- **Stash changes around Git operations**: pull, checkout, merge and rebase can set your uncommitted changes aside and put them back (off by default, Settings › Git)
+- Git asks for a missing password or passphrase in Tern, explains a repository it does not trust, and offers Pull & retry when a push is rejected
+- Draft a prompt for your agent from a pull request's review threads or failing checks, to read and send yourself
+- More keys in Git blocks: H goes to HEAD, ⇧H to the upstream, ⌘L (Ctrl+L) fetches, ⌥H (Alt+H) shows a file's history
+- **Keyboard shortcuts**: ⌘/ (Ctrl+Alt+/) lists every shortcut with a search
+- Blame, interactive rebase, the conflict resolver, graph filters and most new Git actions need this version on a remote host too; Tern says so when the host is older (Settings › Hosts updates it)
 
 #### Browser blocks
 
@@ -97,6 +100,8 @@ versions (`src/changelog.rs`).
 - Plugin panes can update visible rows while you scroll instead of waiting for you to stop
 - `cx:pick` and `cx:prompt` can open like the command palette (`placement = "window"`)
 - Programs can draw an icon over the first character of an editor decoration or Markdown mark (`leadingIcon`), and plugins can draw a crossed bell with the `bell-off` icon
+- Window plugins and Carly can read conflicts and blame, and prepare a commit message or a rebase plan that you confirm, with `cx.git`
+- `cx.github` reads the pull requests loaded in Tern and opens GitHub blocks
 
 #### Remote
 
@@ -166,6 +171,10 @@ versions (`src/changelog.rs`).
 
 - Your account picture now sits at the far right of the tab bar, after Inbox
 - Inactive colored tabs show a tint instead of a dot on desktop; selected tabs in Rail and the vertical list keep their dot, as does the phone drawer
+
+#### Git
+
+- ⌘W (Ctrl+Shift+W) in a Git block with a file open closes the file first, then the block; both ask before unsaved edits are lost
 
 #### Browser blocks
 
