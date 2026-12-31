@@ -471,6 +471,7 @@ versions (`src/changelog.rs`).
 - Reopening Tern on a phone could show the computer's session instead of the one you left, after the computer's Tern restarted or `tern focus` ran there
 - Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
 - Changing Mode or another setting in an agent chat's Settings menu now updates the menu right away instead of keeping the old value
+- Clicking a path with shell-escaped spaces in a chat now opens the matching file or folder
 
 ## 1.0.7
 

@@ -11150,7 +11150,7 @@ fn a_cmd_click_on_a_markdown_link_opens_it() {
 
 #[test]
 fn clicking_spaced_paths_in_markdown_opens_the_whole_path() {
-	for path in ["/home/me/My Docs/notes.txt", r"C:\dev\My Docs\notes.txt"] {
+	for path in ["/home/me/My Docs/notes.txt", r"C:\dev\My Docs\notes.txt", r"C:/dev\ notes.txt"] {
 		let shown = format!("{path}:3:2");
 		let href = format!("{path}#L3C2");
 		for text in [format!("Open \"{shown}\" next."), format!("Open `{shown}` next.")] {
@@ -11170,6 +11170,32 @@ fn clicking_spaced_paths_in_markdown_opens_the_whole_path() {
 					.view
 					.take()
 					.contains(&Output::Open { target: href.clone(), mods: Modifiers::default() }),
+				"{text}"
+			);
+		}
+	}
+}
+
+#[test]
+fn clicking_a_shell_escaped_path_in_markdown_opens_the_unescaped_path() {
+	for (shown, target) in [
+		(
+			r"~/downloads/Google\ Chrome\ for\ Testing.app",
+			"~/downloads/Google Chrome for Testing.app",
+		),
+		(r"My\ Drafts/100%\ final.rs:3:2", "My Drafts/100%25 final.rs#L3C2"),
+	] {
+		for text in [format!("Open `{shown}` next."), format!("Open {shown} next.")] {
+			let mut pane = Pane::new();
+			pane.plain = true;
+			pane.main(&[json!({"id": "m", "k": "md", "p": {"text": text}})]);
+			let link = link_text(&pane, shown);
+			pane.view.take();
+			pane.click(link);
+			pane.sync();
+			assert_eq!(
+				pane.view.take(),
+				[Output::Open { target: target.into(), mods: Modifiers::default() }],
 				"{text}"
 			);
 		}

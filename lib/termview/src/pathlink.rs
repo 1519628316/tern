@@ -12,8 +12,9 @@
 //! `#Lstart-Lend` or `#Lstart-end`, `(line)` / `(line,col)` (`MSBuild`,
 //! `tsc`) or Python's `", line N"`. Numbers (`12:30:45`), flags (`-v`) and
 //! URLs are not paths.
-//! Quotes and code spans can enclose paths with spaces. Unquoted, a path
-//! prefix extends across spaces to a file name only in a terminal.
+//! Quotes and code spans can enclose paths with spaces. Prose also accepts
+//! shell-escaped spaces in POSIX paths; only a terminal tries to extend a
+//! path across unescaped, unquoted spaces.
 //!
 //! What a path names is the caller's to check: a terminal asks the disk;
 //! text drawn without asking it ([`files`], [`whole`] with [`names_file`])
@@ -141,6 +142,16 @@ pub struct Found {
 	pub end:  Option<u32>,
 }
 
+impl Found {
+	/// The target of an auto-linked path, without POSIX shell escapes for
+	/// spaces. Use [`Self::span`] for the original text.
+	pub fn path_chars<'a>(&self, text: &'a [char]) -> impl Iterator<Item = char> + 'a {
+		let path = &text[self.path.clone()];
+		let escaped = shell_spaces(path);
+		path.iter().copied().filter(move |&c| !escaped || c != '\\')
+	}
+}
+
 /// Where a position written after a path puts the path's end and the
 /// link's, and what it names.
 #[derive(Clone, Copy, Debug, Default)]
@@ -266,6 +277,7 @@ fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 			let start = i;
 			i = token_end(text, i);
 			let range = if context == Context::Prose {
+				i = escaped_end(text, start, i);
 				mentioned(text, start..i)
 			} else {
 				start..i
@@ -281,6 +293,44 @@ fn scan(text: &[char], context: Context) -> impl Iterator<Item = Found> + '_ {
 		}
 		None
 	})
+}
+
+/// Continues a prose token across escaped spaces only if it is a POSIX path.
+fn escaped_end(text: &[char], start: usize, first: usize) -> usize {
+	let limit = text.len().min(start + MAX_PATH + 1);
+	let mut end = first;
+	while end < limit && text[end - 1..=end] == ['\\', ' '] {
+		end = token_end(&text[..limit], end + 1);
+	}
+	if end > first && (end < limit || end == text.len()) && shell_spaces(&text[start..end]) {
+		end
+	} else {
+		first
+	}
+}
+
+/// Recognizes one POSIX path word whose only escapes are for spaces.
+/// A forward slash distinguishes it from a Windows relative path; drive
+/// and UNC paths can themselves mix both kinds of separator.
+fn shell_spaces(path: &[char]) -> bool {
+	if !path.contains(&'\\')
+		|| matches!(path, ['/', '/', ..])
+		|| matches!(path, [drive, ':', ..] | ['/', drive, ':', ..] if drive.is_ascii_alphabetic())
+	{
+		return false;
+	}
+	let mut slash = false;
+	let mut escaped = false;
+	let mut chars = path.iter().copied();
+	while let Some(c) = chars.next() {
+		match c {
+			'/' => slash = true,
+			'\\' if chars.next() == Some(' ') => escaped = true,
+			'\\' | ' ' => return false,
+			_ => {},
+		}
+	}
+	slash && escaped
 }
 
 /// Extend an unfinished path prefix to the first complete file reference.
@@ -355,7 +405,7 @@ pub fn whole(text: &[char]) -> Option<Found> {
 /// or a command (`bun run src/main.rs`) would read as a path, and cannot
 /// contain separate path references (a quoted diagnostic, a code-span list).
 fn bounded_path(path: &[char]) -> bool {
-	if !path.contains(&' ') {
+	if !path.contains(&' ') || shell_spaces(path) {
 		return true;
 	}
 	if !explicit_start(path) {
