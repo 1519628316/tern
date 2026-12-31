@@ -131,6 +131,11 @@ versions (`src/changelog.rs`).
 ### Changed
 
 - Newly opened windows use less video memory at many sizes, until they are enlarged
+### Fixed
+
+#### omp & agent chats
+
+- `/model Gemini Neon (High)` did nothing in an Antigravity chat that had switched to another model or thinking level
 
 ## 1.0.8
 
