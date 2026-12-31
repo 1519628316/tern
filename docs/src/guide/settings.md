@@ -129,7 +129,9 @@ window** ⌘↩ (Ctrl+Alt+Enter) keeps its terminal.
 
 Drag the card's edges to size it; it opens at that size from then on. As
 **Summon** it grows with its output until you drag its top or bottom edge;
-drag it back down to a line and it sizes itself again. If a bar of your own
+drag it back down to a line and it sizes itself again. Summon remembers its
+size on macOS, on Windows and on Wayland desktops where the quick terminal is
+an ordinary window, not on X11 or as a layer surface. If a bar of your own
 covers the top of **Drop**, raise **Distance from the top** to hang it lower.
 
 ## Default shortcuts

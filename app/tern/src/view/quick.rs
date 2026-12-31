@@ -483,8 +483,8 @@ fn end_drag(app: &mut Tern) {
 }
 
 /// The height Summon's card keeps since its user dragged it there (points,
-/// its foot included), no taller than its display; `None` while it sizes
-/// itself.
+/// its foot included), no taller than its display, and the whole card while an
+/// overlay needs the room ([`crowded`]); `None` while it sizes itself.
 fn kept_height(app: &Tern) -> Option<f32> {
 	let q = quick(app);
 	if let Some(height) = q.drag.and_then(|d| d.height) {
@@ -492,7 +492,12 @@ fn kept_height(app: &Tern) -> Option<f32> {
 	}
 	let height = f32::from(app.session.settings.quick_summon_height?);
 	let most = q.area.map_or(f32::MAX, |area| area.h - 2.0 * MARGIN);
-	Some(height.min(most).max(MIN.h))
+	let height = height.min(most).max(MIN.h);
+	Some(if crowded(app) {
+		height.max((q.panel + FOOT).min(most))
+	} else {
+		height
+	})
 }
 
 /// Summon's frame on work area `area` as its card stands: its user's size,
@@ -1060,7 +1065,8 @@ pub fn follows_frame(app: &Tern) -> bool {
 	q.shown
 		&& !q.hiding
 		&& app.session.settings.quick_style == QuickStyle::Summon
-		&& q.layout != app.ui.layout_revision(app.stage.root())
+		// The frame after a drag of the edges keeps the size it left.
+		&& (q.drag.is_some() || q.layout != app.ui.layout_revision(app.stage.root()))
 }
 
 /// Keeps the window's vibrancy in the card's shape while it unrolls or
