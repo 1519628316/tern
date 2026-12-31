@@ -129,6 +129,7 @@ versions (`src/changelog.rs`).
 - PDFs with very large alphabetic page numbers could use excessive memory repeating a single letter
 - Some PDFs could crash on open when a table or image row was shorter than the file claimed
 - On Linux, the code editor could crash while composing text with an input method on Wayland
+- Terminal programs could skip text when changing its formatting across lines or change text outside the scrolling area
 
 #### omp & agent chats
 
