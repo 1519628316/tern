@@ -17255,6 +17255,40 @@ fn a_partial_path_leads_to_the_file_an_edited_node_names() {
 }
 
 #[test]
+fn a_partial_path_in_a_paragraph_already_written_follows_the_history() {
+	let old = "file:///work/a/src/view/peek.rs";
+	let new = "file:///work/b/src/view/peek.rs";
+	let read = |href: &str| json!([{"t": "Read "}, {"t": "peek", "s": "path", "href": href}]);
+	let mut pane = Pane::new();
+	pane.main(&[
+		json!({"id": "t", "k": "text", "p": {"spans": read(old)}}),
+		json!({"id": "a", "k": "md", "p": {"text": "In `view/peek.rs:5`.\n\nNext"}}),
+	]);
+	let answer = |pane: &mut Pane| {
+		for (id, path) in stats(pane) {
+			let kind = if path.starts_with("file:") {
+				tern_surface::FileKind::File
+			} else {
+				tern_surface::FileKind::Missing
+			};
+			pane.view.file_stat(id, kind);
+		}
+		pane.sync();
+	};
+	answer(&mut pane);
+	let link = link_text(&pane, "view/peek.rs:5");
+	assert_eq!(attr(&pane, link, "data-href"), Some(format!("{old}#L5")));
+	pane.frame(json!([
+		["set", "t", {"spans": read(new)}],
+		["set", "a", {"text": "In `view/peek.rs:5`.\n\nNext word"}],
+	]));
+	pane.sync();
+	answer(&mut pane);
+	let link = link_text(&pane, "view/peek.rs:5");
+	assert_eq!(attr(&pane, link, "data-href"), Some(format!("{new}#L5")));
+}
+
+#[test]
 fn a_link_to_a_file_previews_its_lines_around_the_linked_one() {
 	let mut pane = Pane::new();
 	pane.main(&[
