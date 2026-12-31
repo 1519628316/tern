@@ -316,6 +316,7 @@ versions (`src/changelog.rs`).
 - Spotlight totals beside "Worked for" and on a step's line no longer count tokens that held-out results only would have saved
 - In a long bash command an agent runs, selected text was deselected and indented lines jumped to the left edge once the command passed 32 lines
 - A code block indented slightly under a list in a reply lost the lines after its first blank line
+- Chats of other programs that call themselves omp offered omp-only actions such as Copy link to chat
 
 #### Tabs
 
