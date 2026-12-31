@@ -646,8 +646,23 @@ fn patch(
 	} else {
 		Some(tr!("git.changes_composer.add_a_summary_to_commit"))
 	};
-	let show_note =
-		error.is_some() || why.is_some() || (!stashing && (remaining < 0 || c.no_verify));
+	let pushed = c.amend
+		&& repo
+			.snap
+			.branches
+			.iter()
+			.any(|b| b.current && b.upstream.is_some() && b.ahead == 0);
+	let rewrites = repo.snap.head.oid().filter(|_| pushed).map(|id| {
+		tr!(
+			"git.changes_composer.amending_sha_pushed_needs_a_force",
+			sha = stencil_git::model::short(id)
+		)
+	});
+	let rewrite_note = rewrites.as_ref().filter(|_| !phone && !stashing);
+	let show_note = error.is_some()
+		|| why.is_some()
+		|| rewrite_note.is_some()
+		|| (!stashing && (remaining < 0 || c.no_verify));
 
 	let phone_meter = phone.then(|| {
 		let staged_text = if staged == 0 {
@@ -667,21 +682,12 @@ fn patch(
 				value3 = removed
 			)
 		};
-		let pushed = c.amend
-			&& repo
-				.snap
-				.branches
-				.iter()
-				.any(|b| b.current && b.upstream.is_some() && b.ahead == 0);
-		let amend = match (repo.snap.head.oid(), c.amend) {
-			(Some(id), true) => {
-				let sha = stencil_git::model::short(id);
-				if pushed {
-					tr!("git.changes_composer.amending_sha_pushed_needs_a_force", sha = sha)
-				} else {
-					tr!("git.changes_composer.amending_sha_not_pushed_yet", sha = sha)
-				}
-			},
+		let amend = match (&rewrites, repo.snap.head.oid()) {
+			(Some(rewrites), _) => rewrites.clone(),
+			(None, Some(id)) if c.amend => tr!(
+				"git.changes_composer.amending_sha_not_pushed_yet",
+				sha = stencil_git::model::short(id)
+			),
 			_ => tr!("git.changes_composer.amend_off").into_owned(),
 		};
 		let pill_text = if summary.is_empty() {
@@ -817,10 +823,12 @@ fn patch(
 					on:click={ComposerAction::DismissAi(sheet)}><i:x/></button>
 			} else if let Some(why) = why {
 				<span class="t">{why}</span>
-			} else if !stashing && remaining < 0 {
-				<span class="t warn">{tr!("git.changes_composer.summary_is_value_characters_over_limit", value = len - LIMIT, limit = LIMIT)}</span>
 			} else if !stashing && c.no_verify {
 				<span class="t warn"><i:warn/>{tr!("git.changes_composer.skipping_hooks_note")}</span>
+			} else if let Some(rewrites) = rewrite_note {
+				<span class="t warn"><i:warn/>{rewrites.as_str()}</span>
+			} else if !stashing && remaining < 0 {
+				<span class="t warn">{tr!("git.changes_composer.summary_is_value_characters_over_limit", value = len - LIMIT, limit = LIMIT)}</span>
 			}
 		</div>
 		if let Some(btns) = op_bar {
