@@ -545,6 +545,22 @@
 		font-weight: 400;
 		text-decoration: none;
 	}
+	/* A named mark paints over its fallback, which still owns the text offsets. */
+	.sf-leading-icon {
+		position: relative;
+		& > span {
+			color: transparent;
+		}
+		& > .ico {
+			position: absolute;
+			width: 1em;
+			height: 1em;
+			left: 50%;
+			top: 50%;
+			transform: translate(-50%, -50%);
+			pointer-events: none;
+		}
+	}
 	/* the room of the space omp drops on each side text touches */
 	.sf-t-icon.gap-before {
 		margin-left: 0.35em;

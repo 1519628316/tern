@@ -161,6 +161,11 @@ with `""`. While Tern's selection shows, typing, deleting and cut replace it
 with one `edit`. Everything else still reaches `key`: typing, ⌫ and ⌦ with
 no selection, ↑ on the first line and ↓ on the last, Enter, Tab and Escape.
 
+A decoration can set `leadingIcon` to an [icon name](data.md#icon), such as
+`provider:openai`. Put one fallback character first in the decorated range.
+Tern draws the icon in its place when available. The character stays in the
+text, so cursor offsets and clipboard data are unchanged.
+
 Copy and cut put the selected text on the clipboard as drawn. A `decor`
 range with a `blob` inside the selection also goes on it as that image: the
 clipboard's HTML holds the text with the image in place of the range (a

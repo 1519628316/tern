@@ -7175,6 +7175,79 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 }
 
 #[test]
+fn a_composer_icon_replaces_one_scalar_without_moving_the_selection_or_copy() {
+	let mut pane = Pane::new();
+	pane.markdown = true;
+	// The preceding run has the same style, and the fallback takes two UTF-16
+	// units.
+	let text = "ask \u{1f7c0} GPT";
+	let decor = |icon: &str| {
+		json!([
+			{"from": 0, "to": 4, "s": "strong"},
+			{"from": 4, "to": 10, "s": "strong", "leadingIcon": icon, "atom": true,
+			 "richAtom": {"type": "model", "id": "gpt"}, "plain": "^gpt"},
+		])
+	};
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "composer", "k": "col", "p": {"role": "omp.editor"}, "c": [
+				{"id": "ed", "k": "editor", "p": {
+					"text": text, "cursor": 10, "decor": decor("provider:unknown")},
+				},
+			]},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	assert!(all(&pane, ".sf-leading-icon").is_empty());
+	assert_eq!(only_text(&pane, ".sf-ed-text"), text);
+
+	let known = decor("provider:openai");
+	pane.frame(json!([["set", "ed", {"decor": known}]]));
+	pane.sync();
+	assert_eq!(all(&pane, ".sf-leading-icon > .ico").len(), 1);
+	assert_eq!(only_text(&pane, ".sf-leading-icon"), "\u{1f7c0}");
+	assert_eq!(only_text(&pane, ".sf-ed-text"), text);
+	let draft = pane.view.local_draft(&pane.app.ui).expect("composer draft");
+	assert_eq!(draft.cursor, text.len());
+	assert_eq!(draft.decor, Some(known));
+
+	pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::MoveLineStart { extend: true }))
+		.expect("select to start");
+	assert_eq!(pane.selected("ed"), text);
+	assert_eq!(all(&pane, ".sf-ed-sel .sf-leading-icon > .ico").len(), 1);
+	let copied = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Command(EditCommand::Copy))
+		.and_then(|edit| edit.copy)
+		.expect("copy selection");
+	assert_eq!(copied.text, text);
+	let clip = pane.view.clipboard(copied, pane.screen.surfaces());
+	assert_eq!(clip.text.as_deref(), Some("ask ^gpt"));
+}
+
+#[test]
+fn a_selection_split_does_not_repeat_a_decorations_icon_on_the_label() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "◇ GPT", "anchor": 0, "cursor": 1,
+				"decor": [{"from": 0, "to": 5, "s": "strong", "leadingIcon": "provider:openai"}],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	assert_eq!(only_text(&pane, ".sf-leading-icon"), "◇");
+	assert_eq!(pane.selected("ed"), "◇");
+	assert_eq!(only_text(&pane, ".sf-ed-sel .sf-t-strong"), "◇");
+	assert_eq!(only_text(&pane, ".sf-ed-text"), "◇ GPT");
+}
+
+#[test]
 fn a_hosted_composer_publishes_only_the_edges_of_inline_references() {
 	let mut pane = Pane::new();
 	let mut config = *pane.app.ui.host_config();
@@ -11248,6 +11321,48 @@ fn plain_links_open_inline_links_on_click_but_not_node_links_or_shift_clicks() {
 		target: "https://google.com".into(),
 		mods:   Modifiers::default(),
 	}]);
+}
+
+#[test]
+fn leading_icons_open_single_character_mark_and_skill_links() {
+	let mut pane = Pane::new();
+	pane.plain = true;
+	let url = "https://example.org";
+	let path = "/skills/review/SKILL.md";
+	pane.frame(json!([
+		["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+			{"id": "msg", "k": "md", "p": {
+				"text": "✦", "marks": [{"t": "✦", "href": url, "leadingIcon": "provider:openai"}],
+			}},
+		]}],
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {
+				"text": "◇", "cursor": 1, "decor": [{
+					"from": 0, "to": 1, "s": "strong", "atom": true, "leadingIcon": "provider:openai",
+					"richAtom": {"type": "skill", "name": "review", "path": path},
+				}],
+			}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	pane.view.take();
+	for (label, target) in [("✦", url), ("◇", path)] {
+		let link = link_text(&pane, label);
+		assert_eq!(attr(&pane, link, "data-href").as_deref(), Some(target));
+		let icon = all(&pane, ".sf-link .sf-leading-icon")
+			.into_iter()
+			.find(|&el| pane.app.ui.text_content(el) == label)
+			.expect("the icon belongs to the link");
+		pane.click(icon);
+		pane.sync();
+		assert!(
+			pane
+				.view
+				.take()
+				.contains(&Output::Open { target: target.into(), mods: Modifiers::default() })
+		);
+	}
 }
 
 #[test]
@@ -17437,6 +17552,47 @@ fn a_pasted_texts_label_shows_its_text_on_a_click() {
 		})
 		.collect();
 	assert_eq!(shown, ["line one\nline two"], "the click asks the host to show the text");
+}
+
+#[test]
+fn markdown_leading_icons_keep_the_text_and_fall_back_for_unknown_names() {
+	let mut pane = Pane::new();
+	let text = "Ask ✦ Astra, then ✦ Custom. Compare ✦ Pro and ✦ Pro.";
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "say", "k": "md", "p": {
+			"text": text,
+			"marks": [
+				{"t": "✦ Astra", "leadingIcon": "provider:openai"},
+				{"t": "✦ Custom", "leadingIcon": "provider:not-installed"},
+				{"t": "✦ Pro", "leadingIcon": "provider:openai"},
+				{"t": "✦ Pro", "leadingIcon": "provider:gemini"},
+			],
+		}},
+	]}]]));
+	pane.sync();
+	let icons = with_class(&pane, "sf-leading-icon");
+	assert_eq!(icons.len(), 1);
+	assert_eq!(pane.app.ui.text_content(icons[0]), "✦");
+	let message = pane.el("say").expect("message drawn");
+	assert!(pane.app.ui.text_content(message).contains(text));
+}
+
+#[test]
+fn a_leading_icon_keeps_the_path_label_and_line_number_inside_the_link() {
+	let mut pane = Pane::new();
+	let path = "✦src/lib.rs:42";
+	pane.frame(json!([["add", "main", "s1", null, {"id": "main", "k": "col", "c": [
+		{"id": "msg", "k": "md", "p": {
+			"text": path, "marks": [{
+				"t": path, "s": "path", "href": "file:///src/lib.rs:42", "leadingIcon": "provider:openai",
+			}],
+		}},
+	]}]]));
+	pane.sync();
+	assert_eq!(only_text(&pane, ".sf-link .sf-leading-icon"), "✦");
+	assert_eq!(only_text(&pane, ".sf-link .dir"), "src/");
+	assert_eq!(only_text(&pane, ".sf-link .ln"), ":42");
+	assert_eq!(only_text(&pane, ".sf-link"), path);
 }
 
 #[test]

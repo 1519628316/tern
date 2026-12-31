@@ -1019,6 +1019,7 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - **`/btw` in Antigravity chats**: ask a side question and read the answer in a note, without touching the running turn or the chat
+- Chats can show model logos in a draft and the sent message, with the original symbol for models without a logo.
 
 ## 1.0.6
 

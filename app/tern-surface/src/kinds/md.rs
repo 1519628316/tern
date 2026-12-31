@@ -144,10 +144,11 @@ type MarkHosts = Rc<RefCell<Vec<(NodeId, String)>>>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Mark {
-	span:      Span,
-	part:      Option<String>,
+	span:         Span,
+	part:         Option<String>,
+	leading_icon: Option<String>,
 	/// The text a collapsed paste the mark labels stands for.
-	expansion: Option<Rc<str>>,
+	expansion:    Option<Rc<str>>,
 }
 
 /// The pasted text a drawn mark (`.sf-pasted`) stands for
@@ -158,7 +159,8 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 	if let Some(label) = p.str("marks") {
 		return vec![Mark { span: Span::plain(label), ..Mark::default() }];
 	}
-	p.arr("marks")
+	let mut marks: Vec<_> = p
+		.arr("marks")
 		.iter()
 		.enumerate()
 		.filter_map(|(i, item)| {
@@ -168,9 +170,28 @@ fn read_marks(node: &Node, p: Props<'_>) -> Vec<Mark> {
 				node.part_card(&part).map(|_| part)
 			});
 			let expansion = item.get("expansion").and_then(|v| v.as_str()).map(Rc::from);
-			Some(Mark { span, part, expansion })
+			let leading_icon = item
+				.get("leadingIcon")
+				.and_then(|v| v.as_str())
+				.map(str::to_owned);
+			Some(Mark { span, part, leading_icon, expansion })
 		})
-		.collect()
+		.collect();
+	// `marked` matches literal text, choosing the first mark on ties. Never
+	// draw one model's logo on another chip with the same visible label.
+	if marks.len() > 1 && marks.iter().any(|m| m.leading_icon.is_some()) {
+		let mut first: HashMap<&str, &mut Option<String>> = HashMap::default();
+		for mark in &mut marks {
+			if let Some(icon) = first.get_mut(mark.span.t.as_str()) {
+				if **icon != mark.leading_icon {
+					**icon = None;
+				}
+			} else {
+				first.insert(&mark.span.t, &mut mark.leading_icon);
+			}
+		}
+	}
+	marks
 }
 
 /// One chunk.
@@ -1426,13 +1447,22 @@ fn marked_spans(
 ) {
 	let mut run = Vec::new();
 	for (span, mark) in spans {
-		let Some(mark) = mark.filter(|m| m.part.is_some() || m.expansion.is_some()) else {
+		let Some(mark) =
+			mark.filter(|m| m.part.is_some() || m.expansion.is_some() || m.leading_icon.is_some())
+		else {
 			run.push(span);
 			continue;
 		};
 		prose_spans(ui, el, std::mem::take(&mut run), linked);
 		let start = ui.children(el).len();
-		prose_spans(ui, el, vec![span], linked);
+		let icon = mark.leading_icon.as_deref().and_then(crate::icons::named);
+		if let Some(id) = span.href.as_deref().and_then(fleet_ref) {
+			fleet_chip(ui, el, &span, id, icon);
+		} else if linked {
+			text::append_with_icon(ui, el, std::slice::from_ref(&span), icon);
+		} else {
+			text::append_with_icon(ui, el, &with_files(vec![span]), icon);
+		}
 		let chip = match ui.children(el).get(start..) {
 			Some(&[only]) if !ui.node(only).is_text() => only,
 			Some(children) if !children.is_empty() => {
@@ -1485,7 +1515,7 @@ fn prose_spans(ui: &mut Document, el: NodeId, spans: Vec<Span>, linked: bool) {
 			Some(id) => {
 				let id = id.to_owned();
 				flush(ui, std::mem::take(&mut run));
-				fleet_chip(ui, el, &span, &id);
+				fleet_chip(ui, el, &span, &id, None);
 			},
 			None => run.push(span),
 		}
@@ -1505,7 +1535,13 @@ pub fn fleet_ref(href: &str) -> Option<&str> {
 /// Draws fleet mention `span` of item `id` into `parent` as a chip: the
 /// state's glyph, then the text, in the state's color, titled with the
 /// name, its state and what a click does.
-fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
+fn fleet_chip(
+	ui: &mut Document,
+	parent: NodeId,
+	span: &Span,
+	id: &str,
+	icon: Option<tern_icons::Icon>,
+) {
 	let chip = ui.create(Tag::Span);
 	ui.add_class(chip, "sf-fleet");
 	ui.set_attr(chip, "data-fleet", id.to_owned());
@@ -1522,7 +1558,10 @@ fn fleet_chip(ui: &mut Document, parent: NodeId, span: &Span, id: &str) {
 	} else {
 		ui.set_attr(chip, "title", tr!("md.fleet_chip_bare", name = span.t.as_str()));
 	}
-	ui.append_text(chip, &span.t);
+	let label = text::append_leading_icon(ui, chip, &span.t, icon);
+	if !label.is_empty() {
+		ui.append_text(chip, label);
+	}
 	ui.append(parent, chip);
 }
 
@@ -1771,9 +1810,9 @@ mod tests {
 	#[test]
 	fn marks_take_the_earliest_then_longest_match() {
 		let mark = |t: &str, part: Option<&str>| Mark {
-			span:      Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
-			part:      part.map(str::to_owned),
-			expansion: None,
+			span: Span { t: t.into(), s: "accent strong".into(), ..Span::default() },
+			part: part.map(str::to_owned),
+			..Mark::default()
 		};
 		let marks = [mark("#1", None), mark("#12", Some("marks.1")), mark("", None)];
 		assert_eq!(marked("see #12 and #1.", &marks).unwrap(), [
