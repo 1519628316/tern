@@ -200,24 +200,6 @@ pub fn row_text(row: &DiffRow) -> Option<&str> {
 	}
 }
 
-/// Byte ranges of case-insensitive occurrences of `query` in `text`
-/// (non-overlapping, left to right).
-pub fn find_ranges(text: &str, query: &str) -> Vec<(usize, usize)> {
-	find_ranges_with(text, query, false, false, false)
-}
-
-/// Byte ranges matching `query` in `text`, respecting Match Case, Whole Word,
-/// and Regular Expression options.
-pub fn find_ranges_with(
-	text: &str,
-	query: &str,
-	case: bool,
-	word: bool,
-	regex: bool,
-) -> Vec<(usize, usize)> {
-	stencil_git::diff::find_line_ranges(text, query, case, word, regex)
-}
-
 /// The text of `doc`'s lines on the old (0) and new (1) side, by line
 /// number: what a comment's line is found by while the whole sides are
 /// not there.
@@ -694,15 +676,6 @@ mod tests {
 		let d = doc();
 		let texts: Vec<_> = d.rows.iter().map(row_text).collect();
 		assert_eq!(texts, vec![None, Some("a"), Some("B"), Some("c"), Some("d"), Some("e")]);
-	}
-
-	#[test]
-	fn find_is_case_insensitive_and_non_overlapping() {
-		assert_eq!(find_ranges("Foo foo FOO", "foo"), vec![(0, 3), (4, 7), (8, 11)]);
-		assert_eq!(find_ranges("aaaa", "aa"), vec![(0, 2), (2, 4)]);
-		assert_eq!(find_ranges("ÉtÉ été", "été"), vec![(0, 5), (6, 11)]);
-		assert!(find_ranges("abc", "").is_empty());
-		assert!(find_ranges("ab", "abc").is_empty());
 	}
 
 	#[test]
