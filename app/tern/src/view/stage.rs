@@ -1299,8 +1299,8 @@ const LISTS: &str =
 	 .sf-doc-flow, .sf-tape-body, .sf-tape-insp-body, .sf-split-body, .sf-wr-list, \
 	 .sf-wr-viewport, .ed-arch-tree, .ed-dl-scroll, .ed-dl-detail, .ed-dj-list, .ed-dr-list, \
 	 .ed-dr-side, .ed-dt-scroll, .ed-contents-list, .ed-cmp-list, .ed-docx, .ed-diagram, \
-	 .ed-pdf-outline-list, .ed-slides-nav-list, .ed-slides-notes-body, \
-	 .tb-scroll, .gr-scroll, [data-role='omp.plan.body']";
+	 .ed-pdf-outline-list, .ed-slides-nav-list, .ed-slides-notes-body, .tb-scroll, .gr-scroll, \
+	 [data-role='omp.plan.body']";
 
 /// Mounts the stage and its empty state into the panel.
 pub fn mount(app: &mut Tern) {

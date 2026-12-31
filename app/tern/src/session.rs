@@ -629,16 +629,16 @@ pub struct PluginState {
 /// How background work wakes the window.
 struct Wakes {
 	/// Session delivery for terminal output, or a standalone caller's wake.
-	wake:         Wake,
+	wake:          Wake,
 	/// The window has installed its wake and may start programs.
-	ready:        bool,
+	ready:         bool,
 	/// Window consumers receive their own results; standalone sessions poll
 	/// directly.
-	bus:          Option<CapabilityBus>,
+	bus:           Option<CapabilityBus>,
 	/// A wake to poll after [`BACKLOG_POLL`] is on its way
 	/// ([`Session::poll_backlog_later`]).
 	#[cfg(native)]
-	backlog_poll: Arc<AtomicBool>,
+	backlog_poll:  Arc<AtomicBool>,
 	/// A wake to look at a password prompt again is on its way
 	/// ([`Session::poll_passwords`]).
 	#[cfg(native)]

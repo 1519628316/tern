@@ -67,7 +67,9 @@ impl Prompt {
 		let same = was.filter(|was| was.screen != screen || was.printed == printed);
 		let stage = match same.map(|was| was.stage) {
 			Some(Stage::Rests(_)) if seen => Stage::Seen,
-			Some(Stage::Rests(since)) if now.saturating_duration_since(since) >= STEADY => Stage::Waits,
+			Some(Stage::Rests(since)) if now.saturating_duration_since(since) >= STEADY => {
+				Stage::Waits
+			},
 			Some(stage) => stage,
 			None if !term.screen().after_prompt() => return None,
 			None if seen => Stage::Seen,
@@ -95,8 +97,8 @@ impl Session {
 		for at in 0..self.panes.len() {
 			let pane = &self.panes[at];
 			let (id, was) = (pane.id, pane.signals.password);
-			let asks = was.is_some()
-				|| (on && pane.term.as_ref().is_some_and(Terminal::password_input));
+			let asks =
+				was.is_some() || (on && pane.term.as_ref().is_some_and(Terminal::password_input));
 			if !asks || held.contains(&host_of(id)) {
 				continue;
 			}
@@ -232,7 +234,9 @@ mod tests {
 		/// The pane's entries that call for you.
 		fn calls(&self) -> usize {
 			let entries = self.s.inbox.entries().iter();
-			entries.filter(|e| e.pane == self.pane && e.alert == Alert::Waiting).count()
+			entries
+				.filter(|e| e.pane == self.pane && e.alert == Alert::Waiting)
+				.count()
 		}
 	}
 

@@ -70,7 +70,11 @@ use crate::settings::{BACKGROUND_FADE_MS_RANGE, BACKGROUND_INTERVAL_RANGE, Backg
 use crate::{
 	profile::{Face, FontStyle},
 	settings::{
-		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density, DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP, MAX_PADDING, MarkdownColors, Material, PaneHeaders, PileScope, PointerShape, ProgramSettings, ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, TabSorting, ThemePref, WEIGHT_RANGE, WelcomeIntro,
+		ComposerText, DEFAULT_BLUR, DEFAULT_GLASS_FROST, DEFAULT_PADDING, DEFAULT_WEIGHT, Density,
+		DiffLayout, FIXED_BLUR, Headings, Layout, MAX_BLUR, MAX_CURSOR_GLIDE, MAX_DIM, MAX_GAP,
+		MAX_PADDING, MarkdownColors, Material, PaneHeaders, PileScope, PointerShape, ProgramSettings,
+		ReduceMotion, Ripples, Settings, TAB_WIDTH_RANGE, TabGrouping, TabOrientation, TabSorting,
+		ThemePref, WEIGHT_RANGE, WelcomeIntro,
 	},
 	view::{Tern, commands::Command, keymap},
 	widgets,

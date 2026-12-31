@@ -129,7 +129,7 @@ fn the_last_row_in_use_rides_on_a_foot_that_slides_over_it() {
 		doc.add_compiled(&SHEET);
 		doc.set_viewport(800.0, 600.0, 1.0);
 		let body = doc.body();
-		let handle = GridHandle::mount(&mut doc, body, empty_source());
+		let handle = GridHandle::mount(&mut doc, body, Rc::new(RefCell::new(None::<Terminal>)));
 		handle.with_grid(&mut doc, |grid, doc| {
 			grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: ROW, advance: 8.0 }));
 			grid.options.smooth_scroll = smooth;

@@ -78,11 +78,11 @@ impl Session {
 
 	/// Takes pane `pane` (tagged id) out of this window without ending its
 	/// program and publishes the structure without it. If it was its tab's
-	/// only block the tab goes, unless its hidden shell takes it over; if that leaves the window without a tab, a
-	/// fresh shell tab takes its place (the window never closes for it).
-	/// `None`, changing nothing, for a pane that can't move
-	/// ([`Session::can_hand_off`]): an unknown id, another host's pane, a
-	/// block that runs no program here (file, browser, git, … blocks), a
+	/// only block the tab goes, unless its hidden shell takes it over; if that
+	/// leaves the window without a tab, a fresh shell tab takes its place (the
+	/// window never closes for it). `None`, changing nothing, for a pane that
+	/// can't move ([`Session::can_hand_off`]): an unknown id, another host's
+	/// pane, a block that runs no program here (file, browser, git, … blocks), a
 	/// program that exited or could not start, a window without a daemon
 	/// that hands panes off.
 	///

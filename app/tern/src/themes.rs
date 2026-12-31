@@ -1962,7 +1962,11 @@ impl Variant {
 
 	/// The color text moves toward to stand out more on this look.
 	fn extreme(&self) -> Rgb8 {
-		if self.is_dark() { Rgb8::WHITE } else { Rgb8::BLACK }
+		if self.is_dark() {
+			Rgb8::WHITE
+		} else {
+			Rgb8::BLACK
+		}
 	}
 
 	/// The clearest page alpha of a see-through window at which text still

@@ -225,9 +225,10 @@ fn swipe(doc: &mut Document, ev: &mut Event) {
 			|| !gate.allows(direction)
 			|| doc.modal_root().is_some()
 			|| doc.scroll_latched()
-			|| doc.inclusive_ancestors(ev.target).any(|n| {
-				doc.user_scrollable(n)[0] || KEEPS.iter().any(|class| doc.has_class(n, class))
-			}) {
+			|| doc
+				.inclusive_ancestors(ev.target)
+				.any(|n| doc.user_scrollable(n)[0] || KEEPS.iter().any(|class| doc.has_class(n, class)))
+		{
 			return;
 		}
 		gate.claimed = true;

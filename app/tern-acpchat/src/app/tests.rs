@@ -1900,9 +1900,7 @@ fn a_saved_antigravity_model_lands_before_the_launch_prompt() {
 	let id = acp::SessionId::new("s1");
 	let preset =
 		Preset { configured: Some("Gemini 4 Neon (XHigh)".to_owned()), ..Preset::default() };
-	chat
-		.app
-		.adopt(&mut chat.ui, id, None, Some(config), preset);
+	chat.app.adopt(&mut chat.ui, id, None, Some(config), preset);
 	// The model goes first, and the prompt waits for it and for the thinking
 	// level, which only goes once the model is set.
 	assert_eq!(chat.sent(1), ["session/set_config_option"]);
@@ -2196,15 +2194,13 @@ fn a_launch_model_switches_with_its_effort_after_the_model_is_agreed() {
 	chat.app.launch.effort = Some("high".to_owned());
 	chat.app.launch.prompt = Some("hi".to_owned());
 	let id = acp::SessionId::new("s1");
-	chat
-		.app
-		.adopt(
-			&mut chat.ui,
-			id,
-			None,
-			Some(config("ocgo/default", "low", &["low"])),
-			Preset::default(),
-		);
+	chat.app.adopt(
+		&mut chat.ui,
+		id,
+		None,
+		Some(config("ocgo/default", "low", &["low"])),
+		Preset::default(),
+	);
 	// The model goes first; the effort waits for the model it belongs to,
 	// and the prompt waits for both.
 	assert_eq!(chat.sent(1), ["session/set_config_option"]);
@@ -2298,9 +2294,7 @@ fn a_model_pattern_picks_the_model_pi_would() {
 fn only_antigravity_takes_a_model_name_for_the_id_it_spells() {
 	let mut agy = Chat::agy();
 	agy.app.session.legacy = legacy::Models::from_response(&agy_session());
-	agy
-		.app
-		.apply_model("Gemini 4 Neon (XHigh)", None, By::User);
+	agy.app.apply_model("Gemini 4 Neon (XHigh)", None, By::User);
 	assert_eq!(agy.wire(1)[0]["params"]["modelId"], "gemini-4-neon-xhigh");
 	// Grok lists `grok-4` as `Grok 4`: `grok/4` names neither.
 	let mut grok = Chat::agy();

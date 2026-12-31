@@ -510,10 +510,10 @@ pub(crate) use relay::cloud_gate;
 #[cfg(native)]
 pub(crate) use relay::settings_changed;
 #[cfg(native)]
+pub use relay::use_stun_servers;
+#[cfg(native)]
 #[doc(hidden)]
 pub use relay::{use_relay, use_settings};
-#[cfg(native)]
-pub use relay::use_stun_servers;
 #[cfg(desktop)]
 pub use setup::{Setup, SetupDone, SetupEvent, SetupOptions, SetupStep};
 #[cfg(desktop)]

@@ -60,9 +60,7 @@ fn starting(preset: Preset, launch: impl FnOnce(&mut Launch)) -> Chat {
 	launch(&mut chat.app.launch);
 	let config = serde_json::from_value(json!(neon())).expect("options");
 	let id = acp::SessionId::new("s1");
-	chat
-		.app
-		.adopt(&mut chat.ui, id, None, Some(config), preset);
+	chat.app.adopt(&mut chat.ui, id, None, Some(config), preset);
 	chat
 }
 

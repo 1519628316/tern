@@ -53,8 +53,8 @@
 //! session's on the same host, and dragging a
 //! group's head moves the whole session among its host's: the switcher
 //! order, which restarts keep ([`super::tabdrag`]). ⌥↑↓ on a focused head
-//! moves its session too. Grouped by session, a pane dropped on the list's empty
-//! space gets a new tab in the session it was dropped on ([`landing`]).
+//! moves its session too. Grouped by session, a pane dropped on the list's
+//! empty space gets a new tab in the session it was dropped on ([`landing`]).
 //!
 //! Switching animates FLIP-style: every tab measures where it was, the
 //! chrome switches, and each tab travels from its old place into its new

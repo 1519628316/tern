@@ -508,8 +508,7 @@ pub(super) fn inspect_routes(app: &mut Tern) {
 		.collect();
 	for (id, Route { epoch, page, .. }, file) in requests {
 		// A page's address takes the path the host's hub makes of its `~`.
-		let rooted =
-			crate::session::hosts::on_this_machine(file.host) || !file.path.starts_with("~");
+		let rooted = crate::session::hosts::on_this_machine(file.host) || !file.path.starts_with("~");
 		if page && rooted && !page_settled(app, id, &file) {
 			continue;
 		}

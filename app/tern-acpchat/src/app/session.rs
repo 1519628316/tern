@@ -976,8 +976,7 @@ impl App {
 	fn restore_selection(&mut self, saved: Selection, effort: Option<Effort>) {
 		let config = &self.transcript.session.config;
 		let model = config_pick(config, &acp::SessionConfigOptionCategory::Model, &saved.model.0);
-		let effort =
-			effort.or_else(|| model.as_ref().and(saved.effort).map(Effort::preset));
+		let effort = effort.or_else(|| model.as_ref().and(saved.effort).map(Effort::preset));
 		if let Some((id, value, false)) = model {
 			self.switch_model(overlay::ModelChoice::Config(id, value), effort, By::Preset);
 		} else if let Some(effort) = effort {
@@ -1001,8 +1000,9 @@ impl App {
 				.filter(|_| !retired)
 				.map(|level| Effort::preset(acp::SessionConfigValueId::new(level)))
 		});
-		let named =
-			|name: &str| saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), name);
+		let named = |name: &str| {
+			saved_model(&self.transcript.session.config, self.session.legacy.as_ref(), name)
+		};
 		let switch = match picked {
 			// Set through the options where they name the model too: their
 			// answer tells the level a picked one is matched against.
@@ -1063,8 +1063,8 @@ impl App {
 		// thinking levels there as models of their own.
 		let agy = self.agy();
 		let models = self.session.legacy.as_ref()?;
-		let hit = legacy_find(models, model)
-			.or_else(|| if agy { spelled(models, model) } else { None })?;
+		let hit =
+			legacy_find(models, model).or_else(|| if agy { spelled(models, model) } else { None })?;
 		// agy tells changes in its options: the list's current model stays the
 		// one the session opened on. Just after `session/set_model` the options
 		// are the ones behind, so both have to agree.
@@ -1168,7 +1168,7 @@ impl App {
 	pub(super) fn switch_model(
 		&mut self,
 		model: overlay::ModelChoice,
-		effort: Option<acp::SessionConfigValueId>,
+		effort: Option<Effort>,
 		by: By,
 	) {
 		match model {
@@ -1181,12 +1181,7 @@ impl App {
 
 	/// The legacy `session/set_model`, then thought level `effort`; the chip
 	/// follows once the agent agrees.
-	fn set_legacy_model(
-		&mut self,
-		model: String,
-		effort: Option<acp::SessionConfigValueId>,
-		by: By,
-	) {
+	fn set_legacy_model(&mut self, model: String, effort: Option<Effort>, by: By) {
 		let Some(session) = &self.session.id else {
 			return;
 		};
@@ -1256,7 +1251,7 @@ impl App {
 		&mut self,
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
-		effort: Option<acp::SessionConfigValueId>,
+		effort: Option<Effort>,
 		by: By,
 	) {
 		let Some(session) = self.session.id.clone() else {

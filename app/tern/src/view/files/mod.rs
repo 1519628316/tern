@@ -1855,13 +1855,9 @@ pub fn open_folder(app: &mut Tern) {
 pub fn open_dir(app: &mut Tern, dir: &FileRef) {
 	set_open(app, true);
 	filetree::set_tab(&mut app.session, FilesTab::Files);
-	let under = app
-		.session
-		.files
-		.root()
-		.and_then(|r| {
-			filetree::under_root(r, dir.host, &dir.path).filter(|rel| !r.tree.excludes_path(rel))
-		});
+	let under = app.session.files.root().and_then(|r| {
+		filetree::under_root(r, dir.host, &dir.path).filter(|rel| !r.tree.excludes_path(rel))
+	});
 	match under {
 		Some(rel) if !rel.is_empty() => filetree::reveal(&mut app.session, rel, true),
 		Some(_) => {},

@@ -347,10 +347,10 @@ impl Session {
 	/// alert is anything but a bell). Its split collapses, or its tab closes
 	/// when it was the only pane; `PiPs` it owned stay with the block taking
 	/// its area over (the tab's last leaf lands its front `PiP`, else its
-	/// hidden shell, as the tab's pane instead), and what hung off a sheet gets a tab of its own
-	/// ([`Self::strand`]). False, nothing changed, for an unknown or already
-	/// parked pane, or a block that has its tab to itself, which stays with
-	/// it ([`Self::indivisible`]).
+	/// hidden shell, as the tab's pane instead), and what hung off a sheet gets
+	/// a tab of its own ([`Self::strand`]). False, nothing changed, for an
+	/// unknown or already parked pane, or a block that has its tab to itself,
+	/// which stays with it ([`Self::indivisible`]).
 	pub fn park_pane(&mut self, pane: u64) -> bool {
 		if self.parked(pane) || self.indivisible(pane) {
 			return false;

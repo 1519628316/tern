@@ -307,9 +307,9 @@ pub enum SystemEvent {
 	/// share or launch too.
 	ShareFinished(Option<String>),
 	/// A runtime app icon switch requested through [`System::set_app_icon`]
-	/// completed asynchronously (iOS, and Android when it failed): `active` is the platform's actual
-	/// alternate icon name (`None`: primary bundled icon) and `error` is
-	/// `Some` when the platform rejected the switch.
+	/// completed asynchronously (iOS, and Android when it failed): `active` is
+	/// the platform's actual alternate icon name (`None`: primary bundled icon)
+	/// and `error` is `Some` when the platform rejected the switch.
 	AppIconFinished {
 		/// Active alternate icon name reported by the platform (`None`:
 		/// primary bundled icon).

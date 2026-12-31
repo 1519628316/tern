@@ -1353,7 +1353,12 @@ mod tests {
 		{
 			let state = pool.state.lock();
 			assert_eq!(state.slots.len(), 2);
-			let kept = |slot: &Arc<Slot>| state.slots.iter().any(|buffer| Arc::ptr_eq(&buffer.slot, slot));
+			let kept = |slot: &Arc<Slot>| {
+				state
+					.slots
+					.iter()
+					.any(|buffer| Arc::ptr_eq(&buffer.slot, slot))
+			};
 			assert!(kept(&out.slot));
 			let front = state.front.as_ref().expect("a frame showed");
 			assert!(kept(front));

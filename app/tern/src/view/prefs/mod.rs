@@ -360,20 +360,20 @@ impl kit::Page for Page {
 /// and whether it offers Live Activity.
 #[derive(PartialEq)]
 pub struct Shape {
-	hosts: Rc<[HostSnapshot]>,
-	attached: bool,
-	android: bool,
-	dark_slot: bool,
-	widgets: bool,
+	hosts:              Rc<[HostSnapshot]>,
+	attached:           bool,
+	android:            bool,
+	dark_slot:          bool,
+	widgets:            bool,
 	app_icon_supported: bool,
-	git: Option<git::Key>,
-	plugins: (u64, u64),
-	tasks: u64,
-	agents: u64,
-	remote: Option<remote::RowsKey>,
-	host: Option<crate::session::hosts::HostId>,
-	push: (Option<String>, bool),
-	samples: Option<(u32, prompt::Look)>,
+	git:                Option<git::Key>,
+	plugins:            (u64, u64),
+	tasks:              u64,
+	agents:             u64,
+	remote:             Option<remote::RowsKey>,
+	host:               Option<crate::session::hosts::HostId>,
+	push:               (Option<String>, bool),
+	samples:            Option<(u32, prompt::Look)>,
 }
 
 /// Snapshot of a host entry stored in [`TernPrefsModel`].

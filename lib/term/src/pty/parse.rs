@@ -1838,10 +1838,7 @@ mod tests {
 			let mut state = job.state.lock();
 			state.take(&job.inbox);
 			let (_, credit) = state.parse(super::JOB_CHUNK, || false, ParseTarget::Worker);
-			let late = state
-				.screen
-				.take_deferred_surface()
-				.expect("a large frame");
+			let late = state.screen.take_deferred_surface().expect("a large frame");
 			state.deferred_in_flight = true;
 			let generation = state.screen.surface_generation();
 			Some(super::PendingPrepared { surface: late.prepare(), credit, generation })

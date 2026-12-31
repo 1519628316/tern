@@ -550,6 +550,7 @@ impl PdfView {
 			NodeId::default(),
 			NodeId::default(),
 			NodeId::default(),
+			NodeId::default(),
 		);
 		let tools_root = ui!(retain ui, tools =>
 			<span class="ed-pdf-tools">

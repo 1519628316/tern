@@ -281,7 +281,7 @@ impl HeadDom {
 			let name = if self.spot.value.is_empty() {
 				"Spotlight".to_owned()
 			} else {
-				tr!("fold.spotlight_total", value = self.spot.value.as_str()).into_owned()
+				tr!("fold.spotlight_total", value = self.spot.value.as_str())
 			};
 			ui.set_attr(el, "aria-label", name);
 		}

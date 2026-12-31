@@ -418,10 +418,7 @@ impl DraftTarget {
 			if surface.chat() && !dialect {
 				find(doc, doc.root(), &composer).is_some()
 			} else {
-				doc
-					.focus()
-					.and_then(|id| doc.get(id))
-					.is_some_and(composer)
+				doc.focus().and_then(|id| doc.get(id)).is_some_and(composer)
 			}
 		};
 		if surface.state() == stencil_term::SurfaceState::Live

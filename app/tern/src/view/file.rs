@@ -39,7 +39,9 @@ use std::{
 	},
 };
 
-use stencil_code::{Document, FileMeta, Kind, LineRange, MenuContext, Mode, OpenTarget, document::Spot};
+use stencil_code::{
+	Document, FileMeta, Kind, LineRange, MenuContext, Mode, OpenTarget, document::Spot,
+};
 use stencil_editor::{
 	Bar, Crumb, Failure, FailureKind, FileAction, FileHandle, FileView, Load, SaveFailed,
 	SaveRequest, Status,

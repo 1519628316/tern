@@ -1702,7 +1702,8 @@ mod tests {
 		assert_eq!(dock_badge(&app), None, "off by default");
 		app.session.settings.agents.dock_badge = true;
 		assert_eq!(dock_badge(&app), Some(2), "each unread pane counts once");
-		app.session.resolve_wait(first, crate::inbox::Kind::StatusWait);
+		app.session
+			.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), None, "the first pane still has an unread turn");
 		let finished = app
 			.session
@@ -1719,7 +1720,8 @@ mod tests {
 		assert_eq!(dock_badge(&app), Some(0), "reading clears the last unread turn");
 		app.session.record_status_wait(first, None);
 		assert_eq!(dock_badge(&app), Some(1));
-		app.session.resolve_wait(first, crate::inbox::Kind::StatusWait);
+		app.session
+			.resolve_wait(first, crate::inbox::Kind::StatusWait);
 		assert_eq!(dock_badge(&app), Some(0), "resolving the only request clears the badge");
 	}
 

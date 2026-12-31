@@ -10,10 +10,10 @@
 //! ([`Session::keep_glimpse`]), it goes where a block opened that way
 //! would; dropped on a pane ([`Session::land_glimpse`]), where a moved pane
 //! would land. A page loads in the private store while it is a glimpse and
-//! in the one a new page starts in once it is not ([`Session::detach_glimpse`]):
-//! a look runs its scripts where nothing the user is signed in to is.
-//! Restarts forget a glimpse, except one holding work, which
-//! comes back as a `PiP` over its owner (`session::attach`).
+//! in the one a new page starts in once it is not
+//! ([`Session::detach_glimpse`]): a look runs its scripts where nothing the
+//! user is signed in to is. Restarts forget a glimpse, except one holding work,
+//! which comes back as a `PiP` over its owner (`session::attach`).
 //! A terminal Glimpse instead hides without ending its shell. The tab
 //! owns that shell even when hidden, and restores it hidden after a restart.
 //!

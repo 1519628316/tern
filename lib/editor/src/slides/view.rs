@@ -630,7 +630,8 @@ impl SlidesView {
 				self.velocity.reset();
 				self.velocity.add(ev.time, f64::from(at.x), f64::from(at.y));
 				ui.set_pointer_capture(self.stage_wrap);
-				// The claimed press skips its default focus, which the slide keys need.
+				// The claimed press skips its default focus, which the slide keys
+				// need.
 				ui.focus(self.root);
 			},
 			EventKind::PointerMove if camera.dragging() => {

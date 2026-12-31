@@ -680,10 +680,16 @@ mod tests {
 		let next = |relay: &mut Relay, script| {
 			let mut pinned = None;
 			let json = String::from(r#"{"op":"state","block":5}"#);
-			let frame = relay.ask(script, 2, json, || unreachable!(), |at, _| {
-				pinned = at;
-				Some(second)
-			});
+			let frame = relay.ask(
+				script,
+				2,
+				json,
+				|| unreachable!(),
+				|at, _| {
+					pinned = at;
+					Some(second)
+				},
+			);
 			relay.answer(second, self::call(frame, second), String::from(r#"{"ok":{}}"#));
 			pinned
 		};

@@ -831,39 +831,45 @@ impl LspManager {
 					.filter(|dir| dir.is_absolute());
 				let home = home.as_deref();
 				let zed = crate::registry::zed_languages(home, var);
-				let launch =
-					match resolve_server(&lang, &worker_key.workspace, &config, env.path(), home, &zed) {
-						Ok(spec) => {
-							// A later lookup can fail while this server is
-							// initializing.
-							{
-								let Some(mgr) = owner.upgrade() else { return };
-								let mut inner = mgr.inner.lock();
-								if !inner.is_current(&worker_key, instance) {
-									return;
-								}
-								inner.start_errors.retain(
-									|(scope, _)| !matches!(scope, FailureScope::Group(g) if g == &worker_key.group),
-								);
-							}
-							let result = LspClient::start(&spec, env.vars(), tx, &stop)
-								.map_err(|err| (FailureScope::Server(worker_key.clone()), err));
-							(spec.name, result)
-						},
-						Err(ResolveError::PathMiss(_))
-							if !retried
-								&& let HostEnvironment::LoginPath(_, wait) = env
-								&& wait(env.path(), &stop) =>
+				let launch = match resolve_server(
+					&lang,
+					&worker_key.workspace,
+					&config,
+					env.path(),
+					home,
+					&zed,
+				) {
+					Ok(spec) => {
+						// A later lookup can fail while this server is
+						// initializing.
 						{
-							retried = true;
-							continue;
-						},
-						Err(ResolveError::PathMiss(cause) | ResolveError::Other(cause)) => {
-							let scope = FailureScope::Group(worker_key.group.clone());
-							let err = StartupError { cause, stderr: String::new() };
-							(worker_key.group.clone(), Err((scope, err)))
-						},
-					};
+							let Some(mgr) = owner.upgrade() else { return };
+							let mut inner = mgr.inner.lock();
+							if !inner.is_current(&worker_key, instance) {
+								return;
+							}
+							inner.start_errors.retain(
+								|(scope, _)| !matches!(scope, FailureScope::Group(g) if g == &worker_key.group),
+							);
+						}
+						let result = LspClient::start(&spec, env.vars(), tx, &stop)
+							.map_err(|err| (FailureScope::Server(worker_key.clone()), err));
+						(spec.name, result)
+					},
+					Err(ResolveError::PathMiss(_))
+						if !retried
+							&& let HostEnvironment::LoginPath(_, wait) = env
+							&& wait(env.path(), &stop) =>
+					{
+						retried = true;
+						continue;
+					},
+					Err(ResolveError::PathMiss(cause) | ResolveError::Other(cause)) => {
+						let scope = FailureScope::Group(worker_key.group.clone());
+						let err = StartupError { cause, stderr: String::new() };
+						(worker_key.group.clone(), Err((scope, err)))
+					},
+				};
 				return Self::serve(&owner, &worker_key, instance, lang, launch, &rx);
 			},
 		);

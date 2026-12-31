@@ -1096,9 +1096,7 @@ fn show(app: &mut Tern) {
 		.filter(|p| !p.is_carly())
 		.map_or_else(
 			|| stencil_i18n::tr!("files_carly.carly_mod.ask_carly").into_owned(),
-			|p| {
-				format!("Ask Carly about “{}”", marked(&clip(&p.label(), 32), HiddenText::Mark))
-			},
+			|p| format!("Ask Carly about “{}”", marked(&clip(&p.label(), 32), HiddenText::Mark)),
 		);
 	let root = c.root;
 	c.placeholder = placeholder;
@@ -2086,9 +2084,11 @@ fn sync_pill(app: &mut Tern) {
 	let voice_transcript = app.session.settings.carly.show_voice_transcript;
 	// A failed spoken turn shows either way: its card is the only place that
 	// says so.
-	let last_turn = app.carly.turns.last().filter(|t| {
-		!t.past && (voice_transcript || t.kind != Kind::Spoken || t.error.is_some())
-	});
+	let last_turn = app
+		.carly
+		.turns
+		.last()
+		.filter(|t| !t.past && (voice_transcript || t.kind != Kind::Spoken || t.error.is_some()));
 	let answers = last_turn.is_some_and(Turn::shows);
 	let shows_card = answers || notice.is_some() || link.is_some();
 	let turn_props = last_turn.map(|t| PillTurnProps {

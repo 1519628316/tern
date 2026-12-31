@@ -2381,8 +2381,9 @@ impl Script {
 				let file = pane
 					.and_then(|p| p.file.as_ref())
 					.filter(|f| w.shows(Path::new(&f.path)));
-				let page =
-					|| crate::session::page_path(pane?.browser.as_deref()?, crate::session::hosts::LOCAL);
+				let page = || {
+					crate::session::page_path(pane?.browser.as_deref()?, crate::session::hosts::LOCAL)
+				};
 				if let Some(file) = file {
 					w.saw(file.dirty);
 					true

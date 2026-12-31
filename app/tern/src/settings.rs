@@ -51,8 +51,7 @@ pub use theme::{
 	ThemePref,
 };
 
-use crate::loopback;
-use crate::layout::Dir;
+use crate::{layout::Dir, loopback};
 
 /// The settings file name inside [`config_dir`].
 const FILE: &str = "settings.json";

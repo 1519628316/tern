@@ -185,7 +185,7 @@ pub struct TermLinks {
 struct PendingOpen {
 	/// Clicked without the link modifier: a key, typed text or another press
 	/// takes it back ([`install`]), as does its pane losing the focus.
-	plain:  bool,
+	plain:   bool,
 	/// When it may open: at once with the link modifier, else once no second
 	/// press can make the click a double click (infinite until the release).
 	from:    f64,
