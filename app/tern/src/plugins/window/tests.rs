@@ -4,6 +4,7 @@ use tern_plugins::manifest;
 
 use super::*;
 use crate::{
+	attention::AttentionState,
 	session::Session,
 	settings::{Settings, TabOrientation},
 };
@@ -610,6 +611,7 @@ fn event_pressure_keeps_the_latest_state_per_pane_in_place() {
 		heard = {}
 		tern.on("title", function(ev) table.insert(heard, ev.title) end)
 		tern.on("cwd", function(ev) table.insert(heard, ev.path) end)
+		tern.on("status_changed", function(ev) table.insert(heard, ev.state) end)
 		tern.on("focus", function() table.insert(heard, "focus") end)
 		tern.on("pane_closed", function() table.insert(heard, "closed") end)
 	"#,
@@ -619,13 +621,78 @@ fn event_pressure_keeps_the_latest_state_per_pane_in_place() {
 	app.session.plugin.events.extend([
 		Event::Cwd { pane: 1, path: "old".into() },
 		Event::Title { pane: 2, title: "other".into() },
+		Event::StatusChanged { pane: 1, state: AttentionState::Working },
 		Event::Focus { pane: 1, tab: 1 },
+		Event::StatusChanged { pane: 1, state: AttentionState::Waiting },
 		Event::Cwd { pane: 1, path: "new".into() },
 		Event::Title { pane: 1, title: "last".into() },
 		Event::PaneClosed { pane: 1 },
 	]);
 	let _ = poll(&mut app);
-	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["other", "focus", "new", "last", "closed"]);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [
+		"other",
+		"focus",
+		"waiting_input",
+		"new",
+		"last",
+		"closed"
+	]);
+}
+
+/// A plugin that reads the panes, then follows `status_changed`, hears
+/// every state a program goes through, and the panes read the same after.
+#[test]
+fn a_panes_status_reads_as_status_changed_told_it() {
+	let dir = tempfile::tempdir().unwrap();
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		heard = {}
+		local function name(s) return if s then s.state .. ":" .. tostring(s.outcome) else "none" end
+		tern.on("status_changed", function(ev, cx)
+			table.insert(heard, name(ev) .. " " .. name(cx.session:pane(ev.pane).status))
+		end)
+		tern.on("focus", function(_, cx)
+			for _, p in cx.session:panes() do table.insert(heard, p.kind .. " " .. name(p.status)) end
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	let pane = app.session.focus_id().expect("a pane");
+	let feed = stencil_term::Inbox::new();
+	let screen = stencil_term::Screen::new(80, 24);
+	app.session.pane_mut(pane).expect("the pane").term =
+		Some(stencil_term::Terminal::remote(screen, crate::session::tests::Played, &feed));
+	let mut told = |output: &str| {
+		feed.push(output.as_bytes());
+		app.session.poll();
+		app.session
+			.plugin
+			.events
+			.retain(|event| matches!(event, Event::StatusChanged { .. }));
+		app.session
+			.plugin
+			.events
+			.push(Event::Focus { pane, tab: 1 });
+		let _ = poll(&mut app);
+		let plugin = &app.plugins.registry.plugins[0];
+		let all = heard(plugin);
+		plugin.vm.lua().load("heard = {}").exec().unwrap();
+		all
+	};
+	assert_eq!(told(""), ["terminal idle:nil"]);
+	assert_eq!(told("\x1b]7501;state=blocked\x07"), [
+		"waiting_input:nil waiting_input:nil",
+		"terminal waiting_input:nil"
+	]);
+	assert_eq!(told("\x1b]7501;state=working\x07\x1b]7501;state=done\x07"), [
+		"working:nil idle:done",
+		"idle:done idle:done",
+		"terminal idle:done"
+	]);
+	assert_eq!(told("\x1b]7501;state=error\x07"), ["idle:error idle:error", "terminal idle:error"]);
 }
 
 #[test]

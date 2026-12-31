@@ -1343,6 +1343,23 @@ pub struct PaneSignals {
 	pub(super) records: u64,
 	/// What the line could read of them ([`crate::attention::line_hash`]).
 	pub(super) line:    u64,
+	/// The state of its program's status reports as plugins last heard it
+	/// ([`PaneSignals::report`]) and read it (`cx.session:panes()`), so the
+	/// two always agree.
+	pub status:         AttentionState,
+}
+
+impl PaneSignals {
+	/// Takes `state` as what the program of pane `pane` reports now; the
+	/// event telling plugins when that is another state.
+	pub(super) fn report(
+		&mut self,
+		pane: u64,
+		state: AttentionState,
+	) -> Option<crate::plugins::Event> {
+		(std::mem::replace(&mut self.status, state) != state)
+			.then_some(crate::plugins::Event::StatusChanged { pane, state })
+	}
 }
 
 /// What views other than a pane's surface views read of its program's
@@ -1504,6 +1521,7 @@ impl Pane {
 				said_failed:  false,
 				records:      0,
 				line:         0,
+				status:       AttentionState::Idle,
 			},
 			ended: None,
 			body: Body::Program,

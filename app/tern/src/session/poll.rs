@@ -104,6 +104,17 @@ impl Session {
 		let parsed = self.parse_wake();
 		for pane in &mut self.panes {
 			let Some(term) = pane.term.as_mut() else {
+				// Asleep out of sight: its program stopped, but what it
+				// finished or failed at stays.
+				if pane.hibernated
+					&& matches!(pane.signals.status, AttentionState::Working | AttentionState::Waiting)
+				{
+					self
+						.plugin
+						.events
+						.extend(pane.signals.report(pane.id, AttentionState::Idle));
+					changed = true;
+				}
 				continue;
 			};
 			if held.contains(&hosts::host_of(pane.id)) {
@@ -312,6 +323,12 @@ impl Session {
 					ShellEvent::Resume(_) => {},
 					ShellEvent::Status(Update { record, entered, mapped }) => {
 						pane.commands.reports |= record.is_some();
+						// Each state a batch of output went through.
+						let reported = AttentionState::of(record.as_ref().map(|r| r.state));
+						self
+							.plugin
+							.events
+							.extend(pane.signals.report(pane.id, reported));
 						let (state, msg) = record.map_or_default(|r| {
 							let state = r.state;
 							let text = attention::status_text(r);
@@ -497,6 +514,16 @@ impl Session {
 			} else {
 				changed |= pane.replay_wake_input();
 			}
+			// A screen taken from the daemon (attached, reconnected, woken)
+			// and an exit change the status without an event above. A
+			// sleeping pane's screen keeps the last report of a program that
+			// no longer runs.
+			let state = pane
+				.state()
+				.filter(|state| !(pane.hibernated && state.under_way()));
+			let news = pane.signals.report(pane.id, AttentionState::of(state));
+			changed |= news.is_some();
+			self.plugin.events.extend(news);
 		}
 		#[cfg(native)]
 		self.poll_command_refresh();

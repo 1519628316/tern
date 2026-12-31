@@ -323,6 +323,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - Columns can sit side by side on a computer and stack on a phone showing the same block, with a `basis` such as `"60ch"` in a wrapping row
+- Window plugins can read what each pane's program reports (working, waiting, done or failed) with `cx.session:panes()` and follow it with `status_changed`
 
 #### Windows
 

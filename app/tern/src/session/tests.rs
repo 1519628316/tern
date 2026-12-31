@@ -1014,6 +1014,95 @@ fn the_prompt_ending_a_seen_failure_is_news_while_tabs_show_it() {
 }
 
 #[test]
+fn plugins_hear_each_status_a_program_reports_and_what_a_new_screen_holds() {
+	use AttentionState::{Failed, Finished, Idle, Waiting, Working};
+
+	struct Exiting;
+	impl stencil_term::Link for Exiting {
+		fn write(&mut self, _: &[u8]) {}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			Some(1)
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	let mut s = session();
+	let id = s.focus_id().expect("a pane");
+	let feed = stencil_term::Inbox::new();
+	let screen = stencil_term::Screen::new(80, 24);
+	s.pane_mut(id).expect("the pane").term = Some(Terminal::remote(screen, Played, &feed));
+	let told = |s: &mut Session| -> Vec<AttentionState> {
+		s.poll();
+		s.plugin
+			.events
+			.drain(..)
+			.filter_map(|event| match event {
+				crate::plugins::Event::StatusChanged { pane, state } => {
+					assert_eq!(pane, id);
+					Some(state)
+				},
+				_ => None,
+			})
+			.collect()
+	};
+	// A screen that comes from the daemon with its records in place, as
+	// after a reconnect.
+	let attach = |s: &mut Session, output: &str| {
+		let mut held = stencil_term::Screen::new(80, 24);
+		held.feed(output.as_bytes());
+		let screen = stencil_term::Screen::restore(&held.save(), Default::default()).unwrap();
+		s.pane_mut(id).expect("the pane").term =
+			Some(Terminal::remote(screen, Played, &stencil_term::Inbox::new()));
+	};
+	assert_eq!(told(&mut s), []);
+	feed.push(b"\x1b]7501;state=working\x07\x1b]7501;state=blocked\x07\x1b]7501;state=done\x07");
+	assert_eq!(told(&mut s), [Working, Waiting, Finished], "a whole turn in one batch");
+	// The most urgent record counts: another one, a message or a bell in the
+	// same state is no news.
+	feed.push(b"\x1b]7501;state=blocked:id=a\x07");
+	assert_eq!(told(&mut s), [Waiting]);
+	feed.push(b"\x1b]7501;state=blocked:id=b\x07\x1b]7501;state=blocked:id=b:msg=TmV4dD8=\x07\x07");
+	feed.push(b"\x1b]7501;state=working:id=c\x07");
+	assert_eq!(told(&mut s), []);
+	feed.push(b"\x1b]7501;state=clear\x07");
+	assert_eq!(told(&mut s), [Idle]);
+
+	attach(&mut s, "\x1b]7501;state=blocked\x07");
+	assert_eq!(told(&mut s), [Waiting], "it asked while the window was away");
+	attach(&mut s, "\x1b]7501;state=blocked\x07");
+	assert_eq!(told(&mut s), [], "nothing changed meanwhile");
+
+	// Asleep, on screen or out of sight, no program works or waits.
+	s.pane_mut(id).expect("the pane").hibernated = true;
+	assert_eq!(told(&mut s), [Idle]);
+	s.pane_mut(id).expect("the pane").hibernated = false;
+	assert_eq!(told(&mut s), [Waiting]);
+	let pane = s.pane_mut(id).expect("the pane");
+	pane.hibernated = true;
+	pane.term = None;
+	assert_eq!(told(&mut s), [Idle]);
+	attach(&mut s, "\x1b]7501;state=error\x07");
+	assert_eq!(told(&mut s), [Failed]);
+	s.pane_mut(id).expect("the pane").term = None;
+	assert_eq!(told(&mut s), [], "how it ended stays");
+
+	// The program exits mid-work, in a pane that stays open.
+	let pane = s.pane_mut(id).expect("the pane");
+	pane.hibernated = false;
+	let feed = stencil_term::Inbox::new();
+	feed.push(b"\x1b]7501;state=working\x07");
+	pane.term = Some(Terminal::remote(stencil_term::Screen::new(80, 24), Exiting, &feed));
+	assert_eq!(told(&mut s), [Working, Idle]);
+	assert_eq!(s.pane(id).map(|p| p.signals.status), Some(Idle));
+}
+
+#[test]
 fn an_agent_turn_ends_for_plugins_unless_a_prompt_waits_for_it() {
 	let mut s = session();
 	let agent = s.focus_id().expect("a pane");

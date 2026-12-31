@@ -76,7 +76,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 31] = [
+const EVENTS: [&str; 32] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -87,6 +87,7 @@ const EVENTS: [&str; 31] = [
 	"editor_hover",
 	"budget",
 	"agent_state",
+	"status_changed",
 	"review_changed",
 	"git_changed",
 	"settings_changed",
@@ -1431,6 +1432,11 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("pane", lua_id(*pane))?;
 			t.set("old", *old)?;
 			t.set("new", *new)?;
+		},
+		Event::StatusChanged { pane, state } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("state", state.agent_state())?;
+			t.set("outcome", state.outcome())?;
 		},
 		Event::GitChanged { repo } => t.set("repo", repo.as_str())?,
 		Event::SettingsChanged => {},
@@ -3114,11 +3120,13 @@ fn listeners(registry: &Registry, name: &str, at: Instant, index: usize) -> Opti
 }
 
 /// At capacity, protect lifecycle and focus ahead of shell commands, then
-/// fit the latest title and directory per pane. Retain in place so even
+/// fit the latest title, directory and status per pane. Retain in place so even
 /// interleaved survivors stay in event order. Returns non-coalescible losses.
 fn trim_events(queue: &mut VecDeque<Delivery>) -> usize {
 	let update = |event: &Event| match event {
-		Event::Title { pane, .. } | Event::Cwd { pane, .. } => Some((event.name(), *pane)),
+		Event::Title { pane, .. } | Event::Cwd { pane, .. } | Event::StatusChanged { pane, .. } => {
+			Some((event.name(), *pane))
+		},
 		_ => None,
 	};
 	let command =

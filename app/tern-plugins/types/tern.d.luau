@@ -1033,6 +1033,9 @@ export type PaneInfo = {
 	--- Window only: startup error and unseen alert.
 	error: string?,
 	alert: boolean?,
+	--- Window terminal/agent/plugin only: what the program reports it is doing (OSC 7501, or OSC 9;4 progress
+	--- standing in), as `status_changed` tells it; `idle` without an outcome also when it never reported.
+	status: { state: "idle" | "working" | "waiting_input", outcome: ("done" | "error")? }?,
 	--- Window only: browser address, native file/root path and plugin-qualified block kind.
 	url: string?,
 	path: string?,
@@ -2264,6 +2267,17 @@ export type AgentStateEvent = {
 	new: "working" | "waiting_input" | "idle" | "exited",
 }
 
+--- Window only: `status_changed` payload: the state of a pane's most urgent program status record changed, as
+--- `PaneInfo.status` gives it. Local and remote panes, agents or not.
+export type StatusChangedEvent = {
+	--- Pane id.
+	pane: number,
+	--- Its state now; `idle` also once the program cleared its status.
+	state: "idle" | "working" | "waiting_input",
+	--- How the work of an `idle` program ended, when it said so.
+	outcome: ("done" | "error")?,
+}
+
 --- Window only: `review_changed` payload: a review of a local repository opened, or shows another source, side or
 --- file, or other files marked reviewed. `cx.git:review(ev.pane)` reads what it shows now.
 export type ReviewChangedEvent = {
@@ -3437,8 +3451,9 @@ declare tern: {
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `pane_exited` (PaneExitedEvent),
 	--- `pane_alert_changed` (PaneAlertChangedEvent),
 	--- `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
-	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `review_changed` (ReviewChangedEvent),
-	--- `git_changed` (GitChangedEvent), `settings_changed` (SettingsChangedEvent),
+	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `status_changed` (StatusChangedEvent),
+	--- `review_changed` (ReviewChangedEvent), `git_changed` (GitChangedEvent),
+	--- `settings_changed` (SettingsChangedEvent),
 	--- `float_moved` (FloatMovedEvent), `split_resized` (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `budget`
 	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
 	--- `canvas_resized` (CanvasResized; every owner handler runs),
@@ -3470,6 +3485,7 @@ declare tern: {
 		& ((name: "title", fn: (ev: TitleEvent, cx: EffectCx) -> ()) -> ())
 		& ((name: "agent_finished", fn: (ev: AgentFinishedEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "agent_state", fn: (ev: AgentStateEvent, cx: WindowCx) -> ()) -> ())
+		& ((name: "status_changed", fn: (ev: StatusChangedEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "review_changed", fn: (ev: ReviewChangedEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "git_changed", fn: (ev: GitChangedEvent, cx: WindowCx) -> ()) -> ())
 		& ((name: "settings_changed", fn: (ev: SettingsChangedEvent, cx: WindowCx) -> ()) -> ())

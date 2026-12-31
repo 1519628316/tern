@@ -1099,6 +1099,7 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `cwd` | `({pane, path}, cx)` |
 | `title` | `({pane, title}, cx)` |
 | `agent_state` | `({pane, old, new}, cx)`: an agent's state, as `cx.agents:list()` gives it (`working`, `waiting_input`, `idle`, `exited`), changed; `old` is `nil` for an agent new since the last look |
+| `status_changed` | `({pane, state, outcome?}, cx)`: what a pane's program reports it is doing (OSC 7501) changed, in any pane, local or remote: `state` is `working`, `waiting_input` or `idle`, `outcome` `done` or `error` once it said how its work ended; `cx.session:panes()` gives the same as `status` ([Events](events.md#status_changed)) |
 | `review_changed` | `({pane}, cx)`: a review of a local repository opened, or shows another source, side or file, or other files marked reviewed; read it with `cx.git:review(ev.pane)` |
 | `git_changed` | `({repo}, cx)`: the refs, working tree or running operation of a local repository Tern follows for a git view changed; read it with `cx.git:repo(ev.repo)` or `cx.git:status(ev.repo)` |
 | `settings_changed` | `({}, cx)`: a preference changed in this window, whatever changed it; read the current values with `cx.settings:get(key)` |
@@ -1858,7 +1859,11 @@ current `running = {line, ms}`, `last = {line, status, took_ms}`, exited/error/a
 browser URL, native path and plugin block kind. Host `tern.pane.list` stays unchanged.
 Inspection supplies `program`, `foreground_program`, `busy`, `at_prompt`, `running`,
 `last` and `exited` only for `kind = "terminal" | "agent"`; they are absent for every
-other kind, including native and plugin blocks. `tern.chrome.status` keeps its existing
+other kind, including native and plugin blocks. `status = {state, outcome?}` is what the
+pane's program reports it is doing, as [`status_changed`](events.md#status_changed)
+tells it: `state` is `"working"`, `"waiting_input"` or `"idle"` (also when it never
+reported), `outcome` `"done"` or `"error"`. Plugin blocks have it too, native blocks
+don't. `tern.chrome.status` keeps its existing
 `StatusPaneInfo` payload, including the backing `program` and `busy` for all kinds.
 
 `program` is a name read from the command line: the command the shell reports running,
