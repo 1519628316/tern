@@ -78,7 +78,7 @@ use std::{
 use stencil_net::NodeKey;
 #[cfg(unix)]
 use stencil_net::policy::{self, Method, Policy, Privilege};
-use stencil_os::user::{self, Account};
+use stencil_os::user::Account;
 use stencil_thread::{Builder, Qos};
 
 #[cfg(unix)]
@@ -1680,8 +1680,7 @@ pub(super) fn start_detached() -> Result<(), String> {
 /// The log cannot be created, the program cannot start, or it stopped
 /// within [`DETACHED_GRACE`] (the last line it printed says why).
 fn run_detached(program: &str, args: &[String]) -> Result<(), String> {
-	let dir = user::Env::current()
-		.state_dir("Tern")
+	let dir = crate::daemon::state_dir()
 		.ok_or_else(|| stencil_i18n::tr!("daemon.remote_install.no_state_directory_service_s_log"))?;
 	let log = dir.join(DETACHED_LOG);
 	let output = fs::create_dir_all(&dir)

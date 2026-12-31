@@ -18,10 +18,7 @@ mod grammar;
 
 use std::{ffi::OsString, process::ExitCode};
 
-use stencil_acp::{
-	Dirs,
-	catalog::{BUILTINS, Launch},
-};
+use stencil_acp::catalog::{BUILTINS, Launch};
 use tern_acpchat::{Exit, Offer};
 
 use crate::settings::Settings;
@@ -42,7 +39,7 @@ pub(super) fn run(cli: &str, args: &[String]) -> ExitCode {
 	let Some(chat) = grammar::chat(cli, args) else {
 		return passthrough();
 	};
-	let Some(dirs) = Dirs::current() else {
+	let Some(dirs) = super::dirs() else {
 		return passthrough();
 	};
 	let path = std::env::var_os("PATH").unwrap_or_default();

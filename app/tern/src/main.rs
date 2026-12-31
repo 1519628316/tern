@@ -82,8 +82,8 @@
 //! the console gets its prompt back and closing it leaves the window open;
 //! typed anywhere else, `tern.com` waits for nothing and the `tern.exe` it
 //! starts opens the window itself. With
-//! no console to print to, a panic goes to `crash.log` in
-//! `%LOCALAPPDATA%\Tern` (`tern::crashlog`), and a window launch
+//! no console to print to, a panic goes to `crash.log` in Tern's state
+//! directory (`tern::crashlog`), and a window launch
 //! that cannot start says why in a message box.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]

@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- With `TERN_CONFIG_DIR` set, installed agent adapters and chat prompt history now live in that folder too
+
 ## 1.0.8
 
 ### Breaking Changes
