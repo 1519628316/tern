@@ -484,9 +484,13 @@ pub fn wait_exit<T>(thread: JoinHandle<T>) {
 	}
 }
 
-/// The shared pool of `qos`, started on first use with a thread count capped
-/// per class (see `pool_threads`, overridden when `RAYON_NUM_THREADS` is set to
-/// a positive integer), threads named `stencil-<class>-N`.
+/// The shared pool of `qos`, started on first use, threads named
+/// `stencil-<class>-N`.
+///
+/// It has a thread per core up to a limit of its class: 16 for [`Qos::User`],
+/// 12 for [`Qos::Utility`], 8 for [`Qos::Background`]. A positive
+/// `RAYON_NUM_THREADS` replaces that count. [`Qos::Interactive`] has a thread
+/// per two cores, two to six, whatever the variable says.
 ///
 /// When the OS refuses that many threads (out of memory or thread slots) the
 /// pool starts with fewer, down to one, and the first caller waits until the
@@ -675,32 +679,45 @@ pub fn fan_out<T>(qos: Qos, items: impl IntoIterator<Item = T>, job: impl Fn(T))
 	}
 }
 
-/// Target thread count for `qos`'s shared rayon pool on a machine with `cores`
-/// hardware threads. Each class is capped so high-core-count machines do not
-/// spawn dozens of idle rayon workers per QoS tier.
+/// Most threads in the user pool. Its widest jobs split eight ways (a Files
+/// query, a JPEG, a shared screen's tiles) while up to four threads highlight
+/// a huge file; the other four keep requests, images and find moving.
 #[cfg(native)]
-fn pool_threads(qos: Qos, cores: usize) -> usize {
-	let cores = cores.max(1);
-	match qos {
-		Qos::Interactive => (cores / 2).clamp(2, 6).min(cores),
-		Qos::User => (cores / 2).clamp(2, 8).min(cores),
-		Qos::Utility => (cores / 4).clamp(2, 4).min(cores),
-		Qos::Background => (cores / 4).clamp(1, 2).min(cores),
-	}
-}
+const USER_THREADS: usize = 16;
 
-/// Initial thread count requested from rayon for `qos` on a machine with
-/// `cores` hardware threads.
-///
-/// A positive integer in `RAYON_NUM_THREADS` overrides the per-class cap for
-/// every pool so callers can force an explicit worker count; unset, empty,
-/// `0`, or malformed values fall back to [`pool_threads`].
+/// Most threads in the utility pool. Many of its jobs wait instead of
+/// computing (`gh` for up to two minutes, `git ls-remote`, a blame), so what
+/// it needs follows how many are out at once, not the cores: a few slow GitHub
+/// pages must leave threads for git state and pipeline warm-ups.
 #[cfg(native)]
-fn requested_threads(qos: Qos, cores: usize, rayon_env: Option<&str>) -> usize {
-	rayon_env
-		.and_then(|s| s.parse::<usize>().ok())
-		.filter(|&n| n > 0)
-		.unwrap_or_else(|| pool_threads(qos, cores))
+const UTILITY_THREADS: usize = 12;
+
+/// Most threads in the background pool. Its jobs write cache entries, delete
+/// folders and free memory, and nothing waits for them. Eight is what an
+/// eight-core machine has.
+#[cfg(native)]
+const BACKGROUND_THREADS: usize = 8;
+
+/// How many threads `qos`'s pool asks for on a machine with `cores` cores,
+/// with `RAYON_NUM_THREADS` set to `asked`.
+///
+/// The limits only trim machines with more than eight cores, whose further
+/// threads would mostly sit parked.
+#[cfg(native)]
+fn pool_threads(qos: Qos, cores: usize, asked: Option<&str>) -> usize {
+	let most = match qos {
+		// So short frame-rate `fan_out` bursts do not wake all cores into
+		// rayon's `swtch_pri` yield spin loop at highest priority. The variable
+		// would lift that limit, so it does not count here.
+		Qos::Interactive => return (cores / 2).clamp(2, 6).min(cores),
+		Qos::User => USER_THREADS,
+		Qos::Utility => UTILITY_THREADS,
+		Qos::Background => BACKGROUND_THREADS,
+	};
+	asked
+		.and_then(|threads| threads.parse::<usize>().ok())
+		.filter(|&threads| threads > 0)
+		.unwrap_or_else(|| cores.min(most))
 }
 
 /// Builds the pool [`pool`] returns for `qos`, with fewer threads when the OS
@@ -708,32 +725,31 @@ fn requested_threads(qos: Qos, cores: usize, rayon_env: Option<&str>) -> usize {
 #[cfg(native)]
 fn start(qos: Qos) -> rayon::ThreadPool {
 	let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-	let env = std::env::var("RAYON_NUM_THREADS").ok();
-	let initial = requested_threads(qos, cores, env.as_deref());
-	degrade(qos.name(), initial, |threads| build(qos, threads), thread::sleep)
+	let asked = std::env::var("RAYON_NUM_THREADS").ok();
+	let threads = pool_threads(qos, cores, asked.as_deref());
+	degrade(qos.name(), threads, |threads| build(qos, threads), thread::sleep)
 }
 
-/// Calls `build` with a positive thread count: `initial` first, then, each
-/// time it fails because the OS refused a thread, half as many as last time,
-/// down to one. Once even one thread is refused it asks for one again after a
-/// `wait` that doubles up to a second, until the OS gives one: queued work
-/// needs a thread, and an OS out of threads or memory usually recovers once a
-/// burst of threads ends.
+/// Calls `build` with a thread count: `threads` (at least one) first, then,
+/// each time it fails because the OS refused a thread, half as many as last
+/// time, down to one. Once even one thread is refused it asks for one again
+/// after a `wait` that doubles up to a second, until the OS gives one: queued
+/// work needs a thread, and an OS out of threads or memory usually recovers
+/// once a burst of threads ends.
 #[cfg(native)]
 fn degrade<T, E: fmt::Display>(
 	pool: &str,
-	initial: usize,
+	mut threads: usize,
 	mut build: impl FnMut(usize) -> Result<T, E>,
 	mut wait: impl FnMut(Duration),
 ) -> T {
 	const FIRST_PAUSE: Duration = Duration::from_millis(10);
-	let mut threads = initial.max(1);
 	let mut pause = FIRST_PAUSE;
 	loop {
 		match build(threads) {
 			Ok(built) => return built,
 			Err(error) if threads != 1 => {
-				threads = (threads / 2).max(1);
+				threads /= 2;
 				tracing::warn!(pool, threads, %error, "the OS refused a pool thread; starting fewer");
 			},
 			Err(error) => {
@@ -747,7 +763,7 @@ fn degrade<T, E: fmt::Display>(
 	}
 }
 
-/// A pool of `qos` with `threads` threads (0: rayon's default).
+/// A pool of `qos` with `threads` threads.
 #[cfg(native)]
 fn build(qos: Qos, threads: usize) -> Result<rayon::ThreadPool, rayon::ThreadPoolBuildError> {
 	#[expect(clippy::disallowed_methods, reason = "the one place pools start")]
@@ -773,7 +789,7 @@ mod tests {
 	use std::thread;
 
 	#[cfg(native)]
-	use super::{Builder, PriorityMutex, degrade, pool_threads, requested_threads};
+	use super::{Builder, PriorityMutex, degrade, pool_threads};
 	use super::{Qos, fan_out};
 
 	#[cfg(native)]
@@ -824,92 +840,28 @@ mod tests {
 
 	#[cfg(native)]
 	#[test]
-	fn pool_threads_caps_every_qos_class() {
-		let row = |cores| {
-			[
-				pool_threads(Qos::Interactive, cores),
-				pool_threads(Qos::User, cores),
-				pool_threads(Qos::Utility, cores),
-				pool_threads(Qos::Background, cores),
-			]
-		};
-		assert_eq!(row(1), [1, 1, 1, 1]);
-		assert_eq!(row(2), [2, 2, 2, 1]);
-		assert_eq!(row(4), [2, 2, 2, 1]);
-		assert_eq!(row(8), [4, 4, 2, 2]);
-		assert_eq!(row(16), [6, 8, 4, 2]);
-		assert_eq!(row(36), [6, 8, 4, 2]);
-	}
-
-	#[cfg(native)]
-	#[test]
-	fn requested_threads_honors_valid_rayon_env_only() {
-		for cores in [1, 4, 8, 16, 36] {
-			for qos in [Qos::Interactive, Qos::User, Qos::Utility, Qos::Background] {
-				let cap = pool_threads(qos, cores);
-				assert_eq!(requested_threads(qos, cores, None), cap);
-				assert_eq!(requested_threads(qos, cores, Some("")), cap);
-				assert_eq!(requested_threads(qos, cores, Some("0")), cap);
-				assert_eq!(requested_threads(qos, cores, Some("invalid")), cap);
-				assert_eq!(requested_threads(qos, cores, Some("-2")), cap);
-				assert_eq!(requested_threads(qos, cores, Some("3")), 3);
-				assert_eq!(requested_threads(qos, cores, Some("16")), 16);
+	fn pools_have_a_thread_per_core_up_to_eight_cores() {
+		for qos in [Qos::User, Qos::Utility, Qos::Background] {
+			for cores in 1..=8 {
+				assert_eq!(pool_threads(qos, cores, None), cores, "{qos:?}");
 			}
+			// More cores never mean fewer threads, nor one for each of them.
+			let threads = pool_threads(qos, 64, None);
+			assert!((8..64).contains(&threads), "{qos:?}: {threads}");
 		}
 	}
 
 	#[cfg(native)]
 	#[test]
-	fn pool_threads_in_subprocess_respects_caps_and_rayon_env() {
-		const PROBE: &str = "STENCIL_THREAD_POOL_PROBE";
-		if std::env::var_os(PROBE).is_some() {
-			let counts = [
-				super::pool(Qos::Interactive).current_num_threads(),
-				super::pool(Qos::User).current_num_threads(),
-				super::pool(Qos::Utility).current_num_threads(),
-				super::pool(Qos::Background).current_num_threads(),
-			];
-			println!("POOL_COUNTS={},{},{},{}", counts[0], counts[1], counts[2], counts[3]);
-			return;
-		}
-		let exe = std::env::current_exe().expect("test binary path");
-		let run = |rayon_env: Option<&str>| -> [usize; 4] {
-			let mut cmd = std::process::Command::new(&exe);
-			cmd.args([
-				"--exact",
-				"tests::pool_threads_in_subprocess_respects_caps_and_rayon_env",
-				"--nocapture",
-			])
-			.env(PROBE, "1");
-			match rayon_env {
-				Some(val) => {
-					cmd.env("RAYON_NUM_THREADS", val);
-				},
-				None => {
-					cmd.env_remove("RAYON_NUM_THREADS");
-				},
+	fn rayon_num_threads_sizes_every_pool_but_the_interactive_one() {
+		for qos in [Qos::User, Qos::Utility, Qos::Background] {
+			assert_eq!(pool_threads(qos, 4, Some("3")), 3, "{qos:?}");
+			assert_eq!(pool_threads(qos, 4, Some("40")), 40, "{qos:?}");
+			for ignored in ["", "0", "-2", "many"] {
+				assert_eq!(pool_threads(qos, 4, Some(ignored)), 4, "{qos:?} {ignored:?}");
 			}
-			let out = cmd.output().expect("spawn pool probe");
-			assert!(out.status.success(), "probe failed: {}", String::from_utf8_lossy(&out.stderr));
-			let stdout = String::from_utf8_lossy(&out.stdout);
-			let line = stdout
-				.lines()
-				.find_map(|l| l.strip_prefix("POOL_COUNTS="))
-				.unwrap_or_else(|| panic!("missing POOL_COUNTS in stdout:\n{stdout}"));
-			let nums: Vec<usize> = line.split(',').map(|s| s.parse().unwrap()).collect();
-			nums.try_into().unwrap()
-		};
-		let cores = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-		let expected_caps = [
-			pool_threads(Qos::Interactive, cores),
-			pool_threads(Qos::User, cores),
-			pool_threads(Qos::Utility, cores),
-			pool_threads(Qos::Background, cores),
-		];
-		assert_eq!(run(None), expected_caps);
-		assert_eq!(run(Some("3")), [3, 3, 3, 3]);
-		assert_eq!(run(Some("invalid")), expected_caps);
-		assert_eq!(run(Some("0")), expected_caps);
+		}
+		assert_eq!(pool_threads(Qos::Interactive, 16, Some("40")), 6);
 	}
 
 	#[cfg(native)]
@@ -934,7 +886,7 @@ mod tests {
 
 	#[cfg(native)]
 	#[test]
-	fn degrade_halves_small_explicit_override_without_jumping_up() {
+	fn a_refused_pool_never_asks_for_more_threads_than_before() {
 		let mut asked = Vec::new();
 		let threads = degrade(
 			"test",
