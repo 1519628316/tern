@@ -1263,7 +1263,7 @@ const LISTS: &str =
 	 .cb-log, .bd-cards, .bd-lanes, .bd-sh-body, .kd-hscr, .gl-rows, .gl-sidebar, .ghr-side, \
 	 .ghr-main, .ghf-tree, .nb-sheet-body, .nb-vars-scroll, .sq-hex-scroll, .sq-st-list, \
 	 .sq-pl-list, .sq-pr-scroll, .sq-lt, .da-side-list, .da-pseudo-body, .da-hex-body, \
-	 .da-sheet-body, .da-drawer-body, .pk-scroll, .pk-pv, .sf-ov-body, .sf-doc-scroll, \
+	 .da-sheet-body, .da-drawer-body, .pk-scroll, .pk-pv, .sf-ov-body, .sf-doc-scroll, .sf-doc-flow, \
 	 .sf-tape-body, .sf-tape-insp-body, .sf-split-body, .sf-wr-list, .sf-wr-viewport, \
 	 .ed-arch-tree, .ed-dl-scroll, .ed-dl-detail, .ed-dj-list, .ed-dr-list, .ed-dr-side, \
 	 .ed-dt-scroll, .ed-contents-list, .ed-cmp-list, .ed-docx, .ed-diagram, .ed-pdf-outline-list, \

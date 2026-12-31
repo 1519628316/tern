@@ -791,6 +791,8 @@ fn build(cx: &mut Cx<'_>, node: &Node, m: &mut Mounted) {
 	on!(root, EventKind::BeforeInput, before_input);
 	on!(root, EventKind::Blur, blur);
 	on!(scroll, EventKind::Scroll, scrolled);
+	// A narrow doc scrolls its text alone, and Scroll does not bubble.
+	on!(flow, EventKind::Scroll, scrolled);
 }
 
 /// The comments of a `comments` prop.
