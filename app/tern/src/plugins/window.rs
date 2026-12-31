@@ -36,7 +36,7 @@ use stencil_ui::Document;
 use tern_plugins::{
 	catalog::{Entry, Problem, Status},
 	clock::Clock,
-	manifest::{Package, Paths},
+	manifest::{Installed, Package, Paths},
 	sources::Sources,
 	vm::{self, Children, Context, Failure, Setup, Vm},
 	watch::Watcher,
@@ -1906,13 +1906,21 @@ fn invoke<R>(
 	}
 }
 
-/// Loads this machine's plugins into the window (`Tern::new`, after the
-/// sheets, before the keymap is first applied): their styles, window
-/// entries and the watch on their directory. Failures become toasts.
+/// Loads this machine's plugins into the window (`Tern::new`).
+///
+/// Runs after the pre-plugin sheets and before the keymap is first applied:
+/// installs plugin styles, runs window entries, and watches the plugins
+/// directory. Failures become toasts.
 ///
 /// Reads them here: the window has no frame to hold up yet, and its first
 /// one needs their keys and routes.
 pub fn load(app: &mut Tern) {
+	load_with(app, None);
+}
+
+/// Like [`load`], reusing `boot_installed` when it was loaded from the same
+/// plugins directory by this window's boot (`crate::syntaxes::install`).
+pub fn load_with(app: &mut Tern, boot_installed: Option<(std::path::PathBuf, Installed)>) {
 	let wake = app.plugins.host.wake.clone();
 	let version = app.plugins.registry.version;
 	// Headless runs stay deterministic: their windows start without
@@ -1921,7 +1929,12 @@ pub fn load(app: &mut Tern) {
 	let found = if app.session.ephemeral() {
 		None
 	} else {
-		job(app, Asked::All).map(Job::read)
+		job(app, Asked::All).map(|mut job| {
+			job.switches = Some(super::switches(&app.session.settings));
+			job.boot_installed = boot_installed
+				.and_then(|(dir, installed)| (dir == job.paths.plugins).then_some(installed));
+			job.read()
+		})
 	};
 	app.plugins = start(app, found, wake, version, &[], HashMap::new());
 	settle(app);
@@ -1985,6 +1998,7 @@ fn job(app: &Tern, asked: Asked) -> Option<Job> {
 		watch: (!ephemeral && asked == Asked::All)
 			.then(|| stencil_thread::Wake::Later(app.plugins.host.wake.clone())),
 		asked,
+		boot_installed: None,
 	})
 }
 
