@@ -110,14 +110,6 @@ pub fn install(app: &mut Tern) {
 		let act = act.clone();
 		crate::view::defer(doc, move |app| {
 			cancel(app);
-			if app
-				.session
-				.repos
-				.get(&act.origin.root)
-				.is_some_and(|r| r.snap.is_unsupported_rebase())
-			{
-				return;
-			}
 			let key = repo_key(&act.origin);
 			app.git.drag = Some(RefDrag {
 				origin:        act.origin,

@@ -47685,12 +47685,6 @@ en = "Undo unavailable during rebase"
 [git.toolbar.redo_blocked_rebase]
 en = "Redo unavailable during rebase"
 
-[git.graph.external_interactive_rebase_warning]
-en = "An interactive rebase in this repository was started by an external application"
-
-[git.graph.unsupported_rebase_warning]
-en = "A rebase started in this repository is not supported"
-
 [git.graph.merge_conflict_count_into_branch]
 en = "{count, plural, one {1 file conflict when merging into {branch}} other {{count} file conflicts when merging into {branch}}}"
 
@@ -47708,12 +47702,6 @@ en = "This rebase mode cannot be resumed in Tern. Continue or abort it in your t
 
 [git.changes_wip.merge_conflicts_detected]
 en = "Merge conflicts detected"
-
-[git.refs.external_rebase_in_progress]
-en = "External rebase in progress"
-
-[git.refs.external_rebase_hint]
-en = "Continue or abort this rebase in your terminal to unlock branch and graph actions."
 
 [git.dialog.dont_save]
 en = "Don't Save"

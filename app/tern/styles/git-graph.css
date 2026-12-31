@@ -626,12 +626,6 @@
 		&.merge-conflict:not(.sel):hover::before {
 			background: var(--warn-tint-strong);
 		}
-		&.unsupported-rebase:not(.sel)::before {
-			background: var(--bad-tint);
-		}
-		&.unsupported-rebase:not(.sel):hover::before {
-			background: var(--bad-tint-strong);
-		}
 		&.sel::before {
 			background: var(--fill-3);
 		}
@@ -1218,13 +1212,12 @@
 		}
 	}
 
-	/* ---------- working-tree, conflict, warning and inline stash rows */
+	/* ---------- working-tree, conflict and inline stash rows */
 	.kg-row.wip {
 		.kg-subj {
 			color: var(--t2);
 		}
 		&.merge-conflict .kg-subj,
-		&.unsupported-rebase .kg-subj,
 		&.sel .kg-subj {
 			color: var(--t1);
 		}
@@ -1234,9 +1227,6 @@
 		display: inline-grid;
 		place-items: center;
 		color: var(--warn-ink);
-		&.bad {
-			color: var(--bad-ink);
-		}
 		.ico {
 			width: 13px;
 			height: 13px;

@@ -497,7 +497,7 @@
 					border-radius: 999px;
 					font: 500 13px/22px var(--sans);
 				}
-				&:is(.merge-conflict, .unsupported-rebase) {
+				&.merge-conflict {
 					.kg-c.kg-msg {
 						flex-wrap: nowrap;
 						gap: 8px;

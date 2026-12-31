@@ -1350,12 +1350,8 @@ fn section_visible(app: &Tern, kind: Kind, empty: bool) -> bool {
 	!git.refs_hide_empty_sections
 }
 
-/// Section `kind`'s primary header action. Disabled during an external or
-/// unsupported rebase.
+/// Section `kind`'s primary header action.
 fn act(app: &mut Tern, kind: Kind) {
-	if unsupported_rebase(app) {
-		return;
-	}
 	let Some(origin) = origin(app) else {
 		return;
 	};
@@ -3921,24 +3917,9 @@ fn go(app: &mut Tern, from: &Place, to: Place) {
 	}
 }
 
-/// Whether the Refs tab's repository is locked out by an external or
-/// unsupported rebase (disables ref context menus and ref double-click
-/// checkout).
-fn unsupported_rebase(app: &Tern) -> bool {
-	app.git
-		.refs
-		.root
-		.as_ref()
-		.and_then(|root| app.session.repos.get(root))
-		.is_some_and(|r| r.snap.is_unsupported_rebase())
-}
-
 /// A double click checks the ref out, applies a stash, or opens a
-/// worktree/submodule. Disabled during an external or unsupported rebase.
+/// worktree/submodule.
 fn double(app: &mut Tern, item: &Item) {
-	if unsupported_rebase(app) {
-		return;
-	}
 	let Some(origin) = origin(app) else {
 		return;
 	};
@@ -3980,11 +3961,7 @@ fn double(app: &mut Tern, item: &Item) {
 }
 
 /// Right-click (or hover kebab click): opens the single or batch ref menu.
-/// Disabled during an external or unsupported rebase.
 fn context(app: &mut Tern, item: &Item, x: f32, y: f32) {
-	if unsupported_rebase(app) {
-		return;
-	}
 	let Some(origin) = origin(app) else {
 		return;
 	};
@@ -4265,12 +4242,9 @@ fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
 		let mut conflicts = op.conflicts;
 		let more = conflicts.len().saturating_sub(6);
 		conflicts.truncate(6);
-		let title = if op.unsupported_rebase {
-			tr!("git.refs.external_rebase_in_progress").into_owned()
-		} else {
-			tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&op.kind.label()))
-		};
-		(title, conflicts, more, op.unsupported_rebase)
+		let title =
+			tr!("git.refs.value_in_progress", value = super::fmt::capitalize(&op.kind.label()));
+		(title, conflicts, more)
 	});
 	let branch_card = c.card.map(|k| {
 		let (n, more) = c.commits;
@@ -4306,12 +4280,9 @@ fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
 	});
 	ui!(patch doc, foot =>
 		<div class="ks-foot">
-		if let Some((title, conflicts, more, unsupported)) = op_card {
-			<div class="op-card" class:bad={unsupported}>
+		if let Some((title, conflicts, more)) = op_card {
+			<div class="op-card">
 				<div class="sc-title"><i:warn/>{title}</div>
-				if unsupported {
-					<div class="hint">{tr!("git.refs.external_rebase_hint")}</div>
-				}
 				<ul style:display={conflicts.is_empty().then_some(Keyword::None)}>
 					for path in conflicts, key = path.clone() {
 						<li>{path}</li>
@@ -4320,12 +4291,10 @@ fn sync_chrome(doc: &mut Document, foot: NodeId, c: Chrome) {
 						<li>{more_label(more)}</li>
 					}
 				</ul>
-				if !unsupported {
-					<div class="row">
-						<button class="btn sm" on:click={RefItemAction::Finish(Op::Abort)}>{tr!("git.refs.abort")}</button>
-						<button class="btn sm on" on:click={RefItemAction::Finish(Op::Continue)}>{tr!("git.refs.continue")}</button>
-					</div>
-				}
+				<div class="row">
+					<button class="btn sm" on:click={RefItemAction::Finish(Op::Abort)}>{tr!("git.refs.abort")}</button>
+					<button class="btn sm on" on:click={RefItemAction::Finish(Op::Continue)}>{tr!("git.refs.continue")}</button>
+				</div>
 			</div>
 		}
 		if let Some((detached, head, ab, ab_title, detail, running)) = branch_card {

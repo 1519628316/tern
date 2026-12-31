@@ -98,13 +98,6 @@ pub(super) fn on_detail_action(doc: &mut Document, node: NodeId) {
 	});
 }
 
-fn unsupported_rebase(app: &Tern, origin: &Origin) -> bool {
-	app.session
-		.repos
-		.get(&origin.root)
-		.is_some_and(|r| r.snap.is_unsupported_rebase())
-}
-
 fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 	match act {
 		DetailAction::AskAiCommit(id) => {
@@ -168,9 +161,6 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 		},
 		DetailAction::Copy(text) => menus::copy(app, text),
 		DetailAction::Run(origin, op) => {
-			if unsupported_rebase(app, origin) {
-				return true;
-			}
 			git::run(app, origin, op.clone());
 			app.render();
 		},
@@ -182,23 +172,14 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 			);
 		},
 		DetailAction::PhonePopStash(id, origin, op) => {
-			if unsupported_rebase(app, origin) {
-				return true;
-			}
 			git::run(app, origin, op.clone());
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 			git::phone_pop(app, *id, 1);
 		},
 		DetailAction::PhoneDropStash(id, index) => {
-			if git::repo(app, *id).is_some_and(|r| r.snap.is_unsupported_rebase()) {
-				return true;
-			}
 			git::pages::drop_stash(app, *id, *index);
 		},
 		DetailAction::PhoneRunSuccess(origin, op) => {
-			if unsupported_rebase(app, origin) {
-				return true;
-			}
 			git::run(app, origin, op.clone());
 			crate::view::touch::haptic(app, crate::view::touch::Haptic::Success);
 			app.render();
@@ -224,9 +205,6 @@ fn handle_action(app: &mut Tern, act: &DetailAction) -> bool {
 		},
 		DetailAction::PushCommit(id, to) => git::pages::push_commit(app, *id, to),
 		DetailAction::OpenDialog(origin, form) => {
-			if unsupported_rebase(app, origin) {
-				return true;
-			}
 			dialog::open(app, origin, form.clone());
 		},
 		DetailAction::MoreRefs(id, sec) => more_refs(app, *id, *sec),
@@ -552,35 +530,32 @@ fn msg(app: &mut Tern, id: u64) -> Option<&mut MessageBox> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommitFrame {
 	/// The commit.
-	pub id:             Oid,
+	pub id:       Oid,
 	/// Its detail, once loaded.
-	detail:             Option<Same<CommitDetail>>,
+	detail:       Option<Same<CommitDetail>>,
 	/// Its graph row (refs, unpushed), when loaded.
-	commit:             Option<Row>,
+	commit:       Option<Row>,
 	/// The stash entry it is.
-	stash:              Option<Stash>,
+	stash:        Option<Stash>,
 	/// It is `HEAD`.
-	head:               bool,
+	head:         bool,
 	/// Number of descendant commits above this commit on `HEAD`'s history
 	/// (`Some(0)` for `HEAD`, `Some(n)` for an ancestor, `None` if off-branch).
-	descendants:        Option<usize>,
+	descendants:  Option<usize>,
 	/// The AI panel about it.
-	ai:                 Option<AiPanel>,
+	ai:           Option<AiPanel>,
 	/// Active file-list display mode.
-	mode:               FileListMode,
+	mode:         FileListMode,
 	/// Sort flat file lists by file name.
-	sort_by_name:       bool,
+	sort_by_name: bool,
 	/// Inline file filter text.
-	filter:             String,
+	filter:       String,
 	/// Active inspector mode (`Details` vs `Explain`).
-	detail_mode:        DetailMode,
+	detail_mode:  DetailMode,
 	/// "All files".
-	all:                bool,
+	all:          bool,
 	/// Changed file count in the working tree (for the WIP quick-jump banner).
-	wip_files:          usize,
-	/// External or unsupported rebase is active (disables mutating stash
-	/// actions).
-	unsupported_rebase: bool,
+	wip_files:    usize,
 }
 
 /// A graph row read through the shared snapshot, so a frame build copies no
@@ -664,7 +639,6 @@ pub fn frame(
 		detail_mode,
 		all: repo.all_files,
 		wip_files: repo.snap.working.files.len(),
-		unsupported_rebase: repo.snap.is_unsupported_rebase(),
 	}
 }
 
@@ -937,17 +911,17 @@ fn mount_message(
 			}
 			if let Some(stash) = stash_acts {
 				<div class="ki-stash-acts">
-					<button class="btn sm tint" disabled={c.unsupported_rebase}
+					<button class="btn sm tint"
 						title={tr!("git.inspector_detail.apply_the_stash_keeping_it")}
 						on:click={DetailAction::Run(origin.clone(), stash_op(stash, StashVerb::Apply))}>
 						<i:download/>{tr!("git.inspector_detail.apply")}
 					</button>
-					<button class="btn sm tint" disabled={c.unsupported_rebase}
+					<button class="btn sm tint"
 						title={tr!("git.inspector_detail.apply_the_stash_and_drop_it")}
 						on:click={DetailAction::Run(origin.clone(), stash_op(stash, StashVerb::Pop))}>
 						<i:rewind/>{tr!("git.inspector_detail.pop")}
 					</button>
-					<button class="btn sm bad" disabled={c.unsupported_rebase}
+					<button class="btn sm bad"
 						title={tr!("git.inspector_detail.delete_the_stash")}
 						on:click={DetailAction::OpenDialog(origin.clone(), Form::Confirm {
 							title:  tr!("git.inspector_detail.drop_stash", stash = format!("stash@{{{}}}", stash.index)),
@@ -1139,35 +1113,35 @@ fn mount_pill(
 		<div class="gp-pill gp-cpill" class:gp-tools={c.stash.is_none()} role="toolbar"
 			aria-label={tr!("git.inspector_detail.value_actions", value = short(&c.id))}>
 			if let Some(stash) = &c.stash {
-				<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+				<button class="gp-b tp-press tp-btn"
 					on:click={DetailAction::PhoneRunSuccess(origin.clone(), stash_op(stash, StashVerb::Apply))}>
 					<i:download/>{tr!("git.inspector_detail.apply")}
 				</button>
-				<button class="gp-b gp-prim tp-press tp-btn" disabled={c.unsupported_rebase}
+				<button class="gp-b gp-prim tp-press tp-btn"
 					on:click={DetailAction::PhonePopStash(id, origin, stash_op(stash, StashVerb::Pop))}>
 					<i:rewind/>{tr!("git.inspector_detail.pop")}
 				</button>
-				<button class="gp-b gp-bad tp-press tp-btn" disabled={c.unsupported_rebase}
+				<button class="gp-b gp-bad tp-press tp-btn"
 					on:click={DetailAction::PhoneDropStash(id, stash.index)}>
 					{tr!("git.inspector_detail.drop")}
 				</button>
 			} else {
 				if !c.head {
-					<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+					<button class="gp-b tp-press tp-btn"
 						on:click={DetailAction::PhoneRunSuccess(origin.clone(), Op::CheckoutDetached(c.id.clone()))}>
 						<i:commit/><span>{tr!("git.inspector_detail.checkout")}</span>
 					</button>
 				}
-				<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+				<button class="gp-b tp-press tp-btn"
 					on:click={DetailAction::OpenDialog(origin.clone(), Form::CreateBranch { at: Some(c.id.clone()) })}>
 					<i:branch/><span>{tr!("git.inspector_detail.branch")}</span>
 				</button>
 				if c.head && local {
-					<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+					<button class="gp-b tp-press tp-btn"
 						on:click={DetailAction::OpenDialog(origin.clone(), Form::CreateTag { at: c.id.clone() })}>
 						<i:tag/><span>{tr!("git.inspector_detail.tag")}</span>
 					</button>
-					<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+					<button class="gp-b tp-press tp-btn"
 						on:click={DetailAction::OpenDialog(origin, Form::EditMessage {
 							summary: detail.map_or_default(|d| d.subject.clone()),
 							body: detail.map_or_default(|d| d.body.clone()),
@@ -1175,7 +1149,7 @@ fn mount_pill(
 						<i:pen/><span>{tr!("git.inspector_detail.reword")}</span>
 					</button>
 				} else if !c.head {
-					<button class="gp-b tp-press tp-btn" disabled={c.unsupported_rebase}
+					<button class="gp-b tp-press tp-btn"
 						on:click={DetailAction::PhoneRunSuccess(origin, Op::CherryPick(c.id.clone()))}>
 						<i:cherry/><span>{tr!("git.inspector_detail.cherry_pick")}</span>
 					</button>

@@ -104,8 +104,7 @@ const DOT_R: f32 = 5.0;
 const BAND_INSET: f32 = 3.0;
 /// Working-tree node radius in Rich mode (px).
 const WIP_R: f32 = 4.5;
-/// Merge-conflict and unsupported-rebase hollow dotted circle radius (px;
-/// `12px` diameter).
+/// Merge-conflict hollow dotted circle radius (px; `12px` diameter).
 const CONFLICT_R: f32 = 6.0;
 /// Dash pattern of working-tree, conflict and stash connectors (a period
 /// dividing [`ROW_H`] keeps vertical dashes continuous across rows).
@@ -571,40 +570,38 @@ fn fnv_bytes(mut h: u64, bytes: &[u8]) -> u64 {
 /// [`wips_with_index`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WorkingSig {
-	node_type:          Option<WipNodeType>,
-	op_kind:            Option<OperationKind>,
-	interactive_rebase: bool,
-	staged:             usize,
-	unstaged:           usize,
-	conflicts:          usize,
-	diff_counts:        DiffCounts,
-	parents_hash:       u64,
-	worktrees_hash:     u64,
+	node_type:      Option<WipNodeType>,
+	op_kind:        Option<OperationKind>,
+	staged:         usize,
+	unstaged:       usize,
+	conflicts:      usize,
+	diff_counts:    DiffCounts,
+	parents_hash:   u64,
+	worktrees_hash: u64,
 }
 
 impl WorkingSig {
 	fn of(snap: &Snapshot) -> Self {
 		const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 		let node_type = snap.wip_node_type();
-		let (op_kind, interactive_rebase, staged, unstaged, conflicts, diff_counts, parents_hash) =
-			if node_type.is_some() {
-				let op = snap.operation.as_ref();
-				let mut ph = FNV_OFFSET;
-				for oid in snap.wip_parents() {
-					ph = fnv_bytes(ph, oid.as_bytes());
-				}
-				(
-					op.map(|o| o.kind),
-					op.is_some_and(|o| o.interactive_rebase),
-					snap.working.staged().count(),
-					snap.working.unstaged().count(),
-					snap.conflict_count(),
-					DiffCounts::from_working(&snap.working),
-					ph,
-				)
-			} else {
-				(None, false, 0, 0, 0, DiffCounts::default(), FNV_OFFSET)
-			};
+		let (op_kind, staged, unstaged, conflicts, diff_counts, parents_hash) = if node_type.is_some()
+		{
+			let op = snap.operation.as_ref();
+			let mut ph = FNV_OFFSET;
+			for oid in snap.wip_parents() {
+				ph = fnv_bytes(ph, oid.as_bytes());
+			}
+			(
+				op.map(|o| o.kind),
+				snap.working.staged().count(),
+				snap.working.unstaged().count(),
+				snap.conflict_count(),
+				DiffCounts::from_working(&snap.working),
+				ph,
+			)
+		} else {
+			(None, 0, 0, 0, DiffCounts::default(), FNV_OFFSET)
+		};
 		let mut wh = FNV_OFFSET;
 		for wt in snap.worktrees.iter().filter(|w| w.changes > 0) {
 			wh = fnv_bytes(wh, wt.path.as_os_str().as_encoded_bytes());
@@ -627,7 +624,6 @@ impl WorkingSig {
 		Self {
 			node_type,
 			op_kind,
-			interactive_rebase,
 			staged,
 			unstaged,
 			conflicts,
@@ -934,32 +930,29 @@ impl Model {
 struct Wip {
 	/// The root of a linked worktree or an ovnfs checkout (`None` for the
 	/// main working tree).
-	linked:             Option<PathBuf>,
+	linked:      Option<PathBuf>,
 	/// What `linked` is.
-	kind:               WorktreeKind,
+	kind:        WorktreeKind,
 	/// Synthetic WIP-slot kind for the main working tree (`None` for linked
 	/// worktrees).
-	node_type:          Option<WipNodeType>,
+	node_type:   Option<WipNodeType>,
 	/// Active operation kind, if any (for conflict copy).
-	op_kind:            Option<OperationKind>,
-	/// Whether an unsupported rebase is specifically an external interactive
-	/// rebase.
-	interactive_rebase: bool,
+	op_kind:     Option<OperationKind>,
 	/// Current branch name (`None` when detached) for the muted conflict ref
 	/// pill.
-	branch:             Option<String>,
+	branch:      Option<String>,
 	/// The worktree name (linked) or the composer summary (main).
-	name:               String,
+	name:        String,
 	/// Staged paths (main) or changed paths (linked).
-	staged:             usize,
+	staged:      usize,
 	/// Unstaged paths (main).
-	unstaged:           usize,
+	unstaged:    usize,
 	/// Conflicted paths (main).
-	conflicts:          usize,
+	conflicts:   usize,
 	/// Per-change-type counts (`modified`, `added`, `deleted`, `renamed`).
-	diff_counts:        DiffCounts,
+	diff_counts: DiffCounts,
 	/// Loaded parent commit SHAs this row connects to with dashed edges.
-	parents:            Vec<String>,
+	parents:     Vec<String>,
 }
 
 impl Wip {
@@ -3449,7 +3442,7 @@ fn sync_header(app: &mut Tern, id: u64) {
 }
 
 /// The working-tree rows of `snap` (main first, then linked worktrees),
-/// obeying `UnsupportedRebaseWarning > MergeConflict > WorkDirChanges`.
+/// obeying `MergeConflict > WorkDirChanges`.
 fn wips_with_index(
 	snap: &Snapshot,
 	summary: &str,
@@ -3479,7 +3472,6 @@ fn wips_with_index(
 			kind: WorktreeKind::Linked,
 			node_type: Some(node_type),
 			op_kind: op.map(|o| o.kind),
-			interactive_rebase: op.is_some_and(|o| o.interactive_rebase),
 			branch: snap.head.branch().map(str::to_owned),
 			name: summary.to_owned(),
 			staged: working.staged().count(),
@@ -3500,7 +3492,6 @@ fn wips_with_index(
 			kind: wt.kind,
 			node_type: None,
 			op_kind: None,
-			interactive_rebase: false,
 			branch: None,
 			name: wt.name.clone(),
 			staged: wt.changes,
@@ -4608,7 +4599,6 @@ struct RowSource {
 	ghost_source:       Rc<Vec<Option<u32>>>,
 	cols:               Option<Rc<Cols>>,
 	now_secs:           i64,
-	unsupported_rebase: bool,
 	/// Full ref name pinned to column 0 (for chip priority & icon).
 	pinned:             Option<String>,
 	/// When filtered, the visible indices into `snap.commits`.
@@ -4759,7 +4749,6 @@ impl RowSource {
 			history: repo.history(),
 			stats_version: repo.stats_version(),
 			stats_evictions: repo.stats_evictions,
-			unsupported_rebase: snap.is_unsupported_rebase(),
 			snap,
 			wips,
 			items,
@@ -5109,7 +5098,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 	if src.is_loader(item) {
 		ui!(patch doc, root =>
 			<div class="kg-row loader" class:wip={false} class:merge-conflict={false}
-				class:unsupported-rebase={false} class:stash={false} class:local={false}
+				class:stash={false} class:local={false}
 				class:tl-div={false} title={Option::<String>::None}>
 				<div class="kg-loader">
 					if src.loading_more {
@@ -5176,9 +5165,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			let wip = src.wips.get(wi)?;
 			let active_wt = wip.linked.is_some() && !on_phone;
 			let kind = match wip.node_type {
-				Some(WipNodeType::UnsupportedRebaseWarning | WipNodeType::MergeConflict) => {
-					NodeKind::Conflict
-				},
+				Some(WipNodeType::MergeConflict) => NodeKind::Conflict,
 				_ if active_wt => NodeKind::ActiveWip,
 				_ => NodeKind::Wip,
 			};
@@ -5196,28 +5183,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			};
 			let summary_items = inline_summary_items(wip.diff_counts);
 			let (row_title, fill) = match (wip.node_type, &wip.linked) {
-				(Some(WipNodeType::UnsupportedRebaseWarning), _) => {
-					let msg = if wip.interactive_rebase {
-						tr!("git.graph.external_interactive_rebase_warning").into_owned()
-					} else {
-						tr!("git.graph.unsupported_rebase_warning").into_owned()
-					};
-					(None, WipFill {
-						wip,
-						color,
-						chip: None,
-						icon: None,
-						label: String::new(),
-						linked_title: String::new(),
-						conflict_branch: None,
-						conflict_msg: None,
-						unsupported_msg: Some(msg),
-						input_width: WIP_INPUT_MIN_W,
-						summary_items,
-						open_path: None,
-						wt_ring_left: None,
-					})
-				},
 				(Some(WipNodeType::MergeConflict), _) => {
 					let conflict_branch = Some(match &wip.branch {
 						Some(name) => (Icon::Branch, name.clone()),
@@ -5242,7 +5207,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 						linked_title: String::new(),
 						conflict_branch,
 						conflict_msg: Some(conflict_msg),
-						unsupported_msg: None,
 						input_width: WIP_INPUT_MIN_W,
 						summary_items,
 						open_path: None,
@@ -5266,7 +5230,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 						linked_title: String::new(),
 						conflict_branch: None,
 						conflict_msg: None,
-						unsupported_msg: None,
 						input_width,
 						summary_items,
 						open_path: None,
@@ -5300,7 +5263,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 						linked_title: tr!("git.graph.uncommitted_changes_in_value", value = &wip.name),
 						conflict_branch: None,
 						conflict_msg: None,
-						unsupported_msg: None,
 						input_width: WIP_INPUT_MIN_W,
 						summary_items,
 						open_path: Some(path.clone()),
@@ -5437,7 +5399,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 			let row_title = commit
 				.local
 				.then(|| tr!("git.graph.not_pushed_to_any_remote"));
-			let allow_drag = !src.unsupported_rebase;
 			let chips = all_chips
 				.iter()
 				.enumerate()
@@ -5458,9 +5419,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 						hover_name: chip.name.clone(),
 						select_commit: commit.id.clone(),
 						chip: chip.clone(),
-						drag_target: allow_drag
-							.then(|| chip.drag_target(&commit.id, snap))
-							.flatten(),
+						drag_target: chip.drag_target(&commit.id, snap),
 						origin: origin.clone(),
 						commit: commit.id.clone(),
 						click_commit: commit.id.clone(),
@@ -5531,9 +5490,6 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 	let merge_conflict = wip_fill
 		.as_ref()
 		.is_some_and(|w| w.wip.node_type == Some(WipNodeType::MergeConflict));
-	let unsupported_rebase_row = wip_fill
-		.as_ref()
-		.is_some_and(|w| w.wip.node_type == Some(WipNodeType::UnsupportedRebaseWarning));
 	let stash_row = stash_fill.is_some();
 	let has_tl_div = commit_fill.as_ref().is_some_and(|c| c.timeline_divider);
 	let mut ref_chips = commit_fill.as_mut().map(|c| std::mem::take(&mut c.chips));
@@ -5553,8 +5509,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 	// stash and commit drops the previous kind's cells.
 	ui!(patch doc, root =>
 		<div class="kg-row" class:loader={false} class:wip={wip_row} class:merge-conflict={merge_conflict}
-			class:unsupported-rebase={unsupported_rebase_row} class:stash={stash_row}
-			class:local={local} class:tl-div={has_tl_div} title={row_title}>
+			class:stash={stash_row} class:local={local} class:tl-div={has_tl_div} title={row_title}>
 			if let Some(w) = &wip_fill {
 				if wip_has_msg {
 					for col in order.iter().copied(), key = col {
@@ -5587,10 +5542,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 									}
 								},
 								GraphColumn::Message => {
-									if let Some(msg) = &w.unsupported_msg {
-										<span class="kg-warn-ic bad"><i:warn/></span>
-										<span class="kg-subj">{msg.clone()}</span>
-									} else if let Some(msg) = &w.conflict_msg {
+									if let Some(msg) = &w.conflict_msg {
 										<span class="kg-warn-ic"><i:warn/></span>
 										<span class="kg-subj">{msg.clone()}</span>
 									} else if w.wip.linked.is_none() {
@@ -5709,10 +5661,7 @@ fn fill(doc: &mut Document, src: &RowSource, root: NodeId, item: usize) -> Optio
 						</div>
 					}
 					<div class="kg-c kg-wip-body" title={Option::<String>::None}>
-						if let Some(msg) = &w.unsupported_msg {
-							<span class="kg-warn-ic bad"><i:warn/></span>
-							<span class="kg-subj">{msg.clone()}</span>
-						} else if let Some(msg) = &w.conflict_msg {
+						if let Some(msg) = &w.conflict_msg {
 							<span class="kg-warn-ic"><i:warn/></span>
 							<span class="kg-subj">{msg.clone()}</span>
 						} else if w.wip.linked.is_none() {
@@ -6155,8 +6104,6 @@ struct WipFill<'a> {
 	conflict_branch: Option<(Icon, String)>,
 	/// Conflict count message for a `merge-conflict-node`.
 	conflict_msg:    Option<String>,
-	/// Warning message for an `unsupported-rebase-warning-node`.
-	unsupported_msg: Option<String>,
 	/// Auto-growing width of the main WIP inline message input.
 	input_width:     f32,
 	/// Ordered `InlineWorkDirSummary` diff-type counts.
@@ -6236,12 +6183,6 @@ struct CommitFill<'a> {
 	timeline_divider:  bool,
 }
 
-/// Whether git block `id`'s repository is locked out by an external or
-/// unsupported rebase.
-fn is_unsupported_rebase(app: &Tern, id: u64) -> bool {
-	super::repo(app, id).is_some_and(|r| r.snap.is_unsupported_rebase())
-}
-
 /// What the UI calls a working tree of `kind`.
 fn noun(kind: WorktreeKind) -> std::borrow::Cow<'static, str> {
 	match kind {
@@ -6252,10 +6193,9 @@ fn noun(kind: WorktreeKind) -> std::borrow::Cow<'static, str> {
 
 /// Double-click on a chip in git block `id`: checks the branch or tag out
 /// (nothing for the checked-out branch: only its ahead/behind badge pushes or
-/// pulls), opens the worktree or checkout. Disabled during an external or
-/// unsupported rebase.
+/// pulls), opens the worktree or checkout.
 fn chip_open(app: &mut Tern, id: u64, chip: &Chip) {
-	if is_unsupported_rebase(app, id) || (chip.kind == ChipKind::Local && chip.head) {
+	if chip.kind == ChipKind::Local && chip.head {
 		return;
 	}
 	if matches!(chip.kind, ChipKind::Local | ChipKind::Remote)
@@ -6356,12 +6296,8 @@ fn open_worktree(app: &mut Tern, id: u64, path: &Path) {
 	super::navigate(app, id, &to);
 }
 
-/// Right-click on a chip in git block `id`: the ref's menu. Disabled during
-/// an external or unsupported rebase.
+/// Right-click on a chip in git block `id`: the ref's menu.
 fn chip_menu(app: &mut Tern, id: u64, chip: &Chip, commit: &str, x: f32, y: f32) {
-	if is_unsupported_rebase(app, id) {
-		return;
-	}
 	let Some(origin) = Origin::block(app, id) else {
 		return;
 	};
@@ -6445,7 +6381,6 @@ fn open_ref_popover(app: &mut Tern, id: u64, anchor: NodeId, commit: &str) {
 	if chips.is_empty() {
 		return;
 	}
-	let allow_drag = !snap.is_unsupported_rebase();
 	let origin = Origin::block(app, id);
 	let repo_key = origin.as_ref().map(refdrag::repo_key);
 	let body = app.ui.body();
@@ -6474,9 +6409,7 @@ fn open_ref_popover(app: &mut Tern, id: u64, anchor: NodeId, commit: &str) {
 				hover_name: chip.name.clone(),
 				select_commit: commit.to_owned(),
 				chip: chip.clone(),
-				drag_target: allow_drag
-					.then(|| chip.drag_target(commit, &snap))
-					.flatten(),
+				drag_target: chip.drag_target(commit, &snap),
 				origin: origin.clone(),
 				commit: commit.to_owned(),
 				click_commit: commit.to_owned(),
@@ -6705,12 +6638,9 @@ fn close_ref_popover(app: &mut Tern, id: u64) {
 /// The `+N` chip's menu in git block `id`: commit `commit`'s refs past the
 /// first `skip` ([`MORE_MENU_REFS`] of them, each opening its own menu,
 /// then a `+N more` item listing the next ones), then the commit's
-/// actions. Disabled during an external or unsupported rebase.
+/// actions.
 fn more_menu(app: &mut Tern, id: u64, anchor: NodeId, commit: &str, skip: usize) {
 	close_ref_popover(app, id);
-	if is_unsupported_rebase(app, id) {
-		return;
-	}
 	let Some((page, rest)) = graph(&app.stage, id)
 		.and_then(|g| g.model.as_ref())
 		.and_then(|m| {
@@ -7130,11 +7060,7 @@ fn row_open(app: &mut Tern, id: u64, item: usize) {
 
 /// Right-click on item row `item` of git block `id`: selects an
 /// unselected commit or stash and opens its menu, or selects a working tree.
-/// Disabled during an external or unsupported rebase.
 fn row_menu(app: &mut Tern, id: u64, item: usize, x: f32, y: f32) {
-	if is_unsupported_rebase(app, id) {
-		return;
-	}
 	let phone = crate::view::phone::on(app);
 	match target(app, id, item) {
 		// On the phone a long press lifts the commit's peek over its
@@ -8502,8 +8428,7 @@ enum NodeKind {
 	Avatar,
 	/// A dashed hollow ring (working tree).
 	Wip,
-	/// A hollow `12px` `2px` dotted circle (merge-conflict or
-	/// unsupported-rebase).
+	/// A hollow `12px` `2px` dotted circle (merge conflict).
 	Conflict,
 	/// Under an inline stash square (a DOM `22px` dotted square).
 	Stash,
