@@ -707,6 +707,16 @@ impl Grid {
 		term: &mut Terminal,
 		command: &Arc<PromptBar>,
 	) -> bool {
+		// Lines renumbered since the blocks were placed, as by older ones
+		// arriving above: they are placed anew for the number it has now.
+		let generation = term.screen().history_generation();
+		if self
+			.commands
+			.as_ref()
+			.is_some_and(|commands| commands.generation != generation)
+		{
+			self.draw(ui, term);
+		}
 		term
 			.screen()
 			.prompt_of(command)
