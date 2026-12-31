@@ -868,6 +868,9 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - After a graphics driver reset, Tern could freeze without showing the option to restart and reconnect to running sessions
+#### iOS & Android
+
+- With the keyboard open, an extension's prompt in omp could hide its title, its field, the reason your input was refused and Submit
 
 ## 1.0.5
 
