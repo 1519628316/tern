@@ -418,9 +418,14 @@ impl App {
 	}
 
 	/// The agent reopens session `id` only in `home`, the folder it belongs
-	/// to: a new one opens where `id` was asked for.
+	/// to: a new one opens where the open chat was to move, else here. As the
+	/// chat starts, the pending place is the retry's
+	/// ([`Self::retry_reopen_in_session_folder`]), just refused.
 	pub(super) fn renew_away(&mut self, id: &acp::SessionId, home: String) {
-		let place = self.undo_reopen(id).unwrap_or_else(|| self.here());
+		let place = self
+			.undo_reopen(id)
+			.filter(|_| self.session.id.is_some())
+			.unwrap_or_else(|| self.here());
 		self.renew(Renewal { place, home: Some(home) });
 	}
 

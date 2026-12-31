@@ -100,9 +100,10 @@ updates; then nothing is downloaded unless you type `/changelog`. Claude
 Code's card also stays away while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
 is set.
 
-OpenCode reopens a session only in the folder it belongs to. When it refuses
-one in another folder, as when you move the chat there, the chat starts a new
-session and names the folder that has the old one.
+OpenCode reopens a session only in the folder it belongs to. A chat restored
+in another folder follows its session to that one. Moving an open chat to
+another folder starts a new session there and names the folder that has the
+old one.
 
 In **Claude Code**, **Codex** and local **Antigravity** chats, each subagent
 gets a card above the composer. Click one to follow its tool calls and
