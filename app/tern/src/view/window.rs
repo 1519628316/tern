@@ -1113,12 +1113,9 @@ fn land_paste(
 	if let Landing::Pane(pane) = landing {
 		// The clipboard reader answers in request order, including for one pane.
 		if let Some(id) = read {
-			if Pastes::land_reading(&mut app.ui, pane, id, data) {
-				advance(app, pane);
-				app.render();
-			} else {
-				tracing::info!(pane, "the clipboard answered after its wait closed: paste discarded");
-			}
+			Pastes::land_reading(&mut app.ui, pane, id, data);
+			advance(app, pane);
+			app.render();
 		}
 		return;
 	}
@@ -1163,8 +1160,8 @@ fn land_paste(
 	app.render();
 }
 
-/// How long terminal input for a pane waits behind a clipboard read before
-/// the read is given up for that pane.
+/// How long terminal input for a pane waits behind a clipboard read. Input
+/// goes ahead after that, and the paste still lands once it is read.
 const READ_WAIT_MS: f64 = 2_000.0;
 
 /// Terminal input waiting for off-thread clipboard work, shared by the grid
@@ -1190,33 +1187,32 @@ impl Pastes {
 		doc.state_mut::<Self>(doc.root())?.queue.get_mut(&pane)
 	}
 
-	/// Replaces pane `pane`'s pending read `id` with `data`, cancelling its
-	/// wait. False when the wait already ended or the pane closed.
-	fn land_reading(doc: &mut Document, pane: u64, id: u64, data: ClipboardData) -> bool {
-		let timer = {
-			let Some(queue) = Self::queue(doc, pane) else {
-				return false;
-			};
-			let Some(item) = queue
-				.iter_mut()
-				.find(|item| matches!(item, PaneInput::Reading { id: current, .. } if *current == id))
-			else {
-				return false;
-			};
-			let PaneInput::Reading { timer, .. } =
-				std::mem::replace(item, PaneInput::Clipboard(Box::new(data)))
-			else {
-				unreachable!();
-			};
-			timer
-		};
-		let root = doc.root();
-		doc.cancel_timer_for(root, timer);
-		true
+	/// Queues the `data` pane `pane`'s read `id` answered: in the read's place,
+	/// cancelling its wait, or, once that ended, ahead of the pastes asked
+	/// after it that are still being read, so pastes keep their order.
+	fn land_reading(doc: &mut Document, pane: u64, id: u64, data: ClipboardData) {
+		let item = PaneInput::Clipboard(Box::new(data));
+		let queue = Self::get(doc).queue.entry(pane).or_default();
+		let waiting = queue.iter().enumerate().find_map(|(at, item)| match item {
+			PaneInput::Reading { id: current, timer } if *current == id => Some((at, *timer)),
+			_ => None,
+		});
+		if let Some((at, timer)) = waiting {
+			queue[at] = item;
+			let root = doc.root();
+			doc.cancel_timer_for(root, timer);
+		} else {
+			let at = queue
+				.iter()
+				.position(|item| matches!(item, PaneInput::Reading { .. }))
+				.unwrap_or(queue.len());
+			queue.insert(at, item);
+		}
 	}
 
-	/// Gives up pane `pane`'s pending read `id` once its wait ends, so input
-	/// behind it can go. True when that read was still waiting.
+	/// Stops input waiting for pane `pane`'s pending read `id`; its data still
+	/// lands when it comes ([`Self::land_reading`]). True when input was still
+	/// waiting for it.
 	fn expire(doc: &mut Document, pane: u64, id: u64) -> bool {
 		let empty = {
 			let Some(queue) = Self::queue(doc, pane) else {
@@ -1437,6 +1433,7 @@ fn hand_on(app: &mut Tern, pane: u64, paste: Pending) {
 /// Sends ready input in arrival order, stopping at the first unfinished paste.
 fn advance(app: &mut Tern, pane: u64) {
 	if app.session.pane(pane).is_none() && app.session.mirror_host(pane).is_none() {
+		tracing::info!(pane, "the pane closed before its paste landed: paste discarded");
 		Pastes::get(&mut app.ui).queue.remove(&pane);
 		return;
 	}
@@ -1483,8 +1480,16 @@ fn advance(app: &mut Tern, pane: u64) {
 /// Sends typing that was already routed to this pane, without dispatching
 /// another window key event or consulting the current focus.
 fn send_queued(app: &mut Tern, pane: u64, input: Sending<'_>) {
-	super::composer::send_kept(app, pane);
 	let handle = app.stage.grid_handle(pane);
+	if let Some(handle) = handle {
+		app.stage.lend_terms(&mut app.session);
+		let took = super::expand_ask(&mut app.ui, handle.root(), input);
+		app.stage.reclaim_terms(&mut app.session);
+		if took {
+			return;
+		}
+	}
+	super::composer::send_kept(app, pane);
 	let term = app.session.term_or_mirror_mut(pane);
 	if let Some(handle) = handle {
 		handle.with_term(&mut app.ui, term, |grid, doc, term| {
@@ -1546,7 +1551,11 @@ fn spawn_encode(app: &mut Tern, pane: u64, job: Encode) {
 	};
 	let run = move || {
 		let _span = tracing::debug_span!("paste_encode").entered();
-		if tx.send((pane, encode(job))).is_ok() {
+		// The pane's typing waits for this answer, so a picture that panics its
+		// encoder must still get one: the paste goes without it.
+		let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| encode(job)))
+			.unwrap_or_default();
+		if tx.send((pane, made)).is_ok() {
 			wake.wake();
 		}
 	};
@@ -3198,7 +3207,7 @@ mod tests {
 	}
 
 	/// A clipboard that stops answering only holds its pane's input for the
-	/// bounded wait, then lets it go and discards the late paste.
+	/// bounded wait; the late paste lands after the released typing.
 	#[test]
 	fn a_hung_clipboard_releases_typed_input_after_the_wait() {
 		let mut app = showing_pastes();
@@ -3249,10 +3258,13 @@ mod tests {
 			thread::sleep(Duration::from_millis(20));
 		}
 		drop(hold);
-		let deadline = Instant::now() + Duration::from_millis(300);
-		while Instant::now() < deadline {
+		let deadline = Instant::now() + Duration::from_secs(10);
+		loop {
 			let text = shown(&mut app);
-			assert!(!text.contains("late"), "the late paste landed after its wait: {text}");
+			if text.contains("typed^[[200~late^[[201~") {
+				break;
+			}
+			assert!(Instant::now() < deadline, "the late paste never landed: {text}");
 			thread::sleep(Duration::from_millis(20));
 		}
 	}

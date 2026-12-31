@@ -1754,6 +1754,23 @@ fn queue_grid_input(doc: &mut Document, root: NodeId, input: Sending<'_>) -> boo
 	window::queue_grid_input(doc, id, input)
 }
 
+/// Opens the collapsed question that has grid `root`'s keys as `input` is
+/// about to go to it, the terminal lent to the document. True when the input
+/// must be dropped, which would have answered the question unseen.
+fn expand_ask(doc: &mut Document, root: NodeId, input: Sending<'_>) -> bool {
+	let Some(&GridOwner { grid, .. }) = doc.state::<GridOwner>(root) else {
+		return false;
+	};
+	grid.with(doc, |_, doc, term| {
+		term
+			.and_then(|term| term.screen().surfaces().live())
+			.is_some_and(|live| {
+				let typing = !matches!(input, Sending::Key(..));
+				tern_surface::View::expand_ask(doc, root, live, typing)
+			})
+	}) == Some(true)
+}
+
 /// TermPolicy calls this while the terminal is lent to the document and
 /// before it writes the current key. Only the window effects can wait. True
 /// when the input opened a collapsed question rather than answer it unseen.
@@ -1761,25 +1778,17 @@ fn before_grid_send(doc: &mut Document, root: NodeId, input: Sending<'_>) -> boo
 	let Some(&GridOwner { id, grid }) = doc.state::<GridOwner>(root) else {
 		return false;
 	};
-	let expanded = grid.with(doc, |_, doc, term| {
-		let Some(term) = term else {
-			return false;
-		};
-		let Some(live) = term.screen().surfaces().live() else {
-			return false;
-		};
-		let typing = !matches!(input, Sending::Key(..));
-		if tern_surface::View::expand_ask(doc, root, live, typing) {
-			return true;
-		}
-		if let Some(text) = tern_surface::View::take_kept(doc, root, live) {
-			term.write(text.as_bytes());
-		}
-		false
-	});
-	if expanded == Some(true) {
+	if expand_ask(doc, root, input) {
 		return true;
 	}
+	grid.with(doc, |_, doc, term| {
+		if let Some(term) = term
+			&& let Some(live) = term.screen().surfaces().live()
+			&& let Some(text) = tern_surface::View::take_kept(doc, root, live)
+		{
+			term.write(text.as_bytes());
+		}
+	});
 	// The summoned stack and the composer show what was sent themselves.
 	match input {
 		Sending::Key(key, mods, base) => {
