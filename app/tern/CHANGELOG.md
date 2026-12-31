@@ -330,6 +330,11 @@ versions (`src/changelog.rs`).
 #### Windows
 
 - The task manager skips unnamed GPU readings without losing the other processes' GPU usage.
+### Fixed
+
+#### iOS & Android
+
+- On iPhone and iPad, Photo Library, Take Photo and Choose Files in a chat's + menu did nothing once the message field had grown under them
 
 ## 1.0.6
 
