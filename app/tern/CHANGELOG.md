@@ -139,6 +139,7 @@ versions (`src/changelog.rs`).
 - JPEG previews with 3:1 chroma subsampling could show misplaced colors or crash Tern
 - Opening a Debian package with duplicate or heavily padded archives could use far more memory than the files inside it
 - Searching settings for a shortcut preset by name, such as `kitty` or `tmux`, did not find the Shortcuts setting
+- Repeated options in pickers could overlap other rows, including `off` and `low` in omp's `/effort` menu
 
 #### omp & agent chats
 
