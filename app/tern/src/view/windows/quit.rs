@@ -160,7 +160,7 @@ pub fn confirmed(app: &mut Tern, checked: bool) {
 	if asker(app).is_some() {
 		app.windows.certain = true;
 		go_on(app);
-		if checked && app.session.attached() {
+		if cfg!(desktop) && checked && app.session.attached() {
 			opt_out(app);
 		}
 	}
@@ -170,6 +170,9 @@ pub fn confirmed(app: &mut Tern, checked: bool) {
 /// Another window (including the quick terminal) can still cancel a quit.
 pub fn opt_out(app: &mut Tern) {
 	if app.close_window || app.quit {
+		// The closing turn can skip windows::sync. Take on any newer
+		// settings before saving the whole snapshot.
+		let _ = app.session.follow_saved();
 		app.session.settings.confirm_quit = false;
 		app.session.save_settings();
 	} else if let Some(id) = slot_of(app) {

@@ -535,8 +535,7 @@ pub fn close(app: &mut Tern, targets: Vec<guard::Target>, running: &[String]) {
 		open.close(&mut app.ui);
 	}
 	let scope = over(app);
-	let can_skip = keeps || (window && !quitting && fate.ends.is_empty());
-	let opt_out = can_skip.then(|| Rc::new(Cell::new(false)));
+	let opt_out = (cfg!(desktop) && keeps).then(|| Rc::new(Cell::new(false)));
 	let checked = opt_out.clone();
 	let handle = Dialog::new(tr!("stage.ask.close", what = AsRef::<str>::as_ref(&what)))
 		.alert()
@@ -624,7 +623,7 @@ pub fn limit(app: &mut Tern, tab: u64, limits: Limits, running: &[String]) {
 	ask(app, question, Ask::Limit { tab, limits });
 }
 
-/// Only offered when quitting or closing the window keeps all programs running.
+/// Only offered on a daemon-backed desktop quit, including a last-window close.
 fn quit_checkbox() -> (String, bool) {
 	(tr!("stage.ask.don_t_ask_again").into_owned(), false)
 }
@@ -652,7 +651,7 @@ pub fn quit_tern(app: &mut Tern, running: &[String]) {
 		buttons: vec![tr!("stage.ask.quit").into_owned(), tr!("stage.ask.cancel").into_owned()],
 		default: 0,
 		cancel: Some(1),
-		checkbox: keeps.then(quit_checkbox),
+		checkbox: (cfg!(desktop) && keeps).then(quit_checkbox),
 	};
 	message_box_once(app, &[], question, |app, result| answer(app, Ask::QuitTern, &result));
 }
@@ -1458,7 +1457,13 @@ mod tests {
 			assert!(app.ui.click(check));
 			app.drain_deferred();
 			assert!(app.session.settings.confirm_quit);
+			let copy_on_select = !app.session.settings.copy_on_select;
 			if confirm {
+				// A save from another window may arrive after the dialog
+				// opens, before this window gets another sync.
+				let mut other = sleeping(ConfirmClose::RunningPrograms);
+				other.session.settings.copy_on_select = copy_on_select;
+				crate::settings::publish(&other.session.settings);
 				assert!(app.ui.click(dialog.primary.expect("Close")));
 			} else {
 				app.ui.handle_input(stencil_ui::InputEvent::KeyDown {
@@ -1472,6 +1477,9 @@ mod tests {
 			assert!(app.asks.closing.is_none());
 			assert_eq!(app.close_window, confirm);
 			assert_eq!(app.session.settings.confirm_quit, !confirm);
+			if confirm {
+				assert_eq!(app.session.settings.copy_on_select, copy_on_select);
+			}
 			assert_eq!(app.session.settings.confirm_close, ConfirmClose::RunningPrograms);
 		}
 	}
@@ -1596,7 +1604,7 @@ mod tests {
 
 	#[cfg(desktop)]
 	#[test]
-	fn quiet_quit_still_asks_before_ending_a_windows_programs() {
+	fn quiet_quit_still_asks_before_closing_nonfinal_windows_even_when_mirrored() {
 		use stencil_thread::Wake;
 
 		use crate::daemon::wire::{Reply, Viewers};
@@ -1613,8 +1621,9 @@ mod tests {
 		}));
 		assert_eq!(guard::close(&mut app, guard::Target::Window), guard::Closing::Asking);
 		assert!(!app.close_window);
-		assert_eq!(guard::close(&mut shared, guard::Target::Window), guard::Closing::Closed);
-		assert!(shared.close_window);
+		assert_eq!(guard::close(&mut shared, guard::Target::Window), guard::Closing::Asking);
+		assert!(!shared.close_window);
+		assert!(shared.ui.query_all(".tn-ask-check").unwrap().is_empty());
 	}
 
 	/// Closing one of several windows says that its programs run on while
@@ -1664,8 +1673,7 @@ mod tests {
 		assert_eq!(guard::close(&mut app, guard::Target::Window), guard::Closing::Asking);
 		let text = asked(&app).expect("a question");
 		assert!(text.contains(&keeps[..]) && !text.contains(&ends[..]), "{text}");
-		let check = app.ui.query_all(".tn-ask-check").unwrap()[0];
-		assert!(app.ui.click(check));
+		assert!(app.ui.query_all(".tn-ask-check").unwrap().is_empty());
 
 		client.hear(Reply::Viewers(Viewers::default()));
 		confirm(&mut app);

@@ -602,8 +602,8 @@ pub struct Settings {
 	pub paste:                   PasteSettings,
 	/// When closing asks first.
 	pub confirm_close:           ConfirmClose,
-	/// Apply `confirm_close` even when quitting or closing a window leaves
-	/// all programs running (Settings › Sessions › Closing).
+	/// Apply `confirm_close` to desktop Quit and closing the last window
+	/// when the daemon keeps programs running (Settings › Sessions › Closing).
 	pub confirm_quit:            bool = true,
 	/// A session closes once it has no tabs or parked blocks left (Settings
 	/// › Sessions › Closing; [`crate::session::Session::close_empty_spaces`]).

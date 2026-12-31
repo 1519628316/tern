@@ -16,7 +16,7 @@ versions (`src/changelog.rs`).
 ### Added
 
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
-- Choose Don't ask again when quitting or closing a window leaves programs running, or turn off Settings › Sessions › Confirm before quitting
+- Choose Don't ask again when quitting or closing the last window, or turn off Settings › Sessions › Confirm before quitting
 
 ### Changed
 

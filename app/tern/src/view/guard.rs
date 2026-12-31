@@ -16,10 +16,10 @@
 //! closing the last window quits the app, whose programs keep running in
 //! the daemon for the next launch, so the lock leaves it alone. Turning off
 //! [`Settings::confirm_quit`](crate::settings::Settings::confirm_quit) skips
-//! the program question only when quitting or closing a window leaves all
-//! programs running. SQLite blocks with unwritten changes (or in-memory
-//! data) ask Write / Discard / Cancel before any of these, the window and
-//! quitting included
+//! the program question only for a desktop quit (including closing the last
+//! window) backed by the daemon. SQLite blocks with unwritten changes (or
+//! in-memory data) ask Write / Discard / Cancel before any of these, the window
+//! and quitting included
 //! (`super::sqlite::guard_close`); notebooks with unsaved changes ask Save
 //! / Don't Save / Cancel the same way (`super::notebook::guard_close`).
 //! Quitting asks about those of every window ([`super::windows::quit`]).
@@ -186,15 +186,11 @@ fn confirmation(app: &Tern, target: Target, quitting: bool) -> Option<Vec<String
 	if policy == ConfirmClose::Never {
 		return None;
 	}
-	if !app.session.settings.confirm_quit && target == Target::Window {
-		let keeps = if quitting {
-			app.session.attached()
-		} else {
-			app.session.close_fate().ends.is_empty()
-		};
-		if keeps {
-			return None;
-		}
+	// Only quitting guarantees the daemon keeps the programs. When closing
+	// one of several windows, even the last mirror can leave before the
+	// daemon handles the close.
+	if cfg!(desktop) && quitting && app.session.attached() && !app.session.settings.confirm_quit {
+		return None;
 	}
 	let running = running(app, target);
 	asks(policy, running.len()).then_some(running)

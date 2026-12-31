@@ -191,11 +191,12 @@ screens and scrollback. Closing one of several windows ends its programs
 unless another window keeps them running.
 
 By default, **Confirm before closing** in Settings › Sessions › Closing
-also applies when you quit. When quitting or closing a window leaves all
-programs running, check **Don't ask again** and confirm to skip future
-prompts. To bring them back, turn on **Confirm before quitting** in the
-same settings. Your closing rule still applies when programs would stop.
-Tern still asks about unsaved notebooks and databases.
+also applies when you quit. On desktop, if the daemon keeps your programs
+running, check **Don't ask again** when quitting or closing the last window
+and confirm. To bring those prompts back, turn on **Confirm before quitting**
+in the same settings. Other windows still follow the closing rule, even if
+someone else is viewing them. Tern still asks about unsaved notebooks and
+databases.
 
 Settings › Sessions › Daemon shows whether the daemon runs. There:
 
