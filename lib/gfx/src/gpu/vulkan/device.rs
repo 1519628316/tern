@@ -1171,8 +1171,8 @@ impl Core {
 		self.submit_local(recorders, keep, stamps, present)
 	}
 
-	/// Waits only this lane's prefix: no interactive submission can wait on
-	/// unfinished work.
+	/// Waits only this lane's prefix. The foreground's CPU never blocks on
+	/// this fence, but its GPU work may queue behind the one tile in flight.
 	fn finish_background(&self) {
 		if self.foreground.is_none() {
 			self.wait_idle();
