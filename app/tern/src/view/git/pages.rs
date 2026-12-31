@@ -397,7 +397,7 @@ fn handle_action(app: &mut Tern, id: u64, action: &PagesAction) {
 			app.session.repos.pull(&o.root, None);
 			app.render();
 		}),
-		PagesAction::HoldPull(rect) => hold_pull(app, *rect),
+		PagesAction::HoldPull(rect) => hold_pull(app, id, *rect),
 		PagesAction::Push => act(app, id, |app, o| {
 			super::run(app, o, Op::Push { force: false });
 			app.render();
@@ -747,13 +747,16 @@ fn set_tab(app: &mut Tern, id: u64, tab: Tab) {
 	app.render();
 }
 
-/// Long press on Pull: its mode menu, which sets the mode as the ⋯ sheet's
-/// choice does and never pulls.
-fn hold_pull(app: &mut Tern, rect: gfx::Rect) {
+/// Long press on Pull: its mode menu.
+fn hold_pull(app: &mut Tern, id: u64, rect: gfx::Rect) {
+	let Some(origin) = Origin::block(app, id) else {
+		return;
+	};
 	let current = app.session.settings.git.pull_mode;
 	let acts = PullMode::ALL
 		.into_iter()
 		.map(|mode| {
+			let o = origin.clone();
 			let icon = if mode == current {
 				Icon::Check
 			} else {
@@ -763,6 +766,8 @@ fn hold_pull(app: &mut Tern, rect: gfx::Rect) {
 				touch::haptic(app, Haptic::Selection);
 				app.session.settings.git.pull_mode = mode;
 				app.session.save_settings();
+				app.session.repos.pull(&o.root, Some(mode));
+				app.render();
 			})
 		})
 		.collect();
