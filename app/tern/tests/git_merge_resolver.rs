@@ -464,4 +464,40 @@ fn git_merge_resolver_resolves_steps_escapes_and_closes_on_phone() {
 			.is_some_and(|r| r.merge.is_none()),
 		"RepoSession::merge must remain None after returning from phone shell"
 	);
+
+	// Picks not saved yet survive the phone shell (a tablet turned upright and
+	// back).
+	click_file_row(&mut session, "conflict_two.txt");
+	wait_until(&mut session, Duration::from_secs(10), "resolver open again", |app| {
+		app.session
+			.repos
+			.get(&place)
+			.and_then(|r| r.merge.as_ref())
+			.is_some_and(|m| m.path == "conflict_two.txt" && m.doc.is_some())
+			&& !app
+				.ui
+				.query_all(".km-pane.km-left .km-phead .km-cb")
+				.expect("selector")
+				.is_empty()
+	});
+	click_node(&mut session, ".km-pane.km-left .km-phead .km-cb");
+	wait_until(&mut session, Duration::from_secs(5), "picks made", |app| {
+		!app
+			.ui
+			.query_all(".km-count.resolved")
+			.expect("selector")
+			.is_empty()
+	});
+	for line in
+		["size 390 844 1", "phone on", "wait 300", "phone off", "size 1440 900 1", "wait 300"]
+	{
+		run(&mut session, line);
+	}
+	wait_until(&mut session, Duration::from_secs(5), "picks back on the desktop", |app| {
+		!app
+			.ui
+			.query_all(".gb-surface.km-open .km-count.resolved")
+			.expect("selector")
+			.is_empty()
+	});
 }

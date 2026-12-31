@@ -48483,8 +48483,23 @@ en = "Toggle word wrap"
 [git.merge.unresolved_empty_base]
 en = "(empty base)"
 
-[git.merge.unresolved_save_prompt]
-en = "Some conflicts are still unresolved. Save the output as shown, or write conflict markers?"
+[git.merge.unresolved_base_prompt]
+en = "Some conflicts are unresolved. Saving the output keeps the common ancestor's lines there, drops both sides' changes and marks the file resolved. Conflict markers leave the file in conflict."
+
+[git.merge.reset_prompt]
+en = "Reset this file's conflicts and lose every pick and edit made here?"
+
+[git.merge.overwrite_prompt]
+en = "This file was also edited outside the resolver. Replace those edits?"
+
+[git.merge.replace_file]
+en = "Replace edits"
+
+[git.merge.edited_elsewhere]
+en = "Edited outside the resolver"
+
+[git.merge.conflict_gone]
+en = "This file is no longer in conflict: it was resolved, or the operation ended, outside this view. What you picked here can't be saved."
 
 [git.merge.untake_all]
 en = "Untake all from this side"

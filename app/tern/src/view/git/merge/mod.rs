@@ -9,11 +9,11 @@ use std::{ops::Range, sync::Arc};
 
 use stencil_git::{
 	merge::{
-		BOTTOM_OUTPUT_INITIAL_SIZE_PERCENT, BinarySelection, BinarySide, ConflictKind, ConflictSide,
-		Diff3Side, MergeDoc, MergeHunk, ModifyDeleteChoice, SaveChoice, SaveError, SavePrompt,
-		VERTICAL_SPLIT_MIN_SIZE, binary_has_unresolved, both_deleted_choices, map_scroll_position,
-		modify_delete_choices, save_prompt, select_binary_side, split_lines, validate_save,
-		wrap_conflict_index,
+		BOTTOM_OUTPUT_INITIAL_SIZE_PERCENT, BinarySelection, BinarySide, ConflictChunk, ConflictKind,
+		ConflictSide, Diff3Side, MergeDoc, MergeHunk, ModifyDeleteChoice, PickedLine, SaveChoice,
+		SaveError, SavePrompt, VERTICAL_SPLIT_MIN_SIZE, binary_has_unresolved, both_deleted_choices,
+		map_scroll_position, modify_delete_choices, save_prompt, select_binary_side, split_lines,
+		validate_save, wrap_conflict_index,
 	},
 	notes::Level,
 	ops::Op,
@@ -46,6 +46,26 @@ const REWINDOW_MARGIN: usize = 8;
 const DEFAULT_VIEW_H: f32 = 900.0;
 /// Maximum pixels decoded for an inline image conflict thumbnail.
 const MAX_IMG_PIXELS: u64 = 16_000_000;
+/// Bytes of one line the code panes draw: a minified file's line is
+/// megabytes, which would stall every frame it is laid out in.
+const MAX_ROW_BYTES: usize = 8 << 10;
+/// Bytes of one conflict's Output the inline editor takes on; a larger one
+/// stays a list of picked lines.
+const MAX_EDIT_BYTES: usize = 256 << 10;
+/// Rows an inline Output editor's heading and padding take.
+const EDITOR_CHROME_ROWS: usize = 2;
+
+/// A question asked in the resolver's banner before something is lost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ask {
+	/// Closing drops the unsaved picks and edits.
+	Discard,
+	/// Resetting drops them.
+	Reset,
+	/// The working-tree file was edited elsewhere during the conflict, and
+	/// saving the Output (`None`) or taking a side replaces that.
+	Overwrite(Option<ConflictSide>),
+}
 
 /// Actions emitted by controls inside the 3-way merge resolver.
 #[derive(Clone)]
@@ -57,8 +77,8 @@ enum MergeAction {
 	ConfirmSave(SaveChoice),
 	ConfirmSaveAncestor,
 	DismissPrompt,
-	ConfirmDiscard,
-	DismissDiscard,
+	Confirm(Ask),
+	DismissAsk,
 	Close,
 	ToggleWholeSide(Diff3Side),
 	ToggleChunk(usize, Diff3Side),
@@ -66,7 +86,7 @@ enum MergeAction {
 	UnpickOutput(usize, usize),
 	EditChunk(usize, String),
 	ToggleEditOutput,
-	ResetAll,
+	RequestReset,
 	ResetConflict(usize),
 	StepConflict(isize),
 	JumpConflict(usize),
@@ -108,14 +128,16 @@ struct ImagePreviews {
 
 /// Cached render key for [`MergeView::last_rev`].
 struct RenderRev {
-	path:           String,
-	stamp:          u64,
-	wrap:           bool,
-	edit_output:    bool,
-	prompt:         Option<SavePrompt>,
-	discard_prompt: bool,
-	commit_card:    Option<Diff3Side>,
-	is_here:        bool,
+	path:        String,
+	stamp:       u64,
+	wrap:        bool,
+	edit_output: bool,
+	prompt:      Option<SavePrompt>,
+	ask:         Option<Ask>,
+	commit_card: Option<Diff3Side>,
+	is_here:     bool,
+	gone:        bool,
+	i18n:        u64,
 }
 
 /// Mounted state of a git block's 3-way merge conflict resolver.
@@ -165,8 +187,8 @@ pub struct MergeView {
 	/// Pending Save confirmation prompt (`SavePrompt::TextUnresolvedPrompt` /
 	/// `ImageAncestorPrompt`).
 	save_prompt:     Option<SavePrompt>,
-	/// Pending discard-unsaved-changes confirmation prompt triggered by `Esc`.
-	discard_prompt:  bool,
+	/// Pending question before unsaved or outside work is lost.
+	ask:             Option<Ask>,
 	/// Which side's commit hover card popover is currently shown.
 	commit_card:     Option<Diff3Side>,
 	/// Uploaded image previews for `ConflictKind::Image`.
@@ -229,13 +251,13 @@ pub fn sync(app: &mut Tern, id: u64) {
 	let active = !phone && git::repo(app, id).is_some_and(|r| r.merge.is_some());
 	app.ui.toggle_class(surface, "km-open", active);
 
-	let Some((root, edit_output, prompt, discard_prompt, card, top_pct, left_pct, output_pct)) =
+	let Some((root, edit_output, prompt, ask, card, top_pct, left_pct, output_pct)) =
 		git::view(app, id).map(|v| {
 			(
 				v.merge.root,
 				v.merge.edit_output,
 				v.merge.save_prompt,
-				v.merge.discard_prompt,
+				v.merge.ask,
 				v.merge.commit_card,
 				v.merge.top_pct,
 				v.merge.left_pct,
@@ -247,8 +269,12 @@ pub fn sync(app: &mut Tern, id: u64) {
 	};
 
 	if !active {
+		// A phone has no resolver: unsaved picks wait for the wide layout (a
+		// tablet turned back).
 		if phone
-			&& git::repo(app, id).is_some_and(|r| r.merge.is_some())
+			&& git::repo(app, id)
+				.and_then(|r| r.merge.as_ref())
+				.is_some_and(|m| !m.is_dirty())
 			&& let Some(root) = git::root(app, id)
 		{
 			app.session
@@ -278,21 +304,22 @@ pub fn sync(app: &mut Tern, id: u64) {
 		return;
 	};
 
-	let (edit_output, prompt, discard_prompt, card) = if doc_changed {
+	let (edit_output, prompt, ask, card) = if doc_changed {
 		if let Some(v) = git::view_mut(app, id) {
 			v.merge.last_doc = path_for_doc.map(|p| (p, doc_gen));
 			v.merge.save_prompt = None;
-			v.merge.discard_prompt = false;
+			v.merge.ask = None;
 			v.merge.commit_card = None;
 			v.merge.edit_output = false;
 			v.merge.scroll_echo = [0; 3];
 			v.merge.jumped_first = false;
 			v.merge.pane_windows = [0..0, 0..0, 0..0];
 		}
-		(false, None, false, None)
+		(false, None, None, None)
 	} else {
-		(edit_output, prompt, discard_prompt, card)
+		(edit_output, prompt, ask, card)
 	};
+	let i18n = stencil_i18n::revision();
 
 	let unchanged = !doc_changed
 		&& git::repo(app, id)
@@ -306,9 +333,11 @@ pub fn sync(app: &mut Tern, id: u64) {
 							&& rev.wrap == wrap
 							&& rev.edit_output == edit_output
 							&& rev.prompt == prompt
-							&& rev.discard_prompt == discard_prompt
+							&& rev.ask == ask
 							&& rev.commit_card == card
 							&& rev.is_here == is_here
+							&& rev.gone == m.gone
+							&& rev.i18n == i18n
 					})
 			});
 
@@ -336,9 +365,11 @@ pub fn sync(app: &mut Tern, id: u64) {
 			wrap,
 			edit_output,
 			prompt,
-			discard_prompt,
+			ask,
 			commit_card: card,
 			is_here,
+			gone: merge_session.gone,
+			i18n,
 		};
 
 		// Ensure image conflict previews are decoded when needed (and freed when
@@ -360,7 +391,7 @@ pub fn sync(app: &mut Tern, id: u64) {
 		// `MergeDoc`.
 		let cache_key = (merge_session.doc_gen, merge_session.stamp, edit_output);
 		if view.merge.hunk_cache_key != Some(cache_key) {
-			update_hunk_cache(&mut view.merge, merge_session.doc.as_ref());
+			update_hunk_cache(&mut view.merge, merge_session.doc.as_ref(), edit_output);
 			view.merge.hunk_cache_key = Some(cache_key);
 		}
 		if doc_changed {
@@ -376,8 +407,9 @@ pub fn sync(app: &mut Tern, id: u64) {
 			root,
 			id,
 			merge_session,
-			ResolverFlags { wrap, edit_output, discard_prompt, is_here },
+			ResolverFlags { wrap, edit_output, is_here },
 			prompt,
+			ask,
 			card,
 			&view.merge.previews,
 			images,
@@ -429,7 +461,7 @@ pub(in crate::view::git) fn teardown(app: &mut Tern, id: u64) {
 			v.merge.last_rev = None;
 			v.merge.edit_output = false;
 			v.merge.save_prompt = None;
-			v.merge.discard_prompt = false;
+			v.merge.ask = None;
 			v.merge.commit_card = None;
 			v.merge.scroll_echo = [0; 3];
 			v.merge.jumped_first = false;
@@ -504,9 +536,95 @@ fn window_covers(mounted: &Range<usize>, vis: &Range<usize>, total: usize) -> bo
 	mounted.start <= need_start && mounted.end >= need_end
 }
 
+/// The Output lines `chunk` shows: its picks, or the ancestor's while it is
+/// unresolved.
+fn output_lines(chunk: &ConflictChunk) -> impl ExactSizeIterator<Item = &str> + Clone {
+	let (ancestor, picked): (&[String], &[PickedLine]) = if chunk.has_unresolved_conflict() {
+		(&chunk.ancestor_lines, &[])
+	} else {
+		(&[], &chunk.output)
+	};
+	(0..ancestor.len() + picked.len()).map(move |i| match ancestor.get(i) {
+		Some(line) => line.as_str(),
+		None => picked[i].content.as_str(),
+	})
+}
+
+/// Whether Output editing puts `chunk` in a text area.
+fn editable(chunk: &ConflictChunk) -> bool {
+	output_lines(chunk)
+		.map(|line| line.len() + 1)
+		.sum::<usize>()
+		<= MAX_EDIT_BYTES
+}
+
+/// Logical rows `chunk` takes in the Output pane: an inline editor is as tall
+/// as its text area, which scrolls, not as its text.
+fn output_rows(chunk: &ConflictChunk, edit_output: bool) -> usize {
+	if edit_output && editable(chunk) {
+		output_lines(chunk).len().clamp(2, 24) + EDITOR_CHROME_ROWS
+	} else {
+		chunk.visual_len(Diff3Side::Output)
+	}
+}
+
+/// `line` as a code pane draws it: without the `\r` a file of mixed line
+/// endings keeps in it, and cut when it is very long.
+fn row_text(line: &str) -> String {
+	let line = line.strip_suffix('\r').unwrap_or(line);
+	if line.len() <= MAX_ROW_BYTES {
+		return line.to_owned();
+	}
+	let mut text = line[..line.floor_char_boundary(MAX_ROW_BYTES)].to_owned();
+	text.push('…');
+	text
+}
+
+/// Splits an inline editor's `text` into lines, giving back the `\r` that
+/// `chunk`'s Output lines end in and text fields drop: unchanged lines keep
+/// theirs, a new one ends like the line above it.
+fn edited_lines(chunk: &ConflictChunk, text: &str) -> Vec<String> {
+	if text.is_empty() {
+		return Vec::new();
+	}
+	let mut lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+	let old: Vec<&str> = output_lines(chunk).collect();
+	if !old.iter().any(|line| line.ends_with('\r')) {
+		return lines;
+	}
+	let same = |new: &String, old: &&str| new == old.strip_suffix('\r').unwrap_or(old);
+	let head = lines
+		.iter()
+		.zip(&old)
+		.take_while(|&(new, old)| same(new, old))
+		.count();
+	let tail = lines[head..]
+		.iter()
+		.rev()
+		.zip(old[head..].iter().rev())
+		.take_while(|&(new, old)| same(new, old))
+		.count();
+	let changed = head..lines.len() - tail;
+	for i in 0..lines.len() {
+		let cr = if i < changed.start {
+			old[i].ends_with('\r')
+		} else if i >= changed.end {
+			old[old.len() - (lines.len() - i)].ends_with('\r')
+		} else if i > 0 {
+			lines[i - 1].ends_with('\r')
+		} else {
+			old[0].ends_with('\r')
+		};
+		if cr {
+			lines[i].push('\r');
+		}
+	}
+	lines
+}
+
 /// Recomputes cached `(Left, Right, Output)` hunk line counts, total row
 /// counts, and the hunk-index-to-conflict-index lookup from `doc`.
-fn update_hunk_cache(merge: &mut MergeView, doc: Option<&MergeDoc>) {
+fn update_hunk_cache(merge: &mut MergeView, doc: Option<&MergeDoc>, edit_output: bool) {
 	merge.hunk_lengths[0].clear();
 	merge.hunk_lengths[1].clear();
 	merge.hunk_lengths[2].clear();
@@ -539,7 +657,7 @@ fn update_hunk_cache(merge: &mut MergeView, doc: Option<&MergeDoc>) {
 					MergeHunk::Conflict(chunk) => {
 						let l = chunk.visual_len(Diff3Side::Left);
 						let r = chunk.visual_len(Diff3Side::Right);
-						let o = chunk.visual_len(Diff3Side::Output);
+						let o = output_rows(chunk, edit_output);
 						merge.hunk_lengths[0].push(l);
 						merge.hunk_lengths[1].push(r);
 						merge.hunk_lengths[2].push(o);
@@ -598,16 +716,13 @@ pub fn focus(app: &mut Tern, id: u64) {
 pub(in crate::view::git) fn request_close(app: &mut Tern, id: u64) {
 	let dirty = git::repo(app, id)
 		.and_then(|r| r.merge.as_ref())
-		.is_some_and(merge_is_dirty);
-	if dirty {
-		if let Some(v) = git::view_mut(app, id) {
-			v.merge.save_prompt = None;
-			v.merge.discard_prompt = true;
-		}
-		return;
-	}
+		.is_some_and(MergeSession::is_dirty);
 	if let Some(v) = git::view_mut(app, id) {
-		v.merge.discard_prompt = false;
+		v.merge.save_prompt = None;
+		v.merge.ask = dirty.then_some(Ask::Discard);
+	}
+	if dirty {
+		return;
 	}
 	if let Some(origin) = Origin::block(app, id) {
 		app.session
@@ -618,7 +733,7 @@ pub(in crate::view::git) fn request_close(app: &mut Tern, id: u64) {
 
 /// Handles `Escape` inside block `id`'s merge resolver in layer order.
 ///
-/// Dismisses `commit_card`, then `save_prompt`, then `discard_prompt`, then
+/// Dismisses `commit_card`, then `save_prompt`, then `ask`, then
 /// exits `edit_output`, and finally prompts to discard when dirty (or closes
 /// cleanly when untouched).
 pub fn escape(app: &mut Tern, id: u64) -> bool {
@@ -629,8 +744,7 @@ pub fn escape(app: &mut Tern, id: u64) -> bool {
 		if v.merge.save_prompt.take().is_some() {
 			return true;
 		}
-		if v.merge.discard_prompt {
-			v.merge.discard_prompt = false;
+		if v.merge.ask.take().is_some() {
 			return true;
 		}
 		if v.merge.edit_output {
@@ -642,21 +756,84 @@ pub fn escape(app: &mut Tern, id: u64) -> bool {
 	true
 }
 
-/// Whether `session` has unsaved conflict picks, edits, AI resolutions, or
-/// binary selection.
-fn merge_is_dirty(session: &MergeSession) -> bool {
-	if session.has_ai_summary() || session.binary_selection != BinarySelection::None {
-		return true;
+/// Block `id`'s open conflict on `origin`.
+fn open_merge<'a>(app: &'a Tern, origin: &Origin) -> Option<&'a MergeSession> {
+	app.session.repos.get(&origin.root)?.merge.as_ref()
+}
+
+/// Saves the open conflict, first asking about what is still unresolved and,
+/// unless `replace`, about edits made to the file elsewhere.
+fn request_save(app: &mut Tern, id: u64, origin: &Origin, replace: bool) {
+	let Some((is_media, has_sel, has_anc, unresolved, is_mixed, edited)) =
+		open_merge(app, origin).filter(|m| !m.gone).and_then(|m| {
+			let doc = m.doc.as_ref()?;
+			Some((
+				doc.is_image_or_binary(),
+				!binary_has_unresolved(m.binary_selection),
+				doc.has_ancestor(),
+				doc.unresolved_count(m.binary_selection) > 0,
+				matches!(doc.kind, ConflictKind::MixedBinaryText),
+				doc.edited,
+			))
+		})
+	else {
+		return;
+	};
+	if is_mixed {
+		app.session.repos.notes.push(
+			Level::Error,
+			tr!("git.merge.cannot_merge_in_app"),
+			tr!("git.merge.mixed_binary_text_hint"),
+		);
+		return;
 	}
-	session.doc.as_ref().is_some_and(|d| match &d.kind {
-		ConflictKind::Text { hunks } => hunks.iter().any(|h| match h {
-			MergeHunk::Conflict(c) => {
-				!c.output.is_empty() || c.has_been_edited || c.empty_selected.is_some()
-			},
-			MergeHunk::Common(_) => false,
-		}),
-		_ => false,
-	})
+	if validate_save(is_media, has_sel, has_anc) == Err(SaveError::CannotSaveWithConflicts) {
+		app.session.repos.notes.push(
+			Level::Error,
+			tr!("git.merge.cannot_save_title"),
+			tr!("git.merge.select_side_before_saving"),
+		);
+		return;
+	}
+	let ask = (edited && !replace).then_some(Ask::Overwrite(None));
+	let prompt = match ask {
+		Some(_) => SavePrompt::None,
+		None => save_prompt(unresolved, is_media, has_sel, has_anc),
+	};
+	if let Some(v) = git::view_mut(app, id) {
+		v.merge.save_prompt = (prompt != SavePrompt::None).then_some(prompt);
+		v.merge.ask = ask;
+	}
+	if ask.is_none() && prompt == SavePrompt::None {
+		write_output(app, origin, SaveChoice::SaveOutput);
+	}
+}
+
+/// Writes the Output of `origin`'s open conflict as `choice` says.
+fn write_output(app: &mut Tern, origin: &Origin, choice: SaveChoice) {
+	app.session.repos.with(&origin.root, |repo, notes| {
+		if repo.merge.as_ref().is_some_and(|m| !m.gone) {
+			repo.save_merge(choice, notes);
+		}
+	});
+}
+
+/// Resolves the open conflict with one whole `side`, asking first, unless
+/// `replace`, when that overwrites edits made to the file elsewhere.
+fn take_side(app: &mut Tern, id: u64, origin: &Origin, side: ConflictSide, replace: bool) {
+	let Some((path, edited)) =
+		open_merge(app, origin).map(|m| (m.path.clone(), m.doc.as_ref().is_some_and(|d| d.edited)))
+	else {
+		return;
+	};
+	if edited && !replace {
+		if let Some(v) = git::view_mut(app, id) {
+			v.merge.save_prompt = None;
+			v.merge.ask = Some(Ask::Overwrite(Some(side)));
+		}
+		return;
+	}
+	git::run(app, origin, Op::TakeConflictSide { path, side });
 }
 
 fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
@@ -687,94 +864,40 @@ fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
 			};
 			git::menus::open_external_merge_tool(app, &origin, &path);
 		},
-		MergeAction::RequestSave => {
-			let Some(check) = app
-				.session
-				.repos
-				.get(&origin.root)
-				.and_then(|r| r.merge.as_ref())
-				.and_then(|m| {
-					let doc = m.doc.as_ref()?;
-					let is_media = doc.is_image_or_binary();
-					let has_sel = !binary_has_unresolved(m.binary_selection);
-					let has_anc = doc.has_ancestor();
-					let unresolved = doc.unresolved_count(m.binary_selection) > 0;
-					let is_mixed = matches!(doc.kind, ConflictKind::MixedBinaryText);
-					Some((is_media, has_sel, has_anc, unresolved, is_mixed))
-				})
-			else {
-				return;
-			};
-			let (is_media, has_sel, has_anc, unresolved, is_mixed) = check;
-			if is_mixed {
-				app.session.repos.notes.push(
-					Level::Error,
-					tr!("git.merge.cannot_merge_in_app"),
-					tr!("git.merge.mixed_binary_text_hint"),
-				);
-				app.render();
-				return;
-			}
-			if validate_save(is_media, has_sel, has_anc) == Err(SaveError::CannotSaveWithConflicts) {
-				app.session.repos.notes.push(
-					Level::Error,
-					tr!("git.merge.cannot_save_title"),
-					tr!("git.merge.select_side_before_saving"),
-				);
-				app.render();
-				return;
-			}
-			let prompt = save_prompt(unresolved, is_media, has_sel, has_anc);
-			if prompt == SavePrompt::None {
-				if let Some(v) = git::view_mut(app, id) {
-					v.merge.save_prompt = None;
-					v.merge.discard_prompt = false;
-				}
-				let delete_orig = app.session.settings.git.delete_orig_after_merge;
-				app.session.repos.with(&origin.root, |repo, notes| {
-					repo.save_merge(SaveChoice::SaveOutput, delete_orig, notes);
-				});
-			} else if let Some(v) = git::view_mut(app, id) {
-				v.merge.save_prompt = Some(prompt);
-				v.merge.discard_prompt = false;
-			}
-		},
+		MergeAction::RequestSave => request_save(app, id, &origin, false),
 		MergeAction::ConfirmSave(choice) => {
 			if let Some(v) = git::view_mut(app, id) {
 				v.merge.save_prompt = None;
-				v.merge.discard_prompt = false;
 			}
-			let delete_orig = app.session.settings.git.delete_orig_after_merge;
-			app.session.repos.with(&origin.root, |repo, notes| {
-				repo.save_merge(choice, delete_orig, notes);
-			});
-		},
-		MergeAction::ConfirmSaveAncestor => {
-			if let Some(v) = git::view_mut(app, id) {
-				v.merge.save_prompt = None;
-				v.merge.discard_prompt = false;
-			}
-			let delete_orig = app.session.settings.git.delete_orig_after_merge;
-			app.session.repos.with(&origin.root, |repo, notes| {
-				repo.save_merge(SaveChoice::SaveOutput, delete_orig, notes);
-			});
+			write_output(app, &origin, choice);
 		},
 		MergeAction::DismissPrompt => {
 			if let Some(v) = git::view_mut(app, id) {
 				v.merge.save_prompt = None;
 			}
 		},
-		MergeAction::ConfirmDiscard => {
+		MergeAction::Confirm(ask) => {
 			if let Some(v) = git::view_mut(app, id) {
-				v.merge.discard_prompt = false;
+				v.merge.ask = None;
 			}
-			app.session
-				.repos
-				.with(&origin.root, |repo, _| repo.close_conflict());
+			match ask {
+				Ask::Discard => {
+					app.session
+						.repos
+						.with(&origin.root, |repo, _| repo.discard_conflict());
+				},
+				Ask::Reset => {
+					app.session
+						.repos
+						.with(&origin.root, |repo, _| repo.reset_merge());
+				},
+				Ask::Overwrite(None) => request_save(app, id, &origin, true),
+				Ask::Overwrite(Some(side)) => take_side(app, id, &origin, side, true),
+			}
 		},
-		MergeAction::DismissDiscard => {
+		MergeAction::DismissAsk => {
 			if let Some(v) = git::view_mut(app, id) {
-				v.merge.discard_prompt = false;
+				v.merge.ask = None;
 			}
 		},
 		MergeAction::Close => {
@@ -836,20 +959,13 @@ fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
 			});
 		},
 		MergeAction::EditChunk(conflict_idx, text) => {
-			let lines = if text.is_empty() {
-				Vec::new()
-			} else {
-				text
-					.split('\n')
-					.map(|line| line.strip_suffix('\r').unwrap_or(line).to_owned())
-					.collect()
-			};
 			let mut changed = false;
 			app.session.repos.with(&origin.root, |repo, _| {
 				if let Some(m) = &mut repo.merge
 					&& let Some(doc) = &mut m.doc
 					&& let Some(chunk) = doc.conflict_mut(conflict_idx)
 				{
+					let lines = edited_lines(chunk, &text);
 					let same_text = chunk.has_been_edited
 						&& chunk.empty_selected.is_none()
 						&& chunk.output.len() == lines.len()
@@ -874,10 +990,11 @@ fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
 				v.merge.edit_output = !v.merge.edit_output;
 			}
 		},
-		MergeAction::ResetAll => {
-			app.session
-				.repos
-				.with(&origin.root, |repo, _| repo.reset_merge());
+		MergeAction::RequestReset => {
+			if let Some(v) = git::view_mut(app, id) {
+				v.merge.save_prompt = None;
+				v.merge.ask = Some(Ask::Reset);
+			}
 		},
 		MergeAction::ResetConflict(conflict_idx) => {
 			app.session
@@ -931,21 +1048,19 @@ fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
 			}
 		},
 		MergeAction::ModifyDelete(choice) => {
-			let Some((path, modified_side, both_deleted)) = app
-				.session
-				.repos
-				.get(&origin.root)
-				.and_then(|r| r.merge.as_ref())
-				.and_then(|m| match m.doc.as_ref()?.kind {
-					ConflictKind::ModifyDelete { modified_side, both_deleted, .. } => {
-						Some((m.path.clone(), modified_side, both_deleted))
-					},
-					_ => None,
+			let Some((path, modified_side, both_deleted, edited)) =
+				open_merge(app, &origin).and_then(|m| {
+					let doc = m.doc.as_ref()?;
+					match doc.kind {
+						ConflictKind::ModifyDelete { modified_side, both_deleted, .. } => {
+							Some((m.path.clone(), modified_side, both_deleted, doc.edited))
+						},
+						_ => None,
+					}
 				})
 			else {
 				return;
 			};
-			let delete_orig = app.session.settings.git.delete_orig_after_merge;
 			match choice {
 				ModifyDeleteChoice::Cancel => {
 					app.session
@@ -953,45 +1068,29 @@ fn handle_action(app: &mut Tern, id: u64, action: MergeAction) {
 						.with(&origin.root, |repo, _| repo.close_conflict());
 				},
 				ModifyDeleteChoice::DeleteTheFile => {
-					git::run(app, &origin, Op::TakeConflictSide {
-						path,
-						side: ConflictSide::Delete,
-						delete_orig,
-					});
+					take_side(app, id, &origin, ConflictSide::Delete, false);
 				},
 				ModifyDeleteChoice::KeepBaseVersion => {
-					git::run(app, &origin, Op::TakeConflictSide {
-						path,
-						side: ConflictSide::Base,
-						delete_orig,
-					});
+					take_side(app, id, &origin, ConflictSide::Base, false);
 				},
 				ModifyDeleteChoice::KeepModifiedVersion | ModifyDeleteChoice::KeepNewVersion => {
 					if both_deleted {
 						return;
 					}
-					let side = match modified_side {
-						Diff3Side::Left => ConflictSide::Ours,
-						Diff3Side::Right => ConflictSide::Theirs,
-						Diff3Side::Output => ConflictSide::Ours,
-					};
-					git::run(app, &origin, Op::TakeConflictSide { path, side, delete_orig });
+					if edited {
+						// The kept file is the one on disk, with what was done to it.
+						git::run(app, &origin, Op::Stage(vec![path]));
+					} else {
+						let side = match modified_side {
+							Diff3Side::Left | Diff3Side::Output => ConflictSide::Ours,
+							Diff3Side::Right => ConflictSide::Theirs,
+						};
+						take_side(app, id, &origin, side, false);
+					}
 				},
 			}
 		},
-		MergeAction::TakeSide(side) => {
-			let Some(path) = app
-				.session
-				.repos
-				.get(&origin.root)
-				.and_then(|r| r.merge.as_ref())
-				.map(|m| m.path.clone())
-			else {
-				return;
-			};
-			let delete_orig = app.session.settings.git.delete_orig_after_merge;
-			git::run(app, &origin, Op::TakeConflictSide { path, side, delete_orig });
-		},
+		MergeAction::TakeSide(side) => take_side(app, id, &origin, side, false),
 	}
 	app.render();
 }
@@ -1025,21 +1124,28 @@ fn scroll_pane_to(app: &mut Tern, id: u64, node: NodeId, side: Diff3Side, x: f32
 /// Centers all three panes on conflict chunk `conflict_idx`, flushing layout
 /// first so initial scroll positions align across A, B, and Output.
 fn scroll_to_conflict(app: &mut Tern, id: u64, conflict_idx: usize) {
-	let Some(lines) = git::repo(app, id)
+	let Some(hunk_idx) = git::repo(app, id)
 		.and_then(|r| r.merge.as_ref()?.doc.as_ref())
-		.map(|doc| {
-			[
-				doc.conflict_start_line(conflict_idx, Diff3Side::Left),
-				doc.conflict_start_line(conflict_idx, Diff3Side::Right),
-				doc.conflict_start_line(conflict_idx, Diff3Side::Output),
-			]
+		.and_then(|doc| match &doc.kind {
+			ConflictKind::Text { hunks } => hunks
+				.iter()
+				.enumerate()
+				.filter(|(_, hunk)| matches!(hunk, MergeHunk::Conflict(_)))
+				.nth(conflict_idx)
+				.map(|(i, _)| i),
+			_ => None,
 		})
 	else {
 		return;
 	};
-	let Some((sc_l, sc_r, sc_o)) = git::view(app, id)
-		.map(|v| (v.merge.scroll_left, v.merge.scroll_right, v.merge.scroll_output))
-	else {
+	let Some((sc_l, sc_r, sc_o, lines)) = git::view(app, id).map(|v| {
+		let m = &v.merge;
+		let lines = m
+			.hunk_lengths
+			.each_ref()
+			.map(|rows| rows.iter().take(hunk_idx).sum::<usize>());
+		(m.scroll_left, m.scroll_right, m.scroll_output, lines)
+	}) else {
 		return;
 	};
 	for ((node, side), line) in
@@ -1430,10 +1536,9 @@ struct ResolvedNodes {
 /// Boolean view flags passed to [`patch_resolver`].
 #[derive(Clone, Copy)]
 struct ResolverFlags {
-	wrap:           bool,
-	edit_output:    bool,
-	discard_prompt: bool,
-	is_here:        bool,
+	wrap:        bool,
+	edit_output: bool,
+	is_here:     bool,
 }
 
 /// Patches the complete 3-pane merge conflict resolver DOM.
@@ -1445,13 +1550,14 @@ fn patch_resolver(
 	session: &MergeSession,
 	flags: ResolverFlags,
 	prompt: Option<SavePrompt>,
+	ask: Option<Ask>,
 	commit_card: Option<Diff3Side>,
 	previews: &ImagePreviews,
 	avatar_images: git::avatar::Images,
 	auto_hunks: &[MergeHunk],
 	pane_totals: [usize; 3],
 ) -> ResolvedNodes {
-	let ResolverFlags { wrap, edit_output, discard_prompt, is_here } = flags;
+	let ResolverFlags { wrap, edit_output, is_here } = flags;
 	let (dir, name) = fmt::split_path(&session.path);
 	let doc = session.doc.as_ref();
 	let total_conflicts = doc.map_or(0, MergeDoc::conflict_count);
@@ -1478,8 +1584,9 @@ fn patch_resolver(
 	};
 	let show_ai_pane = session.has_ai_summary() && !session.ai_summary_collapsed;
 	let show_ai_expand = session.has_ai_summary() && session.ai_summary_collapsed;
-	let can_save = doc.is_some() && !is_modify_delete && !is_mixed;
-	let show_reset = merge_is_dirty(session);
+	let can_save = doc.is_some() && !is_modify_delete && !is_mixed && !session.gone;
+	let edited = doc.is_some_and(|d| d.edited);
+	let show_reset = session.is_dirty();
 
 	let left_checked = doc.is_some_and(|d| {
 		if d.is_image_or_binary() {
@@ -1530,6 +1637,9 @@ fn patch_resolver(
 					<span class="km-count" class:resolved={unresolved == 0 && doc.is_some()}>
 						{format!("({count_text})")}
 					</span>
+					if edited {
+						<span class="km-note">{tr!("git.merge.edited_elsewhere")}</span>
+					}
 				</div>
 				<div class="km-acts">
 					if is_text {
@@ -1567,12 +1677,20 @@ fn patch_resolver(
 				</div>
 			</header>
 
+			// The conflict ended outside Tern while picks were unsaved
+			if session.gone {
+				<div class="km-banner">
+					<span class="km-banner-ic"><i:warn/></span>
+					<span class="km-banner-msg">{tr!("git.merge.conflict_gone")}</span>
+				</div>
+			}
+
 			// Inline Save / Unresolved confirmation banner
 			if let Some(prompt) = prompt {
 				<div class="km-banner">
 					<span class="km-banner-ic"><i:warn/></span>
 					if prompt == SavePrompt::TextUnresolvedPrompt {
-						<span class="km-banner-msg">{tr!("git.merge.unresolved_save_prompt")}</span>
+						<span class="km-banner-msg">{tr!("git.merge.unresolved_base_prompt")}</span>
 						<div class="km-banner-acts">
 							<button class="btn sm km-save" on:click={MergeAction::ConfirmSave(SaveChoice::SaveOutput)}>
 								{tr!("git.merge.save_output")}
@@ -1587,7 +1705,7 @@ fn patch_resolver(
 					} else if prompt == SavePrompt::ImageAncestorPrompt {
 						<span class="km-banner-msg">{tr!("git.merge.ancestor_save_prompt")}</span>
 						<div class="km-banner-acts">
-							<button class="btn sm km-danger" on:click={MergeAction::ConfirmSaveAncestor}>
+							<button class="btn sm km-danger" on:click={MergeAction::ConfirmSave(SaveChoice::SaveOutput)}>
 								{tr!("git.merge.save_ancestor")}
 							</button>
 							<button class="btn sm" on:click={MergeAction::DismissPrompt}>
@@ -1598,16 +1716,26 @@ fn patch_resolver(
 				</div>
 			}
 
-			// Inline Discard unsaved changes confirmation banner (triggered by Esc)
-			if discard_prompt {
+			// Inline question before unsaved or outside work is lost
+			if let Some(ask) = ask {
 				<div class="km-banner">
 					<span class="km-banner-ic"><i:warn/></span>
-					<span class="km-banner-msg">{tr!("git.merge.discard_changes_prompt")}</span>
+					<span class="km-banner-msg">
+						{match ask {
+							Ask::Discard => tr!("git.merge.discard_changes_prompt"),
+							Ask::Reset => tr!("git.merge.reset_prompt"),
+							Ask::Overwrite(_) => tr!("git.merge.overwrite_prompt"),
+						}}
+					</span>
 					<div class="km-banner-acts">
-						<button class="btn sm km-danger" on:click={MergeAction::ConfirmDiscard}>
-							{tr!("git.merge.discard_and_close")}
+						<button class="btn sm km-danger" on:click={MergeAction::Confirm(ask)}>
+							{match ask {
+								Ask::Discard => tr!("git.merge.discard_and_close"),
+								Ask::Reset => tr!("git.merge.reset"),
+								Ask::Overwrite(_) => tr!("git.merge.replace_file"),
+							}}
 						</button>
-						<button class="btn sm" on:click={MergeAction::DismissDiscard}>
+						<button class="btn sm" on:click={MergeAction::DismissAsk}>
 							{tr!("git.merge.cancel")}
 						</button>
 					</div>
@@ -1670,11 +1798,12 @@ fn patch_resolver(
 							<div class="km-card-t"><i:warn/>{tr!("git.merge.mixed_binary_text_title")}</div>
 							<div class="km-card-s">{tr!("git.merge.mixed_binary_text_hint")}</div>
 							<div class="km-card-acts">
+								// Named: a rebase's "current" is the branch rebased onto.
 								<button class="btn sm" on:click={MergeAction::TakeSide(ConflictSide::Ours)}>
-									{tr!("git.merge.take_current")}
+									{tr!("git.merge.take_current_ref", name = &doc.left.label)}
 								</button>
 								<button class="btn sm" on:click={MergeAction::TakeSide(ConflictSide::Theirs)}>
-									{tr!("git.merge.take_incoming")}
+									{tr!("git.merge.take_incoming_ref", name = &doc.right.label)}
 								</button>
 								if is_here {
 									<button class="btn sm" on:click={MergeAction::OpenExternalTool}>
@@ -1938,7 +2067,7 @@ fn patch_resolver(
 											</button>
 										}
 										if show_reset {
-											<button class="btn sm" on:click={MergeAction::ResetAll}>
+											<button class="btn sm" on:click={MergeAction::RequestReset}>
 												<i:undo/>{tr!("git.merge.reset")}
 											</button>
 										}
@@ -2204,7 +2333,7 @@ fn patch_side_text(
 					mounted_end = row_cursor + last;
 					for (offset, text) in lines[first..last].iter().enumerate() {
 						let li = first + offset;
-						rows.push(((hunk_idx, li), SideRow::common(line_no + li, text.clone())));
+						rows.push(((hunk_idx, li), SideRow::common(line_no + li, row_text(text))));
 					}
 				}
 				line_no += len;
@@ -2264,7 +2393,7 @@ fn patch_side_text(
 								c_idx,
 								line_idx: li,
 								num: Some(line_no + li),
-								text: text.clone(),
+								text: row_text(text),
 								is_first: li == 0,
 								chunk_checked,
 								line_taken: taken,
@@ -2421,7 +2550,7 @@ fn patch_output_text(
 					mounted_end = row_cursor + last;
 					for (offset, text) in lines[first..last].iter().enumerate() {
 						let li = first + offset;
-						items.push(((hunk_idx, li), OutputItem::common(line_no + li, text.clone())));
+						items.push(((hunk_idx, li), OutputItem::common(line_no + li, row_text(text))));
 					}
 				}
 				line_no += len;
@@ -2430,15 +2559,20 @@ fn patch_output_text(
 			MergeHunk::Conflict(chunk) => {
 				let c_idx = conflict_idx;
 				conflict_idx += 1;
-				let visual = chunk.visual_len(Diff3Side::Output);
-				let hunk_end = row_cursor + visual;
+				let hunk_end = row_cursor + output_rows(chunk, edit_output);
 				let in_window = hunk_end > window.start && row_cursor < window.end;
-				if edit_output {
+				if edit_output && editable(chunk) {
+					let lines = output_lines(chunk);
 					if in_window {
 						let active = c_idx == current_conflict;
-						let display = chunk.output_display();
-						let text = display.join("\n");
-						let rows = display.len().clamp(2, 20);
+						let rows = lines.len().clamp(2, 20);
+						let mut text = String::new();
+						for (i, line) in lines.clone().enumerate() {
+							if i > 0 {
+								text.push('\n');
+							}
+							text.push_str(line.strip_suffix('\r').unwrap_or(line));
+						}
 						let draft_key = format!("{path}:{c_idx}:{reset_epoch}");
 						mounted_start.get_or_insert(row_cursor);
 						mounted_end = hunk_end;
@@ -2447,7 +2581,7 @@ fn patch_output_text(
 							OutputItem::editor(c_idx, text, rows, active, draft_key),
 						));
 					}
-					line_no += visual;
+					line_no += lines.len();
 				} else if chunk.has_unresolved_conflict() {
 					let anc = &chunk.ancestor_lines;
 					if in_window {
@@ -2465,7 +2599,7 @@ fn patch_output_text(
 								let li = first + offset;
 								items.push((
 									(hunk_idx, li),
-									OutputItem::ancestor(Some(line_no + li), text.clone(), active),
+									OutputItem::ancestor(Some(line_no + li), row_text(text), active),
 								));
 							}
 						}
@@ -2511,7 +2645,7 @@ fn patch_output_text(
 									picked.side,
 									picked.modified,
 									badge,
-									picked.content.clone(),
+									row_text(&picked.content),
 									active,
 								),
 							));
@@ -2759,4 +2893,29 @@ fn format_bytes(bytes: u64) -> String {
 		count.push(ch);
 	}
 	tr!("git.merge.n_bytes", count = count)
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// Text fields drop `\r`: editing one line of a file with mixed line
+	/// endings must not rewrite the endings of the others.
+	#[test]
+	fn editing_output_keeps_the_line_endings_of_other_lines() {
+		let chunk = ConflictChunk {
+			ancestor_lines: ["one\r", "two", "three\r", "four"].map(String::from).into(),
+			..ConflictChunk::default()
+		};
+		assert_eq!(edited_lines(&chunk, "one\ntwo\nthree\nfour"), [
+			"one\r", "two", "three\r", "four"
+		]);
+		assert_eq!(edited_lines(&chunk, "one\nTWO\nthree\nfour"), [
+			"one\r", "TWO\r", "three\r", "four"
+		]);
+		assert_eq!(edited_lines(&chunk, "one\nfour"), ["one\r", "four"]);
+		assert_eq!(edited_lines(&chunk, "one\ntwo\nnew\nthree\nfour"), [
+			"one\r", "two", "new", "three\r", "four"
+		]);
+	}
 }
