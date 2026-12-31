@@ -1605,8 +1605,40 @@
 	.sf-blurred .sf-fx-pulse,
 	.sf-blurred .sf-spin .strip,
 	.sf-blurred .sf-dots > i,
-	.sf-blurred .sf-orbit {
+	.sf-blurred .sf-orbit,
+	.sf-blurred .sf-chip .dot,
+	.sf-blurred .sf-tool.st-running > .sf-tool-head > .sf-tool-ic,
+	.sf-blurred .sf-tool.st-running > .sf-tool-head > .sf-tool-ic .ico,
+	.sf-blurred .sf-tool:is(.st-running, .st-pending) > .sf-tool-body::after,
+	.sf-blurred [data-role='omp.run.state'][data-tone='pending']::after,
+	.sf-blurred .sf-ck-item.st-active .sf-ck-g .dot,
+	.sf-blurred .md.streaming > :last-child::after,
+	.sf-blurred .md.streaming > :last-child > li:last-child > .li-t::after,
+	.sf-blurred .sf-shell-t::after,
+	.sf-blurred .sf-step-ring,
+	.sf-blurred .sf-brain,
+	.sf-blurred .sf-burst,
+	.sf-blurred .sf-burst > path,
+	.sf-blurred [data-role='omp.thinking.live']::before,
+	.sf-blurred [data-role='omp.hud.job.dot'],
+	.sf-blurred .sf-tape-live > .sf-tape-glyph,
+	.sf-blurred .sf-tape-span.open::after,
+	.sf-blurred .sf-fg[data-g='running'],
+	.sf-blurred .sf-tray-g,
+	.sf-blurred .sf-tray-pip,
+	.sf-blurred [data-state='run']::before {
 		animation: none !important;
+	}
+	/* The context line's comet goes: stopped, it would stand at the line's start
+	   and read as fill. Only the compact ring draws it on the meter itself; in the
+	   full composer that ::after is the line round the bud. */
+	.sf-blurred .sf-col[data-role^='omp.editor'][data-tone='pending']
+		[data-role='omp.composer.context']
+		.sf-mt-track::after,
+	.sf-blurred.sf-compact .sf-col[data-role^='omp.editor'][data-tone='pending']
+		.sf-meter[data-role='omp.composer.context']::after {
+		animation: none !important;
+		opacity: 0 !important;
 	}
 	.sf-blurred .sf-fx-shimmer {
 		background: none;

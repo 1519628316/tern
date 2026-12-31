@@ -65,8 +65,6 @@ pub struct Band {
 	header: bool,
 	/// The session name's frame width last given (`--st-nm`, CSS px).
 	name:   f32,
-	/// The lead's width last given (`--tb-lead-w`, viewport px).
-	lead_w: f32,
 	/// The lead's width without that frame last given (`--tb-lead-bare`,
 	/// viewport px).
 	bare:   f32,
@@ -325,10 +323,7 @@ fn measure_lead(app: &mut Tern) {
 	let lead = tabbar::lead(app);
 	let w = app.ui.box_size(lead).w;
 	let name = name_frame(app).map_or(0.0, |frame| app.ui.box_size(frame).w);
-	if (w - app.tree.band.lead_w).abs() > 0.01 {
-		app.tree.band.lead_w = w;
-		app.ui.style(lead).var("--tb-lead-w", Length::Px(w));
-	}
+	app.ui.style(lead).var("--tb-lead-w", Length::Px(w));
 	// Lead and frame both move as the name folds: their difference only
 	// stands still within layout's rounding.
 	let bare = w - name;
