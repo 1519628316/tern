@@ -142,6 +142,7 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - PDFs with an unexpectedly large embedded JPEG could run out of memory before the image appeared
+- A PDF could freeze while drawing a character from an embedded Type 1 font
 
 #### omp & agent chats
 
