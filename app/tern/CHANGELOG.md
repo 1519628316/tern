@@ -195,6 +195,10 @@ versions (`src/changelog.rs`).
 
 - Find in rendered Markdown could leave the match hidden behind the find bar
 
+#### Windows
+
+- Running an external formatter could briefly open a console window
+
 ## 1.0.7
 
 ### Changed
