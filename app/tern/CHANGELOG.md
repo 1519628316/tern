@@ -157,6 +157,7 @@ versions (`src/changelog.rs`).
 
 - Icons, borders and scrolled Settings text could disappear or glitch on Qualcomm Adreno GPUs, most visibly with anti-aliasing off
 - Pasting and running multiple commands at once in fish could print a shell error
+- SQLite plots could freeze or crash Tern with extreme dates or a wide range of values on a logarithmic axis
 
 #### omp & agent chats
 
