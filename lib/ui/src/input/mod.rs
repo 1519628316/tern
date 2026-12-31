@@ -737,6 +737,9 @@ pub struct NodeInput {
 	/// The host's input method is off while this text input is focused
 	/// ([`Document::set_ime`]).
 	ime_off: bool,
+	/// Held keys repeat while this text input is focused
+	/// ([`Document::set_key_repeat`]).
+	key_repeat: bool,
 	/// This text input takes a secret, as a password input does
 	/// ([`Document::set_secret`]).
 	secret: bool,
@@ -782,6 +785,7 @@ crate::lazy::vacant!(NodeInput, NodeInput {
 	own_bar:             false,
 	overscroll:          gfx::Vec2::ZERO,
 	ime_off:             false,
+	key_repeat:          false,
 	secret:              false,
 	field:               None,
 	edit:                None,
@@ -1457,6 +1461,19 @@ impl Document {
 	/// ([`Self::set_ime`]).
 	pub fn ime(&self, node: NodeId) -> bool {
 		!self.node(node).input.ime_off
+	}
+
+	/// Makes held keys repeat their text in `node` (a terminal's cells, where
+	/// they are commands), or leaves them to the host's text system (the
+	/// default), which on macOS offers accents instead. Only macOS differs.
+	pub fn set_key_repeat(&mut self, node: NodeId, on: bool) {
+		self.node_mut(node).input.key_repeat = on;
+	}
+
+	/// Whether held keys repeat in text input `node`
+	/// ([`Self::set_key_repeat`]).
+	pub fn key_repeat(&self, node: NodeId) -> bool {
+		self.node(node).input.key_repeat
 	}
 
 	/// Marks text field or edit context `node` as taking a secret, as an

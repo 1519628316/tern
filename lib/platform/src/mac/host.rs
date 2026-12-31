@@ -606,6 +606,13 @@ impl Host {
 		self.view.set_pc_keys(on);
 	}
 
+	/// Makes held keys type again and again (`on`) instead of going to the
+	/// input system, whose press-and-hold accent menu swallows the repeats.
+	/// Off by default.
+	pub fn set_key_repeat(&mut self, on: bool) {
+		self.view.set_key_repeat(on);
+	}
+
 	/// Whether the key press being delivered goes to the menu bar next
 	/// should the app leave it, so the app can hold it
 	/// ([`hold_key`](Self::hold_key)).

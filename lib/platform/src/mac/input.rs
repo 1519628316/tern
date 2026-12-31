@@ -212,7 +212,24 @@ fn key_for(event: &NSEvent, code: Code) -> Key {
 fn printable(chars: Option<Retained<NSString>>) -> Option<char> {
 	chars
 		.and_then(|chars| chars.to_string().chars().next())
-		.filter(|ch| !ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(ch))
+		.filter(|&ch| is_printable(ch))
+}
+
+/// Whether `ch` is text: neither a control character nor one of AppKit's
+/// function-key code points.
+fn is_printable(ch: char) -> bool {
+	!ch.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&ch)
+}
+
+/// The text a repeating key-down with `flags` and `characters` types: `None`
+/// for chords and keys that type nothing (arrows, Return, dead keys), which
+/// stay with the input system.
+pub fn repeated_text(flags: NSEventModifierFlags, characters: String) -> Option<String> {
+	let chord = NSEventModifierFlags::Command | NSEventModifierFlags::Control;
+	if flags.intersects(chord) || !characters.chars().next().is_some_and(is_printable) {
+		return None;
+	}
+	Some(characters)
 }
 
 /// Whether the modifier key behind a `flagsChanged:` event is now down.
@@ -369,6 +386,19 @@ pub fn typed_replaced(typed: &str, replacement: NSRange) -> usize {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn only_plain_typed_text_repeats() {
+		let none = NSEventModifierFlags::empty();
+		let text = |flags, chars: &str| repeated_text(flags, chars.to_owned());
+		assert_eq!(text(none, "j").as_deref(), Some("j"));
+		assert_eq!(text(NSEventModifierFlags::Shift, "J").as_deref(), Some("J"));
+		assert_eq!(text(NSEventModifierFlags::Command, "j"), None);
+		assert_eq!(text(NSEventModifierFlags::Control, "j"), None);
+		assert_eq!(text(none, "\u{f700}"), None, "an arrow");
+		assert_eq!(text(none, "\r"), None, "Return");
+		assert_eq!(text(none, ""), None, "a dead key");
+	}
 
 	#[test]
 	fn selector_mapping_covers_extend_variants() {

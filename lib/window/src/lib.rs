@@ -1046,6 +1046,8 @@ impl HostSync {
 		}
 		#[cfg(target_os = "macos")]
 		host.set_pc_keys(doc.host_config().prefs.pc_keys);
+		#[cfg(target_os = "macos")]
+		host.set_key_repeat(doc.focused().is_some_and(|n| doc.key_repeat(n)));
 		// Before the caret: text input coming on takes the input's choice
 		// from its first key.
 		if self.ime != Some(ime) {

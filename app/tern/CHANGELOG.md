@@ -387,6 +387,10 @@ versions (`src/changelog.rs`).
 
 - Tern could report that the session daemon failed to start during an update even though the window reconnected moments later
 
+#### macOS
+
+- Holding a letter key in a terminal repeats it instead of opening the accent menu (vim's `j`/`k`)
+
 ## 1.0.7
 
 ### Changed
