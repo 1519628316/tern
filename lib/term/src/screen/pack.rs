@@ -48,6 +48,10 @@ impl std::fmt::Display for Corrupt {
 
 impl std::error::Error for Corrupt {}
 
+/// Most wire bytes a snapshot's page, tail or grid may hold: they come from
+/// outside, and a few can inflate to any size.
+const MAX_UNPACKED: usize = 32 << 20;
+
 /// Segment flag: every cell is plain text.
 const SEG_PLAIN: u8 = 1;
 /// Segment flag: the pen follows (else the previous segment's).
@@ -1547,7 +1551,8 @@ impl Codec {
 				decompress_utf8bp_into(packed, &mut out)?;
 				Ok(out)
 			},
-			Self::Deflate => miniz_oxide::inflate::decompress_to_vec(packed).map_err(|_| Corrupt),
+			Self::Deflate => miniz_oxide::inflate::decompress_to_vec_with_limit(packed, MAX_UNPACKED)
+				.map_err(|_| Corrupt),
 		}
 	}
 

@@ -76,6 +76,7 @@ versions (`src/changelog.rs`).
 - On a shared computer, another user could run code in your account when you opened a binary with IDA, Ghidra or Binary Ninja
 - Opening EPUB files with repeated chapter references no longer uses excessive memory
 - Formatting a selection with invalid offsets no longer stalls file operations, and read-only clients can no longer run formatter commands
+- Restoring corrupt or oversized compressed terminal history snapshots no longer risks exhausting memory
 - Deleting or discarding files in a git block could remove files outside the repository through a folder that had become a symlink
 - Git branch names and revisions that start with a dash could be read as command options, and Git Undo accepted malformed branch records
 - Encrypted PDFs that declare a longer key than their encryption uses failed to open
