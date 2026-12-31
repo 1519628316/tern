@@ -896,6 +896,9 @@ versions (`src/changelog.rs`).
 
 - `cx.agents:list()` names the session of each agent chat (Antigravity, Claude, Codex and others) as `acp_session`, so a plugin can reopen the same conversation
 - **Elixir language server**: with elixir-ls installed, Elixir files get completion, go to definition, hover and diagnostics, Dialyzer's included
+#### Tabs
+
+- Drag a parked pane, or a block by its grip, onto empty space in the tab bar or sidebar to give it a new tab in that session
 
 ## 1.0.4
 
