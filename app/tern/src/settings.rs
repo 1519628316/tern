@@ -1036,9 +1036,8 @@ pub struct Settings {
 	#[side(host)]
 	pub tray_icon:               bool = true,
 	/// Reconnect to the saved remote hosts, disconnected ones too, when Tern
-	/// starts or opens another window. They stay saved either way
-	/// (`daemon::remote::hosts`): off, Settings › Hosts lists them to connect
-	/// by hand.
+	/// starts. They stay saved either way (`daemon::remote::hosts`): off,
+	/// Settings › Hosts lists them to connect by hand.
 	pub reconnect_hosts:         bool = true,
 	/// A remote host that cannot be reached, or whose connection drops,
 	/// says so in a notice; off, only its status in the host lists does. A

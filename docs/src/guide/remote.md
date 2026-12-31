@@ -71,10 +71,10 @@ can't be reached or drops. **Remote panes reach localhost on** picks whose
 default) or this machine's.
 
 While Settings › Sessions › At launch › **Reconnect to remote hosts** is on
-(the default), Tern reconnects to every saved host when it starts and when
-you open a new window. That includes hosts you disconnected from: to stop
-one from coming back, forget it. With the setting off, saved hosts wait in
-Settings › Hosts until you connect to them.
+(the default), Tern reconnects to your saved hosts when it starts, including
+hosts you disconnected from: to stop one from coming back, forget it. With
+the setting off, saved hosts wait in Settings › Hosts until you connect to
+them.
 
 ### Opening a remote dev server in your own browser
 
