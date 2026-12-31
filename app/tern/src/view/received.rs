@@ -131,8 +131,10 @@ impl Held {
 			return Draft::Gone;
 		}
 		let state = self.target.state(pane);
+		// One that never reads pastes would hold the share for good: the user
+		// may still paste it as text and paths.
 		if state == Draft::Composer && !accepts(pane, &self.share) {
-			return Draft::Wait;
+			return Draft::Manual;
 		}
 		state
 	}
@@ -245,17 +247,7 @@ pub fn received(app: &mut Tern, share: &ShareData) {
 		return;
 	}
 	tracing::info!(files = share.files.len(), text = share.text.is_some(), "shared with Tern");
-	let waiting = &mut app.received.share;
-	waiting.files.extend_from_slice(&share.files);
-	if let Some(text) = &share.text {
-		match &mut waiting.text {
-			Some(before) => {
-				before.push('\n');
-				before.push_str(text);
-			},
-			none => *none = Some(text.clone()),
-		}
-	}
+	join(&mut app.received.share, share);
 	// A phone client takes the shell its width calls for first, which no
 	// render may have applied yet (Tern launched for the share).
 	if phone::client(app) {
@@ -320,6 +312,21 @@ pub fn received(app: &mut Tern, share: &ShareData) {
 		app.received.chooser = Some(Chooser::Dialog(dialog, list));
 	}
 	app.render();
+}
+
+/// Adds `share` to the one `waiting`: its files, and its text on lines of
+/// their own.
+fn join(waiting: &mut ShareData, share: &ShareData) {
+	waiting.files.extend_from_slice(&share.files);
+	if let Some(text) = &share.text {
+		match &mut waiting.text {
+			Some(before) => {
+				before.push('\n');
+				before.push_str(text);
+			},
+			none => *none = Some(text.clone()),
+		}
+	}
 }
 
 /// Whether `url` is [`SHARE_URL`]: the share it stands for arrives as
@@ -566,9 +573,15 @@ fn choose(app: &mut Tern, opened: u64, to: To) {
 	let target = DraftTarget::capture(recipient);
 	let share = std::mem::take(&mut app.received.share);
 	dismiss(app);
-	app.received
-		.held
-		.push(Held { id: opened, pane, target, share, notified: false });
+	// A chat reads one paste event at a time: two shares go to it as one.
+	if let Some(held) = app.received.held.iter_mut().find(|h| h.pane == pane) {
+		join(&mut held.share, &share);
+		held.notified = false;
+	} else {
+		app.received
+			.held
+			.push(Held { id: opened, pane, target, share, notified: false });
+	}
 	app.session.wake_pane(pane);
 	app.render();
 }
@@ -584,11 +597,13 @@ fn hand_over(app: &mut Tern) {
 			Draft::Gone => {
 				let held = app.received.held.remove(index);
 				received(app, &held.share);
-				super::attach::failed(
-					app,
-					&subject(&held.share),
-					&tr!("cli.plugins_ops_agents.agent_has_exited"),
-				);
+				let host = host_of(held.pane);
+				let why = if connected(&app.session, host) {
+					tr!("cli.plugins_ops_agents.agent_has_exited")
+				} else {
+					tr!("cli.session_hosts.the_host_is_not_connected")
+				};
+				super::attach::failed(app, &subject(&held.share), &why);
 			},
 			Draft::Manual if !held.notified && app.session.focus_id() == Some(held.pane) => {
 				held.notified = true;
@@ -636,7 +651,13 @@ fn deliver(app: &mut Tern, index: usize) {
 		if app.session.pane(pane).is_some_and(super::surface::attaches) {
 			return super::attach::shared(app, pane, &share.files, share.text.as_deref());
 		}
+		// Files go to another machine first and their paths come later: the
+		// text goes ahead of them, apart from the first.
+		if let Some(text) = &share.text {
+			super::ask::shared_text(app, pane, &format!("{text} "));
+		}
 		super::window::paste_files(app, pane, share.files);
+		return;
 	}
 	if let Some(text) = &share.text {
 		super::ask::shared_text(app, pane, text);

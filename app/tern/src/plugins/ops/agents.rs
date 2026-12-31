@@ -338,9 +338,9 @@ fn editable(node: &Node) -> bool {
 		&& node.props().get("disabled").and_then(Json::as_bool) != Some(true)
 }
 
-/// A draft never submits. Only a live, focused composer can take it
-/// automatically. A terminal's output, even a login prompt, says nothing
-/// about where a paste would go.
+/// A draft never submits. Only a live composer, focused where its program
+/// says what has the focus, can take it automatically. A terminal's output,
+/// even a login prompt, says nothing about where a paste would go.
 #[cfg(native)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Draft {
@@ -410,14 +410,24 @@ impl DraftTarget {
 				Draft::Wait
 			};
 		};
+		// Only omp says which field has the focus ([`ready`]).
+		let dialect = is_omp(pane, screen) || surface.speaks_omp();
 		let doc = surface.doc();
+		let composer = |node: &Node| editable(node) && part::in_prompt_composer(doc, node);
+		let takes = || {
+			if surface.chat() && !dialect {
+				find(doc, doc.root(), &composer).is_some()
+			} else {
+				doc
+					.focus()
+					.and_then(|id| doc.get(id))
+					.is_some_and(composer)
+			}
+		};
 		if surface.state() == stencil_term::SurfaceState::Live
 			&& surface.listens()
 			&& !Pane::prerequisite(surface)
-			&& doc
-				.focus()
-				.and_then(|id| doc.get(id))
-				.is_some_and(|node| editable(node) && part::in_prompt_composer(doc, node))
+			&& takes()
 		{
 			Draft::Composer
 		} else {

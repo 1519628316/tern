@@ -353,7 +353,7 @@ pub fn caption(app: &mut Tern, pane: u64, text: &str) {
 		return;
 	};
 	if !Pane::brackets_caption(screen) {
-		paste(app, pane, text, Vec::new());
+		shared_text(app, pane, text);
 		return;
 	}
 	let target = Target { at_prompt: screen.at_prompt(), bracketed: true };
