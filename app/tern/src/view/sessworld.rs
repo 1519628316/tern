@@ -125,12 +125,7 @@ impl Sess {
 			},
 			Self::Rename(name) => {
 				let space = s.space;
-				let pick = if name.is_empty() {
-					return Ok(Settle::After(SETTLED_MS));
-				} else {
-					name.clone()
-				};
-				s.rename_space(space, pick);
+				s.rename_space(space, name.clone());
 			},
 			Self::Color(name) => {
 				let space = s.space;

@@ -2586,6 +2586,7 @@ declare extern type LayoutCx with
 	function color_tab(self, tab: number, color: TabColor?): ()
 	function order_tab(self, tab: number, position: number): ()
 	function rename_session(self, session: number, name: string): (boolean, string?)
+	function color_session(self, session: number, color: TabColor?): (boolean, string?)
 	function snapshot(self): LayoutSnapshot
 	function restore(self, snap: LayoutSnapshot): (boolean, string?)
 	function arrange(self, spec: Arrange): ({ TabArrangement }?, string?)
@@ -2657,6 +2658,8 @@ not strictly between 0 and 1 raises ``ratio must be between 0 and 1``.
 nil/blank; `color_tab` clears for nil; both raise for a tab that does not
 exist, naming the session's tabs. `order_tab` uses a one-based session
 position. `rename_session` refuses a blank name or unknown session.
+`color_session` clears for nil and returns `false, why` for an unknown
+session.
 `snapshot` captures trees, floats, names, colors, order and parked panes, not
 programs.
 `restore` returns `false, why` if blocks opened/closed or a saved session
