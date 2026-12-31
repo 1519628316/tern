@@ -1582,7 +1582,7 @@ mod tests {
 	}
 
 	/// An answer omp takes in place of its composer (the custom-answer
-	/// editor), or over it folded (a question's field), is sent by Return as
+	/// editor), or docked above it (a question's field), is sent by Return as
 	/// a prompt is, and has no +: the row's ctrl layer breaks its lines.
 	#[test]
 	#[cfg(native)]
@@ -1593,7 +1593,9 @@ mod tests {
 		let (mut app, id, _) = typing(ShowKeyRow::Terminals);
 		let editor = include_str!("../../goldens/fixtures/omp-panel-hook-editor.jsonl");
 		let ask = include_str!("../../goldens/fixtures/omp-ask.jsonl");
-		let asked = ask.find(r#"["focus","u.input"]"#).expect("the question");
+		let asked = ask
+			.find(r#"["focus","dock/composer/ask/0/body/g0/q0/1/input"]"#)
+			.expect("the question");
 		let asked = asked + ask[asked..].find('\n').expect("its line");
 		for (what, recording) in [("a custom answer", editor), ("a question", &ask[..asked])] {
 			play(&mut app, id, &[&recorded(recording)[..], PASTES].concat());
