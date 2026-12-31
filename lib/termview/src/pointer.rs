@@ -396,10 +396,13 @@ pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			ev.prevent();
 			// Text selected inside a surface block is the document's selection,
 			// which this press would drop: a copying click takes it first. One
-			// whose copy waits for unloaded text stays until that finishes.
+			// whose copy waits for unloaded text stays until that finishes. A
+			// selection outside this grid is not this click's to copy.
 			let copied = if copies_or_pastes(grid, ev)
 				&& !term.as_deref().is_some_and(|t| t.screen().has_selection())
-			{
+				&& ui.input().selection().is_some_and(|s| {
+					ui.contains(s.anchor.node) && ui.ancestors(s.anchor.node).any(|a| a == grid.root)
+				}) {
 				grid.copy_outcome(ui, None, true)
 			} else {
 				CopyOutcome::None

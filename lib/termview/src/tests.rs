@@ -1308,23 +1308,46 @@ fn windows_right_click_copy_or_paste_mode_copies_and_clears_a_selection() {
 	right_click(&mut doc, blank, false);
 	assert_eq!(&*actions.borrow(), &[TermAction::RequestPaste]);
 
-	// So does text selected outside the cells, as in a surface block: the
-	// document's selection, which a press on the cells drops.
-	actions.borrow_mut().clear();
+	// So does text selected in a surface block: the document's selection,
+	// which a press on the cells drops.
+	let select_note = |doc: &mut Document, note, text: &str| {
+		doc.append_text(note, text);
+		doc.update(0.0);
+		let r = doc.rect(note).raw();
+		let (x, y, button) = (r.x + 4.0, r.y + r.h / 2.0, PointerButton::Primary);
+		let (pointer, mods) = (stencil_ui::Pointer::MOUSE, Modifiers::default());
+		doc.handle_input(stencil_ui::InputEvent::PointerDown {
+			x,
+			y,
+			button,
+			clicks: 2,
+			pointer,
+			mods,
+		});
+		doc.handle_input(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
+		assert_eq!(stencil_ui::input::selection_text(doc), text);
+		// The selection may have been announced.
+		doc.drain_work();
+		actions.borrow_mut().clear();
+	};
 	let note = doc.create(Tag::P);
-	doc.append(body, note);
-	doc.append_text(note, "surface");
-	doc.update(0.0);
-	let r = doc.rect(note).raw();
-	let (x, y, button) = (r.x + 4.0, r.y + r.h / 2.0, PointerButton::Primary);
-	let (pointer, mods) = (stencil_ui::Pointer::MOUSE, Modifiers::default());
-	doc.handle_input(stencil_ui::InputEvent::PointerDown { x, y, button, clicks: 2, pointer, mods });
-	doc.handle_input(stencil_ui::InputEvent::PointerUp { x, y, button, pointer, mods });
-	assert_eq!(stencil_ui::input::selection_text(&doc), "surface");
+	doc.append(root, note);
+	doc.add_class(note, "tv-block");
+	doc.set_style(note, "top:300px;z-index:9;user-select:text");
+	select_note(&mut doc, note, "surface");
 	right_click(&mut doc, blank, false);
 	assert_eq!(doc.copied(), Some("surface"));
 	assert_eq!(stencil_ui::input::selection_text(&doc), "");
 	assert!(actions.borrow().is_empty(), "nor may this copying click paste");
+
+	// Text selected in another pane is not this terminal's: the click pastes.
+	let other = doc.create(Tag::P);
+	doc.append(body, other);
+	doc.set_style(other, "position:fixed;left:0;top:400px;z-index:9;user-select:text");
+	select_note(&mut doc, other, "elsewhere");
+	right_click(&mut doc, blank, false);
+	assert_eq!(doc.copied(), Some("surface"));
+	assert_eq!(&*actions.borrow(), &[TermAction::RequestPaste]);
 
 	// A link without a selection still opens the menu.
 	actions.borrow_mut().clear();
