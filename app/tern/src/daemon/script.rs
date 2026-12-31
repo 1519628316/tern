@@ -1400,13 +1400,20 @@ impl Script {
 		launch: &Launch,
 		words: &[String],
 	) -> io::Result<Created> {
-		if self.structure.spaces.iter().all(|s| s.id != session) {
+		let Some(space) = self.structure.spaces.iter().find(|s| s.id == session) else {
 			return Err(invalid("no such session"));
-		}
-		let cwd = self
-			.structure
-			.shown_tab_of(session)
-			.map_or_else(|| String::from("~"), |at| self.cwd_of(self.structure.tabs[at].focus));
+		};
+		let cwd = match self.structure.shown_tab_of(session) {
+			Some(at) => self.cwd_of(self.structure.tabs[at].focus),
+			// Nothing to inherit: the session's Start folder, else the host's (`~`).
+			None => crate::settings::Settings::start_folder_for(
+				space.start_folder.as_deref(),
+				&crate::session::home_dir(),
+				|| PathBuf::from("~"),
+			)
+			.to_string_lossy()
+			.into_owned(),
+		};
 		let tab = self.id();
 		let pane = self.start(launch, words, cwd, None);
 		let block = pane.id;

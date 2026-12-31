@@ -372,25 +372,33 @@ pub(super) fn shows_remote(layout: &str) -> bool {
 /// has its own Start folder. A window that closed its last block with
 /// none of these keeps just a default empty session.
 pub(super) fn keeps_sessions(layout: &str) -> bool {
-	let spaces = saved_spaces(layout);
+	let Ok(value) = serde_json::from_str::<serde_json::Value>(layout) else {
+		return false;
+	};
+	let Some(spaces) = value.get("spaces").and_then(serde_json::Value::as_array) else {
+		return false;
+	};
 	spaces.len() > 1
-		|| spaces.iter().any(|s| {
-			s.locked
-				|| s.note.is_some()
-				|| s
-					.start_folder
-					.as_deref()
-					.is_some_and(|p| !p.trim().is_empty())
+		|| spaces.iter().any(|space| {
+			space.get("locked").and_then(serde_json::Value::as_bool) == Some(true)
+				|| space.get("note").is_some_and(|note| !note.is_null())
+				|| space
+					.get("start_folder")
+					.and_then(serde_json::Value::as_str)
+					.is_some_and(|path| !path.trim().is_empty())
 		})
 }
 
-/// Read the session list without decoding tabs, panes or their contents.
-fn saved_spaces(layout: &str) -> Vec<crate::session::attach::SavedSpace> {
-	#[derive(serde::Deserialize)]
-	struct Saved {
-		spaces: Vec<crate::session::attach::SavedSpace>,
-	}
-	serde_json::from_str::<Saved>(layout).map_or_default(|s| s.spaces)
+/// The Start folder structure `layout` keeps for session `session`: `None`
+/// when it holds no such session, `Some(None)` when that one has none.
+/// Reads nothing else, so an entry it cannot make sense of hides no other.
+fn saved_start_folder(layout: &str, session: u64) -> Option<Option<String>> {
+	let layout: serde_json::Value = serde_json::from_str(layout).ok()?;
+	let space = layout["spaces"]
+		.as_array()?
+		.iter()
+		.find(|space| space["id"].as_u64() == Some(session))?;
+	Some(space["start_folder"].as_str().map(str::to_owned))
 }
 
 /// Older windows rewrite an opaque layout and drop fields they don't read.
@@ -1003,9 +1011,7 @@ impl Daemon {
 			.layouts
 			.iter()
 			.filter(|(window, _)| key.sees(window))
-			.flat_map(|(_, layout)| saved_spaces(layout))
-			.find(|s| s.id == session)?
-			.start_folder
+			.find_map(|(_, layout)| saved_start_folder(layout, session))?
 	}
 
 	/// Whether client `from` may set the host's default theme, surface
