@@ -1008,9 +1008,9 @@ fn a_minimized_window_keeps_its_last_place_and_a_saved_one_opens_once() {
 	));
 	assert_eq!(kept(&s), (Some((900, 600)), Some((2000, 40))));
 	let saved = Place {
-		size:   Some(DSize::new(900.0, 600.0)),
-		at:     Some(WindowAnchor::ScreenPoints((2000, 40))),
-		zoomed: false,
+		size: Some(DSize::new(900.0, 600.0)),
+		at: Some(WindowAnchor::ScreenPoints((2000, 40))),
+		..Place::default()
 	};
 	assert_eq!(s.take_open_place(), saved);
 	assert_eq!(s.take_open_place(), Place::default(), "once");
@@ -1025,10 +1025,13 @@ fn a_compositor_placed_window_keeps_its_restore_size_without_a_screen_origin() {
 	assert!(s.set_window_place(size, None, Some(true)));
 	let saved = s.structure(LOCAL);
 	assert_eq!(saved.window_at, None);
-	s.attached
-		.geometry
-		.opens_at(saved.window, saved.window_anchor(), saved.window_zoomed);
-	assert_eq!(s.take_open_place(), Place { size: Some(size), at: None, zoomed: true });
+	s.attached.geometry.opens_at(
+		saved.window,
+		saved.window_anchor(),
+		saved.window_zoomed,
+		saved.window_full,
+	);
+	assert_eq!(s.take_open_place(), Place { size: Some(size), zoomed: true, ..Place::default() });
 }
 
 #[test]
@@ -1070,7 +1073,8 @@ fn a_maximized_window_reopens_maximized_where_it_restores_to() {
 		Some(WindowAnchor::ScreenPoints((0, 0))),
 		Some(false)
 	));
-	let place = Place { size: Some(DSize::new(1100.0, 700.0)), at: anchor, zoomed: true };
+	let place =
+		Place { size: Some(DSize::new(1100.0, 700.0)), at: anchor, zoomed: true, ..Place::default() };
 	assert_eq!(s.take_open_place(), place);
 	assert_eq!(s.take_open_place(), Place::default(), "once");
 	assert!(saved(&s).1.window_zoomed);
@@ -1109,19 +1113,61 @@ fn a_windows_frame_survives_the_daemon_welcome_without_losing_its_pixel_space() 
 	};
 	let mut json = serde_json::to_value(previous.structure(LOCAL)).expect("structure serializes");
 	assert_eq!(restore(json.to_string()), Place {
-		size:   Some(size),
-		at:     Some(frame),
+		size: Some(size),
+		at: Some(frame),
 		zoomed: true,
+		..Place::default()
 	});
 	let legacy = json.as_object_mut().expect("structure is an object");
 	legacy.remove("window_frame_px");
 	legacy.remove("window_zoomed");
 	legacy.insert("window_at".to_owned(), serde_json::json!([1301, 12]));
 	assert_eq!(restore(json.to_string()), Place {
-		size:   Some(size),
-		at:     Some(WindowAnchor::ScreenPoints((1301, 12))),
-		zoomed: false,
+		size: Some(size),
+		at: Some(WindowAnchor::ScreenPoints((1301, 12))),
+		..Place::default()
 	});
+}
+
+#[test]
+fn a_full_screen_window_reopens_in_full_screen_where_it_leaves_it_to() {
+	let new = || Session::new(crate::settings::Settings::default(), PathBuf::from("/tmp"), true);
+	let saved = |s: &Session| {
+		let json = serde_json::to_string(&s.structure(LOCAL)).expect("structure serializes");
+		let back: Structure = serde_json::from_str(&json).expect("structure parses");
+		(json, back)
+	};
+	let (size, at) = (DSize::new(1100.0, 700.0), WindowAnchor::ScreenPoints((2000, 80)));
+	let mut s = new();
+	assert!(s.set_window_place(size, Some(at), Some(false)));
+	// An older build's structure has no flag and opens as before.
+	assert!(!saved(&s).0.contains("window_full"));
+	assert!(s.set_window_fullscreen(true));
+	assert!(!s.set_window_fullscreen(true), "unchanged");
+	let (_, back) = saved(&s);
+
+	let mut s = new();
+	s.attached.geometry.opens_at(
+		back.window,
+		back.window_anchor(),
+		back.window_zoomed,
+		back.window_full,
+	);
+	// Until the view applies it, the new window's own state does not
+	// replace it.
+	assert!(!s.set_window_fullscreen(false));
+	assert!(saved(&s).1.window_full, "kept until the view applies it");
+	assert_eq!(s.take_open_place(), Place {
+		size:   Some(size),
+		at:     Some(at),
+		zoomed: false,
+		full:   true,
+	});
+	assert_eq!(s.take_open_place(), Place::default(), "once");
+	assert!(saved(&s).1.window_full);
+	// Out of full screen before it quits: the flag goes.
+	assert!(s.set_window_fullscreen(false));
+	assert!(!saved(&s).1.window_full);
 }
 
 /// A window keeps its chrome across launches; older saves use settings

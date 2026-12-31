@@ -163,7 +163,8 @@ enum Reopen {
 /// ([`Session::take_open_place`](crate::session::Session::take_open_place)):
 /// a restart or relaunch reopens it on the display it was on, where that
 /// display still shows it, maximized again when it was; else it stays where
-/// the system opened it.
+/// the system opened it. On macOS one that was in full screen enters it
+/// again, on whichever display it opened.
 #[cfg(all(native, not(windows)))]
 fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 	let place = app.session.take_open_place();
@@ -196,12 +197,19 @@ fn reopen(app: &mut Tern, host: &mut Host, when: Reopen) {
 			.map_or_else(|| window.frame().size(), |size| size.as_size());
 		let at = DVec2::new(f64::from(x), f64::from(y)).as_vec2();
 		let frame = Rect::from_origin_size(at, size);
-		if draggable(frame, &host.displays()) {
+		let displays = host.displays();
+		// Full screen needs no title bar in reach, only its display.
+		let on_display = || place.full && displays.iter().any(|d| d.frame.contains(frame.origin()));
+		if draggable(frame, &displays) || on_display() {
 			window.set_position(frame.origin());
 			if place.zoomed {
 				host.maximize();
 			}
 		}
+	}
+	#[cfg(target_os = "macos")]
+	if place.full {
+		host.toggle_fullscreen();
 	}
 }
 
@@ -219,11 +227,14 @@ fn reopen(app: &mut Tern, host: &mut Host, _when: Reopen) {
 	} else if let Some(size) = place.size {
 		host.set_content_size(size.as_size());
 	}
+	if place.full {
+		host.toggle_fullscreen();
+	}
 }
 
 /// Keeps where window `app` is for the structure as it quits or closes, so
-/// the next launch reopens it there: a maximized window where it restores
-/// to, and that it was maximized. Read then rather than every turn: the
+/// the next launch reopens it there: a maximized or full-screen window where
+/// it restores to, and that it was so. Read then rather than every turn: the
 /// window's frame is a server round trip on X11.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn keep_place(app: &mut Tern, host: &Host) {
@@ -238,10 +249,16 @@ fn keep_place(app: &mut Tern, host: &Host) {
 		#[expect(clippy::cast_possible_truncation, reason = "whole points on the desktop")]
 		WindowAnchor::ScreenPoints((at.x.round() as i32, at.y.round() as i32))
 	});
-	if app
+	// Linux doesn't tell where a full-screen window restores to.
+	let full = cfg!(not(target_os = "linux")) && host.is_fullscreen();
+	let placed =
+		app.session
+			.set_window_place(DSize::from(size), at, Some(restored.is_some() && !full));
+	// A screen block's own full screen ends with the block's.
+	let kept = app
 		.session
-		.set_window_place(DSize::from(size), at, Some(restored.is_some()))
-	{
+		.set_window_fullscreen(full && !app.screen_hold.fullscreen);
+	if placed || kept {
 		app.session.publish();
 	}
 }
@@ -250,11 +267,17 @@ fn keep_place(app: &mut Tern, host: &Host) {
 /// points.
 #[cfg(windows)]
 fn keep_place(app: &mut Tern, host: &Host) {
-	if let Some((size, anchor, maximized)) = host.windowed_place()
-		&& app
-			.session
-			.set_window_place(size, Some(anchor), Some(maximized))
-	{
+	let placed = host
+		.windowed_place()
+		.is_some_and(|(size, anchor, maximized)| {
+			app.session
+				.set_window_place(size, Some(anchor), Some(maximized))
+		});
+	// A screen block's own full screen ends with the block's.
+	let kept = app
+		.session
+		.set_window_fullscreen(host.is_fullscreen() && !app.screen_hold.fullscreen);
+	if placed || kept {
 		app.session.publish();
 	}
 }
@@ -2245,7 +2268,9 @@ impl Tern {
 			if !self.is_quick() {
 				reopen(self, host, Reopen::Shown);
 				let size = host.size();
-				if self.session.set_window_place(DSize::from(size), None, None) {
+				// Full screen's size is the display's, not the window's.
+				if !host.is_fullscreen() && self.session.set_window_place(DSize::from(size), None, None)
+				{
 					self.session.publish();
 				}
 			}

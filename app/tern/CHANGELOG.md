@@ -48,6 +48,7 @@ versions (`src/changelog.rs`).
 - A plugin reading its saved values while the disk was slow to answer could freeze the window
 - A plugin that loads its modules inside a handler could freeze the window while the disk was slow to answer
 - Column headers in Processes no longer run into each other in languages with longer labels, such as Chinese, Japanese and German
+- On macOS and Windows, a full-screen window came back from an update or restart out of full screen, sometimes on another display and too large to move
 
 #### omp & agent chats
 

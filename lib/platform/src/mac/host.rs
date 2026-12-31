@@ -443,9 +443,10 @@ impl Host {
 		self.view.take_backing_change()
 	}
 
-	/// Whether the window is entering or in full screen.
+	/// Whether the window is entering or in full screen, or will be once a
+	/// [`toggle_fullscreen`](Self::toggle_fullscreen) that waits ran.
 	pub fn is_fullscreen(&self) -> bool {
-		self.view.is_fullscreen()
+		self.view.wants_fullscreen()
 	}
 
 	/// Width the topbar must reserve at its leading edge for the native
@@ -497,25 +498,28 @@ impl Host {
 		self.view.defer(Deferred::Maximize);
 	}
 
-	/// While the window is zoomed (not in full screen), where it restores
-	/// to: its content size in points and its frame's top-left corner in
-	/// screen points (the space of [`Window::frame`]); `None` otherwise. A
-	/// window zoomed other than by `zoom:` (tiled to fill the screen) gives
-	/// its own.
+	/// While the window is zoomed or in full screen, where it restores to:
+	/// its content size in points and its frame's top-left corner in screen
+	/// points (the space of [`Window::frame`]); `None` otherwise. A window
+	/// zoomed other than by `zoom:` (tiled to fill the screen) gives its own.
 	pub fn restored_place(&self) -> Option<(Size, Vec2)> {
-		if self.view.is_fullscreen() || !self.window.isZoomed() {
+		let frame = if self.view.is_fullscreen() {
+			self.view.windowed()
+		} else if self.window.isZoomed() {
+			self.view.unzoomed().unwrap_or_else(|| self.window.frame())
+		} else {
 			return None;
-		}
-		let frame = self.view.unzoomed().unwrap_or_else(|| self.window.frame());
+		};
 		let content = self.window.contentRectForFrameRect(frame).size;
 		let at: Rect = window::rect_from_screen(self.window.mtm(), frame).as_rect();
 		Some((DSize { w: content.width, h: content.height }.as_size(), at.origin()))
 	}
 
 	/// Enters or leaves full screen (the green traffic light clicked) after
-	/// the current callback returns.
+	/// the current callback returns and any window's transition ended; a
+	/// second call before that takes it back.
 	pub fn toggle_fullscreen(&mut self) {
-		self.view.defer(Deferred::ToggleFullScreen);
+		self.view.toggle_fullscreen();
 	}
 
 	/// Re-centers the traffic lights in a topbar `height` points tall (apps
