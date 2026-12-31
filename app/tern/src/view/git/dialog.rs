@@ -384,16 +384,17 @@ fn unsaved_conflicts(app: &Tern) -> Option<(Place, Vec<String>)> {
 	first.map(|root| (root, paths))
 }
 
-/// The git block of window `app` with unsaved inline edits, and their file.
+/// The git block of window `app` with unsaved inline edits (shown, or put
+/// aside when their file left the surface), and their file.
 fn dirty_block(app: &Tern) -> Option<(Origin, u64, String)> {
 	use crate::view::guard::{self, Target};
 
-	let id = guard::blocks(app, Target::Window)
+	guard::blocks(app, Target::Window)
 		.into_iter()
-		.find(|&id| super::editor::is_dirty(app, id))?;
-	let root = super::root(app, id)?;
-	let (block, path) = super::editor::dirty_block_for(app, &root)?;
-	Some((Origin { root, block: Some(block) }, block, path))
+		.find_map(|id| {
+			let (root, path) = super::editor::unsaved(app, id)?;
+			Some((Origin { root, block: Some(id) }, id, path))
+		})
 }
 
 /// A quit begins: conflicts an earlier one gave up are asked about again.
