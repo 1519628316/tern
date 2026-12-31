@@ -27,13 +27,9 @@ use crate::{
 
 /// Atlas page edge in texels.
 const PAGE: u32 = 2048;
-/// Rows the first RGBA page starts with: a few emoji or a window's labels do
-/// not hold a whole page (16 MiB of RGBA).
+/// Rows the first page starts with: a few emoji or a window's labels do not
+/// hold a whole page (16 MiB of RGBA).
 const FIRST_ROWS: u32 = 256;
-/// Rows the first default-size A8 page starts with: 2048×1024 is 2 MiB (the
-/// same initial footprint as 256 rows of RGBA) and prevents mid-first-frame
-/// atlas growth from submitting a GPU blit copy.
-const MONO_FIRST_ROWS: u32 = 1024;
 /// Pages in the A8 atlas.
 const MONO_PAGES: u32 = 4;
 /// Pages in the RGBA atlas: on Windows it also holds `ClearType` text
@@ -328,11 +324,6 @@ fn array_texture(
 impl Sheet {
 	/// An empty array that grows up to `max_pages`.
 	fn new(device: &gpu::Device, format: Format, edge: u32, max_pages: u32) -> Self {
-		let first_rows = if format == Format::R8 && edge >= PAGE {
-			MONO_FIRST_ROWS
-		} else {
-			FIRST_ROWS
-		};
 		Self {
 			texture: array_texture(device, format, [1, 1], 1),
 			format,
@@ -344,7 +335,7 @@ impl Sheet {
 			// wait for once enough are in flight.
 			rows: match device.info().api {
 				gpu::Api::Direct3D11 => edge,
-				_ => first_rows.min(edge),
+				_ => FIRST_ROWS.min(edge),
 			},
 			grown: 0,
 			overflow: 0,
@@ -1774,20 +1765,5 @@ mod tests {
 				slot.h
 			);
 		}
-	}
-
-	#[test]
-	fn default_mono_page_starts_with_mono_first_rows() {
-		let gpu = Gpu::new().unwrap();
-		if gpu.api() == gpu::Api::Direct3D11 {
-			return;
-		}
-		let mut atlas = Atlas::new(&gpu.device, AtlasGeometry::default());
-		assert_eq!(place(&mut atlas, &gpu, 16, 0..1, 1), 1);
-		let expected_mono = u64::from(PAGE) * u64::from(MONO_FIRST_ROWS);
-		assert_eq!(atlas.bytes(), expected_mono + 4, "default mono page starts at MONO_FIRST_ROWS");
-		let textures = atlas.textures();
-		assert_eq!(place(&mut atlas, &gpu, 16, 1..500, 1), 499);
-		assert_eq!(atlas.textures(), textures, "500 glyphs fit without a mid-frame grow copy");
 	}
 }
