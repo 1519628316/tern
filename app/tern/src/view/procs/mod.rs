@@ -1620,7 +1620,15 @@ pub(in crate::view::procs) fn sync_view_app_icons(
 	let Some(snap) = snap else {
 		return;
 	};
-	let active: HashSet<&Path> = snap.procs.iter().filter_map(|p| p.exe.as_deref()).collect();
+	// Catalogued programs show their own tile, so they take no cache slot.
+	let active: HashSet<&Path> = snap
+		.procs
+		.iter()
+		.filter(|p| {
+			crate::program::Program::of_process(&p.name, &p.cmd) == crate::program::Program::Other
+		})
+		.filter_map(|p| p.exe.as_deref())
+		.collect();
 	icons.observe_and_request(ui, &active);
 
 	let stale: Vec<PathBuf> = granted

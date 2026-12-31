@@ -201,7 +201,7 @@ impl AppIcons {
 			if let Some(icon) = result {
 				let token = format!("app-{}", self.next_id);
 				self.next_id = self.next_id.wrapping_add(1);
-				let image = ui.add_image_for(ui.body(), stencil_ui::gfx::ImageData {
+				let image = ui.add_mipmapped_image_for(ui.body(), stencil_ui::gfx::ImageData {
 					width:  icon.width,
 					height: icon.height,
 					format: stencil_ui::gfx::ImageFormat::Rgba8Premul,

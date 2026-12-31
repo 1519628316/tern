@@ -10,6 +10,8 @@
 //! back packed in one string (`call("sync", { rows })`, [`ViewRow::parse`])
 //! so the windowed `vlist` (`Table`) pages only visible rows cleanly.
 
+#[cfg(all(native, windows))]
+use std::path::Path;
 use std::{
 	cell::RefCell,
 	collections::{HashMap, HashSet, VecDeque},
@@ -556,8 +558,11 @@ impl Shared {
 		let p = &snap.procs[idx];
 		let mut map = Map::new();
 		map.insert("pid".into(), json!(p.pid));
-		map.insert("icon".into(), json!(Program::of_process(&p.name, &p.cmd).icon().name()));
-		if !self.app_icons.is_empty()
+		let program = Program::of_process(&p.name, &p.cmd);
+		map.insert("icon".into(), json!(program.icon().name()));
+		// A catalogued program keeps its tile: `node …/bin/claude` is Claude, not
+		// node.exe.
+		if program == Program::Other
 			&& let Some(exe) = &p.exe
 			&& let Some(token) = self.app_icons.get(exe)
 		{
@@ -634,15 +639,16 @@ fn proc_json(p: &Proc, app_icons: &HashMap<PathBuf, String>) -> Json {
 	map.insert("diskWrite".into(), json!(p.disk_write));
 	map.insert("started".into(), json!(p.started));
 	map.insert("cmd".into(), json!(p.cmd));
+	let program = Program::of_process(&p.name, &p.cmd);
 	if let Some(exe) = &p.exe {
 		map.insert("exe".into(), json!(exe.display().to_string()));
-		if !app_icons.is_empty()
+		if program == Program::Other
 			&& let Some(token) = app_icons.get(exe)
 		{
 			map.insert("appIcon".into(), json!(token));
 		}
 	}
-	map.insert("icon".into(), json!(Program::of_process(&p.name, &p.cmd).icon().name()));
+	map.insert("icon".into(), json!(program.icon().name()));
 	Json::Object(map)
 }
 
