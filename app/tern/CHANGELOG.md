@@ -476,6 +476,12 @@ versions (`src/changelog.rs`).
 - Changing Mode or another setting in an agent chat's Settings menu now updates the menu right away instead of keeping the old value
 - Clicking a path with shell-escaped spaces in a chat now opens the matching file or folder
 
+### Fixed
+
+#### Plugins
+
+- A web page in a plugin's block could load again and lose its work when a phone or remote window caught up with its host
+
 ## 1.0.7
 
 ### Changed
