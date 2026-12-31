@@ -429,6 +429,10 @@ versions (`src/changelog.rs`).
 - Closing a file while it was still opening, or as its host came back, could delete unsaved changes to it that Tern had kept
 - Unsaved changes you discarded by closing a file as its host came back could show again the next time you opened it
 
+#### Windows
+
+- Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+
 ## 1.0.7
 
 ### Changed
