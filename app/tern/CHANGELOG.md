@@ -317,6 +317,131 @@ versions (`src/changelog.rs`).
 #### iOS & Android
 
 - Find in rendered Markdown could leave the match hidden behind the find bar
+- On iPhone and iPad, tapping a text field in a browser block could show no keyboard
+
+#### Windows
+
+- Running an external formatter could briefly open a console window
+
+#### macOS
+
+- Sign-in and account refresh now use the system web proxy, avoiding a delay when checking for updates on networks that block direct connections
+- Picking a folder you may not enter for an agent chat shows a warning instead of moving the chat there
+- omp's questions rise out of the composer like approvals and secret prompts, instead of a tinted card at the end of the chat (needs the latest omp)
+- Waking a hibernated chat could fail on the first try with "Retained shell is no longer at its prompt", then start in a new shell
+- Opening Settings › Agents or searching settings could freeze the window while the system looked up microphones and speakers
+- A hibernating chat could be gone, leaving a bare shell prompt, when your shell runs a command as its prompt appears
+- Opening, expanding, scrolling and moving the pointer over a long Bash command, such as an inline script, no longer stutters
+- Switching to or away from Tern's window, or starting a performance report, stuttered with a long chat open
+- Very long chats with thousands of thoughts no longer stutter with every new message
+
+### Fixed
+
+- A pane kept open with `tern keep-open` closed after its next exit once you restarted it with Enter
+
+### Fixed
+
+- Project search could show duplicate result lines for end-of-line regex matches or falsely match inside non-ASCII words when matching whole words
+
+### Fixed
+
+#### Browser blocks
+
+- On macOS, a page kept sliding after you put your fingers back on the trackpad to catch it, and jumped ahead when you lifted them
+
+#### macOS
+
+- Windows open with their content already drawn, instead of showing up empty first
+
+#### macOS
+
+- Idle windows use less memory, most noticeably after scrolling or animations
+
+#### macOS
+
+- Tern opens with less CPU and memory from the second launch of a version on
+### Fixed
+
+- The native prompt stayed invisible after an SSH connection dropped while a full-screen program ran on the host
+
+### Fixed
+
+#### iOS & Android
+
+- Going back from Hosts on Android left an accent-colored line down the drawer's edge
+
+### Fixed
+
+- Clicks and drag selections landed left of the pointer in terminal programs that read the mouse in pixels, more so further right
+
+#### omp & agent chats
+
+- Codex's questions no longer appear twice, as the heading and again above the answers
+
+#### iOS & Android
+
+- iPhone: server-rendered React pages in a browser block no longer report a hydration mismatch, such as Next.js's "1 Issue" badge
+- Long chats whose replies name many files that are not there could freeze the window
+- Web addresses in chats and Markdown no longer take in the full-width punctuation and text after them, as in `https://example.com，然后`
+#### macOS
+
+- Tern could report that the session daemon failed to start during an update even though the window reconnected moments later
+
+#### macOS
+
+- Holding a letter key in a terminal repeats it instead of opening the accent menu (vim's `j`/`k`)
+
+### Fixed
+
+- On macOS and X11, a window no longer jumps from its default position when its saved position is ready at launch
+
+#### iOS & Android
+
+- iPhone and iPad: pages in browser blocks fill the block at every text size, instead of ending short of its right edge or running past it
+- A long question from an omp extension could push its Yes and No out of reach below the chat; its text now scrolls and the answers stay in view
+### Fixed
+
+- A file opened in one window just as another closed it could stop updating two minutes later, and what you typed there was no longer saved
+- A file closed while it was still opening and then opened again could stay empty or never finish saving
+- Closing a file while it was still opening, or as its host came back, could delete unsaved changes to it that Tern had kept
+- Unsaved changes you discarded by closing a file as its host came back could show again the next time you opened it
+
+#### Windows
+
+- Pinching on a touchpad didn't change the text size (fixed for Windows 11 24H2 and later)
+- Closing a chat while its agent's adapter was installing could leave that agent failing with "Cannot find module" in every later chat; Restart now reinstalls a missing adapter
+- Reopening Tern on a phone could show the computer's session instead of the one you left, after the computer's Tern restarted or `tern focus` ran there
+- Find in rendered Markdown scrolls each match into view above the find bar instead of leaving it hidden behind it
+- Changing Mode or another setting in an agent chat's Settings menu now updates the menu right away instead of keeping the old value
+- Clicking a path with shell-escaped spaces in a chat now opens the matching file or folder
+
+### Fixed
+
+#### Plugins
+
+- A web page in a plugin's block could load again and lose its work when a phone or remote window caught up with its host
+#### Remote
+
+- Remote panes reconnect and resync if their output stream fails instead of staying frozen while input still works
+
+### Fixed
+
+#### iOS & Android
+
+- Choosing Rename on a host, tab or session now raises the keyboard right away and keeps the field above it
+### Fixed
+
+- Tab completion could insert stray text on the command line in Git Bash or when a phone and computer shared a terminal
+
+### Fixed
+
+#### macOS
+
+- Option+Arrow word navigation, word deletion, and double-click selection now segment CJK text by words instead of jumping across whole CJK runs
+#### Tabs
+
+- Selecting a tab at the edge of a crowded tab bar made every tab jump sideways; they now slide over with the selection
+- Scrolling a crowded tab bar back right after opening a tab no longer leaves it empty for a moment
 
 ## 1.0.7
 

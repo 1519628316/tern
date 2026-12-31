@@ -2105,7 +2105,9 @@ fn open_rename(
 		true
 	});
 	if !super::phone::on(app) {
-		let raw = app.ui.rect(origin).raw();
+		// The field stays where it opens, so a tab still sliding over gets it
+		// under where the tab comes to rest.
+		let raw = app.ui.rect(origin).raw() - tabbar::shift(app, origin);
 		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
 		super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
 	}
