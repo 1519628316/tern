@@ -503,6 +503,11 @@ versions (`src/changelog.rs`).
 #### omp & agent chats
 
 - After an update, agent chats could reopen in the previous version of Tern, or not at all, when each version installs to its own folder (such as with Nix)
+### Fixed
+
+#### omp & agent chats
+
+- **Recorded changes** ignored Settings › Appearance › Edits and always opened unified; with Split it now opens side by side where that fits
 
 ## 1.0.6
 
