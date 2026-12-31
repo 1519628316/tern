@@ -69,7 +69,7 @@ Download to this machine** move files between the host and your computer.
 
 ## Files blocks
 
-**New Files block** opens a folder in its own block. Choose **Grid**, **List**,
+**New files block** opens a folder in its own block. Choose **Grid**, **List**,
 **Columns**, or **Gallery** under **Settings › Files & Editor › Default Files
 block view**. In `settings.json`, set `files.default_block_view` to `"grid"`,
 `"list"`, `"columns"`, or `"gallery"`. Grid is the default when the setting is
