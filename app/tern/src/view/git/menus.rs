@@ -30,7 +30,10 @@ use stencil_os::console::windowless;
 use stencil_ui::NodeId;
 use tern_icons::Icon;
 
-use super::{Origin, dialog::Form};
+use super::{
+	Origin,
+	dialog::{AfterUnsaved, Form, guard_unsaved},
+};
 use crate::{
 	layout::Axis,
 	plugins::{self, GitInput, GitSpot},
@@ -2627,6 +2630,9 @@ pub fn file_in_scope(
 			items.push(item(&tr!("git.merge.open_resolver"), Icon::Merge, {
 				let (o, p) = (origin.clone(), p.clone());
 				move |app| {
+					if guard_unsaved(app, &o, AfterUnsaved::OpenConflict { path: p.clone() }) {
+						return;
+					}
 					reveal(app, &o);
 					app.session
 						.repos
@@ -2752,6 +2758,12 @@ pub fn file_in_scope(
 				scope:      Scope::Unstaged,
 				whitespace: Default::default(),
 			};
+			if guard_unsaved(app, &o, AfterUnsaved::OpenFile {
+				request: request.clone(),
+				mode:    OpenMode::History,
+			}) {
+				return;
+			}
 			reveal(app, &o);
 			app.session
 				.repos
@@ -2789,6 +2801,12 @@ pub fn file_in_scope(
 					scope:      blame_scope.clone(),
 					whitespace: Default::default(),
 				};
+				if guard_unsaved(app, &o, AfterUnsaved::OpenFile {
+					request: request.clone(),
+					mode:    OpenMode::File,
+				}) {
+					return;
+				}
 				reveal(app, &o);
 				app.session.repos.with(&o.root, |repo, _| {
 					repo.open_file(request, OpenMode::File);

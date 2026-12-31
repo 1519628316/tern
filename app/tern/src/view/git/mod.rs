@@ -659,28 +659,6 @@ impl Reaction for Git {
 
 	fn react(app: &mut Tern, _: NodeId, (): &(), _: Change) {
 		let _span = tracing::trace_span!("git_sync").entered();
-		if super::phone::on(app) {
-			for id in mounted(app) {
-				merge::teardown(app, id);
-			}
-			let open_merges: Vec<_> = app
-				.session
-				.repos
-				.roots()
-				.filter(|root| {
-					app.session
-						.repos
-						.get(root)
-						.is_some_and(|r| r.merge.is_some())
-				})
-				.cloned()
-				.collect();
-			for root in open_merges {
-				app.session
-					.repos
-					.with(&root, |repo, _| repo.close_conflict());
-			}
-		}
 		let visible = blocks(app);
 		let prev_visible = std::mem::take(&mut app.git.visible_blocks);
 		let mut any_hidden = false;
@@ -848,6 +826,16 @@ pub fn navigate_and_inspect(app: &mut Tern, id: u64, root: &Place, commit: Optio
 	let Ok(resolved) = block_root(app, root) else {
 		return;
 	};
+	if let Some(origin) = Origin::block(app, id)
+		&& origin.root != resolved
+		&& editor::is_dirty(app, id)
+		&& dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::OpenSubmodule {
+			block:  id,
+			place:  root.clone(),
+			commit: commit.clone(),
+		}) {
+		return;
+	}
 	app.session.navigate_git(id, resolved.root.clone());
 	app.session.focus(id);
 	if let Some(oid) = commit {
@@ -868,6 +856,12 @@ pub fn navigate_and_inspect(app: &mut Tern, id: u64, root: &Place, commit: Optio
 /// Takes git block `id` back to the repository it showed before
 /// [`navigate`].
 pub fn back(app: &mut Tern, id: u64) {
+	if let Some(origin) = Origin::block(app, id)
+		&& editor::is_dirty(app, id)
+		&& dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::GitBack { block: id })
+	{
+		return;
+	}
 	app.git.pending_inspect.remove(&id);
 	app.session.git_back(id);
 	app.render();
@@ -1230,6 +1224,7 @@ pub fn poll(app: &mut Tern) {
 	for id in blocks(app) {
 		diff::poll(app, id);
 	}
+	editor::poll(app);
 	pathpick::poll(app);
 	folders::poll(app);
 	poll_undoable(app);
@@ -1864,6 +1859,7 @@ pub fn run(app: &mut Tern, origin: &Origin, op: Op) {
 			| Op::Rebase(_)
 			| Op::RebaseOnto { .. }
 			| Op::DeleteFile(_)
+			| Op::DeleteFiles(_)
 			| Op::RestoreFilesFromCommit { .. }
 			| Op::UnstageAndDiscard(_)
 			| Op::MarkConflicted(_)
@@ -2039,7 +2035,7 @@ fn poll_merge_tools(app: &mut Tern) {
 					&& let Some(repo) = app.session.repos.get_mut(&root)
 					&& repo.merge.as_ref().is_some_and(|m| m.path == path)
 				{
-					repo.close_conflict();
+					repo.discard_conflict();
 				}
 			},
 			Err(err_msg) => {
@@ -2217,6 +2213,9 @@ pub fn edit_visibility(
 
 /// Reveals a git block on `origin`'s repository and jumps to its pinned branch.
 pub fn jump_pinned(app: &mut Tern, origin: &Origin) {
+	if dialog::guard_unsaved(app, origin, dialog::AfterUnsaved::JumpPinned) {
+		return;
+	}
 	if origin.block.is_none() {
 		let _ = reveal(app, &origin.root);
 	}

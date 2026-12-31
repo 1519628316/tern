@@ -142,6 +142,14 @@ pub enum Form {
 		/// Repository-relative path of the modified file.
 		path:  String,
 	},
+	/// Warn that closing the window or quitting drops the picks and edits of
+	/// conflicts not saved yet.
+	UnsavedConflicts {
+		/// The files in conflict.
+		paths: Vec<String>,
+		/// What goes on once they are given up.
+		after: AfterUnsaved,
+	},
 	/// Confirm adding an untrusted repository to git's global `safe.directory`.
 	TrustRepo {
 		/// The repository place to open or reload once trusted.
@@ -276,16 +284,39 @@ pub enum AfterUnsaved {
 	},
 	/// Close the open file and select the working tree.
 	ShowWip,
-	/// Navigate a git block into a submodule repository and optionally inspect a
-	/// commit.
+	/// Take a git block to another repository (a submodule, a linked worktree)
+	/// and optionally inspect a commit.
 	OpenSubmodule {
 		/// Git block id.
 		block:  u64,
-		/// Submodule repository place.
+		/// The repository's place.
 		place:  Place,
 		/// Optional commit OID to inspect once the repository is open.
 		commit: Option<Oid>,
 	},
+	/// Take a git block back to the repository it showed before.
+	GitBack {
+		/// Git block id.
+		block: u64,
+	},
+	/// Open a conflicted file in the resolver.
+	OpenConflict {
+		/// Repository-relative path.
+		path: String,
+	},
+	/// Jump to the pinned branch in the graph.
+	JumpPinned,
+	/// Go on with quitting.
+	Quit,
+	/// Open Interactive Rebase of `HEAD` onto `base`.
+	InteractiveRebase {
+		/// Base ref or OID (`None` for root).
+		base:  Option<String>,
+		/// Display label for `base`.
+		label: String,
+	},
+	/// Open Interactive Cherry-Pick of these commits.
+	InteractiveCherryPick(Vec<Oid>),
 	/// Check out `source` and open Interactive Rebase onto `target`.
 	InteractiveRebaseBranch {
 		/// Local branch name to check out and rebase.
@@ -962,6 +993,17 @@ fn spec(app: &Tern, form: &Form) -> Spec {
 				&tr!("git.dialog.save"),
 			)
 		},
+		Form::UnsavedConflicts { paths, .. } => Spec {
+			alert: true,
+			danger: true,
+			body: Some(tr!("git.dialog.unsaved_conflicts_body", value = paths.join(", "))),
+			..base(
+				Icon::Warn,
+				&tr!("git.dialog.unsaved_conflicts_title"),
+				String::new(),
+				&tr!("git.dialog.discard"),
+			)
+		},
 		Form::ExternalModified { path, .. } => Spec {
 			body: Some(tr!("git.dialog.external_modified_body").into_owned()),
 			..base(
@@ -1307,6 +1349,7 @@ fn build(app: &mut Tern) {
 			Form::Confirm { .. }
 				| Form::DiscardRows
 				| Form::UnsavedChanges { .. }
+				| Form::UnsavedConflicts { .. }
 				| Form::ExternalModified { .. }
 		) {
 		header_actions(&mut app.ui, &handle);
@@ -1478,6 +1521,7 @@ fn fill(app: &mut Tern, parent: NodeId, form: &Form) -> bool {
 		Form::Confirm { .. }
 		| Form::DiscardRows
 		| Form::UnsavedChanges { .. }
+		| Form::UnsavedConflicts { .. }
 		| Form::ExternalModified { .. }
 		| Form::TrustRepo { .. } => false,
 		Form::AuthPrompt { kind, detail, .. } => {
@@ -2247,6 +2291,8 @@ enum Submit {
 	AiStage(String),
 	/// Save inline edits then continue with `after`.
 	SaveAndContinue { block: u64, after: AfterUnsaved },
+	/// Give up the unsaved conflicts then continue with `after`.
+	DropConflicts { after: AfterUnsaved },
 	/// Reload inline-edited file from disk.
 	ReloadFromDisk { block: u64 },
 	/// Trust a repository in global `safe.directory` and reload/open it.
@@ -2429,6 +2475,7 @@ fn check(app: &Tern) -> Result<Submit, Problem> {
 		Form::UnsavedChanges { block, after, .. } => {
 			Ok(Submit::SaveAndContinue { block: *block, after: after.clone() })
 		},
+		Form::UnsavedConflicts { after, .. } => Ok(Submit::DropConflicts { after: after.clone() }),
 		Form::ExternalModified { block, .. } => Ok(Submit::ReloadFromDisk { block: *block }),
 		Form::AiStage => {
 			let instruction = value(app, F::Message);
@@ -2779,7 +2826,7 @@ fn revalidate(app: &mut Tern) {
 		doc.emit(input, Feedback { error, count });
 	}
 	handle.set_error(doc, shown.as_deref());
-	if !matches!(d.form, Some(Form::TrustRepo { .. }))
+	if !matches!(d.form, Some(Form::TrustRepo { .. } | Form::UnsavedConflicts { .. }))
 		&& let Some(primary) = handle.primary
 	{
 		ui!(patch doc, primary => <button class="dlg-go" class:dim={invalid}/>);
@@ -2819,9 +2866,11 @@ fn submit(app: &mut Tern) {
 			.with(&origin.root, |repo, notes| repo.apply_rows(RowAction::Discard, notes)),
 		Submit::AiStage(instruction) => app.session.repos.ai_stage(&origin.root, &instruction),
 		Submit::SaveAndContinue { block, after } => {
-			if super::editor::save(app, block, false) {
-				run_after_unsaved(app, &origin, after);
-			}
+			super::editor::save_then(app, block, &origin, after);
+		},
+		Submit::DropConflicts { after } => {
+			app.git.dialog.conflicts_dropped = true;
+			run_after_unsaved(app, &origin, after);
 		},
 		Submit::ReloadFromDisk { block } => super::editor::reload_from_disk(app, block),
 		Submit::TrustRepo { dir, path, open_block } => {
@@ -2860,7 +2909,7 @@ fn overwrite_disk(app: &mut Tern) {
 }
 
 /// Executes `after` once dirty inline edits were saved or discarded.
-fn run_after_unsaved(app: &mut Tern, origin: &Origin, after: AfterUnsaved) {
+pub(super) fn run_after_unsaved(app: &mut Tern, origin: &Origin, after: AfterUnsaved) {
 	match after {
 		AfterUnsaved::CloseFile => {
 			app.session
@@ -2894,9 +2943,7 @@ fn run_after_unsaved(app: &mut Tern, origin: &Origin, after: AfterUnsaved) {
 				.repos
 				.with(&origin.root, |repo, _| repo.toggle_scope());
 		},
-		AfterUnsaved::RunOp(op) => {
-			app.session.repos.run(&origin.root, op);
-		},
+		AfterUnsaved::RunOp(op) => super::run(app, origin, op),
 		AfterUnsaved::Pull(mode) => {
 			app.session.repos.pull(&origin.root, mode);
 		},
@@ -2927,6 +2974,23 @@ fn run_after_unsaved(app: &mut Tern, origin: &Origin, after: AfterUnsaved) {
 		},
 		AfterUnsaved::OpenSubmodule { block, place, commit } => {
 			super::navigate_and_inspect(app, block, &place, commit);
+		},
+		AfterUnsaved::GitBack { block } => super::back(app, block),
+		AfterUnsaved::OpenConflict { path } => {
+			if origin.block.is_none() {
+				super::reveal(app, &origin.root);
+			}
+			app.session
+				.repos
+				.with(&origin.root, |repo, _| repo.open_conflict(&path));
+		},
+		AfterUnsaved::JumpPinned => super::jump_pinned(app, origin),
+		AfterUnsaved::Quit => crate::view::windows::quit::go_on(app),
+		AfterUnsaved::InteractiveRebase { base, label } => {
+			super::rebase::start_interactive(app, origin, base, label);
+		},
+		AfterUnsaved::InteractiveCherryPick(shas) => {
+			super::rebase::start_cherry_pick(app, origin, shas);
 		},
 		AfterUnsaved::InteractiveRebaseBranch { source, target, target_label } => {
 			super::rebase::start_interactive_branch(app, origin, &source, target, target_label);

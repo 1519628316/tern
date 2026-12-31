@@ -2313,6 +2313,9 @@ pub fn run(app: &mut Tern, origin: &Origin, action: Action) {
 		#[cfg(desktop)]
 		Action::ExternalEditor => menus::external_editor(app, origin, None),
 		Action::SearchCommits => in_block(app, origin, |app, id| {
+			if dialog::guard_unsaved(app, origin, dialog::AfterUnsaved::CloseFile) {
+				return;
+			}
 			with(app, origin, |repo, _| {
 				repo.close_file();
 				repo.open_search();
@@ -2504,6 +2507,9 @@ fn commit(app: &mut Tern, origin: &Origin, push: bool) {
 		.is_some_and(RepoSession::can_commit);
 	if ready {
 		with(app, origin, |repo, notes| repo.commit(push, notes));
+		return;
+	}
+	if dialog::guard_unsaved(app, origin, dialog::AfterUnsaved::ShowWip) {
 		return;
 	}
 	with(app, origin, |repo, _| repo.close_file());

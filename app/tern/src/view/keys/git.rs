@@ -14,9 +14,11 @@
 
 use stencil_git::{
 	model::Scope,
+	notes::Level,
 	ops::Op,
 	repo::{OpenMode, RowAction, Selection, Travel},
 };
+use stencil_i18n::tr;
 use stencil_ui::{NodeId, Tag};
 
 use crate::view::{
@@ -376,6 +378,9 @@ fn open_file_history(app: &mut Tern, origin: &Origin) {
 		} else {
 			OpenMode::History
 		};
+		if dialog::guard_unsaved(app, origin, dialog::AfterUnsaved::SetMode(next)) {
+			return;
+		}
 		in_block(app, origin, |app, id| {
 			git::with_repo(app, id, |repo, _| repo.set_mode(next));
 		});
@@ -520,6 +525,10 @@ pub fn close_layer(app: &mut Tern) -> bool {
 		}
 		return false;
 	}
+	if dialog::guard_unsaved(app, &origin, dialog::AfterUnsaved::CloseFile) {
+		app.render();
+		return true;
+	}
 	let mut closed = false;
 	app.session.repos.with(&origin.root, |repo, _| {
 		closed = repo.close_layer();
@@ -589,13 +598,17 @@ pub fn escape(app: &mut Tern) -> bool {
 		return false;
 	};
 	let phone = crate::view::phone::on(app);
-	let (open, merge_open, diff_search, search, sel, rebasing, rewording) = (
+	let (open, merge_open, diff_search, search, sel, rebasing, planned, rewording) = (
 		repo.open.is_some(),
 		!phone && repo.merge.is_some(),
 		repo.open.as_ref().is_some_and(|o| o.search.is_some()),
 		repo.search.is_some(),
 		repo.sel != Selection::None,
 		!phone && repo.rebase.is_some(),
+		repo
+			.rebase
+			.as_ref()
+			.is_some_and(stencil_git::rebase::RebaseSession::is_modified),
 		!phone
 			&& repo
 				.rebase
@@ -625,6 +638,17 @@ pub fn escape(app: &mut Tern) -> bool {
 			if let Some((id, _)) = shown {
 				rebase::focus(app, id);
 			}
+			return true;
+		}
+		// Esc is pressed in passing: only the Cancel button drops a plan the
+		// user worked on.
+		if planned {
+			app.session.repos.notes.push(
+				Level::Info,
+				tr!("git.rebase.plan_stays_open"),
+				tr!("git.rebase.cancel_discards_it"),
+			);
+			app.render();
 			return true;
 		}
 		app.session
