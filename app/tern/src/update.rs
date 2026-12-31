@@ -1437,10 +1437,16 @@ impl Shared {
 		self.waiting.is_some() || now.abs_diff(self.checked) >= CHECK_EVERY.as_secs()
 	}
 
-	/// How long a window waits after a check before the next one: a
-	/// patch's [`PATCH_RETRY`] while one is pending, else [`RETRY`].
-	const fn retry(&self) -> Duration {
-		if self.waiting.is_some() {
+	/// How long a window waits at `now` (Unix seconds) after a check before
+	/// the next one: a patch's [`PATCH_RETRY`] while one is pending, else
+	/// [`RETRY`]. A wait older than [`PATCH_WAIT`] stays saved when the whole
+	/// download that ended it failed: that is a failed check like any other.
+	fn retry(&self, now: u64) -> Duration {
+		if self
+			.waiting
+			.as_ref()
+			.is_some_and(|wait| now.saturating_sub(wait.since) < PATCH_WAIT.as_secs())
+		{
 			PATCH_RETRY
 		} else {
 			RETRY
@@ -2028,7 +2034,7 @@ fn run(
 		if manual || ((auto || following) && shared.due(now()) && Instant::now() >= next_try) {
 			let status = check(&base, access, install, &store, &mut emit);
 			let shared = store.load();
-			next_try = Instant::now() + shared.retry();
+			next_try = Instant::now() + shared.retry(now());
 			following = shared.waiting.is_some();
 			follows.store(following, Ordering::Relaxed);
 			emit(status);
@@ -4121,7 +4127,7 @@ pub(crate) mod tests {
 		let shared = store.load();
 		let since = shared.waiting.as_ref().expect("waiting").since;
 		assert!(shared.due(shared.checked), "a pending patch is checked for again");
-		assert_eq!(shared.retry(), PATCH_RETRY);
+		assert_eq!(shared.retry(now()), PATCH_RETRY);
 		// Asked again while pending: the wait keeps its start.
 		check(&index.base, &access, &install, &store, &mut drop);
 		assert_eq!(store.load().waiting.map(|w| w.since), Some(since));
@@ -4137,7 +4143,7 @@ pub(crate) mod tests {
 		let shared = store.load();
 		assert_eq!(shared.waiting, None);
 		assert!(!shared.due(shared.checked));
-		assert_eq!(shared.retry(), RETRY);
+		assert_eq!(shared.retry(now()), RETRY);
 	}
 
 	#[cfg(unix)]

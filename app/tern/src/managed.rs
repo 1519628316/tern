@@ -582,10 +582,17 @@ impl State {
 			&& (self.waiting.is_some() || now.abs_diff(self.checked) >= update::CHECK_EVERY.as_secs())
 	}
 
-	/// How long a window waits after a check before the next one: a patch's
-	/// [`update::PATCH_RETRY`] while one is pending, else [`RETRY`].
-	const fn retry(&self) -> Duration {
-		if self.waiting.is_some() {
+	/// How long a window waits at `now` (Unix seconds) after a check before
+	/// the next one: a patch's [`update::PATCH_RETRY`] while one is pending,
+	/// else [`RETRY`]. A wait older than [`update::PATCH_WAIT`] stays saved
+	/// when the whole download that ended it failed: that is a failed check
+	/// like any other.
+	fn retry(&self, now: u64) -> Duration {
+		if self
+			.waiting
+			.as_ref()
+			.is_some_and(|wait| now.saturating_sub(wait.since) < update::PATCH_WAIT.as_secs())
+		{
 			update::PATCH_RETRY
 		} else {
 			RETRY
@@ -2020,7 +2027,7 @@ fn run(
 			None => None,
 		};
 		if let Some(outcome) = outcome {
-			next_try = Instant::now() + root.load().retry();
+			next_try = Instant::now() + root.load().retry(account::now());
 			failed = outcome.err();
 			if let Some(why) = &failed {
 				tracing::warn!(tool = root.tool.name, reason = %why, "tool manager failed");
