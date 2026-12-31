@@ -197,6 +197,11 @@ versions (`src/changelog.rs`).
 ### Fixed
 
 - Clicking into a web page while editing its address sends typing to the page instead of the address bar
+### Fixed
+
+#### omp & agent chats
+
+- **Hibernate idle panes** could stop an omp helper or background job that was still working after the chat's last turn failed
 
 ## 1.0.8
 

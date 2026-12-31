@@ -7595,6 +7595,33 @@ fn automatic_sleep_waits_for_background_jobs_after_the_turn() {
 	);
 }
 
+/// A failed turn outranks the jobs and helpers still at work in the tab, and
+/// must not let the pane sleep and end them.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn automatic_sleep_waits_for_work_that_outlives_a_failed_turn() {
+	let dir = tempfile::tempdir().unwrap();
+	let (wakeup, mut daemon, _window, _) = sleepy_daemon(dir.path(), "exit 0");
+	let report = |daemon: &mut Daemon, body: &str| {
+		let pane = daemon.panes.get_mut(&7).unwrap();
+		pane
+			.term
+			.screen_mut()
+			.feed(format!("\x1b]7501;{body}\x07").as_bytes());
+		answer(7, pane);
+	};
+	report(&mut daemon, "state=working:id=jobs/helper");
+	report(&mut daemon, "state=error");
+	assert!(daemon.sleep_candidate(7, false).is_err(), "the helper keeps the pane awake");
+	assert!(daemon.can_sleep(7), "an explicit Hibernate pane is still allowed");
+
+	report(&mut daemon, "state=clear:id=jobs");
+	let job = idle_job(&mut daemon);
+	daemon.scan_idle_with(daemon.defaults.hibernate.clone());
+	settle_sleep(&mut daemon, &wakeup);
+	assert!(daemon.panes[&7].is_hibernated() && !job.alive(), "a failed turn alone lets it sleep");
+}
+
 /// A program put to sleep while it works is heard working again once it
 /// woke.
 #[cfg(any(target_os = "macos", target_os = "linux"))]

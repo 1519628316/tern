@@ -1229,10 +1229,12 @@ impl Daemon {
 		}
 		let idle = [
 			(
+				// Any record, not the most urgent: after a failed turn, a helper or
+				// job may still work.
 				screen
 					.status()
-					.current()
-					.is_some_and(|record| record.state.under_way()),
+					.iter()
+					.any(|record| record.state.under_way()),
 				"its program works",
 			),
 			(
