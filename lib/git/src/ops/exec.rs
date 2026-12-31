@@ -216,10 +216,10 @@ pub fn execute(repo: &Repo, op: &Op) -> Result<Outcome, GitError> {
 		Op::Continue => resume(repo, true),
 		Op::Skip => skip_rebase(repo),
 		Op::Abort => resume(repo, false),
-		Op::SaveConflictResolution { path, content, stage, delete_orig: _ } => {
-			save_conflict_resolution(repo, path, content, *stage)
+		Op::SaveConflictResolution { path, content, stage, expected } => {
+			save_conflict_resolution(repo, path, content, *stage, expected)
 		},
-		Op::TakeConflictSide { path, side, delete_orig: _ } => take_conflict_side(repo, path, *side),
+		Op::TakeConflictSide { path, side } => take_conflict_side(repo, path, *side),
 		Op::MarkAllResolved => mark_all_resolved(repo),
 		Op::Lfs(op) => lfs(repo, *op),
 		Op::LfsTrack(pattern) => lfs_pattern(repo, "track", pattern, "outcome.lfs-track"),
@@ -3118,6 +3118,7 @@ fn save_conflict_resolution(
 	path: &str,
 	content: &[u8],
 	stage: bool,
+	expected: &ConflictStamp,
 ) -> Result<Outcome, GitError> {
 	let path = required(path, "error.empty-path")?;
 	if stage && crate::merge::has_conflict_markers(content) {
@@ -3128,17 +3129,32 @@ fn save_conflict_resolution(
 		)));
 	}
 	let abs = repo.abs(path)?;
-	if let Some(parent) = abs.parent() {
-		std::fs::create_dir_all(parent)?;
+	if crate::merge::conflict_stamp(repo, path)? != *expected {
+		return Err(GitError::Invalid(tr!("error.conflict-file-changed", path = path)));
 	}
-	unlink_if_symlink(&abs)?;
-	std::fs::write(&abs, content)?;
-	if stage {
-		git(repo, &["--literal-pathspecs", "add", "--", path])?;
-		Ok(toast(tr!("outcome.resolved-conflict", path = path)))
+	refuse_folder(&abs, path)?;
+	if crate::builtin::selected(&repo.config.program) {
+		// No plumbing there: its own `add` turns the file into the blob.
+		write_worktree_file(&abs, content)?;
+		if stage {
+			git(repo, &["--literal-pathspecs", "add", "--", path])?;
+		}
 	} else {
-		Ok(toast(tr!("outcome.saved-conflict", path = path)))
+		let oid = git_input(repo, &["hash-object", "-w", "--stdin"], Some(content))?;
+		let oid = oid.trim();
+		if stage {
+			check_out_resolved(repo, path, resolved_mode(repo, path)?, oid)?;
+		} else {
+			let filter = format!("--path={path}");
+			let bytes = repo.git_bytes(&["cat-file", "--filters", &filter, oid], None)?;
+			write_worktree_file(&abs, &bytes)?;
+		}
 	}
+	Ok(toast(if stage {
+		tr!("outcome.resolved-conflict", path = path)
+	} else {
+		tr!("outcome.saved-conflict", path = path)
+	}))
 }
 
 /// Reads `(mode, oid)` for unmerged index stage `stage_num` (`"1"`, `"2"`, or
@@ -3158,7 +3174,7 @@ fn stage_entry(
 		}
 		let parts: Vec<&str> = meta.split_whitespace().collect();
 		if parts.len() == 3 && parts[2] == stage_num {
-			let mode = u32::from_str_radix(parts[0], 8).unwrap_or(0o100_644);
+			let mode = u32::from_str_radix(parts[0], 8).unwrap_or(MODE_FILE);
 			return Ok(Some((mode, parts[1].to_owned())));
 		}
 	}
@@ -3166,86 +3182,38 @@ fn stage_entry(
 }
 
 /// Resolves an unmerged path by taking one side (`Ours`, `Theirs`, `Base`) or
-/// deleting it (`Delete`), preserving file mode, symlinks, and submodules, then
-/// staging the result.
+/// deleting it (`Delete`, or a side that deleted it), preserving file mode,
+/// symlinks, and submodules, then staging the result.
 fn take_conflict_side(repo: &Repo, path: &str, side: ConflictSide) -> Result<Outcome, GitError> {
 	let path = required(path, "error.empty-path")?;
 	let abs = repo.abs(path)?;
-	match side {
-		ConflictSide::Delete => {
-			let _ = std::fs::remove_file(&abs);
-			git(repo, &["--literal-pathspecs", "rm", "-f", "--ignore-unmatch", "--", path])?;
-			Ok(toast(tr!("outcome.deleted-conflict", path = path)))
-		},
-		ConflictSide::Ours | ConflictSide::Theirs | ConflictSide::Base => {
-			let stage_num = match side {
-				ConflictSide::Base => "1",
-				ConflictSide::Ours => "2",
-				ConflictSide::Theirs => "3",
-				ConflictSide::Delete => unreachable!(),
-			};
-			let entry = stage_entry(repo, path, stage_num)?;
-			match entry {
-				Some((MODE_GITLINK, oid)) => {
-					git(repo, &["update-index", "--add", "--cacheinfo", "160000", &oid, path])?;
-				},
-				Some((MODE_SYMLINK, oid)) => {
-					let target_bytes = repo.git_bytes(&["cat-file", "blob", &oid], None)?;
-					if let Some(parent) = abs.parent() {
-						std::fs::create_dir_all(parent)?;
-					}
-					if let Ok(meta) = std::fs::symlink_metadata(&abs)
-						&& !meta.file_type().is_dir()
-					{
-						std::fs::remove_file(&abs)?;
-					}
-					#[cfg(unix)]
-					{
-						use std::os::unix::ffi::OsStrExt as _;
-						let target = std::ffi::OsStr::from_bytes(&target_bytes);
-						std::os::unix::fs::symlink(target, &abs)?;
-						git(repo, &["--literal-pathspecs", "add", "--", path])?;
-					}
-					#[cfg(not(unix))]
-					{
-						let _ = target_bytes;
-						git(repo, &["update-index", "--add", "--cacheinfo", "120000", &oid, path])?;
-						git(repo, &["--literal-pathspecs", "checkout-index", "-f", "--", path])?;
-					}
-				},
-				other => {
-					let (mode, bytes) = if let Some((mode, oid)) = other {
-						(mode, repo.git_bytes(&["cat-file", "blob", &oid], None)?)
-					} else {
-						let spec = format!(":{stage_num}:{path}");
-						(0o100_644, repo.git_bytes(&["show", &spec], None)?)
-					};
-					if let Some(parent) = abs.parent() {
-						std::fs::create_dir_all(parent)?;
-					}
-					unlink_if_symlink(&abs)?;
-					std::fs::write(&abs, &bytes)?;
-					#[cfg(unix)]
-					{
-						use std::os::unix::fs::PermissionsExt as _;
-						if let Ok(meta) = std::fs::metadata(&abs) {
-							let cur = meta.permissions().mode() & 0o777;
-							let perms = if mode & 0o111 != 0 {
-								cur | ((cur & 0o444) >> 2)
-							} else {
-								cur & !0o111
-							};
-							let _ = std::fs::set_permissions(&abs, std::fs::Permissions::from_mode(perms));
-						}
-					}
-					#[cfg(not(unix))]
-					let _ = mode;
-					git(repo, &["--literal-pathspecs", "add", "--", path])?;
-				},
-			}
-			Ok(toast(tr!("outcome.resolved-conflict", path = path)))
-		},
+	if unmerged_paths(repo, Some(&[path.to_owned()]))?.is_empty() {
+		return Err(GitError::Invalid(tr!("error.not-conflicted", path = path)));
 	}
+	let entry = match side {
+		ConflictSide::Delete => None,
+		ConflictSide::Base => stage_entry(repo, path, "1")?,
+		ConflictSide::Ours => stage_entry(repo, path, "2")?,
+		ConflictSide::Theirs => stage_entry(repo, path, "3")?,
+	};
+	let Some((mode, oid)) = entry else {
+		let _ = std::fs::remove_file(&abs);
+		git(repo, &["--literal-pathspecs", "rm", "-f", "--ignore-unmatch", "--", path])?;
+		return Ok(toast(tr!("outcome.deleted-conflict", path = path)));
+	};
+	if mode != MODE_GITLINK {
+		refuse_folder(&abs, path)?;
+	}
+	if crate::builtin::selected(&repo.config.program) {
+		if mode & 0o170_000 != 0o100_000 {
+			return Err(GitError::Invalid(tr!("error.builtin-conflict-side", path = path)));
+		}
+		write_worktree_file(&abs, &repo.git_bytes(&["cat-file", "blob", &oid], None)?)?;
+		git(repo, &["--literal-pathspecs", "add", "--", path])?;
+	} else {
+		check_out_resolved(repo, path, mode, &oid)?;
+	}
+	Ok(toast(tr!("outcome.resolved-conflict", path = path)))
 }
 
 /// Unique currently unmerged paths (optionally restricted to literal `filter`
@@ -7912,28 +7880,15 @@ pub mod tests {
 		t.write("a.txt.orig", "orig backup\n");
 
 		t.exec(Op::SaveConflictResolution {
-			path:        String::from("a.txt"),
-			content:     b"draft\n".to_vec(),
-			stage:       false,
-			delete_orig: false,
+			path:     String::from("a.txt"),
+			content:  b"draft\n".to_vec(),
+			stage:    false,
+			expected: t.stamp("a.txt"),
 		});
 		assert_eq!(t.read("a.txt~").as_deref(), Some("emacs backup\n"));
 		assert_eq!(t.read("a.txt.orig").as_deref(), Some("orig backup\n"));
 
-		t.exec(Op::SaveConflictResolution {
-			path:        String::from("a.txt"),
-			content:     b"saved\n".to_vec(),
-			stage:       false,
-			delete_orig: true,
-		});
-		assert_eq!(t.read("a.txt~").as_deref(), Some("emacs backup\n"));
-		assert_eq!(t.read("a.txt.orig").as_deref(), Some("orig backup\n"));
-
-		t.exec(Op::TakeConflictSide {
-			path:        String::from("a.txt"),
-			side:        ConflictSide::Ours,
-			delete_orig: true,
-		});
+		t.exec(Op::TakeConflictSide { path: String::from("a.txt"), side: ConflictSide::Ours });
 		assert_eq!(t.read("a.txt~").as_deref(), Some("emacs backup\n"));
 		assert_eq!(t.read("a.txt.orig").as_deref(), Some("orig backup\n"));
 
@@ -8619,10 +8574,10 @@ pub mod tests {
 
 		// stage: true must reject markers before writing or staging.
 		let err = execute(&t.repo, &Op::SaveConflictResolution {
-			path:        String::from("a.txt"),
-			content:     tainted.to_vec(),
-			stage:       true,
-			delete_orig: false,
+			path:     String::from("a.txt"),
+			content:  tainted.to_vec(),
+			stage:    true,
+			expected: t.stamp("a.txt"),
 		})
 		.unwrap_err();
 		assert!(matches!(err, GitError::Invalid(_)), "expected Invalid error, got {err:?}");
@@ -8632,10 +8587,10 @@ pub mod tests {
 		// stage: false writes conflict markers without staging.
 		let custom_markers = b"<<<<<<< A\nours\n=======\ntheirs\n>>>>>>> B\n";
 		t.exec(Op::SaveConflictResolution {
-			path:        String::from("a.txt"),
-			content:     custom_markers.to_vec(),
-			stage:       false,
-			delete_orig: false,
+			path:     String::from("a.txt"),
+			content:  custom_markers.to_vec(),
+			stage:    false,
+			expected: t.stamp("a.txt"),
 		});
 		assert_eq!(t.read("a.txt").as_deref(), Some("<<<<<<< A\nours\n=======\ntheirs\n>>>>>>> B\n"));
 		assert!(t.git(&["ls-files", "-u"]).contains("a.txt"));
@@ -8662,10 +8617,10 @@ pub mod tests {
 
 		// save_conflict_resolution on literal `a[1].txt` must not touch `a1.txt`.
 		t.exec(Op::SaveConflictResolution {
-			path:        String::from("a[1].txt"),
-			content:     b"resolved bracket\n".to_vec(),
-			stage:       true,
-			delete_orig: false,
+			path:     String::from("a[1].txt"),
+			content:  b"resolved bracket\n".to_vec(),
+			stage:    true,
+			expected: t.stamp("a[1].txt"),
 		});
 		let unmerged = t.git(&["ls-files", "-u"]);
 		assert!(!unmerged.contains("a[1].txt"), "a[1].txt should be staged");
@@ -8675,15 +8630,33 @@ pub mod tests {
 		// only touches `a[1].txt` (leaving `a1.txt` untouched and unmerged).
 		t.exec(Op::Abort);
 		assert!(execute(&t.repo, &Op::Merge(String::from("side"))).is_err());
-		t.exec(Op::TakeConflictSide {
-			path:        String::from("a[1].txt"),
-			side:        ConflictSide::Ours,
-			delete_orig: false,
-		});
+		t.exec(Op::TakeConflictSide { path: String::from("a[1].txt"), side: ConflictSide::Ours });
 		let unmerged = t.git(&["ls-files", "-u"]);
 		assert!(!unmerged.contains("a[1].txt"), "a[1].txt should be staged");
 		assert!(unmerged.contains("a1.txt"), "a1.txt must remain unmerged");
 		assert_eq!(t.read("a[1].txt").as_deref(), Some("ours bracket\n"));
+	}
+
+	#[test]
+	fn resolutions_keep_line_endings_and_refuse_a_file_edited_since() {
+		let t = TempRepo::conflicting();
+		t.write(".gitattributes", "*.txt eol=crlf\n");
+		t.commit("attributes");
+		assert!(execute(&t.repo, &Op::Merge(String::from("side"))).is_err());
+		let save = |expected| Op::SaveConflictResolution {
+			path: String::from("a.txt"),
+			content: b"resolved\n".to_vec(),
+			stage: true,
+			expected,
+		};
+		let opened = t.stamp("a.txt");
+		t.write("a.txt", "edited elsewhere\n");
+		assert!(matches!(execute(&t.repo, &save(opened)), Err(GitError::Invalid(_))));
+		assert_eq!(t.read("a.txt").as_deref(), Some("edited elsewhere\n"));
+
+		t.exec(save(t.stamp("a.txt")));
+		assert_eq!(t.read("a.txt").as_deref(), Some("resolved\r\n"));
+		assert_eq!(t.git(&["show", ":a.txt"]), "resolved\n");
 	}
 
 	#[test]
