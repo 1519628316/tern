@@ -128,7 +128,6 @@ versions (`src/changelog.rs`).
 - Links to a range of lines (`src/app.rs:10-20`, `src/app.rs#L10-L20`) open the file with those lines selected, and link previews mark them all
 - In dark themes, picture-in-picture and other floating blocks stand out with a lighter edge, as do windows with Tern's own title bar on Linux
 - ⌘-click (Ctrl-click on Windows and Linux) on a canvas object, even inside a group, adds it to or removes it from the selection instead of replacing the selection
-- A Tern installed with mise, or with Homebrew on Linux, no longer updates itself: update it there
 - On macOS, Windows and Linux, connecting to a host by its endpoint id asks your router (UPnP, NAT-PMP or PCP) for a temporary port, so more connections are direct
 - Tern uses less CPU and GPU while its window is in the background: working tabs and chats hold their animations still
 - Newly opened windows use less video memory at many sizes until enlarged, and idle windows on macOS use less memory, most noticeably after scrolling or animations
