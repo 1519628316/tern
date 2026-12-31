@@ -143,6 +143,16 @@ impl ThemePack {
 	/// # Errors
 	/// The first font that does not parse.
 	pub fn register_fonts(&self, fonts: &mut FontSystem) -> Result<(), Error> {
+		#[cfg(wasm)]
+		let empty = self.fonts.is_empty()
+			&& self.emoji.is_none()
+			&& self.fallbacks.is_empty()
+			&& self.aliases.is_empty();
+		#[cfg(not(wasm))]
+		let empty = self.fonts.is_empty() && self.emoji.is_none() && self.aliases.is_empty();
+		if empty {
+			return Ok(());
+		}
 		let _span = tracing::debug_span!("register_fonts", faces = self.fonts.len()).entered();
 		for face in self.fonts {
 			fonts
@@ -245,7 +255,14 @@ impl Installed {
 		packs: &[&ThemePack],
 		sheets: impl IntoIterator<Item = &'static str>,
 	) {
+		let expected = packs
+			.iter()
+			.map(|pack| pack.tokens.len() + pack.skins.len())
+			.sum::<usize>()
+			+ 1
+			+ crate::SHEETS.len();
 		let installed = doc.ext::<Self>();
+		installed.sheets.reserve(expected);
 		installed.sheets.extend(sheets);
 		if let Some(first) = packs.first() {
 			installed.glyphs = first.glyphs;
