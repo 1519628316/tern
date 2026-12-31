@@ -15,6 +15,7 @@ versions (`src/changelog.rs`).
 
 ### Added
 
+- Settings › Appearance › Background shows thumbnails beside filenames and a larger preview before you apply an image.
 - **Your own STUN servers**: Settings › Hosts › Direct connections replaces the built-in ones with yours, or asks none
 
 #### Windows
