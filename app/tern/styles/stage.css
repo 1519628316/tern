@@ -1807,10 +1807,8 @@
 
 /* ---------- Settings › Context line off (`tn-no-context`, view/shell.rs): omp's composer draws
    no context line */
-@scope (html.tn-no-context) {
-	.sf-meter[data-role='omp.composer.context'] {
-		display: none;
-	}
+html.tn-no-context .sf-meter[data-role='omp.composer.context'] {
+	display: none;
 }
 
 /* ---------- a surface's `media` node (view/surface_media.rs): inside its slot (`.sf-media`, a
