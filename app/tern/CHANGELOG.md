@@ -126,7 +126,7 @@ versions (`src/changelog.rs`).
 - Tern keeps fewer idle worker threads on machines with more than 8 CPU cores
 - Resizing windows and panes that show long lists of text rows is faster
 - **App icon**: Tern has a new default icon, Stencil Minimal (black with cyan wings and a pink bar), plus 10 alternates such as Obsidian, Paper and Aurora Indigo in Settings › Appearance › App icon
-- Faster desktop window startup
+- On desktop, Tern's window opens faster, most of all in dark mode or with many plugins installed
 - Command palette search lists exact names first, then names with a word that starts with your text, and finds panes by their tab's name and folder too
 - Open scrollback in editor opens a Tern editor block by default on desktop, with an External editor choice in Settings › Terminal › Scrolling
 - Links to a range of lines (`src/app.rs:10-20`, `src/app.rs#L10-L20`) open the file with those lines selected, and link previews mark them all
