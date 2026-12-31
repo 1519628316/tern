@@ -196,6 +196,10 @@ pub struct EditorPolicy {
 	pub opens_disassembler: bool,
 	/// Whether Markdown code block language menus end with "Add a language…".
 	pub adds_languages:     bool,
+	/// Whether the host takes comments on rendered documents
+	/// ([`EditorAction::Comment`]): a PDF's toolbar and rendered Markdown's
+	/// selection bar have Comment, and a box can be drawn on a PDF.
+	pub comments:           bool,
 	/// Mode toggle shortcut shown in tooltips and the outline legend.
 	pub mode_keys:          String,
 	/// Save keycaps for file status and Recreate, empty when unbound or
@@ -308,6 +312,7 @@ impl Default for EditorPolicy {
 			views_diagrams:     false,
 			opens_disassembler: false,
 			adds_languages:     false,
+			comments:           false,
 			mode_keys:          DEFAULT_MODE_KEYS.clone(),
 			save_keys:          default_save_keys,
 			location_keys:      default_location_keys,
@@ -342,6 +347,7 @@ impl PartialEq for EditorPolicy {
 		self.views_diagrams == other.views_diagrams
 			&& self.opens_disassembler == other.opens_disassembler
 			&& self.adds_languages == other.adds_languages
+			&& self.comments == other.comments
 			&& self.mode_keys == other.mode_keys
 			&& std::ptr::fn_addr_eq(self.save_keys, other.save_keys)
 			&& std::ptr::fn_addr_eq(self.location_keys, other.location_keys)
@@ -371,6 +377,7 @@ impl fmt::Debug for EditorPolicy {
 			.field("views_diagrams", &self.views_diagrams)
 			.field("opens_disassembler", &self.opens_disassembler)
 			.field("adds_languages", &self.adds_languages)
+			.field("comments", &self.comments)
 			.field("mode_keys", &self.mode_keys)
 			.field("data_keys", &self.data_keys)
 			.field("waker", &self.waker.is_some())
@@ -616,6 +623,11 @@ pub enum EditorAction {
 	/// The wikilink palette opened: send the notes a link can name
 	/// ([`crate::markdown::MarkdownEditor::set_wiki_notes`]).
 	WikiNotes,
+	/// Comments on the selected text, or the passage picked in a PDF
+	/// ([`crate::PdfView::passage`]).
+	Comment,
+	/// Opens the comment whose mark was clicked ([`crate::PdfMark::id`]).
+	OpenComment(u64),
 	/// Opens the context menu at viewport `(x, y)`.
 	Menu {
 		/// Viewport x.

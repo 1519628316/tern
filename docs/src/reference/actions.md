@@ -228,6 +228,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `open_file_outside` | Open file in default app | | | |
 | `copy_file_path` | Copy file path | | | |
 | `send_selection_to_agent` | Send selection to agent | ⌥⌘L | Ctrl+Alt+Shift+L | The focused file block's selection (unsaved edits included) goes into an agent block's prompt under its path and line range, unsent; in a git diff, the selected or gutter-picked lines go as a `diff` of just those lines under the path, the change and the old and new lines. With several agent blocks a picker lists them, the one used last first. Also in the text's context menu |
+| `comment_on_selection` | Comment on selection | ⌥⌘M | Ctrl+Alt+Shift+M | The text selected in rendered Markdown or a PDF, or the box drawn on a PDF page. Without one, the PC keys run Focus branches |
+| `send_comments_to_agent` | Send comments to agent | | | Every comment on the focused document, as one message to an agent block. With several, a picker lists them, the one used last first |
 
 ### Files pane
 

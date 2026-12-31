@@ -90,6 +90,7 @@ use tern_icons::Icon;
 
 use super::{
 	Tern, deck,
+	file::send::Parcel,
 	pathask::{PathAsk, PathKind, PathReply},
 	reactive::{self, Change, Phase, Reaction},
 	services::Capability,
@@ -271,7 +272,7 @@ enum Mode {
 	/// Float pane `0` over a block.
 	PipOver(u64),
 	/// Send a selection to an agent block.
-	SendTo(Rc<super::file::send::Snippet>),
+	SendTo(Rc<Parcel>),
 	/// Insert a snippet into file block `0`.
 	Snippets(u64, Rc<[stencil_code::SnippetDef]>),
 	/// A plugin's items ([`Question::Items`]).
@@ -948,26 +949,21 @@ pub fn open_pip_over(app: &mut Tern) {
 	]);
 }
 
-/// Opens Send selection to agent for `snippet`: the session's agent blocks
+/// Opens Send selection to agent for `parcel`: the session's agent blocks
 /// ([`super::file::send::targets`]), the most recent highlighted.
-pub fn open_send(app: &mut Tern, snippet: super::file::send::Snippet) {
-	let file = snippet.is_single_file();
-	let mode = Mode::SendTo(Rc::new(snippet));
-	open(
-		app,
-		mode,
-		Icon::Send,
-		&if file {
-			tr!("stage.picker.send_file_to_agent")
-		} else {
-			tr!("stage.picker.send_selection_to_agent")
+pub fn open_send(app: &mut Tern, parcel: Parcel) {
+	let (title, placeholder) = match &parcel {
+		Parcel::Snippet(snippet) if snippet.is_single_file() => {
+			(tr!("stage.picker.send_file_to_agent"), tr!("stage.picker.send_the_file_to"))
 		},
-		&if file {
-			tr!("stage.picker.send_the_file_to")
-		} else {
-			tr!("stage.picker.send_the_selection_to")
+		Parcel::Snippet(_) => {
+			(tr!("stage.picker.send_selection_to_agent"), tr!("stage.picker.send_the_selection_to"))
 		},
-	);
+		Parcel::Comments(_) => {
+			(tr!("stage.picker.send_comments_to_agent"), tr!("stage.picker.send_the_comments_to"))
+		},
+	};
+	open(app, Mode::SendTo(Rc::new(parcel)), Icon::Send, &title, &placeholder);
 	legend(app, &[
 		(&["↑", "↓"], &tr!("stage.picker.hint_choose")),
 		(&["↵"], &tr!("stage.picker.hint_send")),
@@ -2648,9 +2644,9 @@ fn choose(app: &mut Tern, i: usize, split: bool) {
 			super::stage::focus_grid(app);
 		},
 		(Mode::Items(_), Pick::Item(i)) => answer(app, Answer::Item(i)),
-		(Mode::SendTo(snippet), Pick::Block(agent)) => {
+		(Mode::SendTo(parcel), Pick::Block(agent)) => {
 			dismiss(app);
-			super::file::send::deliver(app, agent, &snippet);
+			super::file::send::deliver(app, agent, &parcel);
 		},
 		(Mode::Snippets(block_id, defs), Pick::Snippet(i)) => {
 			let body = defs.get(i).map(|d| d.body.clone());

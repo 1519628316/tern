@@ -266,6 +266,10 @@ Select text in a file block and choose **Send selection to agent** ⌥⌘L
 and line numbers. In a git diff, selected or gutter-picked lines go as a
 `diff` of just those lines; see [Git](git.md#sending-code-to-an-agent).
 
+To review a PDF or a rendered Markdown document an agent made, comment on it
+and send the comments together; see
+[Commenting on documents](files.md#commenting-on-documents).
+
 ## Carly
 
 Carly is Tern's own assistant. Tap ⌘ twice (Ctrl twice on a PC), or choose

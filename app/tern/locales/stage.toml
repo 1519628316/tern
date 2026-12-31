@@ -37544,6 +37544,12 @@ vi = "Gửi vùng chọn đến…"
 zh-Hans = "将选中内容发送给…"
 zh-Hant = "將選取內容傳送給…"
 
+[stage.picker.send_comments_to_agent]
+en = "Send comments to agent"
+
+[stage.picker.send_the_comments_to]
+en = "Send the comments to…"
+
 [stage.picker.send_file_to_agent]
 en = "Send file to agent"
 ar = "إرسال الملف إلى الوكيل"

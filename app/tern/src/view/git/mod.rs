@@ -341,6 +341,7 @@ fn mount_block(ui: &mut Document, body: NodeId, id: u64, root: Place) -> GitView
 		INSPECTOR,
 		super::diff::SHEET,
 		DIFF,
+		super::comment::SHEET,
 		PHONE,
 		REPO_PHONE,
 		CODE,

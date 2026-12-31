@@ -2023,6 +2023,9 @@ vi = "Liên kết"
 zh-Hans = "链接"
 zh-Hant = "連結"
 
+[markdown_format.comment]
+en = "Comment"
+
 [markdown_link.shortcut]
 en = "Link  {shortcut}"
 ar = "رابط  {shortcut}"

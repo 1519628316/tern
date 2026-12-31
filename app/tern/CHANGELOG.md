@@ -195,6 +195,7 @@ versions (`src/changelog.rs`).
 
 - Holding a modifier to show tab numbers no longer shifts the tabs or their titles
 - With Command blocks on, the toolbar that stays at the top while you scroll through a long output names the command it belongs to; click it to go back to the command
+- **Comments on documents**: comment on text in rendered Markdown and PDFs, or on a box drawn on a PDF page, then send them all to an agent at once
 - **Post-quantum encryption**: once both devices are updated, recorded remote sessions stay unreadable to future quantum computers; `tern remote doctor` shows if a host has it
 - **Files on the right**: keep the Files pane at the window's right edge, opposite side tabs (Settings › Files & Editor › Files pane › Side of the window)
 - **Remote dev servers in your browser**: right-click a remote pane's `localhost` link and choose Forward port and open in default browser, or have every click do it in Settings › Hosts › Port forwarding, which lists the forwarded ports (macOS, Windows and Linux)

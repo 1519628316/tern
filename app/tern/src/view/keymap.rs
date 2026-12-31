@@ -829,6 +829,9 @@ pub const DEFAULTS: &[(&str, Action)] = &[
 	("apple:ctrl+shift+g", Action::Run(Command::FocusChanges)),
 	("pc:ctrl+alt+shift+v", Action::Run(Command::FocusChanges)),
 	("apple:ctrl+shift+b", Action::Run(Command::FocusBranches)),
+	// Google Docs' comment chord, while a rendered document has a passage
+	// picked.
+	("alt+cmd+m", Action::Run(Command::CommentOnSelection)),
 	("pc:ctrl+alt+shift+m", Action::Run(Command::FocusBranches)),
 	// Finder's Copy as Pathname key.
 	("apple:alt+cmd+c", Action::Run(Command::CopyRelativePath)),
@@ -3166,6 +3169,8 @@ mod tests {
 			// Only in the quick terminal.
 			Action::Run(Command::KeepQuick) => return (&[Place::Terminal], true),
 			Action::Run(Command::ReopenNote) => return (ALL, true),
+			// Only while a rendered document has a passage picked.
+			Action::Run(Command::CommentOnSelection) => return (&[Place::Markdown], true),
 			// Only while a composer holds a draft or the draft editor is
 			// open.
 			Action::Run(Command::EditDraft) => return (&[Place::Terminal], true),

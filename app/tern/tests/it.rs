@@ -27,6 +27,8 @@ mod daemon;
 mod disasm_navigator;
 mod disconnect_host;
 mod dock_ask;
+#[cfg(unix)]
+mod document_comments;
 mod draft;
 mod files_delete;
 mod files_drag;

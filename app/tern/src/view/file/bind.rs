@@ -83,6 +83,7 @@ impl Reaction for FilePane {
 	const SKINS: &'static [Sheet] = &[
 		crate::view::stage::STAGE,
 		crate::view::workplane::WORKPLANE,
+		crate::view::comment::SHEET,
 		PHONE_CODE,
 		PHONE_DIFF,
 		PHONE_HEX,
@@ -329,6 +330,7 @@ impl Reaction for FileStatus {
 		disk::sync(app);
 		data::sync(app);
 		lsp::sync(app);
+		comments::sync(app);
 	}
 }
 

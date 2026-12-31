@@ -19,9 +19,11 @@
 //! takes focus to finish the prompt. The window keeps the agent blocks in
 //! the order they last had focus ([`note_focus`], each render).
 
-use std::{path::Path, rc::Rc};
+use std::{ops::Range, path::Path, rc::Rc};
 
-use super::FileRef;
+use stencil_textbuf::Rope;
+
+use super::{FileRef, comments};
 use crate::{
 	pathlink,
 	plugins::ops::agents::{AgentScope, agents},
@@ -41,6 +43,15 @@ pub struct SendPath {
 	/// Whether the tree showed a folder when selected, not a check on the
 	/// agent's host.
 	pub folder: bool,
+}
+
+/// What goes to the agent picked for it ([`dispatch`]).
+#[derive(Clone, Debug)]
+pub enum Parcel {
+	/// Pasted into its draft.
+	Snippet(Snippet),
+	/// The comments on this file, sent as a message ([`comments::deliver`]).
+	Comments(FileRef),
 }
 
 /// A selection on its way to an agent: what [`Snippet::prompt`] writes into
@@ -169,6 +180,15 @@ fn longest_run(text: &str, ch: char) -> usize {
 /// in the text it shows (code, source or rendered Markdown); `None` without
 /// one, or for a file shown as anything but text.
 pub fn snippet(app: &Tern, id: u64) -> Option<FileSnippet> {
+	let range = selected(app, id)?;
+	let file = app.session.pane(id).and_then(Pane::file)?.file.clone();
+	let doc = app.files.doc_of_block(id)?.text.as_ref()?.borrow();
+	let (first, last) = lines(&doc.text, &range);
+	Some(FileSnippet { file, first, last, text: doc.text.text(range).into_owned() })
+}
+
+/// The bytes of its text [`snippet`] takes from file block `id`.
+pub(super) fn selected(app: &Tern, id: u64) -> Option<Range<usize>> {
 	let block = app.session.pane(id).and_then(Pane::file)?;
 	// A note is no file an agent could open.
 	if !block.mode.is_text() || block.is_note() {
@@ -181,23 +201,20 @@ pub fn snippet(app: &Tern, id: u64) -> Option<FileSnippet> {
 	let rope = &doc.text;
 	let start = rope.floor_char(selection.start().min(rope.len()));
 	let end = rope.floor_char(selection.end().min(rope.len()));
-	if start >= end {
-		return None;
-	}
-	let first = rope.byte_to_line(start);
+	(start < end).then_some(start..end)
+}
+
+/// The first and last line (1-based) of `range` in `rope`.
+pub(super) fn lines(rope: &Rope, range: &Range<usize>) -> (usize, usize) {
+	let first = rope.byte_to_line(range.start);
 	// A selection ending at a line's start ends on the line before it.
-	let last = rope.byte_to_line(end);
-	let last = if last > first && rope.line_to_byte(last) == end {
+	let last = rope.byte_to_line(range.end);
+	let last = if last > first && rope.line_to_byte(last) == range.end {
 		last - 1
 	} else {
 		last
 	};
-	Some(FileSnippet {
-		file:  block.file.clone(),
-		first: first + 1,
-		last:  last + 1,
-		text:  rope.text(start..end).into_owned(),
-	})
+	(first + 1, last + 1)
 }
 
 /// The focused block's selection: a file block's ([`snippet`]), or the
@@ -256,41 +273,51 @@ pub fn send(app: &mut Tern) {
 	let Some(snippet) = selection(app) else {
 		return;
 	};
-	dispatch(app, snippet);
+	dispatch(app, Parcel::Snippet(snippet));
 }
 
 /// Send the paths together so the user picks one agent and gets one paste.
 pub fn send_paths(app: &mut Tern, paths: Rc<[SendPath]>) {
-	dispatch(app, Snippet::Paths(paths));
+	dispatch(app, Parcel::Snippet(Snippet::Paths(paths)));
 }
 
-/// Hands `snippet` to the session's only agent block, else the picker's
+/// Hands `parcel` to the session's only agent block, else the picker's
 /// choice; a toast says when there is none.
-fn dispatch(app: &mut Tern, snippet: Snippet) {
+pub(super) fn dispatch(app: &mut Tern, parcel: Parcel) {
 	let targets = targets(app);
 	match targets.as_slice() {
 		[] => {
 			stencil_kit::toast(
 				&mut app.ui,
 				&stencil_i18n::tr!("files_carly.file_send.no_agent_block_to_send_to"),
-				&if snippet.is_single_file() {
-					stencil_i18n::tr!(
+				&match &parcel {
+					Parcel::Snippet(snippet) if snippet.is_single_file() => stencil_i18n::tr!(
 						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_file"
-					)
-				} else {
-					stencil_i18n::tr!(
+					),
+					Parcel::Snippet(_) => stencil_i18n::tr!(
 						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_selection"
-					)
+					),
+					Parcel::Comments(_) => stencil_i18n::tr!(
+						"files_carly.file_send.start_one_with_new_agent_block_then_send_the_comments"
+					),
 				},
 			);
 		},
-		[only] => deliver(app, *only, &snippet),
-		_ => picker::open_send(app, snippet),
+		[only] => deliver(app, *only, &parcel),
+		_ => picker::open_send(app, parcel),
+	}
+}
+
+/// Hands `parcel` to agent block `pane`.
+pub fn deliver(app: &mut Tern, pane: u64, parcel: &Parcel) {
+	match parcel {
+		Parcel::Snippet(snippet) => paste(app, pane, snippet),
+		Parcel::Comments(file) => comments::deliver(app, pane, file),
 	}
 }
 
 /// Pastes `snippet` into agent block `pane`'s prompt and focuses it there.
-pub fn deliver(app: &mut Tern, pane: u64, snippet: &Snippet) {
+fn paste(app: &mut Tern, pane: u64, snippet: &Snippet) {
 	let Some(cwd) = app.session.pane(pane).map(|p| p.dir.path.clone()) else {
 		return;
 	};

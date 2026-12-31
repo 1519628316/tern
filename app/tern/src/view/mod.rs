@@ -76,6 +76,7 @@ pub mod cloud;
 pub mod cloud_env;
 mod colors;
 pub mod commands;
+mod comment;
 pub mod complete;
 mod composer;
 pub mod crumbs;
