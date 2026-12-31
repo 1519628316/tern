@@ -36,6 +36,10 @@ versions (`src/changelog.rs`).
 
 - **Copy or paste** for right-click: copies and clears a selection, else pastes; programs that use the mouse get the click (Settings › General › Selection)
 
+#### Plugins
+
+- `focus = true` on a pane in a `cx.layout:tab` spec gives that pane the focus, instead of the last one opened
+
 ### Changed
 
 - **Hibernation on by default**: idle omp and ACP chats sleep to free memory and wake when you return (macOS and Linux; Settings › Agents › Hibernate idle panes)

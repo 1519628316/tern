@@ -153,6 +153,7 @@ With no launch, or an empty one, the pane runs an interactive shell. A
 | `split` | Direction of the split between `[1]` and `[2]`: `"right"` (default), `"down"`, `"left"` or `"up"`. |
 | `[1]`, `[2]` | The two sides of the split, each a spec. |
 | `launch` | What a leaf (a spec without `[1]` and `[2]`) runs; default a shell. |
+| `focus` | `true` gives a leaf's pane the tab's focus; default the last pane opened has it. The first leaf that asks wins. |
 
 The tab opens with the leftmost leaf's pane, then each split adds its second
 side. A `cwd` deeper in the tree overrides one above it, and a leaf's
@@ -182,7 +183,7 @@ tern.command({
 			name = "api",
 			cwd = "/srv/api",
 			split = "right",
-			{ launch = { command = "nvim" } },
+			{ launch = { command = "nvim" }, focus = true },
 			{
 				split = "down",
 				{ launch = { command = "cargo watch -x test" } },
@@ -194,7 +195,8 @@ tern.command({
 ```
 
 Run from the palette, this opens a tab named `api`: `nvim` on the left; on
-the right, `cargo watch` above an interactive shell, all in `/srv/api`.
+the right, `cargo watch` above an interactive shell, all in `/srv/api`, with
+the focus in `nvim`.
 
 ## A workspace at launch
 

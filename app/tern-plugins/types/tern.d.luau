@@ -2140,6 +2140,8 @@ export type TabSpec = {
 	ratio: number?,
 	--- What this leaf runs.
 	launch: Launch?,
+	--- Gives this leaf's pane the tab's focus (default: the last pane opened has it; the first leaf that asks wins).
+	focus: boolean?,
 	--- `[1]` and `[2]`: the sides of `split`.
 	[number]: TabSpec,
 }

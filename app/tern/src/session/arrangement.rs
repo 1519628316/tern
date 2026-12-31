@@ -21,6 +21,9 @@ pub struct TabSpec {
 	pub ratio:  Option<f32>,
 	/// What a leaf runs.
 	pub launch: Launch,
+	/// Whether a leaf's pane takes the focus once the tab is built, in place
+	/// of the last pane opened; the first such leaf wins.
+	pub focus:  bool,
 	/// The first and second subtrees.
 	pub sides:  Option<Box<(Self, Self)>>,
 }
@@ -485,7 +488,8 @@ impl Session {
 	}
 
 	/// Builds a tab from a Rust split specification, returning any launches that
-	/// failed.
+	/// failed. The pane of the leaf that asks for it ([`TabSpec::focus`]) has
+	/// the focus, else the last one opened.
 	pub fn build_tab(&mut self, space: u64, spec: &TabSpec) -> (Option<u64>, Vec<String>) {
 		if self.space_of(space).is_none() {
 			return (None, vec![
@@ -502,24 +506,29 @@ impl Session {
 			return (None, vec![what]);
 		};
 		let mut missing = Vec::new();
-		self.fill_spec(spec, pane, None, &mut missing);
+		let focus = self.fill_spec(spec, pane, None, &mut missing);
 		let tab = self.tab_of(pane).map(|at| self.tabs[at].id);
 		if let Some(tab) = tab {
 			self.name_tab(tab, spec.name.as_deref());
 		}
+		if let Some(focus) = focus {
+			self.focus(focus);
+		}
 		(tab, missing)
 	}
 
+	/// Splits `pane` into `spec`'s subtrees; returns the pane of the first
+	/// leaf that asks for the focus.
 	fn fill_spec(
 		&mut self,
 		spec: &TabSpec,
 		pane: u64,
 		cwd: Option<&Path>,
 		missing: &mut Vec<String>,
-	) {
+	) -> Option<u64> {
 		let cwd = spec.cwd.as_deref().or(cwd);
 		let Some(sides) = &spec.sides else {
-			return;
+			return spec.focus.then_some(pane);
 		};
 		let launch = sides.1.leaf(cwd);
 		let what = describe(&launch);
@@ -539,12 +548,14 @@ impl Session {
 			};
 			self.tabs[at].root.set_ratio(divider, ratio, Floor::NONE);
 		}
-		self.fill_spec(&sides.0, pane, cwd, missing);
-		if let Some(other) = other {
-			self.fill_spec(&sides.1, other, cwd, missing);
+		let first = self.fill_spec(&sides.0, pane, cwd, missing);
+		let second = if let Some(other) = other {
+			self.fill_spec(&sides.1, other, cwd, missing)
 		} else {
 			missing.push(what);
-		}
+			None
+		};
+		first.or(second)
 	}
 
 	/// Regroups tabs atomically without ending programs, keeping the previously

@@ -395,6 +395,44 @@ mod tests {
 	}
 
 	#[test]
+	fn a_workspace_leaf_takes_the_focus_it_asks_for() {
+		// The spec, and the command of the pane its tab leaves focused.
+		for (spec, want) in [
+			("{L('a')}, {split='down', {L('b')}, {L('c')}}", "c"),
+			("{L('a'), focus=true}, {split='down', {L('b')}, {L('c')}}", "a"),
+			("{L('a')}, {split='down', {L('b'), focus=true}, {L('c')}}", "b"),
+			// The first of several, though `c` opens before `b`.
+			("{split='down', {L('a')}, {L('b'), focus=true}}, {L('c'), focus=true}", "b"),
+			// A split is no leaf, and `false` asks for nothing.
+			("{L('a'), focus=false}, {split='down', focus=true, {L('b')}, {L('c')}}", "c"),
+			// A leaf that can't start leaves the focus where it would be.
+			("{split='down', {L('a')}, {L('b')}}, {launch={block='no.such'}, focus=true}", "b"),
+			// Half a split is its one leaf.
+			("{L('a'), focus=true}", "a"),
+		] {
+			for reveal in [true, false] {
+				let session = Session::new(Settings::default(), PathBuf::from("/home"), true);
+				let before = session.focus_id();
+				let mut app = Tern::new(session);
+				let spec = spec.replace("L(", "launch=L(");
+				run(
+					&mut app,
+					&format!(
+						"local function L(c) return {{command=c}} end; assert(cx.layout:tab({{{spec}}}, \
+						 {{focus={reveal}}}))"
+					),
+				)
+				.unwrap();
+				let built = app.session.tabs.last().unwrap();
+				let focused = app.session.pane(built.focus).unwrap();
+				assert_eq!(focused.agent.command.as_deref(), Some(want), "{spec}");
+				let shown = if reveal { Some(built.focus) } else { before };
+				assert_eq!(app.session.focus_id(), shown, "{spec}, focus={reveal}");
+			}
+		}
+	}
+
+	#[test]
 	fn carly_launch_failure_is_atomic_and_plugin_defaults_stay_unchanged() {
 		let mut session = Session::new(Settings::default(), PathBuf::from("/home"), true);
 		let focus = session.focus_id().unwrap();
