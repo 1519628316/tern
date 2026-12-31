@@ -4,6 +4,8 @@
 //! composition and editing commands to the focused edit context (as
 //! [`super::EventKind::BeforeInput`]) or text field.
 
+use stencil_textbuf::segment;
+
 use super::{
 	BeforeInput, EditCommand, Event, EventKind, FieldBehavior, Key, KeyPress, Modifiers, Physical,
 	Preedit, assist, dispatch::dispatch, edit, field, focus, handles, select,
@@ -168,6 +170,31 @@ pub(super) fn text(doc: &mut Document, text: String, paste: bool) -> bool {
 /// The last commit can start inside a grapheme in the field. Match its
 /// suffix at the actual caret, independent of grapheme boundaries.
 pub(super) fn replace_text(doc: &mut Document, suffix: &str, replacement: String) -> bool {
+	if focus::edit_context(doc).is_some() {
+		let (mut at, mut graphemes) = (suffix.len(), 0);
+		while at > 0 {
+			at = segment::prev_grapheme(suffix, at);
+			graphemes += 1;
+		}
+		// One scalar each: the host's Backspace keys do the same.
+		if graphemes == suffix.chars().count() {
+			return false;
+		}
+		// An editor's Backspace takes a grapheme. The key goes first, as the
+		// host sends it (Vim's repeat records it).
+		doc.input.ime_key = None;
+		let erase = KeyPress::new(Key::Backspace, Modifiers::default());
+		for _ in 0..graphemes {
+			if !pressed(doc, &erase, false) {
+				command(doc, EditCommand::DeleteBackward);
+			}
+			doc.flush_layout();
+		}
+		if !replacement.is_empty() {
+			text(doc, replacement, false);
+		}
+		return true;
+	}
 	let Some(node) = focus::focused_field(doc) else {
 		return false;
 	};

@@ -317,7 +317,8 @@ pub enum InputEvent {
 	/// Committed text for the focused field.
 	Text(String),
 	/// Replace the committed suffix before the caret in a text field.
-	/// Edit contexts leave this to the host's key fallback.
+	/// Not handled where the host's Backspace keys and text do it: in a
+	/// terminal, or in an edit context when every character is one scalar.
 	ReplaceText { suffix: String, text: String },
 	/// IME marked text for the focused field (`cursor` = selected range as
 	/// UTF-8 byte offsets into `text`).

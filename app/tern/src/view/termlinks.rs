@@ -518,7 +518,10 @@ impl<D: 'static> Extension<D> for Interrupts {
 		// An input method may send only text, the Edit menu only a command.
 		let went_on = match &event {
 			Event::Key { key, down: true, .. } => key.modifier().is_none(),
-			Event::PointerDown { .. } | Event::Text(_) | Event::Command(_) => true,
+			Event::PointerDown { .. }
+			| Event::Text(_)
+			| Event::ReplaceText { .. }
+			| Event::Command(_) => true,
 			Event::Preedit { text, .. } => !text.is_empty(),
 			// These show or change something else without a press or key here. So
 			// does a clicked notification, which `Tern::system_event` hears.

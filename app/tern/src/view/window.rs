@@ -1657,7 +1657,10 @@ impl Doc for Tern {
 		// another one (a phone, a browser) took them meanwhile.
 		if matches!(
 			event,
-			Event::Key { down: true, repeat: false, .. } | Event::PointerDown { .. } | Event::Text(_)
+			Event::Key { down: true, repeat: false, .. }
+				| Event::PointerDown { .. }
+				| Event::Text(_)
+				| Event::ReplaceText { .. }
 		) {
 			self.session.acted();
 			// The host's Paste was not what the user did next: nothing waits
@@ -1681,8 +1684,10 @@ impl Doc for Tern {
 		}
 		// Typing on puts away a menu that left the keys in the field (the
 		// composer's +); Escape does only that.
-		if matches!(event, Event::Key { down: true, .. } | Event::Text(_))
-			&& menus::typed(self)
+		if matches!(
+			event,
+			Event::Key { down: true, .. } | Event::Text(_) | Event::ReplaceText { .. }
+		) && menus::typed(self)
 			&& matches!(event, Event::Key { key: Key::Escape, .. })
 		{
 			return true;
