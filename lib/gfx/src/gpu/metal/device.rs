@@ -725,10 +725,6 @@ impl backend::Device<Metal> for Device {
 		autoreleasepool(|_| resources::texture(&self.shared, desc))
 	}
 
-	fn cpu_texture(&self, desc: &TextureDesc<'_>, texels: &[u8]) -> Result<Option<Texture>, Error> {
-		autoreleasepool(|_| resources::cpu_texture(&self.shared, desc, texels))
-	}
-
 	fn sampler(&self, desc: &SamplerDesc<'_>) -> Result<Sampler, Error> {
 		autoreleasepool(|_| resources::sampler(&self.shared, desc))
 	}
@@ -772,9 +768,6 @@ impl backend::Device<Metal> for Device {
 		to: &TextureWrite,
 		texels: &[u8],
 	) -> Result<(), Error> {
-		if let Some(result) = Uploads::try_write_texture_in_place(&self.shared, texture, to, texels) {
-			return result;
-		}
 		autoreleasepool(|_| {
 			self
 				.shared
@@ -785,10 +778,6 @@ impl backend::Device<Metal> for Device {
 	}
 
 	fn write_buffer(&self, buffer: &Buffer, offset: u64, bytes: &[u8]) -> Result<(), Error> {
-		if let Some(result) = Uploads::try_write_buffer_in_place(&self.shared, buffer, offset, bytes)
-		{
-			return result;
-		}
 		autoreleasepool(|_| {
 			self
 				.shared
@@ -1147,33 +1136,6 @@ mod tests {
 				device.write_texture(&texture, &to, &texels).unwrap();
 				let read = device.read_texture(&texture, [1, 0, 1, 3]).unwrap();
 				assert_eq!(read, [7, 8, 9], "rows {stride} bytes apart");
-			}
-		});
-	}
-
-	#[test]
-	fn cpu_texture_initializes_directly_even_while_gpu_is_busy() {
-		autoreleasepool(|_| {
-			let raw = MTLCreateSystemDefaultDevice().expect("a Metal device");
-			let device = Device::open(&raw, Arc::new(Faults::default())).unwrap();
-			let desc =
-				TextureDesc::new("cpu init", Format::Rgba8, [1, 1], Uses::SAMPLED | Uses::COPY_SRC);
-			let pixel = [11, 22, 33, 44];
-			// Simulate another window having frames in flight (`*quiet > 0`).
-			let in_flight = device.shared.quiet.busy();
-			let before_commits = crate::gpu::metal::committed_command_buffers();
-			let made = device.cpu_texture(&desc, &pixel).unwrap();
-			assert_eq!(
-				crate::gpu::metal::committed_command_buffers() - before_commits,
-				0,
-				"cpu_texture must never commit a command buffer"
-			);
-			drop(in_flight);
-			if device.shared.cpu_textures {
-				let texture = made.expect("Apple Silicon supports direct CPU texture init");
-				assert_eq!(device.read_texture(&texture, [0, 0, 1, 1]).unwrap(), pixel);
-			} else {
-				assert!(made.is_none(), "non-cpu_textures device must decline cpu_texture");
 			}
 		});
 	}

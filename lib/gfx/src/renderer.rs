@@ -3413,32 +3413,6 @@ pub fn create_target(device: &gpu::Device, pipes: &Pipelines, w: u32, h: u32) ->
 	Target { texture, bind, w, h, busy: false, released: 0, used: 0 }
 }
 
-/// A 1×1 transparent sampled fallback texture.
-///
-/// On unified-memory devices supporting direct CPU texture init (Apple
-/// Silicon), creates a shared sampled texture and populates its zero pixel
-/// directly at creation without touching `Quiet`, `Uploads`, or submitting a
-/// command buffer (even when another window has frames in flight).
-/// Elsewhere (Intel Macs, VMs, Simulator, Vulkan, D3D11, OpenGL, WebGPU),
-/// creates a 1×1 render target and clears it with an eager `Load::Clear`
-/// pass so the 4 MiB upload staging path stays idle.
-fn create_dummy(device: &gpu::Device, pipes: &Pipelines) -> Target {
-	let desc = TextureDesc::new("stencil dummy", TARGET_FORMAT, [1, 1], Uses::SAMPLED);
-	if let Some(texture) = device.cpu_texture(&desc, &[0; 4]) {
-		let bind = pipes.texture_bind(device, &texture);
-		return Target { texture, bind, w: 1, h: 1, busy: false, released: 0, used: 0 };
-	}
-	let dummy = create_target(device, pipes, 1, 1);
-	let mut clear = device.commands();
-	drop(clear.pass(&PassDesc::new(
-		"stencil dummy clear",
-		&dummy.texture,
-		Load::Clear(PremulRgba([0.0; 4])),
-	)));
-	device.submit([clear], None);
-	dummy
-}
-
 /// A `w x 1` readback-only render target for backdrop sensing (`Tex::Sense`):
 /// never sampled as a texture or uploaded to, so unified-memory GPUs can keep
 /// it in shared storage and read it directly without a GPU blit command buffer.
@@ -3915,14 +3889,18 @@ impl Renderer {
 		let device = &gpu.device;
 		let pipes = gpu.pipelines();
 		let atlas = Atlas::new(device, geometry);
-		// What lacks a texture samples this 1×1 transparent fallback. On
-		// unified-memory Apple GPUs, `device.cpu_texture` allocates it without
-		// `Uses::TARGET` and initializes its shared storage directly via
-		// `replaceRegion:` (bypassing `Quiet`, `Uploads`, and command-buffer
-		// submission even while other windows are busy). Elsewhere,
-		// `create_dummy` clears a 1×1 target with an eager `Load::Clear` pass
-		// so the 4 MiB upload staging path stays untouched.
-		let dummy = create_dummy(device, &pipes);
+		let dummy = create_target(device, &pipes, 1, 1);
+		// What lacks a texture samples it: a new texture holds anything. A
+		// pass clears it, not a write: a target is private, which only a copy
+		// writes, and a launch that copies nothing keeps the GPU's copy work
+		// (and the driver memory it holds) idle.
+		let mut clear = device.commands();
+		drop(clear.pass(&PassDesc::new(
+			"stencil dummy clear",
+			&dummy.texture,
+			Load::Clear(PremulRgba([0.0; 4])),
+		)));
+		device.submit([clear], None);
 		let split = splits_frame_data(gpu);
 		if split {
 			tracing::info!("splitting per-frame data into a stream per binding for this adapter");
