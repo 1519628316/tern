@@ -973,18 +973,6 @@ impl Repos {
 		None
 	}
 
-	/// Takes any pending interactive auth or passphrase prompts across open
-	/// repositories.
-	pub fn take_auth_prompts(&mut self) -> Vec<(Place, AuthPrompt)> {
-		let mut prompts = Vec::new();
-		for (place, entry) in &mut self.entries {
-			if let Some(prompt) = entry.repo.take_auth_prompt() {
-				prompts.push((place.clone(), prompt));
-			}
-		}
-		prompts
-	}
-
 	/// Adds `safe_path` to git's global `safe.directory` configuration on a
 	/// background thread and immediately reloads or opens `dir`.
 	pub fn trust_repository(&mut self, dir: &Place, safe_path: PathBuf, open_block: bool) {

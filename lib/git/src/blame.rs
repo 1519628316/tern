@@ -107,14 +107,6 @@ impl BlameFile {
 		self.commits.get(line.commit_idx as usize)
 	}
 
-	/// Blame line and its interned commit metadata for 0-based `line`.
-	#[must_use]
-	pub fn line_commit(&self, line: usize) -> Option<(&BlameLine, &BlameCommit)> {
-		let entry = self.line(line)?;
-		let commit = self.commit(entry)?;
-		Some((entry, commit))
-	}
-
 	/// Blame line and its interned commit metadata for 1-based `line_no`.
 	#[must_use]
 	pub fn line_commit_1based(&self, line_no: u32) -> Option<(&BlameLine, &BlameCommit)> {
@@ -310,82 +302,6 @@ fn strip_angle_brackets(s: &str) -> &str {
 	s.strip_prefix('<')
 		.and_then(|rest| rest.strip_suffix('>'))
 		.unwrap_or(s)
-}
-
-/// Formats `author_time` relative to `now_secs` as human-readable text
-/// (e.g. `"just now"`, `"5 mins ago"`, `"3 days ago"`, `"2 months ago"`).
-#[must_use]
-pub fn format_relative_time(author_time: i64, now_secs: i64) -> String {
-	let delta = now_secs.saturating_sub(author_time);
-	if delta < 60 {
-		return String::from("just now");
-	}
-	let mins = delta / 60;
-	if mins < 60 {
-		return if mins == 1 {
-			String::from("1 min ago")
-		} else {
-			format!("{mins} mins ago")
-		};
-	}
-	let hours = delta / 3_600;
-	if hours < 24 {
-		return if hours == 1 {
-			String::from("1 hour ago")
-		} else {
-			format!("{hours} hours ago")
-		};
-	}
-	let days = delta / 86_400;
-	if days < 30 {
-		return if days == 1 {
-			String::from("1 day ago")
-		} else {
-			format!("{days} days ago")
-		};
-	}
-	let months = days / 30;
-	if months < 12 {
-		return if months == 1 {
-			String::from("1 month ago")
-		} else {
-			format!("{months} months ago")
-		};
-	}
-	let years = days / 365;
-	if years <= 1 {
-		String::from("1 year ago")
-	} else {
-		format!("{years} years ago")
-	}
-}
-
-/// Compact relative time for the gutter blame lane (e.g. `"now"`, `"5m"`,
-/// `"3d"`, `"2mo"`, `"1y"`).
-#[must_use]
-pub fn format_relative_short(author_time: i64, now_secs: i64) -> String {
-	let delta = now_secs.saturating_sub(author_time);
-	if delta < 60 {
-		return String::from("now");
-	}
-	let mins = delta / 60;
-	if mins < 60 {
-		return format!("{mins}m");
-	}
-	let hours = delta / 3_600;
-	if hours < 24 {
-		return format!("{hours}h");
-	}
-	let days = delta / 86_400;
-	if days < 30 {
-		return format!("{days}d");
-	}
-	let months = days / 30;
-	if months < 12 {
-		return format!("{months}mo");
-	}
-	let years = (days / 365).max(1);
-	format!("{years}y")
 }
 
 #[cfg(native)]
@@ -936,7 +852,7 @@ filename src/main.rs
 		assert_eq!(file.lines.len(), 4);
 		assert_eq!(file.commits.len(), 3, "repeated commit metadata is interned once");
 
-		let (l0, c0) = file.line_commit(0).unwrap();
+		let (l0, c0) = file.line_commit_1based(1).unwrap();
 		assert_eq!(c0.sha, "1111111111111111111111111111111111111111");
 		assert_eq!(c0.short_sha(), "1111111");
 		assert_eq!(c0.author, "Can");
@@ -949,7 +865,7 @@ filename src/main.rs
 
 		// Second line repeats commit 1111... and shares the interned commit
 		// entry.
-		let (l1, c1) = file.line_commit(1).unwrap();
+		let (l1, c1) = file.line_commit_1based(2).unwrap();
 		assert_eq!(l1.commit_idx, l0.commit_idx);
 		assert_eq!(c1.sha, c0.sha);
 		assert_eq!(c1.author, "Can");
@@ -961,14 +877,14 @@ filename src/main.rs
 		assert!(!c1.uncommitted);
 
 		// Third line is uncommitted.
-		let (l2, c2) = file.line_commit(2).unwrap();
+		let (l2, c2) = file.line_commit_1based(3).unwrap();
 		assert!(c2.uncommitted);
 		assert_eq!(c2.short_sha(), "");
 		assert_eq!(l2.final_line, 3);
 
 		// Fourth line is a distinct commit with different orig_line vs
 		// final_line.
-		let (l3, c3) = file.line_commit(3).unwrap();
+		let (l3, c3) = file.line_commit_1based(4).unwrap();
 		assert_eq!(c3.author, "Ada Lovelace");
 		assert_eq!(c3.author_mail, "ada@example.com");
 		assert_eq!(l3.orig_line, 10);
@@ -980,30 +896,6 @@ filename src/main.rs
 	fn parses_empty_output() {
 		let file = parse_porcelain("");
 		assert!(file.lines.is_empty());
-	}
-
-	#[test]
-	fn relative_time_formatting() {
-		let now = 1_700_000_000;
-		assert_eq!(format_relative_time(now, now), "just now");
-		assert_eq!(format_relative_time(now + 100, now), "just now");
-		assert_eq!(format_relative_time(now - 60, now), "1 min ago");
-		assert_eq!(format_relative_time(now - 300, now), "5 mins ago");
-		assert_eq!(format_relative_time(now - 3_600, now), "1 hour ago");
-		assert_eq!(format_relative_time(now - 7_200, now), "2 hours ago");
-		assert_eq!(format_relative_time(now - 86_400, now), "1 day ago");
-		assert_eq!(format_relative_time(now - 3 * 86_400, now), "3 days ago");
-		assert_eq!(format_relative_time(now - 35 * 86_400, now), "1 month ago");
-		assert_eq!(format_relative_time(now - 65 * 86_400, now), "2 months ago");
-		assert_eq!(format_relative_time(now - 400 * 86_400, now), "1 year ago");
-		assert_eq!(format_relative_time(now - 800 * 86_400, now), "2 years ago");
-
-		assert_eq!(format_relative_short(now - 10, now), "now");
-		assert_eq!(format_relative_short(now - 300, now), "5m");
-		assert_eq!(format_relative_short(now - 7_200, now), "2h");
-		assert_eq!(format_relative_short(now - 3 * 86_400, now), "3d");
-		assert_eq!(format_relative_short(now - 65 * 86_400, now), "2mo");
-		assert_eq!(format_relative_short(now - 800 * 86_400, now), "2y");
 	}
 
 	#[cfg(native)]
@@ -1187,12 +1079,12 @@ filename src/main.rs
 		let file = parse_porcelain(&porcelain);
 		assert_eq!(file.lines.len(), 3);
 		assert_eq!(file.commits.len(), 2);
-		let (_, c0) = file.line_commit(0).unwrap();
+		let (_, c0) = file.line_commit_1based(1).unwrap();
 		assert_eq!(c0.sha, sha256);
 		assert_eq!(c0.short_sha(), "a1b2c3d");
 		assert_eq!(c0.author_time, 1_700_500_000);
 		assert!(!c0.uncommitted);
-		let (_, c2) = file.line_commit(2).unwrap();
+		let (_, c2) = file.line_commit_1based(3).unwrap();
 		assert!(c2.uncommitted);
 		assert_eq!(c2.short_sha(), "");
 		// Backfilled author_time on repeated SHA updates time_bounds, while

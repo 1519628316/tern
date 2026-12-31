@@ -128,20 +128,6 @@ pub struct Entry<'a> {
 	pub pin:     bool,
 }
 
-/// Minimum width of the stacked changes bar when non-empty (px).
-pub const CHANGES_BAR_MIN_WIDTH: f32 = 10.0;
-
-/// Right padding reserve inside the changes column (px).
-pub const CHANGES_BAR_RIGHT_MARGIN: f32 = 25.0;
-
-/// Extra right reserve held back on non-outlier rows so upper outliers burst
-/// beyond normal rows (px).
-pub const CHANGES_OUTLIER_BURST: f32 = 25.0;
-
-/// Fixed width reserved for the file-count readout inside the changes column
-/// (px).
-pub const CHANGES_FILES_WIDTH: f32 = 52.0;
-
 /// Configurable horizontal columns of the commit graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -397,85 +383,6 @@ pub fn row_stats_constraints(totals: &[u32]) -> RowStatsConstraints {
 			sorted[n - 1]
 		},
 	}
-}
-
-/// Computed stacked bar geometry for one row's `Changes` cell.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct ChangesBar {
-	/// Total bar width (px).
-	pub total:   f32,
-	/// Green additions sub-bar width (px).
-	pub added:   f32,
-	/// Red deletions sub-bar width (px).
-	pub deleted: f32,
-	/// True when `additions + deletions` exceeds the upper Tukey fence.
-	pub outlier: bool,
-}
-
-/// Total width of the stacked changes bar (px), matching the Tukey IQR burst
-/// formula.
-pub fn changes_bar_width(
-	additions: u32,
-	deletions: u32,
-	constraints: RowStatsConstraints,
-	zone_width: f32,
-	is_last_column: bool,
-	vertical_scroll_width: f32,
-) -> f32 {
-	let total = f64::from(additions) + f64::from(deletions);
-	if total <= 0.0 || constraints.max <= 0.0 || zone_width <= 0.0 {
-		return 0.0;
-	}
-	let clamped = total.clamp(constraints.min, constraints.max);
-	let mut right_pad = if is_last_column {
-		vertical_scroll_width
-	} else {
-		0.0
-	} + CHANGES_BAR_RIGHT_MARGIN;
-	if total <= clamped {
-		// Non-outlier rows hold back an extra burst reserve; upper outliers
-		// expand into it.
-		right_pad += CHANGES_OUTLIER_BURST;
-	}
-	let usable = (zone_width - CHANGES_FILES_WIDTH - right_pad).max(0.0);
-	let computed = (clamped / constraints.max) as f32 * usable;
-	CHANGES_BAR_MIN_WIDTH.max(computed)
-}
-
-/// Sub-bar widths `(added, deleted)` summing to `bar_width`.
-pub fn changes_sub_bar_widths(additions: u32, deletions: u32, bar_width: f32) -> (f32, f32) {
-	let total = f64::from(additions) + f64::from(deletions);
-	if total <= 0.0 || bar_width <= 0.0 {
-		return (0.0, 0.0);
-	}
-	(
-		(f64::from(additions) / total) as f32 * bar_width,
-		(f64::from(deletions) / total) as f32 * bar_width,
-	)
-}
-
-/// Full [`ChangesBar`] geometry (total width, added/deleted sub-bars and
-/// upper-outlier flag).
-pub fn changes_bar_widths(
-	additions: u32,
-	deletions: u32,
-	constraints: RowStatsConstraints,
-	zone_width: f32,
-	is_last_column: bool,
-	vertical_scroll_width: f32,
-) -> ChangesBar {
-	let total = f64::from(additions) + f64::from(deletions);
-	let bar_w = changes_bar_width(
-		additions,
-		deletions,
-		constraints,
-		zone_width,
-		is_last_column,
-		vertical_scroll_width,
-	);
-	let (added, deleted) = changes_sub_bar_widths(additions, deletions, bar_w);
-	let outlier = total > 0.0 && constraints.max > 0.0 && total > constraints.max;
-	ChangesBar { total: bar_w, added, deleted, outlier }
 }
 
 /// Formats a changed-file count with a `999+` cap.
@@ -1758,50 +1665,6 @@ mod tests {
 		assert_eq!(sparse, RowStatsConstraints { min: 0.0, max: 100.0 });
 		assert!(changes_bar_widths(60, 40, sparse, 200.0, false, 0.0).total > 0.0);
 		assert_eq!(row_stats_constraints(&[0, 0, 0]), RowStatsConstraints { min: 0.0, max: 0.0 });
-	}
-
-	#[test]
-	fn changes_bar_widths_apply_outlier_burst_and_sub_bars() {
-		let c = RowStatsConstraints { min: 0.0, max: 100.0 };
-		// Non-outlier keeps extra 25px reserve: right_pad = 50, usable = 200 - 52
-		// - 50 = 98.
-		let normal = changes_bar_widths(20, 10, c, 200.0, false, 0.0);
-		assert!(!normal.outlier);
-		assert!((normal.total - 29.4).abs() < 0.01, "total={}", normal.total);
-		assert!((normal.added + normal.deleted - normal.total).abs() < 0.01);
-		assert!((normal.added / normal.deleted - 2.0).abs() < 0.01);
-
-		// Upper outlier bursts into the extra 25px: right_pad = 25, usable = 200
-		// - 52 - 25 = 123.
-		let outlier = changes_bar_widths(100, 50, c, 200.0, false, 0.0);
-		assert!(outlier.outlier);
-		assert!((outlier.total - 123.0).abs() < 0.01, "total={}", outlier.total);
-		assert!((outlier.added + outlier.deleted - outlier.total).abs() < 0.01);
-
-		// Last column subtracts scrollbar thickness too.
-		let last = changes_bar_widths(100, 50, c, 200.0, true, 14.0);
-		assert!((last.total - 109.0).abs() < 0.01, "last={}", last.total);
-
-		// Zero changes produce a zero-width bar; files count caps at 999+.
-		let zero = changes_bar_widths(0, 0, c, 200.0, false, 0.0);
-		assert_eq!(zero, ChangesBar::default());
-		assert_eq!(format_files_count(0), "0");
-		assert_eq!(format_files_count(999), "999");
-		assert_eq!(format_files_count(1000), "999+");
-		assert_eq!(format_compact_delta(310), "310");
-		assert_eq!(format_compact_delta(1_500), "1.5k");
-		assert_eq!(format_compact_delta(18_420), "18.4k");
-		assert_eq!(format_compact_delta(999_949), "999.9k");
-		assert_eq!(format_compact_delta(999_950), "1.0m");
-		assert_eq!(format_compact_delta(999_999), "1.0m");
-		assert_eq!(format_compact_delta(1_250_000), "1.2m");
-
-		let (za, zd) = changes_glass_bar_pcts(0, 0, c);
-		assert_eq!((za, zd), (0.0, 0.0));
-		let (ga, gd) = changes_glass_bar_pcts(310, 265, c);
-		assert!(ga > 0.0 && gd > 0.0 && ga + gd <= 100.01);
-		let (sa, sd) = changes_glass_bar_pcts(500, 1, c);
-		assert!(sa > sd && sd >= 6.0);
 	}
 
 	#[test]

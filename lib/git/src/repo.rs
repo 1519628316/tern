@@ -30,8 +30,8 @@ use crate::{
 	blame::BlameFile,
 	diff::FindMatcher,
 	graph::{
-		self, CommitStat, RowStatsConstraints, SearchMode, author_key, is_filtered_view,
-		row_stats_constraints, visible_commit_indices,
+		self, CommitStat, RowStatsConstraints, SearchMode, is_filtered_view, row_stats_constraints,
+		visible_commit_indices,
 	},
 	merge::{BinarySelection, ConflictKind, MergeDoc, MergeHunk, SaveChoice},
 	model::{
@@ -1152,40 +1152,40 @@ impl MergeSession {
 /// One open repository.
 pub struct RepoSession {
 	/// Worktree root (on [`Self::host`]).
-	pub root: PathBuf,
+	pub root:              PathBuf,
 	/// The host it is on ([`crate::repos::LOCAL`]: this machine's slot).
-	pub host: u8,
+	pub host:              u8,
 	/// Where its jobs run.
-	worker: Box<dyn Engine>,
+	worker:                Box<dyn Engine>,
 	/// The latest snapshot (provisional until `ready`). Replace it with
 	/// [`Self::set_snapshot`]; status updates change `working` and
 	/// `operation` in place.
-	pub snap: Rc<Snapshot>,
+	pub snap:              Rc<Snapshot>,
 	/// Bumped by every [`Self::set_snapshot`], never by status updates: what
 	/// the history rows show changes only when it does.
-	history: u64,
+	history:               u64,
 	/// A complete snapshot arrived; mutations are allowed.
-	pub ready: bool,
+	pub ready:             bool,
 	/// History rows requested.
-	pub limit: usize,
+	pub limit:             usize,
 	/// What is selected.
-	pub sel: Selection,
+	pub sel:               Selection,
 	/// Commit detail fetch was deferred during rapid keyboard repeat.
-	detail_deferred: bool,
+	detail_deferred:       bool,
 	/// Last focused commit id (used by Shift-click backtrack-contract range
 	/// selection).
-	last_focused: Option<Oid>,
+	last_focused:          Option<Oid>,
 	/// The selected commit's detail.
-	pub detail: Option<Rc<CommitDetail>>,
+	pub detail:            Option<Rc<CommitDetail>>,
 	/// The selected range's detail.
-	pub range: Option<Rc<RangeDetail>>,
+	pub range:             Option<Rc<RangeDetail>>,
 	/// The review sources read ([`Self::read_review`]), one each: reviews of
 	/// different branches keep their files beside each other.
-	reviews: Vec<ReviewRead>,
+	reviews:               Vec<ReviewRead>,
 	/// "View all files" in the commit detail.
-	pub all_files: bool,
+	pub all_files:         bool,
 	/// The diff surface.
-	pub open: Option<Open>,
+	pub open:              Option<Open>,
 	/// The 3-way merge conflict resolver (desktop).
 	pub merge:             Option<MergeSession>,
 	/// Resolvers closed with unsaved picks, which come back with their file.
@@ -1193,64 +1193,64 @@ pub struct RepoSession {
 	/// Conflict documents loaded, numbering [`MergeSession::doc_gen`].
 	merge_loads:           u64,
 	/// Another file's diff read for a preview ([`Self::peek_file`]).
-	pub peek: Option<Peek>,
+	pub peek:              Option<Peek>,
 	/// Graph search (open when `Some`).
-	pub search: Option<Search>,
+	pub search:            Option<Search>,
 	/// Active graph author filter (canonical lowercased author keys).
-	pub author_filter: HashSet<String>,
+	pub author_filter:     HashSet<String>,
 	/// Cached per-commit diffstats for the graph's `Changes` column (bounded
 	/// and mutated in place so views sharing the `Rc` never trigger map clones).
-	pub commit_stats: Rc<RefCell<CommitStatsCache>>,
+	pub commit_stats:      Rc<RefCell<CommitStatsCache>>,
 	/// Tukey IQR bounds across loaded [`Self::commit_stats`].
 	pub stats_constraints: RowStatsConstraints,
 	/// A commit diffstats batch is currently in flight.
-	pub stats_loading: bool,
+	pub stats_loading:     bool,
 	/// Bumped whenever [`Self::commit_stats`] changes.
-	stats_version: u64,
+	stats_version:         u64,
 	/// Bumped whenever a [`Job::CommitStats`] batch is evicted as superseded
 	/// so the graph view re-requests visible missing OIDs on the next render.
-	pub stats_evictions: u64,
+	pub stats_evictions:   u64,
 	/// Commit ids in currently in-flight [`Job::CommitStats`] batches.
-	stats_in_flight: HashSet<Oid>,
+	stats_in_flight:       HashSet<Oid>,
 	/// Per-ticket OID batches currently in flight for [`Job::CommitStats`].
-	stats_batches: HashMap<u64, Vec<Oid>>,
+	stats_batches:         HashMap<u64, Vec<Oid>>,
 	/// Commit ids whose diffstats batch failed (skipped until snapshot/reload).
-	stats_failed: HashSet<Oid>,
+	stats_failed:          HashSet<Oid>,
 	/// Set when the host daemon is too old to serve [`Job::CommitStats`].
 	stats_unsupported:     bool,
 	/// That the host daemon is too old to serve [`Job::Blame`] was shown.
 	blame_noted:           bool,
 	/// Graph row the view should scroll to next (taken by the view).
-	pub reveal: Option<usize>,
+	pub reveal:            Option<usize>,
 	/// The commit composer.
-	pub composer: Composer,
+	pub composer:          Composer,
 	/// Working-tree paths checked for "Stage selected".
 	pub checked:           BTreeSet<String>,
 	/// The kind of change each working-tree list shows alone.
-	pub only: Only,
+	pub only:              Only,
 	/// Undo journal, newest last.
-	pub undo: Vec<Record>,
+	pub undo:              Vec<Record>,
 	/// Redo journal, newest last.
-	pub redo: Vec<Record>,
+	pub redo:              Vec<Record>,
 	/// Operations in flight.
-	pub running: Vec<Pending>,
-	pending_kinds: Vec<(u64, PendingKind)>,
+	pub running:           Vec<Pending>,
+	pending_kinds:         Vec<(u64, PendingKind)>,
 	/// Completion listeners for operations requested by automation.
-	observers: Vec<(u64, flume::Sender<Result<String, String>>)>,
+	observers:             Vec<(u64, flume::Sender<Result<String, String>>)>,
 	/// LFS and sparse checkout state (Preferences › Repository).
-	pub prefs: Option<RepoPrefs>,
+	pub prefs:             Option<RepoPrefs>,
 	/// The AI answer shown in the inspector.
-	pub ai: Option<AiPanel>,
+	pub ai:                Option<AiPanel>,
 	/// Unix seconds of the last successful fetch.
-	pub last_fetch: Option<i64>,
+	pub last_fetch:        Option<i64>,
 	/// Bumped on every change the views render.
-	pub version: u64,
+	pub version:           u64,
 	/// How diffs treat whitespace (every opened diff asks with it).
-	pub whitespace: Whitespace,
+	pub whitespace:        Whitespace,
 	/// Active graph ref visibility and pinned-branch state.
 	pub visibility:        RefVisibility,
 	/// AI staging in progress or its last outcome (the WIP banner).
-	pub staging: Option<AiStaging>,
+	pub staging:           Option<AiStaging>,
 	/// Active interactive rebase or cherry-pick session.
 	pub rebase:            Option<RebaseSession>,
 	/// The plan being run and its operation's ticket.
@@ -1259,12 +1259,12 @@ pub struct RepoSession {
 	/// in the middle of it or it can be shown again.
 	rebase_failed:         Option<RebaseSession>,
 	/// Monotonic counter assigning unique IDs to each [`RebaseSession`].
-	rebase_seq: u64,
+	rebase_seq:            u64,
 	/// Compose asked with nothing staged: its patch is requested once the
 	/// Stage all it started finishes.
-	compose_after_stage: bool,
+	compose_after_stage:   bool,
 	/// Pending commit waiting for `Op::StageAll` (`Cmd+Shift+Enter`).
-	commit_after_stage: Option<Op>,
+	commit_after_stage:    Option<Op>,
 	/// Last auto-populated commit template / pending merge message, so clearing
 	/// the composer does not immediately re-fill it on the next poll.
 	applied_template:      Option<(String, String)>,
@@ -1274,43 +1274,43 @@ pub struct RepoSession {
 	proposed:              Option<(String, String)>,
 	/// AI staging tickets whose answers are no longer wanted
 	/// ([`Self::take_canceled`]).
-	canceled: Vec<u64>,
+	canceled:              Vec<u64>,
 	/// Back / forward history of selections and open files.
-	nav: Nav,
+	nav:                   Nav,
 	/// Latest tickets.
-	tickets: Tickets,
+	tickets:               Tickets,
 	/// Stored file reads by ticket ([`Self::read_blob`]): `None` until their
 	/// answer arrived.
-	blobs: HashMap<u64, Option<Blob>>,
+	blobs:                 HashMap<u64, Option<Blob>>,
 	/// Branch comparisons not taken yet ([`Self::compare_branch`]).
-	comparisons: Vec<Comparison>,
+	comparisons:           Vec<Comparison>,
 	/// The newest [`Self::refresh`] not answered yet: its ticket and when it
 	/// was asked.
-	refreshing: Option<(u64, Instant)>,
+	refreshing:            Option<(u64, Instant)>,
 	/// Polls leave the repository be until then ([`POLL_REST`]).
-	rest_until: Option<Instant>,
+	rest_until:            Option<Instant>,
 	/// The status reads applied ([`Self::status_read`]).
-	read: StatusRead,
+	read:                  StatusRead,
 	/// Repository-wide text encoding from the last [`Self::configure`].
-	default_encoding: Encoding,
+	default_encoding:      Encoding,
 	/// Configured GPG program override from the last [`Self::configure`].
-	gpg_program: String,
+	gpg_program:           String,
 	/// Per-file text encoding overrides (toolbar selector).
-	file_encodings: HashMap<String, Encoding>,
+	file_encodings:        HashMap<String, Encoding>,
 	/// 100-file decoded content LRU cache for rapid file switching.
-	file_cache: FileContentCache,
+	file_cache:            FileContentCache,
 	/// Bounded cache of verified commit signatures by OID (off-critical-path).
-	signatures: FastHashMap<Oid, Option<Signature>>,
+	signatures:            FastHashMap<Oid, Option<Signature>>,
 	/// Bounded cache of immutable [`CommitDetail`] snapshots for instant
 	/// back/forward and arrow-key revisiting.
 	detail_cache:          FastHashMap<Oid, Rc<CommitDetail>>,
 	/// Structured dubious-ownership error when git refused to read this
 	/// repository (`safe.directory`).
-	pub untrusted: Option<UntrustedRepo>,
+	pub untrusted:         Option<UntrustedRepo>,
 	/// Pending interactive auth or passphrase prompt from a failed operation.
-	auth_prompt: Option<AuthPrompt>,
+	auth_prompt:           Option<AuthPrompt>,
 	/// Pending non-fast-forward push rejection for recovery UI.
-	push_rejected: Option<PushRejected>,
+	push_rejected:         Option<PushRejected>,
 }
 
 /// AI-assisted staging of the working tree ([`crate::ai_stage`]).
@@ -1540,11 +1540,8 @@ impl RepoSession {
 		self.file_cache.invalidate_path(path);
 	}
 
-	/// Updates the commit-graph ref visibility and pinned-branch state,
-	/// asking the worker for a fresh snapshot when filter settings change.
-	///
-	/// When only [`RefVisibility::pinned_branch`] changes, the pin is updated
-	/// in memory without submitting [`Job::SetVisibility`].
+	/// Updates the commit-graph ref visibility and pinned-branch state, asking
+	/// the worker for a snapshot laid out by it.
 	pub fn set_visibility(&mut self, visibility: RefVisibility) {
 		if self.visibility == visibility {
 			return;
@@ -2827,21 +2824,6 @@ impl RepoSession {
 		self.record(before);
 	}
 
-	/// Replaces the commit selection with an explicit ordered slice `ids`
-	/// while preserving `anchor` (e.g. Shift-range selection over a filtered
-	/// graph).
-	pub fn select_commit_range(&mut self, ids: Vec<String>, anchor: String) {
-		if ids.is_empty() {
-			return;
-		}
-		let before = self.place();
-		self.sel = Selection::Commits { ids, anchor };
-		self.ai = None;
-		self.load_selection();
-		self.touch();
-		self.record(before);
-	}
-
 	/// [`Self::select_commit`] without recording a history step.
 	fn pick_commit(&mut self, id: &str, extend: bool, toggle: bool) {
 		let index = |id: &str| self.snap.commits.iter().position(|c| c.id == id);
@@ -3006,18 +2988,6 @@ impl RepoSession {
 			}
 		}
 		find(&ids[ids.len() - 1]).is_some_and(|oldest| oldest.parents.len() == 1)
-	}
-
-	/// The loaded [`RangeDetail`] matching `ids` (contiguous range or
-	/// non-contiguous batch), if ready.
-	pub fn range_for(&self, ids: &[Oid]) -> Option<&Rc<RangeDetail>> {
-		let range = self.range.as_ref()?;
-		if self.is_contiguous_selection(ids) {
-			let (newest, oldest) = (ids.first()?.as_str(), ids.last()?.as_str());
-			(range.ids.is_empty() && range.newest == newest && range.oldest == oldest).then_some(range)
-		} else {
-			(range.ids == ids).then_some(range)
-		}
 	}
 
 	/// Requests the detail (one commit) or range/batch detail (several) of the
@@ -3508,27 +3478,6 @@ impl RepoSession {
 		}
 	}
 
-	/// Sets the graph search query and jumps to the first hit accepted by
-	/// `include` (e.g. visible under a filtered graph), without jumping to
-	/// excluded hits.
-	pub fn set_search_with(&mut self, query: &str, mut include: impl FnMut(usize) -> bool) {
-		let mode = self.search.as_ref().map_or_default(|s| s.mode);
-		self.search = Some(Search { query: query.to_owned(), hits: Vec::new(), cur: 0, mode });
-		self.recompute_search_hits();
-		let first = self
-			.search
-			.as_ref()
-			.and_then(|s| s.hits.iter().position(|&row| include(row)));
-		if let Some(search) = &mut self.search {
-			search.cur = first.unwrap_or(0);
-		}
-		if first.is_some() {
-			self.show_hit();
-		} else {
-			self.touch();
-		}
-	}
-
 	/// Toggles between `Normal` highlight and `Filter` list search modes.
 	pub fn toggle_search_mode(&mut self) {
 		let Some(next) = self.search.as_ref().map(|s| match s.mode {
@@ -3667,19 +3616,6 @@ impl RepoSession {
 		self.stats_version += 1;
 	}
 
-	/// Jumps to search hit index `hit_idx` (into `search.hits`), selecting
-	/// and revealing it while preserving search navigation history.
-	pub fn search_goto(&mut self, hit_idx: usize) {
-		let Some(search) = &mut self.search else {
-			return;
-		};
-		if hit_idx >= search.hits.len() {
-			return;
-		}
-		search.cur = hit_idx;
-		self.show_hit();
-	}
-
 	/// Moves to the next (`1`) or previous (`-1`) hit, wrapping.
 	pub fn search_step(&mut self, delta: isize) {
 		let Some(search) = &mut self.search else {
@@ -3751,7 +3687,8 @@ impl RepoSession {
 		self.touch();
 	}
 
-	/// Closes the 3-way merge conflict resolver.
+	/// Closes the 3-way merge conflict resolver. Unsaved picks are kept and
+	/// come back with the file while its conflict stays the same.
 	pub fn close_conflict(&mut self) {
 		let Some(mut old) = self.merge.take() else {
 			return;
@@ -4690,7 +4627,6 @@ impl RepoSession {
 				self.touch();
 			}
 			self.applied_template = None;
-			return;
 		}
 		if !self.ready
 			|| self.applied_template.is_some()
@@ -4700,7 +4636,7 @@ impl RepoSession {
 		{
 			return;
 		}
-		let Some(template) = self.snap.commit_template.clone() else {
+		let Some((summary, body)) = &self.snap.commit_template else {
 			return;
 		};
 		self.composer.summary.clone_from(summary);
@@ -5234,11 +5170,10 @@ impl RepoSession {
 		}
 	}
 
-	/// Executes the active interactive rebase or cherry-pick plan and closes
-	/// the panel.
+	/// Runs the active interactive rebase or cherry-pick plan and closes the
+	/// panel; it comes back if the run fails before git changed anything.
 	pub fn commit_rebase(&mut self, notes: &mut Notes) {
-		self.tickets.rebase_plan = 0;
-		let Some(session) = self.rebase.take() else {
+		let Some(session) = self.rebase.as_ref().filter(|r| !r.loading) else {
 			return;
 		};
 		if !self.ready {
@@ -5328,7 +5263,7 @@ impl RepoSession {
 	/// [`Self::run`], but only a failure leaves a note. The caller checks
 	/// `ready`.
 	pub fn auto_fetch(&mut self, prune: bool) {
-		self.tickets.fetch = self.submit(Op::Fetch { prune });
+		self.tickets.fetch = self.submit(Op::Fetch { prune }, None);
 	}
 
 	/// Queues `op` (with `auth`'s credentials) behind a spinner; returns its
@@ -5595,11 +5530,6 @@ pub fn graph_hits(commits: &[Commit], query: &str) -> Vec<usize> {
 		.collect()
 }
 
-/// Diff rows whose old or new text contains `query` (case-insensitive).
-pub fn diff_hits(doc: Option<&DiffDoc>, query: &str) -> Vec<usize> {
-	diff_hits_with(doc, query, false, false, false)
-}
-
 /// Diff rows whose old or new text matches `query` with explicit Match Case,
 /// Whole Word, and Regular Expression options.
 pub fn diff_hits_with(
@@ -5792,8 +5722,8 @@ mod tests {
 
 	use super::{
 		FILE_CONTENT_CACHE_SIZE, FileCacheKey, FileContentCache, HunkMove, NAV_DEPTH, Open, OpenMode,
-		Quiet, RepoPlace, RepoSession, SearchMode, Selection, Travel, adjacent, diff_hits,
-		diff_hits_with, graph_hits, hunk_move, shift_select_indices,
+		Quiet, RepoPlace, RepoSession, SearchMode, Selection, Travel, adjacent, diff_hits_with,
+		graph_hits, hunk_move, shift_select_indices,
 	};
 	use crate::{
 		Encoding, GitConfig,
@@ -6854,12 +6784,12 @@ mod tests {
 			mode_change: None,
 			submodule:   None,
 		};
-		assert_eq!(diff_hits(Some(&doc), "beta"), [1, 2]);
+		assert_eq!(diff_hits_with(Some(&doc), "beta", false, false, false), [1, 2]);
 		assert_eq!(diff_hits_with(Some(&doc), "Beta", true, false, false), [1]);
 		assert_eq!(diff_hits_with(Some(&doc), "BETA", true, true, false), [2]);
 		assert_eq!(diff_hits_with(Some(&doc), "^gam", false, false, true), [1]);
-		assert!(diff_hits(Some(&doc), "").is_empty());
-		assert!(diff_hits(None, "beta").is_empty());
+		assert!(diff_hits_with(Some(&doc), "", false, false, false).is_empty());
+		assert!(diff_hits_with(None, "beta", false, false, false).is_empty());
 	}
 
 	/// A diff job asked again after a reconnect streams from the start
@@ -7615,7 +7545,14 @@ mod tests {
 		assert_eq!(s.reveal, Some(1));
 		// The worker lays the graph out again, by the pin as by a filter.
 		let filtered = RefVisibility { exclude_tags: true, ..vis.clone() };
-		assert!(matches!(script.0.jobs.borrow().last(), Some(Job::SetVisibility(v)) if **v == vis));
+		assert!(
+			script
+				.0
+				.jobs
+				.borrow()
+				.iter()
+				.any(|job| matches!(job, Job::SetVisibility(v) if **v == vis))
+		);
 		s.set_visibility(filtered.clone());
 		assert!(
 			script
@@ -7667,7 +7604,7 @@ mod tests {
 		let ticket = script.0.ticket.get();
 		script.answer(&mut s, ticket, Event::Failed {
 			what:  "commit stats".into(),
-			error: String::from("box runs an older Tern. Update to read commit diffstats there."),
+			error: String::from("unsupported"),
 		});
 		assert!(!s.stats_loading);
 		assert!(!s.needs_commit_stats(&oid_a));
@@ -8777,13 +8714,7 @@ mod tests {
 	#[test]
 	fn ai_conflict_result_preserves_in_flight_manual_edits_and_clears_pre_ai_on_err() {
 		use super::{AiConflictResolution, MergeAiState};
-		use crate::{
-			Encoding,
-			merge::{
-				ConflictChunk, ConflictKind, LineEnding, MergeDoc, MergeHunk, SaveChoice, SideMeta,
-			},
-			ops::Outcome,
-		};
+		use crate::merge::SaveChoice;
 
 		let script = Script::default();
 		let mut s = script.session();
@@ -8855,31 +8786,19 @@ mod tests {
 		assert!(merge.pre_ai_hunks.is_none());
 		assert_eq!(merge.ai_state, Some(MergeAiState::Failed(String::from("gateway failed"))));
 
-		// save_merge with CreateConflictChunks passes stage: false, and
-		// completing Op::Stage for the open merge path closes self.merge.
+		// save_merge with CreateConflictChunks passes stage: false and what the
+		// document was read from.
 		let mut notes = Notes::default();
-		assert!(s.save_merge(SaveChoice::CreateConflictChunks, false, &mut notes));
+		assert!(s.save_merge(SaveChoice::CreateConflictChunks, &mut notes));
 		let last_job = script.0.jobs.borrow().last().cloned();
 		assert!(
 			matches!(
 				last_job,
-				Some(Job::Op(Op::SaveConflictResolution { ref path, stage: false, .. }))
-					if path == "a.txt"
+				Some(Job::Op(Op::SaveConflictResolution { ref path, stage: false, ref expected, .. }))
+					if path == "a.txt" && expected.stages[0].as_deref() == Some("1")
 			),
 			"expected SaveConflictResolution with stage=false, got {last_job:?}"
 		);
-
-		let stage_op = Op::Stage(vec![String::from("a.txt")]);
-		script.answer(&mut s, 99, Event::Done {
-			op:     stage_op,
-			result: Ok(Outcome {
-				message:   String::from("Staged"),
-				record:    None,
-				commit:    None,
-				unchanged: false,
-			}),
-		});
-		assert!(s.merge.is_none(), "Op::Stage completion must close open merge resolver");
 	}
 
 	#[test]

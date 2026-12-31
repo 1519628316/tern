@@ -3492,7 +3492,6 @@ mod tests {
 			.unwrap();
 		assert!(!out.status.success());
 
-		// Default merge-backend rebase without `interactive` marker is supported.
 		let snap = snapshot(&t.repo, 10).unwrap();
 		let op = snap.operation.as_ref().unwrap();
 		assert_eq!(op.kind, OperationKind::Rebase);

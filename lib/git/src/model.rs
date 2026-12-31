@@ -513,12 +513,6 @@ impl SignatureStatus {
 		matches!(self, Self::Bad | Self::RevokedKey)
 	}
 
-	/// Whether the signature is present with unverified, expired, or uncheckable
-	/// status.
-	pub const fn is_warning(self) -> bool {
-		matches!(self, Self::GoodUnknown | Self::Expired | Self::ExpiredKey | Self::CannotCheck)
-	}
-
 	/// Stable lowercase name for CSS classes and structured output.
 	pub const fn as_str(self) -> &'static str {
 		match self {
@@ -1244,7 +1238,7 @@ pub struct Hunk {
 
 /// A changed row picked for line staging: the old and new line numbers
 /// travel together so a replacement is never split.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LineSel {
 	/// The removed line, if any.
 	pub old:  Option<u32>,
@@ -1654,22 +1648,6 @@ pub fn recent_authors(commits: &[Commit], limit: usize) -> Vec<CoAuthor> {
 /// Formats `author` as a `Co-authored-by: Name <email>` trailer line.
 pub fn format_co_author_trailer(author: &CoAuthor) -> String {
 	format!("{CO_AUTHOR_PREFIX} {} <{}>", author.name.trim(), author.email.trim())
-}
-
-/// Filters `authors` by a case-insensitive substring match against name, email,
-/// or `Name <email>`.
-pub fn filter_co_authors<'a>(authors: &'a [CoAuthor], query: &str) -> Vec<&'a CoAuthor> {
-	let needle = query.trim().to_ascii_lowercase();
-	if needle.is_empty() {
-		return authors.iter().collect();
-	}
-	authors
-		.iter()
-		.filter(|author| {
-			let combined = format!("{} <{}>", author.name, author.email).to_ascii_lowercase();
-			combined.contains(&needle)
-		})
-		.collect()
 }
 
 /// Whether `body` already includes a `Co-authored-by:` trailer for `author`.
@@ -2204,24 +2182,23 @@ mod tests {
 	#[test]
 	fn parses_all_signature_status_codes() {
 		let cases = [
-			("G", SignatureStatus::Good, true, true, false, false),
-			("B", SignatureStatus::Bad, true, false, true, false),
-			("U", SignatureStatus::GoodUnknown, true, false, false, true),
-			("X", SignatureStatus::Expired, true, false, false, true),
-			("Y", SignatureStatus::ExpiredKey, true, false, false, true),
-			("R", SignatureStatus::RevokedKey, true, false, true, false),
-			("E", SignatureStatus::CannotCheck, true, false, false, true),
-			("N", SignatureStatus::None, false, false, false, false),
-			("", SignatureStatus::None, false, false, false, false),
-			("?", SignatureStatus::None, false, false, false, false),
+			("G", SignatureStatus::Good, true, true, false),
+			("B", SignatureStatus::Bad, true, false, true),
+			("U", SignatureStatus::GoodUnknown, true, false, false),
+			("X", SignatureStatus::Expired, true, false, false),
+			("Y", SignatureStatus::ExpiredKey, true, false, false),
+			("R", SignatureStatus::RevokedKey, true, false, true),
+			("E", SignatureStatus::CannotCheck, true, false, false),
+			("N", SignatureStatus::None, false, false, false),
+			("", SignatureStatus::None, false, false, false),
+			("?", SignatureStatus::None, false, false, false),
 		];
-		for (code, expected, signed, good, bad, warning) in cases {
+		for (code, expected, signed, good, bad) in cases {
 			let status = SignatureStatus::parse(code);
 			assert_eq!(status, expected, "code={code:?}");
 			assert_eq!(status.is_signed(), signed, "signed code={code:?}");
 			assert_eq!(status.is_good(), good, "good code={code:?}");
 			assert_eq!(status.is_bad(), bad, "bad code={code:?}");
-			assert_eq!(status.is_warning(), warning, "warning code={code:?}");
 		}
 	}
 
@@ -2242,9 +2219,6 @@ mod tests {
 		]);
 		assert_eq!(recent_authors(&commits, 2).len(), 2);
 
-		assert_eq!(filter_co_authors(&authors, "").len(), 3);
-		assert_eq!(filter_co_authors(&authors, "GRACE"), vec![&authors[1]]);
-		assert_eq!(filter_co_authors(&authors, "alan@"), vec![&authors[2]]);
 		assert_eq!(
 			format_co_author_trailer(&authors[0]),
 			"Co-authored-by: Ada Lovelace <ada@example.com>"

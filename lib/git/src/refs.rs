@@ -30,18 +30,6 @@ pub enum RefRowKind {
 	Worktree,
 	/// Submodule row.
 	Submodule,
-	/// Pull request row.
-	PullRequest,
-	/// Issue row.
-	Issue,
-	/// Cloud patch row.
-	CloudPatch,
-	/// Team repository row.
-	TeamRepo,
-	/// Team file row.
-	TeamFile,
-	/// Pull request repository header row.
-	PullRequestRepo,
 	/// Saved filter row.
 	Filter,
 }
