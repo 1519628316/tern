@@ -4,7 +4,15 @@
 //! plugins the window has run on until [`super::poll`] puts what it read in
 //! their place: a disk that answers late delays the reload, never a frame.
 
-use std::{collections::HashMap, io};
+use std::{
+	collections::HashMap,
+	io,
+	path::PathBuf,
+	sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	},
+};
 
 use stencil_thread::{Qos, Wake, blocking};
 use tern_plugins::{
@@ -13,7 +21,7 @@ use tern_plugins::{
 	watch::Watcher,
 };
 
-use crate::{plugins, settings::Settings};
+use crate::{plugins, session::hosts::LOCAL, settings::Settings};
 
 /// Which plugins a reload replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,13 +60,15 @@ impl Asked {
 /// What to read.
 pub(super) struct Job {
 	/// Which plugins' window halves.
-	pub asked:    Asked,
+	pub asked:     Asked,
 	/// Where the packages and their data are.
-	pub paths:    Paths,
+	pub paths:     Paths,
 	/// Which plugins may load; `None`: the saved settings say.
-	pub switches: Option<Switches>,
+	pub switches:  Option<Switches>,
+	/// What the plugins directory holds; `None`: not read yet.
+	pub installed: Option<Installed>,
 	/// Watches the packages, calling this on a change.
-	pub watch:    Option<Wake>,
+	pub watch:     Option<Wake>,
 }
 
 /// What a [`Job`] read.
@@ -80,9 +90,11 @@ pub(super) struct Half {
 	/// The package's sheets, then each UI entry's, confined to its mounts
 	/// (`[data-ui=<name>]`), with their `url()`s resolved: what the web tab
 	/// installs from the catalog (`view::plugins::sync_css`).
-	pub styles:  String,
+	pub styles:        String,
+	/// Its widgets' sheet, scoped to them and resolved alike, when it has one.
+	pub widget_styles: Option<String>,
 	/// What its window entry runs from, when it has one, or why it cannot.
-	pub sources: Option<Result<Sources, String>>,
+	pub sources:       Option<Result<Sources, String>>,
 }
 
 impl Half {
@@ -93,8 +105,15 @@ impl Half {
 			sheet.push_str(&bundle.styles);
 		}
 		Self {
-			styles:  plugins::css::resolve_urls(&sheet, package.id(), Some(&package.dir)).into_owned(),
-			sources: package
+			styles:        plugins::css::resolve_urls(&sheet, package.id(), Some(&package.dir))
+				.into_owned(),
+			widget_styles: plugins::css::widget_styles(
+				&package.widget_css,
+				package.id(),
+				LOCAL,
+				Some(&package.dir),
+			),
+			sources:       package
 				.manifest
 				.window
 				.as_deref()
@@ -106,10 +125,10 @@ impl Half {
 impl Job {
 	/// Reads it, waiting for the disk as long as that takes.
 	pub fn read(self) -> Found {
-		let Self { asked, paths, switches, watch } = self;
+		let Self { asked, paths, switches, installed, watch } = self;
 		let _span = tracing::debug_span!("plugins_window_read").entered();
 		let switches = switches.unwrap_or_else(|| plugins::switches(&Settings::load()));
-		let installed = manifest::load(&paths.plugins);
+		let installed = installed.unwrap_or_else(|| manifest::load(&paths.plugins));
 		// Before the entries and modules are read, so an edit to one meanwhile
 		// is seen.
 		let watcher = watch.map(|wake| Watcher::new(&paths.plugins, &installed, wake));
@@ -120,6 +139,21 @@ impl Job {
 			.map(|package| (package.id().to_owned(), Half::read(package, &paths)))
 			.collect();
 		Found { paths, switches, installed, halves, watcher }
+	}
+}
+
+/// Sets `stale` and calls `wake` when `plugins` no longer holds what the
+/// launch `read` of it, before the window's watch began to see edits. Reads
+/// it again on a worker: the first frame does not wait for it.
+pub(super) fn recheck(read: Installed, plugins: PathBuf, stale: Arc<AtomicBool>, wake: Wake) {
+	let queued = blocking::run(Qos::Utility, move || {
+		if manifest::load(&plugins) != read {
+			stale.store(true, Ordering::Release);
+			wake.wake();
+		}
+	});
+	if let Err(error) = queued {
+		tracing::error!(%error, "cannot check the plugins for edits made during the launch");
 	}
 }
 
