@@ -278,8 +278,13 @@
 		flex-wrap: wrap;
 		height: auto;
 		border-radius: var(--ctl-r);
+		/* Leave room for the search icon, and for Clear when it appears.
+		   The match options always start on the next line. */
 		> .find-in {
-			flex-basis: calc(100% - 46px);
+			flex-basis: calc(100% - 16px);
+		}
+		&.has-text > .find-in {
+			flex-basis: calc(100% - 40px);
 		}
 	}
 }
